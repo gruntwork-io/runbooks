@@ -160,7 +160,7 @@ import {
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
 import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
 import { enclosingConditions } from "../document/showCondition.ts"
-import { configuredAs, inputsReadBy, lookupOrder } from "./nodeReads.ts"
+import { configuredAs, inputsReadBy, lookupOrder, repositoryPathOf } from "./nodeReads.ts"
 import {
   type ActResult,
   type Approval,
@@ -4851,7 +4851,7 @@ const openSession = Effect.fnUntraced(function* (
               const paths = yield* runner.resolve(
                 asked.at,
                 asked.named,
-                asked.block.repository?.path,
+                repositoryPathOf(asked.block),
               )
               const output = yield* outputOf(paths)
               yield* runner.renderOutput(asked.block, asked.props, asked.reads, folder)
@@ -5489,7 +5489,7 @@ const openSession = Effect.fnUntraced(function* (
         runner.resolve(
           { roots, repository: repositoryFor(slot) },
           block.paths?.(props, values) ?? {},
-          block.repository?.path,
+          repositoryPathOf(block),
         ),
       )
       if (Option.isNone(resolved)) return Option.none<Met>()
@@ -5993,9 +5993,10 @@ const openSession = Effect.fnUntraced(function* (
           })
         const gitCredential = yield* gitCredentialFor(run.slot)
         const named = block.paths?.(props, reads.values) ?? {}
-        const paths = yield* runner.resolve(at, named, block.repository?.path)
-        if (block.repository !== undefined && run.state._tag === "Running")
-          run.state.repository = Option.fromUndefinedOr(paths[block.repository.path])
+        const repositoryPath = repositoryPathOf(block)
+        const paths = yield* runner.resolve(at, named, repositoryPath)
+        if (repositoryPath !== undefined && run.state._tag === "Running")
+          run.state.repository = Option.fromUndefinedOr(paths[repositoryPath])
         const files = block.effects.includes("process")
           ? yield* Scope.provide(runner.makeRunFiles, held)
           : undefined
