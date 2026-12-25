@@ -7064,6 +7064,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
+        yield* askedAtLeast(2)
         yield* rb.run("ran")
         yield* rb.reset("reset")
         yield* Deferred.succeed(slowCheck.release, undefined)

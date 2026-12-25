@@ -5658,6 +5658,53 @@ describe("an agent's run awaiting approval", () => {
     expect(seen.map((values) => values["region"])).toEqual(["-prod"])
   })
 
+  it("starts an agent's approved run with the value asked for, though a task gives another while the approval waits for a save", async () => {
+    const { script, seen } = recorder()
+    const database = memorySessionDatabase()
+    const [building, saved] = [makeGate(), makeGate()]
+    const saving = makeHold()
+    await withEngine(
+      [
+        '<Quiet id="build" command="build" outputs={["tag"]} />',
+        reading('<Form id="config">', "{{ .outputs.build.tag }}"),
+        reading('<Ask id="deploy" command="record">', "{{ .outputs.config.region }}", "</Ask>"),
+        '<Run id="other" command="other" />',
+      ].join("\n\n"),
+      {
+        record: script,
+        build: gated(building, [{ _tag: "Output", key: "tag", value: "one" }]),
+        other: gated(saved),
+      },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        for (const block of ["build", "other"]) yield* rb.run(block)
+        yield* Deferred.await(building.taken)
+        yield* Deferred.await(saved.taken)
+        for (const form of ["config", "deploy"]) yield* asAgent(rb.confirm(form))
+        yield* asAgent(rb.run("config"))
+        const approval = awaiting(yield* asAgent(rb.run("deploy")))
+        database.holding.set("putEvent", saving)
+        yield* Deferred.succeed(saved.open, undefined)
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putEvent")
+        const approving = yield* Effect.forkChild(resolve(approval, true))
+        yield* settle
+        yield* Deferred.succeed(building.open, undefined)
+        yield* rb.wait("build")
+        yield* Deferred.succeed(saving.release, undefined)
+        yield* Fiber.join(approving)
+        yield* rb.wait("deploy")
+      }).pipe(Effect.ensuring(Deferred.succeed(saving.release, undefined))),
+      "person",
+      database,
+      AGENTS,
+    )
+    expect(seen.map((values) => values["region"])).toEqual(["-prod"])
+  })
+
   it("withdraws an agent's approval, asked while a task a form it reads from reads was running, once the task gives its output, starting nothing", async () => {
     const seen = await askedWhileATaskRuns(({ rb, resolve, approval, finish }) =>
       Effect.gen(function* () {

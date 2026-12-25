@@ -956,6 +956,28 @@ describe("a task's next files", () => {
     )
   })
 
+  it("go on after a reset and a first run that failed, from what the block wrote before the reset", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "more" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.reset
+        yield* rb.rendered()
+        failNextRender = "The template could not be rendered."
+        yield* rb.set({ extra: "" })
+        yield* eventually(rb.state, (got) => got?._tag === "Failed")
+        yield* rb.start()
+        expect((yield* rb.wait).status).toMatchObject({ _tag: "Failed" })
+        expect(rb.listed(yield* rb.rendered())).toEqual([
+          ["extra.txt", "deleted", ["deletion more"]],
+        ])
+      }),
+    )
+  })
+
   it("keep what a reset kept when the app is closed and opened again: the saved session holds the files the block wrote", async () => {
     const machine = machineOf(RUNBOOK_TEXT)
     const written = await withEngine(

@@ -318,6 +318,33 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
     expect(seen.started).toBe(false)
   })
 
+  it("runs with what its envFrom source had given as it started, though the source is reset while it waits for the read", async () => {
+    const live = entryPoint(Option.none())
+    const seen = await withEnvSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        processEnvironment: ENVIRONMENT,
+        liveEnvironment: live.liveEnvironment,
+        fileSystem: makeTestFileSystem({
+          [RUNBOOK]:
+            '<Run id="src" command="src" args={["ZONE=a"]} />\n\n<Fresh id="f" command="f" envFrom="src" />',
+        }),
+        spawner: makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("src")).toEqual(done)
+          yield* rb.start("f")
+          yield* Deferred.await(live.asked)
+          yield* rb.reset("src")
+          yield* Deferred.succeed(live.released, undefined)
+          return { ended: yield* rb.wait("f"), zone: rb.envOf("f")["ZONE"] }
+        }),
+    )
+    expect(seen).toEqual({ ended: done, zone: "a" })
+  })
+
   it("runs at once with the PATH it has where the entry point reads none, as the CLI's", async () => {
     const fresh = await session(undefined, (rb) =>
       Effect.gen(function* () {

@@ -163,6 +163,17 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       findings: Found,
       run: (p) => FINDERS[p.command ?? ""]?.() ?? Stream.empty,
     }),
+    FindsAgain: defineTask({
+      ...TOY_REGISTRY.Run,
+      name: "FindsAgain",
+      findings: Found,
+      run: (_p, { findings }) =>
+        Stream.make(finding(9), {
+          _tag: "Log",
+          stream: "stdout",
+          line: `before: ${JSON.stringify(findings)}`,
+        } as const),
+    }),
     FindsUndeclared: defineTask({
       ...TOY_REGISTRY.Run,
       name: "FindsUndeclared",
@@ -1536,6 +1547,24 @@ describe("what a task's run found", () => {
         expect(yield* counts()).toBeUndefined()
         yield* person.ResetBlock(on("twice"))
         expect(asTask(yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
+      }),
+    )
+  })
+
+  it("is given to the block's next run, and not to the first after a reset", async () => {
+    await withClients({ runbook: '<FindsAgain id="again" />' }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const on = { session: view.session, block: blockId("again") }
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        const said = Effect.gen(function* () {
+          yield* ranAll(person, view.session, ["again"])
+          return asTask(yield* person.GetBlock(on)).log?.lines.map(({ text }) => text)
+        })
+        expect(yield* said).toEqual(["before: undefined"])
+        expect(yield* said).toEqual(['before: {"count":"9"}'])
+        yield* person.ResetBlock(on)
+        expect(yield* said).toEqual(["before: undefined"])
       }),
     )
   })
