@@ -302,7 +302,7 @@ import {
   type Versioned,
 } from "./nextRun.ts"
 import { type Held, hold, outputsView, reveal, shownValue } from "./held.ts"
-import type { Linked, LinkLookup, ValueRender } from "./linked.ts"
+import { comparableLinked, type LinkLookup, type ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
 import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
@@ -1800,19 +1800,6 @@ const sourceChanged = (had: ReadSource, now: ReadSource): boolean => {
   if (now instanceof Map) return !(had instanceof Map) || !sameOutputs(had, now)
   if (Array.isArray(now)) return !Array.isArray(had) || !sameEntered(had, now)
   return had instanceof Map || Array.isArray(had)
-}
-
-const comparableLinked = (linked: Linked<Held<FieldValue>> | undefined) => {
-  switch (linked?._tag) {
-    case "Ready":
-      return [linked._tag, reveal(linked.value)]
-    case "Failed":
-      return [linked._tag, linked.error]
-    case "Waiting":
-    case "Rendering":
-    case undefined:
-      return [linked?._tag]
-  }
 }
 
 const sameOutputsEntered = (a: EnteredOutputs | undefined, b: EnteredOutputs | undefined) =>
