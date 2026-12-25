@@ -344,6 +344,13 @@ describe("a page loaded again comes back to where it was", () => {
     expect([scrollTop, focused()]).toEqual([under(1800), "runbook-section-5"])
   })
 
+  it("leaves the focus on the heading it came back to while Enter is held", () => {
+    press({ key: "Escape" })
+    open({ place: inChapter(titled("Notes", 1)) })
+    expect(repeatOf("Enter")).toBe(false)
+    expect(focused()).toBe("runbook-section-2")
+  })
+
   it("counts a heading's turn in its own chapter, so one added to an earlier chapter shifts nothing", () => {
     offsets.set("runbook-section-3", 700)
     open({ place: inChapter(titled("Rollback plan"), 1) })
