@@ -686,6 +686,19 @@ describe("a git command that fails", () => {
     expect(failure.stderr).not.toContain("Nothing to commit")
   })
 
+  it("is told with git's words where git can't say either whether the repository has a commit", async () => {
+    const failure = await refusalOf({
+      git: {
+        ...unchanged,
+        hasRef: (_folder, ref) =>
+          ref === "HEAD" ? Effect.fail(broke("git rev-parse")) : Effect.succeed(true),
+        hasCommitsNotIn: () => Effect.fail(broke("git rev-list")),
+      },
+    })
+    expect(failure.stderr).toContain("git rev-parse failed:\nfatal: revision walk setup failed")
+    expect(failure.stderr).not.toContain("Nothing to commit")
+  })
+
   it("is not what a base branch that is nowhere is told as", async () => {
     const failure = await refusalOf({
       git: {

@@ -1727,6 +1727,21 @@ describe("GitPullRequest's run", () => {
     )
     const none = await run({}, { repo: github() }, { env: { GITHUB_TOKEN: "" } })
     expect(none.failure).toContain("This block has no GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN")
+    for (const [host, ending] of [
+      [
+        "acme.ghe.com",
+        "Give this block a token for acme.ghe.com, with GITHUB_HOST=acme.ghe.com, then run it again.",
+      ],
+      [
+        "gitlab.acme.dev",
+        "If gitlab.acme.dev is a GitHub Enterprise server, give this block a token for it, with GITHUB_HOST=gitlab.acme.dev, or if it is a self-managed GitLab, with GITLAB_HOST=gitlab.acme.dev, then run it again.",
+      ],
+    ] as const) {
+      const repo: Repo = { ...github(), remote: `https://${host}/acme/infra.git` }
+      const refused = await run({}, { repo }, { env: { GITLAB_TOKEN: GITLAB } })
+      expect(refused.failure).toEndWith(ending)
+      expect([...refused.steps, ...refused.pushes, ...refused.opened]).toEqual([])
+    }
     const all = [both, neither, nowhere, none]
     expect(all.flatMap((r) => [...r.pushes, ...r.opened])).toEqual([])
   })

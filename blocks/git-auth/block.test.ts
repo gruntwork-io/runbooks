@@ -209,6 +209,9 @@ describe("GitAuth's request", () => {
       "[gitlab.com/-/user_settings/personal_access_tokens](https://gitlab.com/-/user_settings/personal_access_tokens)",
     )
     expect(auto?.answer).toContain("Run `glab auth login` in your terminal.")
+    expect(auto?.answer).toContain("**Option 1: glab CLI.**")
+    const [github] = request(props({})).methodLooks?.["oauth"]?.help ?? []
+    expect(github?.answer).toContain("**Option 1: GitHub CLI.**")
     expect(auto?.answer).toContain("Set `GITLAB_TOKEN` to your GitLab access token.")
     const [ownCreate, ownAuto] = pat({ instanceUrl: "https://gitlab.example.com" })?.help ?? []
     expect(ownCreate?.answer).toContain(
