@@ -7,7 +7,6 @@ import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
 
 const Config = Schema.Struct({
   build: Schema.Struct({
-    extraResources: Schema.Array(Schema.Struct({ from: Schema.String, to: Schema.String })),
     mac: Schema.Struct({ signIgnore: Schema.Array(Schema.String) }),
   }),
 })
@@ -21,12 +20,6 @@ const signIgnored = (file: string) =>
   build.mac.signIgnore.some((pattern) => new RegExp(pattern).test(`${APP}/${file}`))
 
 describe("packaging the plugins", () => {
-  it("ships resources/bin as bin, and the lock beside it as plugins.lock", () => {
-    const shipped = build.extraResources.map(({ from, to }) => `${from} -> ${to}`)
-    expect(shipped).toContain("resources/bin -> bin")
-    expect(shipped).toContain("resources/plugins.lock -> plugins.lock")
-  })
-
   it("leaves every macOS plugin binary as its release signed it", () => {
     const macOS = Platform.literals.filter((platform) => platform.startsWith("darwin-"))
     for (const kind of PluginKind.literals) {

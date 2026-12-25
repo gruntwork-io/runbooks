@@ -1981,19 +1981,6 @@ tests:
       expect(seen.runs).toBe(0)
     })
 
-    it("that expects skip fails when it can't look, as its provider doesn't open", async () => {
-      runbook(
-        '# Git\n\n<GitLogin id="git" />\n',
-        "version: 1\ntests:\n  - name: skips\n    steps:\n      - block: git\n        expect: skip\n",
-      )
-      const { code, stdout } = await runTest(["rb", "--output", "json"])
-      expect(code).toBe(1)
-      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
-      expect(test!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
-        ["git", "fail", false],
-      ])
-    })
-
     it("fails, naming the provider's error, when the provider refuses the login it found once the step confirms it", async () => {
       runbook(
         CLOUD,

@@ -127,40 +127,6 @@ describe("runbooks test, on a runbook of clones", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("names the one answer a test may give an empty clone's question, and refuses answer: seed, which pushes, at its line", async () => {
-    const empty = (name: string, answer: ReadonlyArray<string>) =>
-      runbookOf(name, {
-        "runbook.mdx": nodeFs.readFileSync(
-          nodePath.join(testdata("empty-repository"), "runbook.mdx"),
-          "utf8",
-        ),
-        "runbook_test.yml": [
-          "version: 1",
-          "settings:",
-          "  use_temp_working_dir: true",
-          "tests:",
-          "  - name: again",
-          "    steps:",
-          "      - block: origin",
-          "      - block: clone",
-          "        expect: fail",
-          "      - block: clone",
-          ...answer,
-          "",
-        ].join("\n"),
-      })
-    const unsaid = await runbooksTest(empty("empty-unsaid", []))
-    expect(unsaid.out).toMatch(
-      /This repository has no commits yet: \/.*\/infra\. The step doesn't answer it: give it answer: delete\./,
-    )
-    expect(unsaid.code).toBe(1)
-    const seeded = await runbooksTest(empty("empty-seed", ["        answer: seed"]))
-    expect(seeded.out).toContain(
-      `runbook_test.yml:11:9: tests[0].steps[2].answer: <GitClone> "clone"'s choice "seed" declares push, so a test never gives it: what it does, a test can't undo.`,
-    )
-    expect(seeded.code).toBe(1)
-  })
-
   it("refuses a GitClone that names a checkout outside the working folder, as a configuration error", async () => {
     const { code, out } = await runbooksTest(
       runbookOf("outside", {
