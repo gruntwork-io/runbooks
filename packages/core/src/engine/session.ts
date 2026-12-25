@@ -2749,6 +2749,19 @@ const openSession = Effect.fnUntraced(function* (
   let missingRenders:
     | { readonly form: number; readonly fields: ReadonlyArray<string>; readonly keys: Set<string> }
     | undefined
+  const readMissing = <A>(
+    form: number,
+    fields: ReadonlyArray<string>,
+    read: (missing: ReadonlySet<string>) => A,
+  ): A => {
+    const keys = new Set<string>()
+    missingRenders = { form, fields, keys }
+    try {
+      return read(keys)
+    } finally {
+      missingRenders = undefined
+    }
+  }
   const renderOfValue =
     (index: number): LinkLookup["render"] =>
     (template, variables, field, secret) => {
@@ -4009,10 +4022,8 @@ const openSession = Effect.fnUntraced(function* (
   const changedSincePress = (slot: Slot, press: SubmitPress): boolean => {
     if (press.documents !== documentsTaken) return true
     if (press.rendering.length === 0) return false
-    const read = () => {
-      const missing = new Set<string>()
-      missingRenders = { form: slot.index, fields: press.rendering, keys: missing }
-      try {
+    const read = () =>
+      readMissing(slot.index, press.rendering, (missing) => {
         const linked = linkedFieldsOf(press.entries, formSourcesOf(slot.index))
         const fields = press.rendering.map((name) => linked.get(name))
         return {
@@ -4020,10 +4031,7 @@ const openSession = Effect.fnUntraced(function* (
           rendering: fields.some((field) => field?._tag === "Rendering"),
           renders: JSON.stringify(Array.from(missing).sort()),
         }
-      } finally {
-        missingRenders = undefined
-      }
-    }
+      })
     const then = readingAs(press, read)
     const now = readingAs("now", read, submittedForms(slot.id, press))
     return then.values !== now.values || (then.rendering && then.renders !== now.renders)
