@@ -4369,6 +4369,95 @@ const openSession = Effect.fnUntraced(function* (
   const { runBlock, acceptNextFiles, cancelBlock, resetBlock, actOnCredential } = sessionRequests
   const { resolveApproval, denyApprovals } = sessionRequests
 
+  const fromDisk: Session["fromDisk"] = {
+    lastRead: lastReadNow,
+
+    reload: (readDisk, files, by = "watcher") => {
+      const reloaded = readThenTake(readDisk, (read) => {
+        noteRead(read)
+        const { parsed } = read
+        if (parsed._tag === "Parsed")
+          for (const [named, fact] of parsed.files)
+            if (runbook().files.has(named)) disk.set(named, fact)
+        return attempt(parsed, files, by)
+      })
+      return by === "reread" ? askedByPerson(reloaded) : reloaded
+    },
+
+    filesChanged: (readDisk) =>
+      readThenTake(readDisk, (facts) =>
+        update((emit) => {
+          const read = new Set<RunbookPath>()
+          for (const [named, fact] of facts) {
+            if (!runbook().files.has(named)) continue
+            disk.set(named, fact)
+            read.add(named)
+          }
+          refreshOnDisk(emit, read)
+        }),
+      ),
+
+    reloadFolder: (folder) =>
+      readThenTake(folderIfCopied(folder), (read) =>
+        read === undefined || runbook().copy.read === undefined
+          ? Effect.void
+          : Effect.gen(function* () {
+              const waiting = reloadHoldNow()
+              if (waiting?._tag === "Waiting")
+                setReloadHold({
+                  ...waiting,
+                  read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
+                })
+              yield* takeDocument(
+                yield* parseHeld(runbook().source, new Map(runbook().files), read),
+                "watcher",
+              )
+            }),
+      ),
+
+    runbookSeen: (look) =>
+      readThenTake(look, (seen) => (seen === undefined ? Effect.void : update(() => see(seen)))),
+
+    isGone,
+
+    refusedAsMissing,
+
+    refusedFiles,
+
+    refusedUnread,
+
+    unwatched: (message, of) =>
+      lock.withPermit(
+        Effect.andThen(
+          notClosing,
+          update((emit) => {
+            noteUnwatched(message, of)
+            emit({ _tag: "Unwatched", message })
+          }),
+        ),
+      ),
+  }
+
+  const reloadFiles: Session["reloadFiles"] = (block, hash, folder) =>
+    readThenTake(folderIfCopied(folder), (read) =>
+      Effect.gen(function* () {
+        const slot = yield* byId(block)
+        if (recordAt(slot.index).onDisk?.hash !== hash) return { _tag: "NotShown" } as const
+        const files = new Map(runbook().files)
+        for (const named of pathsOf(slot)) {
+          const fact = disk.get(named)
+          if (fact !== undefined) files.set(named, fact)
+        }
+        const next = parseWith(runbook().source, files, read ?? runbook().copy.read)
+        if (next._tag === "Invalid") return { _tag: "Invalid", errors: next.errors } as const
+        const mended = filesNamedBy(slot)
+        const taken = yield* takeDocument(next, "person")
+        if (taken._tag === "Reloaded" && !options.reloadsOnSave)
+          yield* update(() => dropRefusalsIn(mended))
+        return taken._tag === "Unchanged" ? ({ _tag: "NotShown" } as const) : taken
+      }),
+    )
+
   const session: Session = {
     id,
     name: () => sessionName,
@@ -4679,96 +4768,11 @@ const openSession = Effect.fnUntraced(function* (
         return reply
       }),
 
-    fromDisk: {
-      lastRead: lastReadNow,
-
-      reload: (readDisk, files, by = "watcher") => {
-        const reloaded = readThenTake(readDisk, (read) => {
-          noteRead(read)
-          const { parsed } = read
-          if (parsed._tag === "Parsed")
-            for (const [named, fact] of parsed.files)
-              if (runbook().files.has(named)) disk.set(named, fact)
-          return attempt(parsed, files, by)
-        })
-        return by === "reread" ? askedByPerson(reloaded) : reloaded
-      },
-
-      filesChanged: (readDisk) =>
-        readThenTake(readDisk, (facts) =>
-          update((emit) => {
-            const read = new Set<RunbookPath>()
-            for (const [named, fact] of facts) {
-              if (!runbook().files.has(named)) continue
-              disk.set(named, fact)
-              read.add(named)
-            }
-            refreshOnDisk(emit, read)
-          }),
-        ),
-
-      reloadFolder: (folder) =>
-        readThenTake(folderIfCopied(folder), (read) =>
-          read === undefined || runbook().copy.read === undefined
-            ? Effect.void
-            : Effect.gen(function* () {
-                const waiting = reloadHoldNow()
-                if (waiting?._tag === "Waiting")
-                  setReloadHold({
-                    ...waiting,
-                    read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
-                  })
-                yield* takeDocument(
-                  yield* parseHeld(runbook().source, new Map(runbook().files), read),
-                  "watcher",
-                )
-              }),
-        ),
-
-      runbookSeen: (look) =>
-        readThenTake(look, (seen) => (seen === undefined ? Effect.void : update(() => see(seen)))),
-
-      isGone,
-
-      refusedAsMissing,
-
-      refusedFiles,
-
-      refusedUnread,
-
-      unwatched: (message, of) =>
-        lock.withPermit(
-          Effect.andThen(
-            notClosing,
-            update((emit) => {
-              noteUnwatched(message, of)
-              emit({ _tag: "Unwatched", message })
-            }),
-          ),
-        ),
-    },
+    fromDisk,
 
     saveReview: saving.saveReview,
 
-    reloadFiles: (block, hash, folder) =>
-      readThenTake(folderIfCopied(folder), (read) =>
-        Effect.gen(function* () {
-          const slot = yield* byId(block)
-          if (recordAt(slot.index).onDisk?.hash !== hash) return { _tag: "NotShown" } as const
-          const files = new Map(runbook().files)
-          for (const named of pathsOf(slot)) {
-            const fact = disk.get(named)
-            if (fact !== undefined) files.set(named, fact)
-          }
-          const next = parseWith(runbook().source, files, read ?? runbook().copy.read)
-          if (next._tag === "Invalid") return { _tag: "Invalid", errors: next.errors } as const
-          const mended = filesNamedBy(slot)
-          const taken = yield* takeDocument(next, "person")
-          if (taken._tag === "Reloaded" && !options.reloadsOnSave)
-            yield* update(() => dropRefusalsIn(mended))
-          return taken._tag === "Unchanged" ? ({ _tag: "NotShown" } as const) : taken
-        }),
-      ),
+    reloadFiles,
 
     getNextFiles,
 
