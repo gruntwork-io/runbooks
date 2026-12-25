@@ -6,6 +6,7 @@ import type { Page } from "@playwright/test"
 import { call } from "../bridge.ts"
 import { filesNamed } from "../fixtures.ts"
 import { readFromMain } from "../main-process.ts"
+import { REST } from "./drawn.ts"
 import type { TrustLook } from "./trust.entry.ts"
 import type { Reading, World } from "./walk.ts"
 
@@ -74,7 +75,7 @@ const trustedIn = ({ trust }: SessionView): string => {
 }
 
 /** Runs in the page, so it names nothing outside itself. */
-async function drawnPage() {
+async function drawnPage(rest: typeof REST) {
   const shown = (element: Element | null | undefined) => element?.checkVisibility() === true
   const all = (selector: string, within: ParentNode = document) =>
     [...within.querySelectorAll<HTMLElement>(selector)].filter(shown)
@@ -84,28 +85,28 @@ async function drawnPage() {
   const stepOf = (element: Element) =>
     element.closest("section[id]")?.id.replace("runbook-block-", "") ?? ""
 
-  const scroller = one("main.app-main")
-  const notice = one(".runbook > .trust")
-  const bar = one(".page-bar")
-  if (scroller === undefined || one(".runbook-body") === undefined)
-    throw new Error("No runbook is drawn yet.")
-
-  const lands = [
-    ...(notice === undefined ? [] : [{ name: "the trust notice", element: notice }]),
-    ...all(".runbook-page").map((element) => ({ name: "the chapter's start", element })),
-    ...all(".runbook-body h1, .runbook-body h2").map((element) => ({
-      name: text(element),
-      element,
-    })),
-    ...all(".runbook-body section[id]").map((element) => ({
-      name: `step ${stepOf(element)}`,
-      element,
-    })),
-  ]
+  // All of it anew in each frame: the runbook can be drawn anew, or a notice come, while a look waits.
   const measured = () => {
+    const scroller = one("main.app-main")
+    const notice = one(".runbook > .trust")
+    if (scroller === undefined || one(".runbook-body") === undefined)
+      throw new Error("No runbook is drawn yet.")
     const view = scroller.getBoundingClientRect()
-    const line = bar?.getBoundingClientRect().bottom ?? view.top
+    const line = one(".page-bar")?.getBoundingClientRect().bottom ?? view.top
+    const lands = [
+      ...(notice === undefined ? [] : [{ name: "the trust notice", element: notice }]),
+      ...all(".runbook-page").map((element) => ({ name: "the chapter's start", element })),
+      ...all(".runbook-body h1, .runbook-body h2").map((element) => ({
+        name: text(element),
+        element,
+      })),
+      ...all(".runbook-body section[id]").map((element) => ({
+        name: `step ${stepOf(element)}`,
+        element,
+      })),
+    ]
     return {
+      notice,
       scrolled: scroller.scrollTop,
       bottom: view.bottom,
       lands: lands.map(({ name, element }) => {
@@ -114,33 +115,23 @@ async function drawnPage() {
       }),
     }
   }
-  // A smooth scroll that the app cuts off by moving the page goes on two frames later.
-  const watched = window as { walkScroll?: { moving: boolean; frames: number } }
-  const scroll = watched.walkScroll ?? { moving: false, frames: 0 }
-  if (watched.walkScroll === undefined) {
-    watched.walkScroll = scroll
-    document.addEventListener("scroll", () => (scroll.moving = true), true)
-    document.addEventListener(
-      "scrollend",
-      () => Object.assign(scroll, { moving: false, frames: 4 }),
-      true,
-    )
-  }
   let now = measured()
-  const rests = async () => {
+  for (let frames = 0, still = 0; still < rest.still; frames++) {
+    if (frames === rest.within) throw new Error("The page still moves.")
     const before = now
     await new Promise(requestAnimationFrame)
     now = measured()
-    return (
-      !scroll.moving &&
-      scroll.frames-- <= 0 &&
+    const stands =
       now.scrolled === before.scrolled &&
-      now.lands.every(({ top }, at) => top === before.lands[at]?.top)
-    )
+      now.lands.length === before.lands.length &&
+      now.lands.every(({ element, top }, at) => {
+        const was = before.lands[at]
+        return element === was?.element && top === was.top
+      })
+    still = stands ? still + 1 : 0
   }
-  for (let frames = 0; !(await rests()); frames++)
-    if (frames === 120) throw new Error("The page still moves.")
 
+  const { notice } = now
   const active = document.activeElement
   const under = now.lands.find(({ top }) => top >= -1 && top <= 24)
   const held = now.lands.find(
@@ -391,7 +382,7 @@ export const trustReading: Reading<TrustLook> = {
     const { app, page, home, loads } = world
     // First, so that what the engine just began has a frame or two to show.
     const view = await engineSession(page)
-    const { look: drawn, at } = await page.evaluate(drawnPage)
+    const { look: drawn, at } = await page.evaluate(drawnPage, REST)
     const told = (line: string) => withoutPaths(line, world.folder)
     const look = {
       loads: String(loads()),
@@ -401,6 +392,8 @@ export const trustReading: Reading<TrustLook> = {
       asked: (await world.asked()).map(told),
       ran: ranIn(home),
     }
+    if ((await engineSession(page)).session !== view.session)
+      throw new Error("Another session is shown now.")
     reads.set(world, { look, view, app, at })
     return look
   },
