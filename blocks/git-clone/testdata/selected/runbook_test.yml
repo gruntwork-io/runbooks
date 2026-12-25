@@ -1,0 +1,27 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: selected
+    steps:
+      - block: make
+        expect: success
+      - block: gone
+        expect: success
+      - block: after-gone
+        expect: success
+        assertions:
+          - type: output_matches
+            block: after-gone
+            output: repo
+            pattern: "/gone$"
+      - block: moved
+        expect: success
+      - block: after-moved
+        expect: success
+        assertions:
+          - type: output_matches
+            block: after-moved
+            output: repo
+            pattern: "/moved$"

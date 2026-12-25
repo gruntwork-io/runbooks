@@ -151,6 +151,7 @@ test.describe("Finish in the window", () => {
     )
     const done = second.page.locator("#runbook-block-done")
     await expect(done).toHaveAttribute("data-status", "Blocked")
+    await expect(done).toBeFocused()
     await done.getByRole("button", { name: "Mark as done", pressed: false }).click()
     await expect(done).toHaveAttribute("data-completed", "true")
     await expect(confetti(second.page)).toHaveCount(1)

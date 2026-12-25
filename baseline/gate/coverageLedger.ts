@@ -229,8 +229,8 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   ),
   of(["GitClone"])(
     ["reloadEdit"],
-    "e2e/sessions.spec.ts",
-    "keeps a selected repository on the next launch, and starts the block over once it is gone",
+    "blocks/git-clone/block.test.ts",
+    "keeps the run, and says so, when the repository is on another branch than the run checked out, or on none",
   ),
   of(["GitClone"])(
     ["formFeedsTask"],
