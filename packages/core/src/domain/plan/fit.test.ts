@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test"
+import { Arbitrary } from "effect"
+import { between, holds, oneOf } from "../../test-utils/holds.ts"
 import { fitPlan, summarizePlanDir, type PlanSummary, type PlanUnit } from "./summary.ts"
 
 const sizeOf = (summary: PlanSummary): number => JSON.stringify(summary).length
@@ -103,6 +105,74 @@ describe("fitPlan", () => {
         )
       }
     }
+  })
+
+  it("fits any summary to any size, and counts what it leaves out", () => {
+    const units = Arbitrary.array(
+      Arbitrary.map(
+        Arbitrary.all({
+          resources: between(0, 6),
+          attributes: between(0, 4),
+          value: oneOf(["v", "é😀", '"\n'.repeat(20)]),
+          outputs: between(0, 3),
+        }),
+        ({ resources, attributes, value, outputs }): Omit<PlanUnit, "name"> => ({
+          planned: true,
+          counts: { ...full.totals, add: resources },
+          resources: Array.from({ length: resources }, (_, i) => ({
+            address: `r${i}`,
+            action: "create",
+            attributes: Array.from({ length: attributes }, (_unused, j) => ({
+              path: `a${j}`,
+              after: value,
+            })),
+          })),
+          outputs: Array.from({ length: outputs }, (_, i) => ({ name: `o${i}`, action: "create" })),
+        }),
+      ),
+      { minLength: 1, maxLength: 6 },
+    )
+    const sum = (counts: ReadonlyArray<number | undefined>) =>
+      counts.reduce<number>((total, count) => total + (count ?? 0), 0)
+    const heldIn = (summary: PlanSummary) => ({
+      units: summary.units.length + (summary.omittedUnits ?? 0),
+      listed: summary.units.map(({ resources, omittedResources, outputs, omittedOutputs }) => ({
+        resources: resources.length + (omittedResources ?? 0),
+        outputs: outputs.length + (omittedOutputs ?? 0),
+        attributes:
+          omittedResources === undefined
+            ? sum(resources.flatMap((r) => [r.attributes.length, r.omittedAttributes]))
+            : undefined,
+      })),
+    })
+    return holds(
+      Arbitrary.all({ units, percent: between(1, 110) }),
+      { runs: 2_000, size: 12, least: { "units left out": 300, "cut inside units": 300 } },
+      ({ units: made, percent }) => {
+        const given: PlanSummary = {
+          units: made.map((unit, i) => ({ ...unit, name: `u${i}` })),
+          totals: full.totals,
+        }
+        const max = Math.floor((sizeOf(given) * percent) / 100)
+        const fit = fitPlan(given, max)
+        if (sizeOf(given) <= max) {
+          expect(fit).toBe(given)
+          return undefined
+        }
+        if (fit.units.length > 0) expect(sizeOf(fit)).toBeLessThanOrEqual(max)
+        expect(fit.totals).toEqual(given.totals)
+        const [now, was] = [heldIn(fit), heldIn(given)]
+        expect(now.units).toBe(was.units)
+        expect(now.listed).toEqual(
+          was.listed
+            .slice(0, now.listed.length)
+            .map((unit, i) =>
+              now.listed[i]?.attributes === undefined ? { ...unit, attributes: undefined } : unit,
+            ),
+        )
+        return fit.omittedUnits === undefined ? "cut inside units" : "units left out"
+      },
+    )
   })
 
   it("gives one unit that says the plans are too large, with the totals whole, where a unit's JSON can't be measured", () => {

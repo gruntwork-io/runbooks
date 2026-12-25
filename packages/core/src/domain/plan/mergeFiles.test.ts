@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { Arbitrary } from "effect"
 import { LIMITS } from "../../engine/protocol.ts"
+import { between, holds, oneOf } from "../../test-utils/holds.ts"
 import { HELD_PLAN_CHARS } from "./planDir.ts"
 import {
   fitPlan,
@@ -311,52 +313,79 @@ const wholeOf = (parts: ReadonlyArray<FileSummary>): PlanSummary | null => {
   return { units: sorted, totals }
 }
 
-const random = (seed: number) => () => {
-  seed = (seed * 1_664_525 + 1_013_904_223) % 4_294_967_296
-  return seed / 4_294_967_296
-}
-
 describe("mergingFileSummaries against the whole", () => {
-  it("is cut by fitPlan to what the whole is, from files in any order, with reports and a unit named twice, where it holds four times that size", () => {
-    let compared = 0
-    for (let seed = 1; seed <= 300; seed++) {
-      const next = random(seed)
-      const names = Array.from(
-        { length: 4 + Math.floor(next() * 8) },
-        (_, i) => `n${String.fromCharCode(97 + Math.floor(next() * 26))}${i}`,
-      )
-      const parts: FileSummary[] = names.map((name) =>
-        unitFile(name, 1 + Math.floor(next() * 8), 1 + Math.floor(next() * 6)),
-      )
-      if (next() < 0.3) parts.push(unitFile(names[0] ?? "", 1 + Math.floor(next() * 3), 1))
-      const reported = [
-        ...names.slice(0, Math.floor(names.length / 2)),
-        ...Array.from(
-          { length: Math.floor(next() * 4) },
-          (_, i) => `report${i}${String.fromCharCode(97 + Math.floor(next() * 26))}`,
-        ),
-      ]
-      parts.push({
-        _tag: "Report",
-        entries: reported.map((name) => ({
-          name,
-          result: "failed" as const,
-          ...(next() < 0.4 ? { reason: "why" } : {}),
-        })),
-      })
-      const order = parts
-        .map((part) => [next(), part] as const)
-        .sort((a, b) => a[0] - b[0])
-        .map(([, part]) => part)
-      const whole = wholeOf(order)
-      if (whole === null) throw new Error("no summary")
-      for (const fit of [600, 1_500, 3_000, 8_000]) {
-        const held = bounded(order, 4 * fit)
-        if (held === null) throw new Error("no summary")
-        expect([seed, fit, fitPlan(held, fit)]).toEqual([seed, fit, fitPlan(whole, fit)])
-        compared++
-      }
-    }
-    expect(compared).toBe(1_200)
+  const aLetter = oneOf("abcdefghijklmnopqrstuvwxyz".split(""))
+  const aTurn = between(0, 1_000)
+  const inputs = Arbitrary.all({
+    units: Arbitrary.array(
+      Arbitrary.all({
+        letter: aLetter,
+        resources: between(1, 8),
+        attributes: between(1, 6),
+        turn: aTurn,
+      }),
+      { minLength: 1, maxLength: 11 },
+    ),
+    firstAgain: oneOf([[], [], [{ resources: 1, turn: 0 }], [{ resources: 3, turn: 1_000 }]]),
+    reported: Arbitrary.array(
+      Arbitrary.all({ letter: aLetter, reason: oneOf([{}, { reason: "why" }]) }),
+      {
+        maxLength: 6,
+      },
+    ),
+    reportTurn: aTurn,
   })
+
+  it("is cut by fitPlan to what the whole is, from files in any order, with reports and a unit named twice, where it holds four times that size", () =>
+    holds(
+      inputs,
+      { runs: 300, size: 20, least: { "leaves units out": 80, "names a unit twice": 40 } },
+      ({ units, firstAgain, reported, reportTurn }) => {
+        const named = units.map((unit, at) => ({ ...unit, name: `n${unit.letter}${at}` }))
+        const parts = [
+          ...named.map((unit) => ({
+            turn: unit.turn,
+            part: unitFile(unit.name, unit.resources, unit.attributes),
+          })),
+          ...firstAgain.map(({ resources, turn }) => ({
+            turn,
+            part: unitFile(named[0]!.name, resources, 1),
+          })),
+          {
+            turn: reportTurn,
+            part: {
+              _tag: "Report" as const,
+              entries: reported.map(({ letter, reason }, at) => ({
+                name: named[2 * at]?.name ?? `report${at}${letter}`,
+                result: "failed" as const,
+                ...reason,
+              })),
+            },
+          },
+        ]
+        const order = parts.sort((a, b) => a.turn - b.turn).map(({ part }) => part)
+        const whole = wholeOf(order)!
+        const planned = new Set<string>()
+        const reportedFirst = order.flatMap((part) => {
+          if (part._tag === "Unit") planned.add(part.unit.name)
+          if (part._tag !== "Report") return []
+          return Array.from(part.entries).filter(
+            ({ name }) => !planned.has(name) && named.some((unit) => unit.name === name),
+          )
+        }).length
+        const left = [200, 600, 1_500, 3_000, 8_000].map((fit) => {
+          const held = bounded(order, 4 * fit)!
+          const { omittedUnits = 0, ...cut } = fitPlan(held, fit)
+          const { omittedUnits: least = 0, ...expected } = fitPlan(whole, fit)
+          expect({ fit, cut }).toEqual({ fit, cut: expected })
+          // `omittedUnits` may count once more each unit that a report names before its plan.
+          const cutBefore = held.omittedUnits !== undefined
+          expect(omittedUnits).toBeGreaterThanOrEqual(least)
+          expect(omittedUnits).toBeLessThanOrEqual(least + (cutBefore ? reportedFirst : 0))
+          return cutBefore
+        })
+        if (left.includes(true)) return "leaves units out"
+        return firstAgain.length > 0 ? "names a unit twice" : undefined
+      },
+    ))
 })
