@@ -482,7 +482,7 @@ describe("the binary that runs", () => {
       pinnedText(text),
     )
     looking = false
-    expect([...seen].filter((size) => size !== whole)).toEqual([])
+    expect([...seen]).toEqual([whole])
   })
 
   const PINNED_SCRIPT = [
@@ -530,7 +530,10 @@ describe("the binary that runs", () => {
     try {
       // The opens start once the swaps have: on Linux 20 opens can take less time than Bun takes to start.
       await swapper.stdout.getReader().read()
-      for (let i = 0; i < OPENS; i++) {
+      // A swapper that gets no processor time leaves one file in place, for any number of opens.
+      const giveUp = Date.now() + 20_000
+      const oneUnmet = () => !outcomes.opened || !outcomes.PluginHashMismatch
+      for (let i = 0; i < OPENS || (oneUnmet() && Date.now() < giveUp); i++) {
         const outcome = await run(
           Effect.match(open({ RACE_MARKER: marker }), {
             onSuccess: () => "opened",
@@ -548,8 +551,9 @@ describe("the binary that runs", () => {
       ? readFileSync(marker, "utf8").split("\n").filter(Boolean).length
       : 0
     expect({ ranOther, outcomes }).toEqual({ ranOther: 0, outcomes: expect.any(Object) })
-    expect(outcomes.opened ?? 0).toBeGreaterThan(0)
-    expect(outcomes.PluginHashMismatch ?? 0).toBeGreaterThan(0)
+    const met = JSON.stringify(outcomes)
+    expect(outcomes.opened ?? 0, met).toBeGreaterThan(0)
+    expect(outcomes.PluginHashMismatch ?? 0, met).toBeGreaterThan(0)
   })
 })
 
