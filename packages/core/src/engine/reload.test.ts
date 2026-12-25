@@ -3800,8 +3800,7 @@ describe("a reload that starts every block over", () => {
         }
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
-          read: () => {},
+          ...SessionWork.defaultValue(),
           reloaded: ({ blocks, before, stores }) => {
             for (const [store, size] of Object.entries(before))
               most[store] = Math.max(most[store] ?? 0, size)
@@ -3869,8 +3868,7 @@ describe("a reload that starts every block over", () => {
         }
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
-          read: () => {},
+          ...SessionWork.defaultValue(),
           reloaded: ({ blocks, before, stores }) => {
             for (const [store, size] of Object.entries(before))
               most[store] = Math.max(most[store] ?? 0, size)
@@ -3907,8 +3905,7 @@ describe("a reload that starts every block over", () => {
         expect(yield* rb.save(`${at(100)}\n\nHealed.`)).toEqual({ _tag: "Reloaded" })
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
-          read: () => {},
+          ...SessionWork.defaultValue(),
           reloaded: ({ stores }) => {
             waiting.push(stores["removedSaved"] ?? -1)
           },
@@ -3947,8 +3944,7 @@ describe("a reload that starts every block over", () => {
         }
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
-          read: () => {},
+          ...SessionWork.defaultValue(),
           reloaded: ({ blocks, before, stores }) => {
             for (const [store, size] of Object.entries(before))
               most[store] = Math.max(most[store] ?? 0, size)

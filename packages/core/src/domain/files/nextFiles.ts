@@ -3,13 +3,8 @@ import path from "node:path"
 import { Effect, Order, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
 import { lineDiffHead } from "./lineDiff.ts"
-import {
-  type DiffLine,
-  LIMITS,
-  NEXT_FILE_UNREADABLE,
-  type NextFile,
-  type NextFileDiff,
-} from "../../engine/protocol.ts"
+import { type DiffLine, NEXT_FILE_UNREADABLE, type NextFile, type NextFileDiff } from "./shapes.ts"
+import { LIMITS } from "../../limits.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { sameAsWritten } from "./sameFile.ts"
 import { isPermissionDenied } from "./writeRendered.ts"

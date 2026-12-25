@@ -1,6 +1,7 @@
 import { Context, Effect } from "effect"
+import type { PathKind } from "@runbooks/blocks-core/form"
 import { PickPathError } from "../../errors/index.ts"
-import type { PathKind, PickedPath } from "../../engine/protocol.ts"
+import type { PickedPath } from "./shapes.ts"
 
 export class PathPicker extends Context.Service<
   PathPicker,

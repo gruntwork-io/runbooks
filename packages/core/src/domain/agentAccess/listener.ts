@@ -17,7 +17,7 @@ import {
   type AgentAccessState,
   type AgentAction,
   type AgentListenerView,
-} from "../../engine/protocol.ts"
+} from "./shapes.ts"
 
 export const NOT_LISTENING: AgentListenerView = { _tag: "NotListening" }
 

@@ -1,4 +1,4 @@
-import type { DiffHunk, DiffLine } from "../../engine/protocol.ts"
+import type { DiffHunk, DiffLine } from "./shapes.ts"
 
 const MAX_EDIT_LENGTH = 1000
 

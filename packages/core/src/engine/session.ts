@@ -1,4 +1,3 @@
-/** A block's status is derived from its node, run, form, trust and waits, never set. */
 import { createHash } from "node:crypto"
 import nodePath from "node:path"
 import type { Duration } from "effect"
@@ -28,9 +27,7 @@ import {
 } from "effect"
 import type {
   BlockId,
-  BlockOutputs,
   Choice,
-  CredentialRequest,
   FormOutputDecls,
   GitCredentialRef,
   LookupBadRequest,
@@ -43,7 +40,6 @@ import type {
   RepositoryRef,
   RootedPath,
   Roots,
-  RunbookFiles,
   RunbookFolder,
   RunbookPath,
   RunbookTexts,
@@ -101,18 +97,10 @@ import {
   finishesSessionWith,
   type Outcome,
 } from "@runbooks/blocks-core/status"
-import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
-import { CredentialAction, holdsRun, machineLogin, targetText } from "../credential/lifecycle.ts"
-import {
-  holdContaining,
-  holdDifferences,
-  type HeldRequest,
-  maskRequest,
-  revealRequest,
-} from "../credential/heldRequest.ts"
+import { CredentialAction, targetText } from "../credential/lifecycle.ts"
+import { type HeldRequest, maskRequest, revealRequest } from "../credential/heldRequest.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { ShownState } from "../credential/shownState.ts"
-import type { IdentityKind } from "../credential/provider.ts"
 import { type ConfigError, ConfigWarning, MAX_ERRORS, type Span } from "../document/configError.ts"
 import { type FoundError, FoundErrors } from "../document/foundErrors.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
@@ -123,7 +111,6 @@ import {
   type MisconfiguredNode,
   type ParseResult,
   type RunbookDocument,
-  valueSources,
   withError,
   type WrittenInput,
 } from "../document/document.ts"
@@ -134,24 +121,18 @@ import { type FileFact, type RunbookFolderRead, sameCopy } from "../document/fil
 import {
   type FillSources,
   fill,
-  filledRead,
-  fillEncodedProps,
   fillJson,
   fillMarkdown,
   fillProps,
   isJsonObject,
   jsonHoldsReference,
-  NOT_DONE,
   type FilledMarkdown,
-  type FilledProps,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
-import { refusedName } from "../document/writtenNames.ts"
-import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
 import { tickedItemsIn, tickedTree } from "../document/ticks.ts"
 import { nearest } from "../document/nearest.ts"
@@ -160,7 +141,6 @@ import { noListOf } from "../document/suggestParents.ts"
 import { blockName } from "../document/graph.ts"
 import {
   namedFileLocation,
-  onlyShows,
   pointSpan,
   isShownShared,
   runbookHash,
@@ -168,27 +148,19 @@ import {
 } from "../document/parse.ts"
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
 import {
-  evaluate,
-  decidedRead,
   type EvaluateMode,
   holdsReference,
-  type Hold,
   type Reference,
   references,
   SHOWN_POLICY,
   type Template,
   templateOf,
-  valueAt,
   writtenOf,
 } from "../document/valueTemplate.ts"
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
 import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
-import {
-  type ConditionReads,
-  conditionHolds,
-  describeHidden,
-  enclosingConditions,
-} from "../document/showCondition.ts"
+import { enclosingConditions } from "../document/showCondition.ts"
+import { configuredAs, inputsReadBy, lookupOrder } from "./nodeReads.ts"
 import {
   type ActResult,
   type Approval,
@@ -276,36 +248,22 @@ import {
   fieldErrors,
   fieldViews,
   type Form,
-  type FormSources,
   type PartValues,
   heldValuesOf,
-  readValuesOf,
-  fieldOutputsOf,
   hasPrefill,
   keptValues,
-  prefillWaits,
-  typedWaits,
   reloadedValues,
-  readByForm,
   sameEntered,
   linkedFieldsOf,
-  isChanged,
-  isReadable,
   isReadOnly,
   isUntouched,
-  namesReadElsewhere,
-  optionsWaitFor,
   fieldsReading,
   namesSecret,
   readsOthers,
   renderingFieldsOf,
   viewValuesOf,
-  inputReader,
-  inputsIn,
   makeForm,
   sectionsOf,
-  outputsOf,
-  type FormOutputs,
   resumeValues,
   samePrefills,
   sameUneditedPrefills,
@@ -319,10 +277,12 @@ import {
   type ProviderNetwork,
   type SourceRun,
 } from "./credentials.ts"
-import { type RoleRead, roleIdOf } from "./roleIds.ts"
-import { statusOf as credentialStatus } from "./credentialMachine.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeReads } from "./sessionReads.ts"
+import { outputsOfRun } from "./sessionReads/outputs.ts"
+import { NONE_SUPPOSED } from "./sessionReads/pass.ts"
+import { NO_FILES } from "./sessionReads/runReads.ts"
 import { makeSuggestions } from "./suggestions.ts"
 import {
   type BaseEnvironment,
@@ -353,13 +313,11 @@ import {
   nextRunScript,
   type NextRunDraft,
   type NextRunScripts,
-  type ReadReference,
-  type ReferenceRead,
   sensitiveNames,
   versioned,
   type Versioned,
 } from "./nextRun.ts"
-import { type Held, hold, redacted, reveal, shownValue, visible } from "./held.ts"
+import { type Held, hold, reveal, shownValue, visible } from "./held.ts"
 import type { Linked, LinkLookup, ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
@@ -409,8 +367,6 @@ const cutNote = (cut: number): string =>
 
 const CUT_LINE_KEEPS = LIMITS.maxLogLineLength - cutNote(Number.MAX_SAFE_INTEGER).length
 
-const templateAt = (text: string): number => Math.max(templateExpressionAt(text), 0) + 1
-
 /** At least this many, or `LIMITS.maxValues` for each field the forms hold, if more. */
 const VALUE_RENDERS_KEPT = 1_024
 
@@ -429,7 +385,7 @@ const LOG_FLUSH_INTERVAL: Duration.Input = "250 millis"
 
 const QUESTION_TIMEOUT: Duration.Input = "2 seconds"
 
-type TaskOf<B> = Extract<B, { readonly class: "task" }>
+export type TaskOf<B> = Extract<B, { readonly class: "task" }>
 
 export interface Runner {
   readonly start: (
@@ -526,7 +482,7 @@ const EVENT_LOG: WindowBounds<EventEnvelope> = {
   charsOf: envelopeChars,
 }
 
-interface Wait {
+export interface Wait {
   readonly target: number
   readonly blocker: Extract<Blocker, { _tag: "WaitingFor" }>
   readonly outputsOnly: boolean
@@ -561,11 +517,6 @@ export interface Slot {
   readonly readsOutsideState: boolean
   readonly runnable: Option.Option<Runnable>
   readonly formOutputs: FormOutputDecls
-}
-
-interface ReadSoFar {
-  readonly values: Map<number, ReadonlyMap<string, Linked<Held<FieldValue>>> | undefined>
-  readonly outputs: Map<number, FormOutputs | undefined>
 }
 
 export type RunState =
@@ -724,29 +675,8 @@ interface NextFilesHeld {
   kept: KeptRender | undefined
 }
 
-interface Pass {
-  readonly statuses: Map<number, BlockStatus>
-  readonly holds: Map<number, ReadonlyArray<Hold>>
-  readonly outputs: Map<number, FormOutputs | undefined>
-  readonly published: Map<number, ReadonlyMap<string, Held<string>> | undefined>
-  running: ReadonlyArray<Run> | undefined
-}
-
 const inNameOrder = <K extends string, A>(named: Iterable<readonly [K, A]>): ReadonlyMap<K, A> =>
   new Map(Array.from(named).sort(([a], [b]) => (a < b ? -1 : 1)))
-
-const outputsOfRun = (run: Run | undefined): ReadonlyMap<string, Held<string>> | undefined => {
-  const state = run?.state
-  switch (state?._tag) {
-    case "Done":
-      return state.outputs
-    case "Failed":
-      return Option.getOrUndefined(state.kept)
-    case "Running":
-    case undefined:
-      return undefined
-  }
-}
 
 const outputsByOf = (run: Run | undefined): Origin | undefined => {
   switch (run?.state._tag) {
@@ -760,14 +690,14 @@ const outputsByOf = (run: Run | undefined): Origin | undefined => {
   }
 }
 
-type Submit =
+export type Submit =
   | { readonly state: "never" }
   | { readonly state: "submitted"; readonly last: Form; readonly by: Origin | undefined }
   | { readonly state: "reset"; readonly last: Form }
 
 const NEVER_SUBMITTED: Submit = { state: "never" }
 
-interface BlockForm {
+export interface BlockForm {
   now: Form
   readonly start: Form
   submit: Submit
@@ -929,7 +859,6 @@ const NEW: Before = { _tag: "New" }
 const RECORD_FIELDS = Object.keys(reloadedRecord(NEW, undefined))
 
 const sameStatus = Schema.toEquivalence(BlockStatus)
-const sameBlocker = Schema.toEquivalence(Blocker)
 const sameShown = Schema.toEquivalence(ShownView)
 
 const listedTitle = (title: string): string =>
@@ -941,9 +870,6 @@ const decodeRunId = Schema.decodeSync(RunId)
 const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
 const sameWarnings = Schema.toEquivalence(Schema.Array(ConfigWarning))
 
-const NO_FILES: RunbookTexts = new Map()
-const NO_FILE_BYTES: RunbookFiles = new Map()
-
 export const runbookFolderOf = (
   read: RunbookFolderRead | undefined,
   path: string,
@@ -952,61 +878,6 @@ export const runbookFolderOf = (
   files: read?._tag === "Read" ? Option.some(read.files) : Option.none(),
   placeOf: (file) => placeIn(path, nodePath.resolve(path, file)),
 })
-
-const withEnvPrefix = (
-  request: CredentialRequest,
-  prefix: EnvPrefix | undefined,
-): CredentialRequest =>
-  prefix === undefined
-    ? request
-    : {
-        ...request,
-        detect: [
-          { kind: "env", prefix: Option.some(prefix) },
-          ...request.detect.filter(
-            (source) => !(source.kind === "env" && Option.getOrUndefined(source.prefix) === prefix),
-          ),
-        ],
-      }
-
-const notedReads = (sources: FillSources, found: Set<string>): FillSources => ({
-  input: (path, decides) => {
-    const value = sources.input(path, decides)
-    if (Redacted.isRedacted(value)) found.add(templateText(Redacted.value(value)))
-    return value
-  },
-  output: (block, key, decides) => {
-    const value = sources.output(block, key, decides)
-    if (Redacted.isRedacted(value)) found.add(Redacted.value(value))
-    return value
-  },
-})
-
-const waitsMessage = (reference: Reference): string =>
-  reference._tag === "Output"
-    ? `waits for the outputs of block ${reference.block}, which has not given them yet.`
-    : `waits for the field ${reference.path[0] ?? ""}, which is not done: it is still rendering, waits for an output, or has an error.`
-
-/** What a credential block's props are with each one that read a sensitive value shown masked, or undefined where a prop is no plain string. They are not decoded again, so a credential block's `request` must take any text in a string prop, `<redacted>` among it. */
-const maskedPropsOf = (
-  node: ConfiguredNode,
-  props: unknown,
-  sensitive: ReadonlyArray<string>,
-  sources: FillSources,
-): unknown => {
-  const shown = fillEncodedProps(node.block.props, node.props, sources, [], "show")
-  if (Result.isFailure(shown)) return undefined
-  const { entries } = shown.success
-  if (!Predicate.isObject(props) || !Predicate.isObject(entries)) return undefined
-  const masked: { [prop: string]: unknown } = { ...props }
-  for (const prop of sensitive) {
-    const used = props[prop]
-    const text = entries[prop]
-    if (typeof used !== "string" || typeof text !== "string") return undefined
-    masked[prop] = text
-  }
-  return masked
-}
 
 const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
   Option.match(at.repository, { onNone: () => ({}), onSome: (ref) => ({ REPO_FILES: ref.path }) })
@@ -1365,15 +1236,6 @@ function withOutputFields(
   if (problems.length === 0) return read
   return { node: read.node, form: Option.none(), props: Option.none(), problems }
 }
-
-const configuredAs = <C extends BlockNode["class"]>(node: BlockNode, only: C) =>
-  node._tag === "Configured" ? ifClass(node, only) : undefined
-
-const inheritsFields = (node: BlockNode): boolean =>
-  configuredAs(node, "task")?.block.inheritsFields === true
-
-const lookupOrder = <A>(node: BlockNode, own: A, named: ReadonlyArray<A>): ReadonlyArray<A> =>
-  inheritsFields(node) ? [own, ...named] : [...named, own]
 
 const KEYLESS_TYPE: Record<Exclude<Field["type"], "map">, string> = {
   string: "a string",
@@ -1889,13 +1751,6 @@ function blockIndicesOf(document: RunbookDocument): ReadonlyMap<BlockId, number>
   return indices
 }
 
-function inputsReadBy(node: BlockNode, indices: ReadonlyMap<BlockId, number>): Slot["reads"] {
-  return Array.from(new Set(node.shared.inputsId)).flatMap((id) => {
-    const index = indices.get(id)
-    return index === undefined ? [] : [{ index, id }]
-  })
-}
-
 /** The blocks that can wait for a prefill: by their own form, or by one they read, however far. */
 function blocksReachingPrefill(
   document: RunbookDocument,
@@ -1997,7 +1852,7 @@ function walkedBy(node: BlockNode): ReadonlySet<BlockId> {
   )
 }
 
-interface ConfiguredCredential extends PlacedSlot {
+export interface ConfiguredCredential extends PlacedSlot {
   readonly node: ConfiguredNode<"credential">
 }
 
@@ -2549,7 +2404,7 @@ interface StopAsked {
   readonly markedDone: boolean
 }
 
-interface Press {
+export interface Press {
   readonly documents: number
   readonly forms: ReadonlyMap<
     number,
@@ -2587,7 +2442,7 @@ export interface RequestOrder {
   readonly follows?: Follows | undefined
 }
 
-interface WaitingRun {
+export interface WaitingRun {
   readonly asked: RunPress | undefined
   readonly values: SubmitPress | undefined
   readonly submit: PressedSubmit | undefined
@@ -2672,7 +2527,7 @@ const askingIn = (request: PersonRequest): ReadonlyArray<Asking> => {
   }
 }
 
-type ReadSource = Form | CredentialState | ReadonlyMap<string, Held<string>> | undefined
+export type ReadSource = Form | CredentialState | ReadonlyMap<string, Held<string>> | undefined
 
 type SameForm = (now: Form | undefined, then: Form | undefined) => boolean
 
@@ -2683,7 +2538,7 @@ const sameForm: SameForm = (now, then) => now === then
 const sameFormEntered: SameForm = (now, then) =>
   now === then || (now !== undefined && then !== undefined && sameEntered(now, then))
 
-interface Upstream {
+export interface Upstream {
   readonly credential: CredentialState | undefined
   readonly roleIds: Readonly<Record<string, string>>
   readonly form: Form | undefined
@@ -2953,9 +2808,12 @@ export interface Session {
   readonly askedBy: (origin: Origin) => void
 }
 
-export interface SessionWork {
+export interface SessionWorkShape {
   readonly decided: () => void
   readonly read: () => void
+  readonly evaluated: () => void
+  readonly derived: () => void
+  readonly listed: () => void
   readonly reloaded: (held: {
     readonly blocks: number
     readonly before: Readonly<Record<string, number>>
@@ -2963,8 +2821,15 @@ export interface SessionWork {
   }) => void
 }
 
-export const SessionWork = Context.Reference<SessionWork>("runbooks/engine/SessionWork", {
-  defaultValue: () => ({ decided: () => {}, read: () => {}, reloaded: () => {} }),
+export const SessionWork = Context.Reference<SessionWorkShape>("runbooks/engine/SessionWork", {
+  defaultValue: () => ({
+    decided: () => {},
+    read: () => {},
+    evaluated: () => {},
+    derived: () => {},
+    listed: () => {},
+    reloaded: () => {},
+  }),
 })
 
 const openSession = Effect.fnUntraced(function* (
@@ -3012,7 +2877,8 @@ const openSession = Effect.fnUntraced(function* (
   const resume = Option.getOrUndefined(options.resume)
   const previousFinished = Option.getOrUndefined(options.previousFinished)
   const tally = yield* SessionWork
-  let instructionMode = false
+  let instructionModeNow = false
+  const instructionMode = () => instructionModeNow
   let editedPolicy: EditedFiles = "template"
   let autoAccepting = false
   const policyAndAccepting = Effect.zip(options.editedFiles, options.autoAccept)
@@ -3021,12 +2887,13 @@ const openSession = Effect.fnUntraced(function* (
     options.runbook.texts,
     options.runbook.patterns,
   )
-  let runbook = holdRunbook(
+  let runbookHeld = holdRunbook(
     options.runbook,
     opening,
     copyOf(options.runbook.runbookFolder, roots.runbook),
   )
-  let lastRead: string | undefined = runbook.source
+  const runbook = () => runbookHeld
+  let lastRead: string | undefined = runbook().source
   let lastReloadFoundNone = false
   /** Undefined while nothing watches the runbook. */
   let runbookSeen: RunbookSeen | undefined
@@ -3054,7 +2921,7 @@ const openSession = Effect.fnUntraced(function* (
   let unwatched: Unwatched | undefined
   let finishedBy: { readonly finished: Finished; logged: boolean } | undefined
   const runBase = Effect.map(baseEnvironment, (base) =>
-    withoutNames(base, signInNamesOf(runbook.document)),
+    withoutNames(base, signInNamesOf(runbook().document)),
   )
   const viewReads = yield* Scope.provide(FiberMap.make<number>(), scope)
   const startViewRead = yield* FiberMap.runtime(viewReads)()
@@ -3112,7 +2979,7 @@ const openSession = Effect.fnUntraced(function* (
         (index !== missingRenders.form || missingRenders.fields.includes(field))
       )
         missingRenders.keys.add(JSON.stringify([template, variables]))
-      if (typeof world !== "string") {
+      if (readsAPress()) {
         const spent = recordAt(index).fieldRenders.get(field)?.spentMillis ?? 0
         return known ?? (spent >= LIMITS.previewTimeLimitMillis ? BUDGET_SPENT : undefined)
       }
@@ -3190,65 +3057,6 @@ const openSession = Effect.fnUntraced(function* (
     )
   }
 
-  const givingForm = (index: number): Slot | undefined => {
-    const slot = runbook.slotAt.get(index)
-    if (slot === undefined || ifClass(slot.node, "form") === undefined) return undefined
-    return outputsPublished(slot) === undefined ? undefined : slot
-  }
-
-  const renderingRead = (slot: Slot): ReadonlyArray<Blocker> => {
-    const found = new Map<string, Blocker>()
-    const add = (
-      block: BlockId,
-      index: number,
-      form: Form | undefined,
-      formAt: (index: number) => Form | undefined,
-      named?: ReadonlySet<string | undefined>,
-    ) => {
-      if (form === undefined || named?.size === 0) return
-      for (const input of renderingFieldsOf(form, formSourcesOf(index, formAt)))
-        if (named?.has(input) !== false)
-          found.set(JSON.stringify([block, input]), { _tag: "EmptyInput", block, input })
-    }
-    const formAt = formReaderOf(slot.node.class)
-    for (const { index, id: form } of slot.reads) add(form, index, formAt(index), formAt)
-    add(slot.id, slot.index, formNowAt(slot.index), formAt)
-    for (const read of heldByInputs(slot.node.class) ? slot.readsOutputs : []) {
-      const target = givingForm(read.index)
-      if (target === undefined) continue
-      const held = read.filledOnly.size === 0 ? undefined : outputKeysHeld(slot, read.id)
-      const fields = Array.from(read.keys)
-        .filter((key) => !read.filledOnly.has(key) || held?.has(key) === true)
-        .filter((key) => enteredOf(slot, read.id, key) === undefined)
-        .map((key) => target.formOutputs[key]?.field)
-      add(read.id, read.index, formAt(read.index), formAt, new Set(fields))
-    }
-    for (const index of [slot.index, ...(runbook.enclosing.get(slot.index) ?? [])]) {
-      const node = runbook.document.blocks[index]
-      const condition = node === undefined ? undefined : conditionOf(node)
-      if (condition?._tag !== "Output") continue
-      const target = givingForm(runbook.blockIndices.get(condition.block) ?? -1)
-      if (target === undefined) continue
-      const fields = new Set([target.formOutputs[condition.key]?.field])
-      add(target.id, target.index, readFormAt(target.index), readFormAt, fields)
-    }
-    for (const { signIn, wanted } of rolesNeededBy(slot)) {
-      if (credentials.stateOf(signIn.index)?._tag !== "Ready") continue
-      const names = new Set(wanted.map(roleKey))
-      for (const { role, id: roleId } of rolesOfCredential(signIn)) {
-        if (roleId._tag !== "Pending" || !names.has(roleKey(role.role))) continue
-        // Only outputs: a sign-in whose own inputs render is Blocked itself.
-        for (const { block, key } of outputsRead(role.id ?? "")) {
-          const target = givingForm(runbook.blockIndices.get(block) ?? -1)
-          if (target === undefined) continue
-          const fields = new Set([target.formOutputs[key]?.field])
-          add(target.id, target.index, signInFormAt(target.index), signInFormAt, fields)
-        }
-      }
-    }
-    return Array.from(found.values())
-  }
-
   const waitingRuns = new Set<WaitingRun>()
   const namedSubmits = new Map<SubmitName, PressedSubmit>()
 
@@ -3257,7 +3065,7 @@ const openSession = Effect.fnUntraced(function* (
     press: SubmitPress | undefined,
   ): ReadonlyMap<number, BlockForm> => {
     if (press === undefined || press.documents !== documentsTaken) return NONE_SUPPOSED
-    const index = runbook.blockIndices.get(block) ?? -1
+    const index = runbook().blockIndices.get(block) ?? -1
     const held = records.get(index)?.form
     return held === undefined ? NONE_SUPPOSED : new Map([[index, { ...held, now: press.entries }]])
   }
@@ -3266,7 +3074,7 @@ const openSession = Effect.fnUntraced(function* (
     values === undefined ? work() : readingAs("now", work, submittedForms(block, values))
 
   const readsRendering = (wait: WaitingRun): boolean => {
-    const slot = runbook.slots.find((candidate) => candidate.id === wait.block)
+    const slot = runbook().slots.find((candidate) => candidate.id === wait.block)
     return slot !== undefined && asPressed(wait, () => renderingRead(slot).length > 0)
   }
   const lock = yield* Semaphore.make(1)
@@ -3275,9 +3083,10 @@ const openSession = Effect.fnUntraced(function* (
   const changed = yield* PubSub.sliding<void>(1)
 
   let trust: Trust = { _tag: "Untrusted" }
+  const trusted = () => trust._tag === "Trusted"
   let remembered = Option.getOrUndefined(options.remembered)
   const trustState = (): TrustState => {
-    const hash = runbook.document.hash.combined
+    const hash = runbook().document.hash.combined
     if (trust._tag === "Trusted")
       return remembered?.combined === hash
         ? { trusted: true, hash, remembered: true }
@@ -3287,7 +3096,7 @@ const openSession = Effect.fnUntraced(function* (
       : {
           trusted: false,
           hash,
-          changed: trustChangesOf(runbook.document.file, remembered, runbook.document.hash),
+          changed: trustChangesOf(runbook().document.file, remembered, runbook().document.hash),
         }
   }
   const changeTrust = (emit: (event: EngineEvent) => void, change: () => void) => {
@@ -3299,7 +3108,7 @@ const openSession = Effect.fnUntraced(function* (
   let closeState: "open" | "closing" | "closed" = "open"
   const closing = () => closeState !== "open"
   const records = new Map<number, BlockRecord>(
-    runbook.document.blocks.map((node) => [
+    runbook().document.blocks.map((node) => [
       node.index,
       reloadedRecord(NEW, opening.forms.get(node.index)),
     ]),
@@ -3325,11 +3134,6 @@ const openSession = Effect.fnUntraced(function* (
     const record = records.get(index)
     if (record?.wrote !== undefined) record.wrote = { ...record.wrote, written: turned }
   }
-  const NONE_SUPPOSED: ReadonlyMap<number, BlockForm> = new Map()
-  let supposed = NONE_SUPPOSED
-  const formHeld = (index: number): BlockForm | undefined =>
-    supposed.get(index) ?? records.get(index)?.form
-  const formNowAt = (index: number): Form | undefined => formHeld(index)?.now
   let nextRequestOrder = 0
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
   const requestsAsked = (): ReadonlyArray<PersonRequest> =>
@@ -3339,7 +3143,7 @@ const openSession = Effect.fnUntraced(function* (
   const approvalsAsked = (): ReadonlyArray<Pending> => requestsAsked().flatMap(approvalIn)
   const askingsAsked = (): ReadonlyArray<Asking> => requestsAsked().flatMap(askingIn)
   const requestOf = (block: BlockId): PersonRequest | undefined => {
-    const index = runbook.blockIndices.get(block)
+    const index = runbook().blockIndices.get(block)
     return index === undefined ? undefined : records.get(index)?.request
   }
   const approvalOf = (block: BlockId): Pending | undefined => {
@@ -3378,7 +3182,7 @@ const openSession = Effect.fnUntraced(function* (
     log.end() === 0 ? {} : { sequence: log.end() - 1 }
   const logEnded = () => log.slice(log.end() - 1)[0]?.event._tag === "SessionClosed"
 
-  for (const slot of runbook.slots) {
+  for (const slot of runbook().slots) {
     const record = recordAt(slot.index)
     const { form } = record
     const isTask = ifClass(slot.node, "task") !== undefined
@@ -3388,7 +3192,7 @@ const openSession = Effect.fnUntraced(function* (
     if (entered !== undefined && isTask) record.entered = restoredEntered(entered)
     if (
       resume?.markedDone.has(slot.id) === true &&
-      runbook.blockIndices.get(slot.id) === slot.index
+      runbook().blockIndices.get(slot.id) === slot.index
     )
       record.markedDone = true
     const owned = resume?.owned.get(slot.id)
@@ -3425,13 +3229,11 @@ const openSession = Effect.fnUntraced(function* (
       record.wrote = restoredWrote(saved, owned)
     }
   }
-
-  const submitStateOf = (index: number): Submit["state"] => formHeld(index)?.submit.state ?? "never"
   let ticks: ReadonlyMap<TickKey, boolean> = resume?.ticks ?? new Map()
   let sessionName = options.name
 
   const titleNow = (index: number): ShownView | undefined => {
-    const node = runbook.document.blocks[index]
+    const node = runbook().document.blocks[index]
     const title = node?.shared.title
     return node === undefined || title === undefined || !holdsReference(title)
       ? undefined
@@ -3439,22 +3241,22 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const checkingSavedLogin = (slot: Slot): boolean => {
-    if (!runbook.credentialSlotAt.has(slot.index)) return false
+    if (!runbook().credentialSlotAt.has(slot.index)) return false
     if (credentials.checkingSavedLogin(slot.index)) return true
     const status = records.get(slot.index)?.statusLogged
     if (status?._tag !== "Blocked" || !credentials.comesBack(slot.index)) return false
     return status.by.every((blocker) => {
       if (blocker._tag !== "WaitingFor") return false
-      const other = runbook.slots.find((candidate) => candidate.id === blocker.block)
+      const other = runbook().slots.find((candidate) => candidate.id === blocker.block)
       return other !== undefined && checkingSavedLogin(other)
     })
   }
 
   /** Reads what the last update logged, so a save draws no view again, unless it is `onceTrusted`. */
   const overviewNow = (onceTrusted = false): SavedOverview => {
-    const { title } = runbook.document.frontMatter
+    const { title } = runbook().document.frontMatter
     const views = new Map(
-      runbook.slots.map((slot) => {
+      runbook().slots.map((slot) => {
         const blockRecord = records.get(slot.index)
         const view = {
           class: slot.node.class,
@@ -3468,10 +3270,10 @@ const openSession = Effect.fnUntraced(function* (
     )
     const shownAt = (index: number) => records.get(index)?.shownLogged
     const { done, total, cantRun, next } = countSteps(
-      runbook.documentView,
+      runbook().documentView,
       views,
       (index) => (onceTrusted ? hiddenAt(index) : shownAt(index)?.hidden === true),
-      instructionMode,
+      instructionMode(),
     )
     const following =
       next === undefined
@@ -3492,445 +3294,16 @@ const openSession = Effect.fnUntraced(function* (
     trust._tag === "Trusted" ? overviewNow() : readingAs("trusted", () => overviewNow(true))
 
   const byId = (block: BlockId): Effect.Effect<Slot, UnknownBlock> => {
-    const slot = runbook.slots.find((candidate) => candidate.id === block)
+    const slot = runbook().slots.find((candidate) => candidate.id === block)
     return slot === undefined
       ? Effect.fail(new UnknownBlock({ session: id, block }))
       : Effect.succeed(slot)
   }
 
-  const deciding = new Set<number>()
-  const reading = new Set<number>()
-  let readSoFar: ReadSoFar | undefined
-
-  let currentPass: Pass | undefined
-  let world: "now" | "trusted" | Press = "now"
-
-  const inOnePass = <A>(work: (pass: Pass) => A): A => {
-    if (currentPass !== undefined) return work(currentPass)
-    const pass: Pass = {
-      statuses: new Map(),
-      holds: new Map(),
-      outputs: new Map(),
-      published: new Map(),
-      running: undefined,
-    }
-    currentPass = pass
-    try {
-      return work(pass)
-    } finally {
-      currentPass = undefined
-    }
-  }
-
-  const readingAs = <A>(as: "now" | "trusted" | Press, work: () => A, forms = NONE_SUPPOSED): A => {
-    const heldWorld = world
-    const heldSupposed = supposed
-    const held = currentPass
-    const heldRead = readSoFar
-    currentPass = undefined
-    readSoFar = undefined
-    world = as
-    supposed = forms
-    try {
-      return inOnePass(work)
-    } finally {
-      world = heldWorld
-      supposed = heldSupposed
-      currentPass = held
-      readSoFar = heldRead
-    }
-  }
-
-  const isDone = (index: number): boolean => {
-    const slot = runbook.slotAt.get(index)
-    if (slot === undefined || deciding.has(index)) return false
-    deciding.add(index)
-    const done = statusOf(slot)?._tag === "Done"
-    deciding.delete(index)
-    return done
-  }
-
-  const needsInput = (index: number): ReadonlyArray<string> => {
-    const form = formNowAt(index)
-    return form === undefined ? [] : fieldErrors(form, formSourcesOf(index)).map(([name]) => name)
-  }
-
-  const readFormAt = (index: number): Form | undefined => {
-    if (typeof world !== "string") return world.forms.get(index)?.read
-    return readsLive(index) ? formNowAt(index) : formHeld(index)?.start
-  }
-
-  const signInFormAt = (index: number): Form | undefined => {
-    if (typeof world !== "string") return world.forms.get(index)?.signIn
-    const submit = formHeld(index)?.submit
-    return instructionMode ||
-      options.formValues === "live" ||
-      submit === undefined ||
-      submit.state === "never"
-      ? readFormAt(index)
-      : submit.last
-  }
-
-  const formReaderOf = (kind: BlockNode["class"]): ((index: number) => Form | undefined) => {
-    switch (kind) {
-      case "credential":
-        return signInFormAt
-      case "display":
-      case "form":
-      case "task":
-        return readFormAt
-    }
-  }
-
-  const submittedOrLive = (index: number): boolean => {
-    const node = runbook.slotAt.get(index)?.node
-    if (options.formValues === "live" || node === undefined) return true
-    switch (node.class) {
-      case "form":
-        return node.nestedIn !== undefined || submitStateOf(index) !== "never"
-      case "display":
-      case "task":
-      case "credential":
-        return true
-    }
-  }
-
-  const readsLive = (index: number): boolean => instructionMode || submittedOrLive(index)
-
-  const unsubmittedReadBy = (slot: Slot): ReadonlyArray<Blocker> => {
-    if (instructionMode || ifClass(slot.node, "form") !== undefined) return []
-    const found: Blocker[] = []
-    const seen = new Set<number>()
-    const visit = (form: { readonly index: number; readonly id: BlockId }): void => {
-      const { index } = form
-      if (seen.has(index)) return
-      seen.add(index)
-      const now = formNowAt(index)
-      if (now === undefined) return
-      if (!submittedOrLive(index) && isChanged(now, formSourcesOf(index)) && !hiddenAt(index))
-        found.push(
-          fieldErrors(now, formSourcesOf(index)).length > 0
-            ? { _tag: "WaitingFor", block: form.id, capability: "values" }
-            : { _tag: "Unsubmitted", block: form.id },
-        )
-      const read = readFormAt(index)
-      const from = runbook.slotAt.get(index)?.reads ?? []
-      if (read === undefined || from.length === 0) return
-      for (const name of namesReadElsewhere(read)) {
-        const owner = [...from]
-          .reverse()
-          .find(({ index: at }) => formNowAt(at)?.some(({ field }) => field.name === name))
-        if (owner !== undefined) visit(owner)
-      }
-    }
-    for (const read of slot.reads) visit(read)
-    return found
-  }
-
-  const unsubmittedFor = (
-    slot: Slot,
-    origin: Origin,
-    held = unsubmittedReadBy(slot),
-  ): Extract<Refusal, { readonly _tag: "Blocked" }> | undefined => {
-    const neverSubmitted =
-      origin === "agent" ? slot.reads.find(({ index }) => !submittedOrLive(index)) : undefined
-    const by: ReadonlyArray<Blocker> =
-      neverSubmitted === undefined
-        ? held
-        : [{ _tag: "WaitingFor", block: neverSubmitted.id, capability: "values" }]
-    return Arr.isReadonlyArrayNonEmpty(by) ? { _tag: "Blocked", by } : undefined
-  }
-
-  const isSatisfied = (
-    { target, blocker, outputsOnly }: Wait,
-    formAt: (index: number) => Form | undefined,
-  ): boolean => {
-    switch (blocker.capability) {
-      case "values": {
-        const form = formAt(target)
-        return form !== undefined && isReadable(form, formSourcesOf(target, formAt))
-      }
-      case "run":
-        return isDone(target) || (outputsOnly && keptAt(target) !== undefined)
-      case "env":
-      case "git-credential":
-      case "repository":
-        return isDone(target)
-    }
-  }
-
-  const holdsOf = (slot: Slot): ReadonlyArray<Hold> =>
-    inOnePass(({ holds }) => {
-      const known = holds.get(slot.index)
-      if (known !== undefined) return known
-      const read = referenceReaderOf(slot, formReaderOf(slot.node.class))
-      const lookup = lookupFrom(read)
-      const found = slot.templates.flatMap(
-        ({ template, mode }) => evaluate(template, lookup, mode).holds,
-      )
-      holds.set(slot.index, found)
-      return found
-    })
-
-  const outputKeysHeld = (slot: Slot, block: BlockId): ReadonlySet<string> =>
-    new Set(
-      holdsOf(slot).flatMap(({ reference }) =>
-        reference._tag === "Output" && reference.block === block ? [reference.key] : [],
-      ),
-    )
-
-  const inputsHeld = (slot: Slot): ReadonlyArray<string> => [
-    ...new Set([
-      ...slot.node.inputs.flatMap(({ path, filledIn }) => (filledIn === true ? [] : [path])),
-      ...holdsOf(slot).flatMap(({ reference, decides }) =>
-        reference._tag === "Input" && !decides ? [reference.path.join(".")] : [],
-      ),
-    ]),
-  ]
-
-  const heldByInputs = (kind: BlockNode["class"]): boolean => {
-    switch (kind) {
-      case "form":
-        return false
-      case "display":
-      case "task":
-      case "credential":
-        return true
-    }
-  }
-
-  const emptyInputsOf = (slot: Slot): ReadonlyArray<Blocker> =>
-    heldByInputs(slot.node.class)
-      ? emptyInputsIn(
-          lookupOrder(slot.node, slot, slot.reads),
-          inputsHeld(slot),
-          formReaderOf(slot.node.class),
-        )
-      : []
-
-  const formsLastFirst = (
-    reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
-    formAt: (index: number) => Form | undefined,
-  ) =>
-    [...reads].reverse().flatMap((read) => {
-      const form = formAt(read.index)
-      if (form === undefined) return []
-      const sources = formSourcesOf(read.index, formAt)
-      let inputIn: ReturnType<typeof inputsIn> | undefined
-      return [
-        {
-          block: read.id,
-          inputIn: (input: string) => (inputIn ??= inputsIn(form, sources))(input),
-        },
-      ]
-    })
-
-  const waitingInputsIn = (
-    reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
-    inputs: ReadonlyArray<string>,
-    formAt: (index: number) => Form | undefined,
-  ): ReadonlyArray<Blocker> => {
-    const lastFirst = formsLastFirst(reads, formAt)
-    const forms = new Set(
-      inputs.flatMap((input) => {
-        const holder = lastFirst.find(({ inputIn }) => inputIn(input) !== "absent")
-        return holder === undefined ? [] : [holder.block]
-      }),
-    )
-    return Array.from(forms, (block): Blocker => ({
-      _tag: "WaitingFor",
-      block,
-      capability: "values",
-    }))
-  }
-
-  const emptyInputsIn = (
-    reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
-    inputs: ReadonlyArray<string>,
-    formAt: (index: number) => Form | undefined,
-  ): ReadonlyArray<Blocker> => {
-    const lastFirst = formsLastFirst(reads, formAt)
-    return inputs.flatMap((input) => {
-      for (const { block, inputIn } of lastFirst) {
-        switch (inputIn(input)) {
-          case "absent":
-            continue
-          case "empty":
-            return [{ _tag: "EmptyInput" as const, block, input }]
-          case "ready":
-            return []
-        }
-      }
-      return []
-    })
-  }
-
-  const runningNow = (): ReadonlyArray<Run> =>
-    inOnePass(
-      (pass) =>
-        (pass.running ??= Array.from(records.values())
-          .flatMap(({ run }) => (run?.state._tag === "Running" ? [run] : []))
-          .sort((a, b) => a.slot.index - b.slot.index)),
-    )
-
-  const usersRunning = (target: Slot): ReadonlyArray<BlockId> =>
-    runningNow().flatMap(({ slot }) =>
-      slot.waits.some(
-        ({ target: waited, blocker }) =>
-          waited === target.index &&
-          (blocker.capability === "env" || blocker.capability === "git-credential"),
-      )
-        ? [slot.id]
-        : [],
-    )
-
-  const exclusiveOf = (slot: Slot): ReadonlyArray<Blocker> => {
-    if (Option.isNone(slot.runnable)) return []
-    const self = slot.runnable.value
-    return runningNow().flatMap((run) => {
-      if (Option.isNone(run.slot.runnable)) return []
-      const running = run.slot.runnable.value
-      const runsAlone =
-        running.exclusive && self.runsCommands
-          ? ("running" as const)
-          : self.exclusive && running.runsCommands
-            ? ("waiting" as const)
-            : undefined
-      return runsAlone === undefined
-        ? []
-        : [{ _tag: "Exclusive" as const, block: run.slot.id, runsAlone }]
-    })
-  }
-
-  const waitsOnlyForFields = (slot: Slot, { target, blocker }: Wait): boolean => {
-    const form = formNowAt(slot.index)
-    const read = slot.readsOutputs.find(({ index }) => index === target)
-    if (ifClass(slot.node, "form") === undefined || blocker.capability !== "run") return false
-    if (form === undefined || read === undefined) return false
-    const byFields = fieldOutputsOf(form).get(blocker.block)
-    return (
-      byFields !== undefined &&
-      Array.from(read.keys).every((key) => byFields.has(key)) &&
-      !optionsWaitFor(form, formSourcesOf(slot.index)).has(blocker.block)
-    )
-  }
-
-  const enteredInPlace = (slot: Slot, { target, outputsOnly, onlyTemplated }: Wait): boolean => {
-    const read = slot.readsOutputs.find(({ index }) => index === target)
-    return (
-      outputsOnly &&
-      read !== undefined &&
-      Array.from(onlyTemplated ? outputKeysHeld(slot, read.id) : read.keys).every(
-        (key) => enteredOf(slot, read.id, key) !== undefined,
-      )
-    )
-  }
-
-  const armTakesNoRead = (slot: Slot, { onlyTemplated, blocker }: Wait): boolean =>
-    onlyTemplated && outputKeysHeld(slot, blocker.block).size === 0
-
-  const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
-    const waiting = slot.waits
-      .filter((wait) => !isSatisfied(wait, formReaderOf(slot.node.class)))
-      .filter((wait) => !waitsOnlyForFields(slot, wait))
-      .filter((wait) => !armTakesNoRead(slot, wait))
-      .filter((wait) => !enteredInPlace(slot, wait))
-      .map((wait) => wait.blocker)
-    const listed: ReadonlyArray<Blocker> = [
-      ...(trust._tag === "Trusted" || world === "trusted" ? [] : [{ _tag: "Untrusted" as const }]),
-      ...waiting,
-      ...emptyInputsOf(slot),
-      ...(heldByInputs(slot.node.class) ? [...prefillHeld(slot), ...heldByOwnTyped(slot)] : []),
-      ...targetBlockersOf(slot),
-      ...exclusiveOf(slot),
-    ]
-    return Arr.dedupeWith(listed, sameBlocker)
-  }
-
-  const rolesOfCredential = (
-    credential: ConfiguredCredential,
-    sources: FillSources = fillSourcesOf(credential.node, signInFormAt),
-  ): ReadonlyArray<RoleRead> => {
-    const { reach } = credential.block
-    if (reach === undefined) return []
-    return reach.roles(credential.node.props).map((role) => ({
-      role,
-      id: roleIdOf(role, sources, reach.idProblem),
-    }))
-  }
-
-  const rolesNeededBy = (
-    slot: Slot,
-  ): ReadonlyArray<{
-    readonly signIn: ConfiguredCredential
-    readonly wanted: ReadonlyArray<string>
-  }> => {
-    const node = configuredAs(slot.node, "task")
-    if (node === undefined) return []
-    return (node.shared.envFrom ?? []).flatMap(({ id: block, needs }) => {
-      const target = runbook.slots.find((candidate) => candidate.id === block)
-      const signIn = target === undefined ? undefined : runbook.credentialSlotAt.get(target.index)
-      return signIn === undefined || needs === undefined ? [] : [{ signIn, wanted: needs.names }]
-    })
-  }
-
-  const ignoresTargetsOf = (state: {
-    readonly identity: { readonly kind: IdentityKind }
-  }): boolean =>
-    options.machineLoginTargets === "ignore" && machineLogin(state.identity.kind) !== undefined
-
-  const targetBlockersOf = (slot: Slot): ReadonlyArray<Blocker> =>
-    rolesNeededBy(slot).flatMap(({ signIn, wanted }) => unreachedIn(slot, signIn, wanted))
-
-  const unreachedIn = (
-    slot: Slot,
-    signIn: ConfiguredCredential,
-    wanted: ReadonlyArray<string>,
-  ): ReadonlyArray<Blocker> => {
-    const state = credentials.stateOf(signIn.index)
-    if (state?._tag !== "Ready") return []
-    const reads = rolesOfCredential(signIn)
-    return wanted.flatMap((name): ReadonlyArray<Blocker> => {
-      const read = reads.find(({ role }) => roleKey(role.role) === roleKey(name))
-      if (read === undefined) return []
-      const unreachable = {
-        _tag: "TargetUnreachable" as const,
-        block: signIn.id,
-        role: read.role.role,
-      }
-      switch (read.id._tag) {
-        case "NotNeeded":
-          return []
-        case "Invalid":
-          return [unreachable]
-        case "Pending": {
-          const waiting = read.id.blocks.flatMap((block): ReadonlyArray<Blocker> => {
-            const target = runbook.slots.find((candidate) => candidate.id === block)
-            return target === undefined || isDone(target.index)
-              ? []
-              : [{ _tag: "WaitingFor", block, capability: "run" }]
-          })
-          const forms = runbook.slotAt.get(signIn.index)?.reads ?? []
-          const held = waitingInputsIn(forms, read.id.waited ?? [], signInFormAt)
-          const empty = emptyInputsIn(forms, read.id.inputs, signInFormAt)
-          if (waiting.length > 0 || held.length > 0 || empty.length > 0)
-            return [...waiting, ...held, ...empty]
-          return renderingRead(slot).length > 0 ? [] : [unreachable]
-        }
-        case "Own":
-        case "Known": {
-          if (ignoresTargetsOf(state)) return []
-          const row = (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(name))
-          return row !== undefined && holdsRun(row.status) ? [unreachable] : []
-        }
-      }
-    })
-  }
-
   const targetChecks = (
     block: BlockId,
   ): ReadonlyArray<{ readonly signIn: BlockId; readonly check: Effect.Effect<void> }> => {
-    const slot = runbook.slots.find((candidate) => candidate.id === block)
+    const slot = runbook().slots.find((candidate) => candidate.id === block)
     if (slot === undefined) return []
     if (notReady(slot) !== undefined || statusOf(slot)?._tag === "Running") return []
     return rolesNeededBy(slot).flatMap(({ signIn, wanted }) => {
@@ -4014,7 +3387,7 @@ const openSession = Effect.fnUntraced(function* (
     if (submit === undefined) return true
     if (!Deferred.isDoneUnsafe(submit.ended)) return false
     return (
-      !submit.wentThrough || submitStateOf(runbook.blockIndices.get(form) ?? -1) !== "submitted"
+      !submit.wentThrough || submitStateOf(runbook().blockIndices.get(form) ?? -1) !== "submitted"
     )
   }
 
@@ -4070,38 +3443,10 @@ const openSession = Effect.fnUntraced(function* (
         : Effect.void
     })
 
-  const formsReadThrough = (slot: Slot): ReadonlySet<BlockId> => {
-    const conditions = [slot.index, ...(runbook.enclosing.get(slot.index) ?? [])].flatMap(
-      (index) => {
-        const node = runbook.document.blocks[index]
-        const named = node === undefined ? undefined : conditionOf(node)?.block
-        const at = named === undefined ? undefined : runbook.blockIndices.get(named)
-        return at === undefined ? [] : [at]
-      },
-    )
-    const reached = new Set([slot.index, ...conditions])
-    for (const index of reached) {
-      if (index !== slot.index && ifClass(runbook.document.blocks[index], "task") !== undefined)
-        continue
-      const from = runbook.slotAt.get(index)
-      if (from !== undefined) {
-        const { places, sources } = walkReads(from)
-        for (const read of [...places, ...sources]) reached.add(read)
-      }
-      for (const edge of runbook.document.edges) if (edge.from === index) reached.add(edge.to)
-    }
-    return new Set(
-      Array.from(reached).flatMap((index) => {
-        const block = runbook.document.blocks[index]?.id
-        return block === undefined ? [] : [block]
-      }),
-    )
-  }
-
   const supposedSubmitted = (submits: ReadonlyArray<WaitingRun>): ReadonlyMap<number, BlockForm> =>
     new Map(
       submits.flatMap(({ block, origin, values }) => {
-        const index = runbook.blockIndices.get(block) ?? -1
+        const index = runbook().blockIndices.get(block) ?? -1
         const held = records.get(index)?.form
         return held === undefined || values === undefined || values.documents !== documentsTaken
           ? []
@@ -4253,277 +3598,6 @@ const openSession = Effect.fnUntraced(function* (
         : Effect.succeed(found.length > 0)
     })
 
-  // A run that was let through keeps what it was pressed with: nothing typed since holds its step.
-  const unsubmittedHolding = (slot: Slot): ReadonlyArray<Blocker> =>
-    liveWaits(slot.id).some(({ unsubmitted }) => unsubmitted.length === 0)
-      ? []
-      : unsubmittedReadBy(slot)
-
-  const waitsOf = (slot: Slot, unsubmitted = unsubmittedHolding(slot)): ReadonlyArray<Blocker> => {
-    const by = blockersOf(slot)
-    const named = new Set(by.flatMap((blocker) => ("block" in blocker ? [blocker.block] : [])))
-    return [
-      ...by,
-      ...unsubmitted.filter((blocker) => !("block" in blocker && named.has(blocker.block))),
-    ]
-  }
-
-  const notReady = (
-    slot: Slot,
-    by: ReadonlyArray<Blocker> = waitsOf(slot),
-  ): Extract<BlockStatus, { readonly _tag: "Blocked" | "NeedsInput" }> | undefined => {
-    if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
-    const fields = needsInput(slot.index)
-    return fields.length > 0 ? { _tag: "NeedsInput", fields } : undefined
-  }
-
-  const heldByOwnTyped = (slot: Slot): ReadonlyArray<Blocker> => {
-    const form = formNowAt(slot.index)
-    return form === undefined
-      ? []
-      : typedWaits(form, formSourcesOf(slot.index)).map((block) => ({
-          _tag: "WaitingFor",
-          block,
-          capability: "run",
-        }))
-  }
-
-  const prefillHeld = (slot: Slot): ReadonlyArray<Blocker> => {
-    if (!runbook.reachingPrefill.has(slot.index)) return []
-    const waitedFor = (blocks: ReadonlyArray<BlockId>) =>
-      blocks.map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "run" }))
-    const formAt = formReaderOf(slot.node.class)
-    const read = slot.reads.flatMap(({ index }) => {
-      const form = runbook.reachingPrefill.has(index) ? formAt(index) : undefined
-      return form === undefined
-        ? []
-        : waitedFor(prefillWaits(form, formSourcesOf(index, formAt)).blocks)
-    })
-    const form = formNowAt(slot.index)
-    if (form === undefined) return read
-    const { fields, blocks } = prefillWaits(form, formSourcesOf(slot.index))
-    return [
-      ...read,
-      ...fields.map((input): Blocker => ({ _tag: "EmptyInput", block: slot.id, input })),
-      ...waitedFor(blocks),
-    ]
-  }
-
-  const stillRendering = (
-    slot: Slot,
-  ): Extract<Refusal, { readonly _tag: "Blocked" }> | undefined => {
-    const by = renderingRead(slot)
-    return Arr.isReadonlyArrayNonEmpty(by) ? { _tag: "Blocked", by } : undefined
-  }
-
-  const reviewFor = (
-    slot: Slot,
-    origin: Origin,
-  ): Extract<Refusal, { readonly _tag: "NeedsReview" }> | undefined => {
-    switch (origin) {
-      case "person":
-        return undefined
-      case "agent":
-        break
-    }
-    for (const { index, id: form } of [...slot.reads, slot]) {
-      const held = formNowAt(index)
-      const sources = formSourcesOf(index)
-      const [first, ...rest] = held === undefined ? [] : unreviewedOf(held, sources)
-      if (held !== undefined && first !== undefined)
-        return {
-          _tag: "NeedsReview",
-          form,
-          fields: fieldViews(held, sources),
-          unreviewed: [first, ...rest],
-        }
-    }
-    return undefined
-  }
-
-  const repositoryRunOf = (slot: Slot): Run | undefined => {
-    const wait = slot.waits.find(({ blocker }) => blocker.capability === "repository")
-    return wait === undefined ? undefined : runAt(wait.target)
-  }
-
-  const repositoryFor = (slot: Slot): Option.Option<RepositoryRef> => {
-    const state = repositoryRunOf(slot)?.state
-    return state?._tag === "Done" ? state.repository : Option.none()
-  }
-
-  const valueSourcesOf = (node: BlockNode): ReadonlyArray<number> =>
-    valueSources(node, node.index, (named) => runbook.blockIndices.get(named)).filter(
-      (index) => index !== undefined,
-    )
-
-  const inheritsAt = (index: number): boolean => {
-    const node = runbook.document.blocks[index]
-    return node !== undefined && inheritsFields(node)
-  }
-
-  const formSourcesOf = (
-    index: number,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ): FormSources => {
-    const node = runbook.document.blocks[index]
-    return {
-      inherits: inheritsAt(index),
-      field: (name) => {
-        if (node === undefined || reading.has(index)) return undefined
-        return readingFrom(index, formAt, (read) => {
-          for (const { index: at } of [...inputsReadBy(node, runbook.blockIndices)].reverse()) {
-            const linked = read.values(at)?.get(name)
-            if (linked !== undefined) return linked
-          }
-          return undefined
-        })
-      },
-      output: (block, key) => {
-        if (reading.has(index)) return "notRun"
-        const slot = runbook.slots.find((candidate) => candidate.id === block)
-        return readingFrom(index, formAt, (read) => {
-          const outputs = slot === undefined ? undefined : read.outputs(slot)
-          return outputs === undefined ? "notRun" : outputs.get(key)
-        })
-      },
-      render: renderOfValue(index),
-      fromEarlierRun: (block) => {
-        const slot = runbook.slots.find((candidate) => candidate.id === block)
-        return slot !== undefined && earlierRunOf(slot)
-      },
-      suggestedBy: (provider) =>
-        node === undefined
-          ? undefined
-          : signInFor(runbook.document.blocks, node.shared, provider)?.id,
-      sensitive: (named) => {
-        if (node === undefined) return false
-        if (named._tag === "Output") {
-          const slot = runbook.slots.find((candidate) => candidate.id === named.block)
-          return slot !== undefined && declaresSensitive(slot, named.key)
-        }
-        for (const { index: at } of [...inputsReadBy(node, runbook.blockIndices)].reverse()) {
-          const field = formAt(at)?.find((entry) => entry.field.name === named.name)?.field
-          if (field !== undefined) return field.sensitive
-        }
-        return false
-      },
-    }
-  }
-
-  const readingFrom = <A>(
-    index: number,
-    formAt: (index: number) => Form | undefined,
-    work: (read: {
-      readonly values: (index: number) => ReadonlyMap<string, Linked<Held<FieldValue>>> | undefined
-      readonly outputs: (slot: Slot) => FormOutputs | undefined
-    }) => A,
-  ): A => {
-    const outermost = readSoFar === undefined
-    const soFar: ReadSoFar = readSoFar ?? { values: new Map(), outputs: new Map() }
-    readSoFar = soFar
-    const { values, outputs } = soFar
-    reading.add(index)
-    try {
-      return work({
-        values: (at) => {
-          if (!values.has(at)) {
-            tally.read()
-            const form = formAt(at)
-            values.set(
-              at,
-              form === undefined ? undefined : linkedFieldsOf(form, formSourcesOf(at, formAt)),
-            )
-          }
-          return values.get(at)
-        },
-        outputs: (slot) => {
-          if (!outputs.has(slot.index)) {
-            tally.read()
-            outputs.set(slot.index, outputsAsRead(slot, formAt))
-          }
-          return outputs.get(slot.index)
-        },
-      })
-    } finally {
-      reading.delete(index)
-      if (outermost) readSoFar = undefined
-    }
-  }
-
-  const formValuesOf = (
-    node: BlockNode,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ) => {
-    const values = new Map<string, Held<FieldValue>>()
-    const pending = new Set<string>()
-    for (const index of valueSourcesOf(node)) {
-      const form = formAt(index)
-      if (form === undefined) continue
-      const read = readValuesOf(form, formSourcesOf(index, formAt))
-      for (const [name, held] of read.held) {
-        values.set(name, held)
-        if (read.pending.has(name)) pending.add(name)
-        else pending.delete(name)
-      }
-    }
-    return { values, pending }
-  }
-
-  const fillSourcesOf = (
-    node: BlockNode,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ): FillSources => {
-    const { values, pending } = formValuesOf(node, formAt)
-    return {
-      input: ([name, ...keys], decides) => {
-        const held = name === undefined ? undefined : values.get(name)
-        if (held === undefined) return undefined
-        const value = filledRead(
-          decidedRead(
-            valueAt(reveal(held), keys),
-            pending.has(name!) ? "notDone" : "done",
-            decides,
-          ),
-          "",
-        )
-        if (value === undefined || value === NOT_DONE) return value
-        return held.sensitive ? Redacted.make(value) : value
-      },
-      output: (block, key, decides) => {
-        const slot = runbook.slots.find((candidate) => candidate.id === block)
-        const published = slot === undefined ? undefined : outputsAsRead(slot, formAt)
-        const given = published?.get(key)
-        if (given === "rendering") return NOT_DONE
-        return filledRead(
-          decidedRead(
-            given?.value,
-            slot === undefined ? "none" : published === undefined ? "notDone" : "done",
-            decides,
-          ),
-          "",
-        )
-      },
-    }
-  }
-
-  const outputsAsRead = (
-    slot: Slot,
-    formAt: (index: number) => Form | undefined,
-  ): FormOutputs | undefined => {
-    const given = outputsPublished(slot)
-    if (given === undefined || ifClass(slot.node, "form") === undefined) return given
-    const form = formAt(slot.index)
-    return form === undefined
-      ? given
-      : outputsOf(form, slot.formOutputs, formSourcesOf(slot.index, formAt))
-  }
-
-  const outputsInPass = (slot: Slot): FormOutputs | undefined =>
-    inOnePass(({ outputs }) => {
-      if (!outputs.has(slot.index)) outputs.set(slot.index, outputsAsRead(slot, readFormAt))
-      return outputs.get(slot.index)
-    })
-
   const showingOf = (
     node: BlockNode,
   ):
@@ -4534,7 +3608,7 @@ const openSession = Effect.fnUntraced(function* (
       }
     | undefined => {
     if (node._tag === "Misconfigured") return undefined
-    const sent = runbook.documentView.blocks[node.index]
+    const sent = runbook().documentView.blocks[node.index]
     if (sent?._tag !== "Configured" || sent.props === undefined) return undefined
     const { block } = node
     switch (block.class) {
@@ -4652,55 +3726,10 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const mayHide = (node: BlockNode): boolean =>
-    conditionOf(node) !== undefined || runbook.enclosing.has(node.index)
-
-  const conditionOf = (node: BlockNode) =>
-    node._tag === "Misconfigured" ? undefined : node.showWhen
-
-  const conditionReads: ConditionReads = {
-    status: ({ block }) => {
-      const target = runbook.slotAt.get(runbook.blockIndices.get(block) ?? -1)
-      return target === undefined ? undefined : runStatusOf(target)
-    },
-    output: ({ block, key }) => {
-      const target = runbook.slotAt.get(runbook.blockIndices.get(block) ?? -1)
-      if (target === undefined) return undefined
-      const value = outputsAsRead(target, readFormAt)?.get(key)
-      return value === "rendering" ? undefined : value?.value
-    },
-  }
-
-  const conditionMetAt = (index: number): boolean => {
-    const node = runbook.document.blocks[index]
-    const condition = node === undefined ? undefined : conditionOf(node)
-    return condition === undefined || conditionHolds(condition, conditionReads)
-  }
-
-  const runsTaskAt = (index: number): boolean => {
-    const slot = runbook.slotAt.get(index)
-    if (slot === undefined || ifClass(slot.node, "task") === undefined) return false
-    return runStatusOf(slot)?._tag === "Running"
-  }
-
-  const showsByOwn = (index: number): boolean => runsTaskAt(index) || conditionMetAt(index)
-
-  const hiddenAt = (index: number): boolean =>
-    !showsByOwn(index) || (runbook.enclosing.get(index) ?? []).some((outer) => !showsByOwn(outer))
-
-  const hiddenByAt = (index: number): string | undefined => {
-    const outer = (runbook.enclosing.get(index) ?? []).find((each) => !showsByOwn(each))
-    const node = runbook.document.blocks[outer ?? index]
-    const condition = node === undefined ? undefined : conditionOf(node)
-    return node === undefined || condition === undefined
-      ? undefined
-      : describeHidden(condition, conditionReads, outer === undefined ? undefined : blockName(node))
-  }
-
   const passedViewDataFor = (node: ConfiguredNode): ViewDataView | undefined => {
     const declared = passedViewDataOf(node.block)
     if (declared === undefined || !declared.passes(node.props)) return undefined
-    const read = inputsReadBy(node, runbook.blockIndices)
+    const read = inputsReadBy(node, runbook().blockIndices)
     if (read.length === 0) return undefined
     const values = new Map<string, FieldValue>()
     for (const { index } of read)
@@ -4733,7 +3762,7 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const linkedFieldChanges = (): ReadonlyArray<EngineEvent> =>
-    runbook.slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
+    runbook().slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const form = formNowAt(slot.index)
       const sources = formSourcesOf(slot.index)
       if (form === undefined || !readsOthers(form, sources)) return []
@@ -4747,7 +3776,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const movedPlaces = new Set<number>()
   const movePlace = (at: number) => {
-    currentPass?.outputs.clear()
+    outputsMoved()
     // While a Run that was let through waits, typing no step reads mustn't renew what it sends.
     const unread =
       !readsLive(at) &&
@@ -4763,7 +3792,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const movedBy = (event: EngineEvent) => {
     if (event._tag !== "OutputsPublished" && event._tag !== "OutputsWithdrawn") return
-    const at = runbook.blockIndices.get(event.block)
+    const at = runbook().blockIndices.get(event.block)
     if (at !== undefined) movePlace(at)
   }
 
@@ -4778,11 +3807,11 @@ const openSession = Effect.fnUntraced(function* (
     const read = new Set([index])
     const follow = [index]
     for (let at = follow.pop(); at !== undefined; at = follow.pop()) {
-      const node = runbook.document.blocks[at]
+      const node = runbook().document.blocks[at]
       if (node === undefined || (at !== index && ifClass(node, "form") === undefined)) continue
       const next = [
-        ...inputsReadBy(node, runbook.blockIndices).map((from) => from.index),
-        ...(runbook.slotAt.get(at)?.readsOutputs ?? []).map((from) => from.index),
+        ...inputsReadBy(node, runbook().blockIndices).map((from) => from.index),
+        ...(runbook().slotAt.get(at)?.readsOutputs ?? []).map((from) => from.index),
       ]
       for (const place of next)
         if (!read.has(place)) {
@@ -4798,90 +3827,11 @@ const openSession = Effect.fnUntraced(function* (
     const blockRecord = recordAt(slot.index)
     if (blockRecord.nextRunScripts === undefined) {
       const [first, ...rest] = Option.isSome(slot.runnable)
-        ? nextRunScriptsOf(slot.runnable.value.node, runbook.texts.get(slot.index) ?? NO_FILES)
+        ? nextRunScriptsOf(slot.runnable.value.node, runbook().texts.get(slot.index) ?? NO_FILES)
         : []
       blockRecord.nextRunScripts = { scripts: first === undefined ? undefined : [first, ...rest] }
     }
     return blockRecord.nextRunScripts.scripts
-  }
-
-  const declaredOutputsOf = (target: Slot) =>
-    Option.isSome(target.runnable)
-      ? target.runnable.value.outputs
-      : (runbook.credentialSlotAt.get(target.index)?.outputs ?? {})
-
-  const declaresSensitive = (target: Slot, key: string): boolean => {
-    const decls = declaredOutputsOf(target)
-    if (Object.hasOwn(decls, key)) return decls[key]?.sensitive === true
-    const field = Object.hasOwn(target.formOutputs, key)
-      ? target.formOutputs[key]?.field
-      : undefined
-    return (
-      field !== undefined &&
-      (formNowAt(target.index) ?? []).some(
-        (entry) => entry.field.name === field && entry.field.sensitive,
-      )
-    )
-  }
-
-  const outputRead = (block: BlockId, key: string, decides = false): ReferenceRead => {
-    const target = runbook.slotAt.get(runbook.blockIndices.get(block) ?? -1)
-    if (target === undefined) return { _tag: "Missing", sensitive: false }
-    const given = outputsPublished(target)
-    const held = given?.get(key)
-    const sensitive = held?.sensitive === true || declaresSensitive(target, key)
-    if (
-      given === undefined ||
-      (held === undefined && outputsInPass(target)?.get(key) === "rendering")
-    )
-      return { _tag: "Waiting", sensitive }
-    const read = decidedRead(held === undefined ? undefined : reveal(held), "done", decides)
-    switch (read._tag) {
-      case "Value":
-        return { _tag: "Value", value: read.value, sensitive }
-      case "Empty":
-        return { _tag: "Value", value: "", sensitive }
-      case "Waiting":
-        return { _tag: "Waiting", sensitive }
-      case "Missing":
-        return { _tag: "Missing", sensitive }
-    }
-  }
-
-  const enteredOf = (slot: Slot, block: BlockId, key: string): Held<string> | undefined => {
-    if (slot.envOutputs.get(block)?.has(key) !== true) return undefined
-    const entered = typeof world !== "string" ? world.entered : records.get(slot.index)?.entered
-    return entered?.get(block)?.get(key)
-  }
-
-  const referenceReaderOf = (
-    slot: Slot,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ): ReadReference => {
-    let readers: ReadonlyArray<ReturnType<typeof inputReader>> | undefined
-    const readersOf = () =>
-      (readers ??= [...slot.reads, slot].reverse().flatMap(({ index }) => {
-        const form = formAt(index)
-        return form === undefined ? [] : [inputReader(form, formSourcesOf(index, formAt))]
-      }))
-    return (reference, decides) => {
-      if (reference._tag === "Output") {
-        const output = outputRead(reference.block, reference.key, decides)
-        const entered = enteredOf(slot, reference.block, reference.key)
-        return entered === undefined
-          ? output
-          : {
-              _tag: "Entered",
-              value: reveal(entered),
-              sensitive: entered.sensitive || output.sensitive || output._tag === "Waiting",
-            }
-      }
-      for (const reader of readersOf()) {
-        const got = reader(reference.path, decides)
-        if (got !== undefined) return got
-      }
-      return { _tag: "Missing", sensitive: false }
-    }
   }
 
   const parentField = (slot: Slot, written = ""): Field | undefined => {
@@ -4908,48 +3858,12 @@ const openSession = Effect.fnUntraced(function* (
       : hold(read.sensitive, text)
   }
 
-  const anySensitive = (slot: Slot, read: ReturnType<typeof referenceReaderOf>): boolean =>
-    [...slot.reads, slot].some(({ index }) =>
-      (readFormAt(index) ?? []).some(
-        ({ field }) => read({ _tag: "Input", path: [field.name] }, false).sensitive,
-      ),
-    ) ||
-    runbook.slots.some((target) =>
-      [
-        ...Object.keys(declaredOutputsOf(target)),
-        ...Object.keys(target.formOutputs),
-        ...(outputsPublished(target)?.keys() ?? []),
-      ].some((key) => read({ _tag: "Output", block: target.id, key }, false).sensitive),
-    ) ||
-    [...slot.envOutputs].some(([block, keys]) =>
-      [...keys].some((key) => read({ _tag: "Output", block, key }, false).sensitive),
-    )
-
-  const sensitiveNameRefusal = (
-    slot: Slot,
-    block: TaskOf<AnyBlock>,
-    props: unknown,
-    reads: TaskReads,
-  ): TaskFailed | undefined => {
-    const read = referenceReaderOf(slot)
-    const refused = refusedName(
-      block.writtenNames?.(props, reads.files) ?? Result.succeed([]),
-      (named) =>
-        read(named._tag === "Input" ? { _tag: "Input", path: [named.name] } : named, false)
-          .sensitive,
-      () => anySensitive(slot, read),
-    )
-    return refused === undefined
-      ? undefined
-      : new TaskFailed({ message: withoutSensitiveValues(refused.message, reads) })
-  }
-
   const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {
-    const slot = runbook.slotAt.get(node.index)
+    const slot = runbook().slotAt.get(node.index)
     const scripts = slot === undefined ? undefined : scriptsOf(slot)
     if (slot === undefined || scripts === undefined) return undefined
     return draftNextRun(
-      runbook.document.hash.combined,
+      runbook().document.hash.combined,
       scripts,
       node.shared.env ?? {},
       referenceReaderOf(slot),
@@ -5052,7 +3966,7 @@ const openSession = Effect.fnUntraced(function* (
     }
     const left = leftBy(render.read, keeping, editedPolicy)
     if (writesBeyond(render.read, left)) return
-    const slot = runbook.slotAt.get(index)
+    const slot = runbook().slotAt.get(index)
     if (autoAccepting && slot !== undefined && autoAcceptable(slot)) {
       blockRecord.held = heldLeft(render.read, left, keeping)
       if (byPerson) blockRecord.wroteNothing = true
@@ -5187,7 +4101,7 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const shownChanges = (): ReadonlyArray<EngineEvent> => {
-    const changes = runbook.document.blocks.flatMap((node): ReadonlyArray<EngineEvent> => {
+    const changes = runbook().document.blocks.flatMap((node): ReadonlyArray<EngineEvent> => {
       const blockRecord = recordAt(node.index)
       const before = blockRecord.shownLogged
       const shown = shownOf(node) ?? (before === undefined ? undefined : { index: node.index })
@@ -5210,132 +4124,10 @@ const openSession = Effect.fnUntraced(function* (
     return changes
   }
 
-  const credentialPropsOf = (
-    { node }: ConfiguredCredential,
-    sources: FillSources,
-  ): Result.Result<FilledProps<unknown>, PropError> => {
-    const filled = fillProps(node.block.props, node.props, sources, [], "use")
-    if (Result.isFailure(filled)) {
-      const { prop, message } = filled.failure
-      return Result.fail(new PropError({ prop, message: `is refused once filled: ${message}` }))
-    }
-    const read = ({ prop }: { readonly prop: string }) => !onlyShows(node.block, prop)
-    const unread = filled.success.missing.filter(read)
-    const missing = unread.find(({ waits }) => waits === undefined) ?? unread[0]
-    if (missing !== undefined)
-      return Result.fail(
-        new PropError({
-          prop: missing.prop,
-          message:
-            missing.waits === undefined
-              ? `reads ${missing.written}, which has no value.`
-              : waitsMessage(missing.waits),
-        }),
-      )
-    const [templated] = filled.success.templated.filter(read)
-    if (templated === undefined) return Result.succeed(filled.success)
-    const where = filled.success.sensitive?.includes(templated.prop)
-      ? ""
-      : ` at character ${templateAt(templated.text)}`
-    return Result.fail(
-      new PropError({
-        prop: templated.prop,
-        message: `is refused once filled: it still holds {{ }}${where}, which nothing fills in.`,
-      }),
-    )
-  }
-
-  const credentialRequestOf = (slot: Slot): Result.Result<HeldRequest, PropError> => {
-    const credential = runbook.credentialSlotAt.get(slot.index)
-    if (credential === undefined) throw bugInRunbooksError(`${slot.id} is not a credential block`)
-    const { node } = credential
-    const read = new Set<string>()
-    const sources = notedReads(fillSourcesOf(node, signInFormAt), read)
-    return Result.map(credentialPropsOf(credential, sources), (filled) => {
-      const requestFrom = (props: unknown) =>
-        withEnvPrefix(node.block.request(props), options.envPrefixes.get(slot.id))
-      const use = requestFrom(filled.value)
-      if (filled.sensitive === undefined) return use
-      const shown = maskedPropsOf(node, filled.value, filled.sensitive, sources)
-      return (
-        (shown === undefined ? undefined : holdDifferences(use, requestFrom(shown))) ??
-        holdContaining(use, Array.from(read))
-      )
-    })
-  }
-
-  const credentialSecretsOf = (block: BlockId): ReadonlyArray<string> => {
-    const target = runbook.slots.find((candidate) => candidate.id === block)
-    const credential = target === undefined ? undefined : runbook.credentialSlotAt.get(target.index)
-    if (credential === undefined) return []
-    const { node } = credential
-    const read = new Set<string>()
-    const sources = notedReads(fillSourcesOf(node, signInFormAt), read)
-    fillProps(node.block.props, node.props, sources, [], "use")
-    for (const { id: role } of rolesOfCredential(credential, sources))
-      if (role._tag === "Known" && Redacted.isRedacted(role.id)) read.add(Redacted.value(role.id))
-    return Array.from(read)
-  }
-
-  const credentialInstructionOf = (slot: Slot): Instruction | undefined => {
-    const credential = runbook.credentialSlotAt.get(slot.index)
-    if (credential === undefined) return undefined
-    const { block, props } = credential.node
-    const filled = fillProps(block.props, props, fillSourcesOf(credential.node, signInFormAt))
-    return block.instruction(Result.isSuccess(filled) ? filled.success.value : props)
-  }
-
-  const readsFor = (slot: Slot): TaskReads => {
-    const reader = referenceReaderOf(slot)
-    const { values: held, pending } = formValuesOf(slot.node)
-    const values: TaskValues = new Map(
-      Array.from(held, ([name, value]) => [name, Redacted.make(reveal(value))] as const),
-    )
-    const outputs: BlockOutputs = new Map(
-      slot.readsOutputs.flatMap((read) => {
-        const target = runbook.slotAt.get(read.index)
-        const given = target === undefined ? undefined : outputsPublished(target)
-        const named = new Map(
-          Array.from(given ?? [])
-            .filter(([key]) => read.keys.has(key))
-            .map(([key, value]) => [key, redacted(value)]),
-        )
-        for (const key of read.keys) {
-          const entered = enteredOf(slot, read.id, key)
-          if (entered !== undefined) named.set(key, redacted(entered))
-        }
-        return given === undefined && named.size === 0 ? [] : [[read.id, named] as const]
-      }),
-    )
-    return {
-      values,
-      notDone: pending,
-      outputs,
-      sensitive: {
-        values: new Set(
-          Array.from(held).flatMap(([name, value]) => (value.sensitive ? [name] : [])),
-        ),
-        outputs: new Map(
-          Array.from(outputs, ([block, keys]) => [
-            block,
-            new Set(
-              Array.from(keys.keys()).filter(
-                (key) => reader({ _tag: "Output", block, key }, false).sensitive,
-              ),
-            ),
-          ]),
-        ),
-      },
-      files: runbook.texts.get(slot.index) ?? NO_FILES,
-      fileBytes: runbook.fileBytes.get(slot.index) ?? NO_FILE_BYTES,
-      runbookFolder: runbook.copy.folder,
-    }
-  }
-
   const readsKeyOf = (slot: Slot): string => {
     const reads = readsFor(slot)
     const roles = (slot.node.shared.envFrom ?? []).flatMap(({ id: block }) => {
-      const signIn = runbook.credentialSlotAt.get(runbook.blockIndices.get(block) ?? -1)
+      const signIn = runbook().credentialSlotAt.get(runbook().blockIndices.get(block) ?? -1)
       return signIn === undefined
         ? []
         : rolesOfCredential(signIn).map(({ role, id: roleId }) => [
@@ -5360,13 +4152,13 @@ const openSession = Effect.fnUntraced(function* (
   const usesKeyOf = (slot: Slot, runnable: Runnable): string => {
     const sources = [
       ...(slot.node.shared.envFrom ?? []).map(
-        ({ id: block }) => runbook.blockIndices.get(block) ?? -1,
+        ({ id: block }) => runbook().blockIndices.get(block) ?? -1,
       ),
       ...slot.waits
         .filter(({ blocker }) => blocker.capability === "git-credential")
         .map(({ target }) => target),
     ].map((index) => {
-      if (runbook.credentialSlotAt.has(index)) {
+      if (runbook().credentialSlotAt.has(index)) {
         const state = credentials.stateOf(index)
         if (state?._tag !== "Ready") return null
         const { principal, kind, method, targets, noTarget } = state.identity
@@ -5390,7 +4182,7 @@ const openSession = Effect.fnUntraced(function* (
       .update(
         JSON.stringify([
           keepKeyOf(slot.node) ?? propsKeyOf(runnable.node),
-          runbook.fileHashes.get(slot.id) ?? {},
+          runbook().fileHashes.get(slot.id) ?? {},
           Option.getOrNull(repositoryFor(slot)),
           sources,
         ]),
@@ -5415,13 +4207,13 @@ const openSession = Effect.fnUntraced(function* (
       }),
     ),
     outputs: new Map(
-      runbook.slots
-        .filter((other) => ifClass(other.node, "form") === undefined)
+      runbook()
+        .slots.filter((other) => ifClass(other.node, "form") === undefined)
         .map((other) => [other.index, outputsPublished(other)]),
     ),
     gave: new Set(
-      runbook.slots
-        .filter(
+      runbook()
+        .slots.filter(
           (other) =>
             ifClass(other.node, "form") !== undefined && outputsPublished(other) !== undefined,
         )
@@ -5472,115 +4264,6 @@ const openSession = Effect.fnUntraced(function* (
     return then.values !== now.values || (then.rendering && then.renders !== now.renders)
   }
 
-  const statusOf = (slot: Slot): BlockStatus | undefined => {
-    switch (slot.node.class) {
-      case "display":
-        return undefined
-      case "form":
-      case "task":
-      case "credential":
-        return lifecycleStatusOf(slot)
-    }
-  }
-
-  const lifecycleStatusOf = (slot: Slot): BlockStatus =>
-    inOnePass(({ statuses }) => {
-      const decided = statuses.get(slot.index)
-      if (decided !== undefined) return decided
-      const status = decideStatus(slot)
-      statuses.set(slot.index, status)
-      return status
-    })
-
-  const decideStatus = (slot: Slot): BlockStatus => {
-    tally.decided()
-    switch (slot.node.class) {
-      case "credential":
-        return credentialStatusOf(slot)
-      case "display":
-      case "form":
-      case "task":
-        return formOrTaskStatusOf(slot)
-    }
-  }
-
-  const formOrTaskStatusOf = (slot: Slot): BlockStatus => {
-    if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
-    if (submitStateOf(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
-      return notReady(slot) ?? { _tag: "Done", outcome: "success" }
-    return runStatusOf(slot) ?? notReady(slot) ?? { _tag: "Idle" }
-  }
-
-  const runStatusOf = (slot: Slot): BlockStatus | undefined => {
-    const run = runAt(slot.index)
-    switch (run?.state._tag) {
-      case "Running":
-        return { _tag: "Running" }
-      case "Done": {
-        const { outcome, exitCode } = run.state
-        return { _tag: "Done", outcome, ...(exitCode === undefined ? {} : { exitCode }) }
-      }
-      case "Failed":
-        return { _tag: "Failed", error: run.state.error }
-      case undefined:
-        return undefined
-    }
-  }
-
-  const credentialStatusOf = (slot: Slot): BlockStatus => {
-    if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
-    const waiting = credentials.waitingFor(slot.index)
-    const by: ReadonlyArray<Blocker> = [
-      ...blockersOf(slot),
-      ...(waiting === undefined
-        ? []
-        : [{ _tag: "WaitingFor" as const, block: waiting, capability: "run" as const }]),
-    ]
-    if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
-    if (world === "trusted" && credentials.comesBack(slot.index))
-      return { _tag: "Done", outcome: "success" }
-    const state = credentials.shown(slot.index, credentials.stateOf(slot.index))
-    const comingBack = credentials.comesBack(slot.index)
-    const unsubmitted = unsubmittedReadBy(slot)
-    if (
-      Arr.isReadonlyArrayNonEmpty(unsubmitted) &&
-      !comingBack &&
-      (state === undefined || state._tag === "SignedOut" || state._tag === "Found")
-    )
-      return { _tag: "Blocked", by: unsubmitted }
-    if (state !== undefined) return credentialStatus(state)
-    const request = credentialRequestOf(slot)
-    if (Result.isSuccess(request)) return { _tag: "Idle" }
-    return stillRendering(slot) ?? { _tag: "Failed", error: request.failure }
-  }
-
-  const derivedOutputs = (
-    slot: Slot,
-    form = formNowAt(slot.index),
-  ): ReadonlyMap<string, Held<string>> | undefined => {
-    switch (slot.node.class) {
-      case "form": {
-        if (form === undefined) return undefined
-        const outputs = outputsOf(form, slot.formOutputs, formSourcesOf(slot.index))
-        return new Map(
-          Array.from(outputs).flatMap(([key, value]) =>
-            value === "rendering" ? [] : [[key, value] as const],
-          ),
-        )
-      }
-      case "credential":
-        return runbook.credentialSlotAt.has(slot.index)
-          ? credentials.outputs(slot.index)
-          : undefined
-      case "display":
-      case "task":
-        return undefined
-    }
-  }
-
-  const readsAsSubmitted = (slot: Slot): boolean =>
-    instructionMode && configuredAs(slot.node, "form") !== undefined && notReady(slot) === undefined
-
   const derivedOutputChanges = (): ReadonlyArray<EngineEvent> => {
     const sentTo = Array.from(valuesSentTo)
     valuesSentTo.clear()
@@ -5594,7 +4277,7 @@ const openSession = Effect.fnUntraced(function* (
           return false
       }
     }
-    return runbook.slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
+    return runbook().slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.published
       const outputs =
@@ -5613,10 +4296,10 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const signingOut = (slot: Slot): boolean =>
-    runbook.credentialSlotAt.has(slot.index) && credentials.signingOut(slot.index)
+    runbook().credentialSlotAt.has(slot.index) && credentials.signingOut(slot.index)
 
   const statusChanges = (): ReadonlyArray<EngineEvent> =>
-    runbook.slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
+    runbook().slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const status = statusOf(slot)
       if (status === undefined) return []
       const blockRecord = recordAt(slot.index)
@@ -5636,7 +4319,9 @@ const openSession = Effect.fnUntraced(function* (
 
   const runningIds = (): ReadonlyArray<BlockId> =>
     inOnePass(() =>
-      runbook.slots.filter((slot) => statusOf(slot)?._tag === "Running").map((slot) => slot.id),
+      runbook()
+        .slots.filter((slot) => statusOf(slot)?._tag === "Running")
+        .map((slot) => slot.id),
     )
 
   const heldNow = (): ReloadHeld | undefined => {
@@ -5683,7 +4368,7 @@ const openSession = Effect.fnUntraced(function* (
     reloadHold?._tag === "Refused" && reloadHold.why._tag === "Invalid"
       ? reloadHold.why.errors
           .map(({ location }) => location.file)
-          .filter((file) => file !== runbook.document.file)
+          .filter((file) => file !== runbook().document.file)
       : []
 
   const filesNamedBy = (slot: Slot): ReadonlySet<string> =>
@@ -5691,7 +4376,7 @@ const openSession = Effect.fnUntraced(function* (
       pathsOf(slot).flatMap((named) => {
         const fact = disk.get(named)
         return fact?._tag === "Found"
-          ? fact.texts.map(({ path }) => namedFileLocation(runbook.document.file, path))
+          ? fact.texts.map(({ path }) => namedFileLocation(runbook().document.file, path))
           : []
       }),
     )
@@ -5710,17 +4395,17 @@ const openSession = Effect.fnUntraced(function* (
     reloadHold?._tag === "Refused" && reloadHold.why._tag === "Unreadable" && !lastReloadFoundNone
 
   const isAsHeld = (seen: RunbookSeen) =>
-    seen._tag === "Text" && !seen.cut && seen.hash === runbook.document.hash.runbook
+    seen._tag === "Text" && !seen.cut && seen.hash === runbook().document.hash.runbook
 
   const see = (seen: RunbookSeen) => {
     if (seen._tag !== "There" || runbookSeen?._tag !== "Text") runbookSeen = seen
     if (options.reloadsOnSave || reloadHold?._tag !== "Refused") return
-    const putBack = isAsHeld(seen) && reloadHold.refusedHash !== runbook.document.hash.runbook
+    const putBack = isAsHeld(seen) && reloadHold.refusedHash !== runbook().document.hash.runbook
     if (refusedAsMissing() ? seen._tag !== "Gone" : putBack) reloadHold = undefined
   }
 
   const runbookOnDiskNow = (): RunbookOnDisk | undefined => {
-    if (runbookSeen?._tag === "Gone") return { _tag: "Gone", path: runbook.document.file }
+    if (runbookSeen?._tag === "Gone") return { _tag: "Gone", path: runbook().document.file }
     if (runbookSeen?._tag !== "Text" || options.reloadsOnSave) return undefined
     return isAsHeld(runbookSeen) ? undefined : { _tag: "Changed", hash: runbookSeen.hash }
   }
@@ -5737,7 +4422,7 @@ const openSession = Effect.fnUntraced(function* (
   const startingOver = new Set<BlockId>()
 
   const isMoving = (block: BlockId): boolean => {
-    const slot = runbook.slots.find((candidate) => candidate.id === block)
+    const slot = runbook().slots.find((candidate) => candidate.id === block)
     return (
       slot !== undefined &&
       closeState !== "closed" &&
@@ -5746,14 +4431,14 @@ const openSession = Effect.fnUntraced(function* (
         checkingSignIns(block) !== undefined ||
         records.get(slot.index)?.nextFiles?.shown._tag === "Rendering" ||
         startingOver.has(block) ||
-        (reloading && runbook.credentialSlotAt.has(slot.index)))
+        (reloading && runbook().credentialSlotAt.has(slot.index)))
     )
   }
 
   const startWith = (index: number): HeldRequest | undefined => {
-    const slot = runbook.slotAt.get(index)
+    const slot = runbook().slotAt.get(index)
     if (
-      instructionMode ||
+      instructionMode() ||
       closing() ||
       reloading ||
       slot === undefined ||
@@ -5769,8 +4454,12 @@ const openSession = Effect.fnUntraced(function* (
   const restarts = (
     emit: (event: EngineEvent) => void,
   ): ReadonlyArray<readonly [BlockId, Effect.Effect<void>]> =>
-    runbook.slots.flatMap((slot) => {
-      if (instructionMode || !runbook.credentialSlotAt.has(slot.index) || startingOver.has(slot.id))
+    runbook().slots.flatMap((slot) => {
+      if (
+        instructionMode() ||
+        !runbook().credentialSlotAt.has(slot.index) ||
+        startingOver.has(slot.id)
+      )
         return []
       const started = credentials.requestOf(slot.index)
       if (started === undefined) return []
@@ -5836,13 +4525,13 @@ const openSession = Effect.fnUntraced(function* (
     | "rendering"
     | undefined => {
     if (node._tag === "Misconfigured") return undefined
-    if (trust._tag === "Trusted" || instructionMode) {
+    if (trust._tag === "Trusted" || instructionMode()) {
       const passed = passedViewDataFor(node)
       if (passed !== undefined) return passed
     }
     if (!readsViewData(node)) return undefined
     const formFor = (index: number) => (index === node.index ? formNowAt(index) : readFormAt(index))
-    const named = inputsReadBy(node, runbook.blockIndices)
+    const named = inputsReadBy(node, runbook().blockIndices)
     const reads =
       node.id === undefined ? named : lookupOrder(node, { index: node.index, id: node.id }, named)
     const templateReads = viewDataReads(node)
@@ -5851,7 +4540,7 @@ const openSession = Effect.fnUntraced(function* (
     const unpublished = new Set<BlockId>()
     let rendering = false
     for (const read of templateReads.outputs) {
-      const slot = runbook.slots.find((candidate) => candidate.id === read.block)
+      const slot = runbook().slots.find((candidate) => candidate.id === read.block)
       const given = slot === undefined ? undefined : outputsAsRead(slot, readFormAt)
       if (given === undefined) {
         unpublished.add(read.block)
@@ -5887,7 +4576,7 @@ const openSession = Effect.fnUntraced(function* (
       if (renderingFieldsOf(form, sources).length > 0) return "rendering"
       for (const [key, held] of heldValuesOf(form, sources)) values.set(key, held)
     }
-    const slot = runbook.slotAt.get(node.index)
+    const slot = runbook().slotAt.get(node.index)
     const input = viewInputOf(values, outputs, {
       roots,
       repository: slot === undefined ? Option.none() : repositoryFor(slot),
@@ -5896,7 +4585,7 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const viewDataToRead = (): ReadonlyArray<number> => {
-    const asking = runbook.document.blocks.flatMap((node) => {
+    const asking = runbook().document.blocks.flatMap((node) => {
       const now = viewDataAskOf(node)
       const blockRecord = recordAt(node.index)
       if (now === "rendering") {
@@ -5931,7 +4620,7 @@ const openSession = Effect.fnUntraced(function* (
   const readViewDataFor = (index: number): Effect.Effect<void> =>
     Effect.suspend(() => {
       const asked = records.get(index)?.viewData?.asked
-      const node = runbook.document.blocks[index]
+      const node = runbook().document.blocks[index]
       const declared = node === undefined ? undefined : readViewDataOf(node.block)
       if (
         asked === undefined ||
@@ -5991,7 +4680,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const declaresRender = (node: BlockNode): boolean =>
     Option.exists(
-      runbook.slotAt.get(node.index)?.runnable ?? Option.none(),
+      runbook().slotAt.get(node.index)?.runnable ?? Option.none(),
       ({ node: task }) => task.block.renderOutput !== undefined,
     )
 
@@ -5999,7 +4688,7 @@ const openSession = Effect.fnUntraced(function* (
     trust._tag === "Trusted" && declaresRender(node)
 
   const nextFilesRequestOf = (node: BlockNode): NextFilesRequest | "rendering" | undefined => {
-    const slot = runbook.slotAt.get(node.index)
+    const slot = runbook().slotAt.get(node.index)
     if (slot === undefined || !rendersOutput(node)) return undefined
     const task = Option.getOrUndefined(slot.runnable)?.node
     const run = runAt(node.index)
@@ -6030,10 +4719,10 @@ const openSession = Effect.fnUntraced(function* (
 
   const noteReadsChanged = (by: Origin | undefined) =>
     inOnePass(() => {
-      for (const node of runbook.document.blocks) {
+      for (const node of runbook().document.blocks) {
         const blockRecord = records.get(node.index)
         if (blockRecord === undefined) continue
-        const slot = runbook.slotAt.get(node.index)
+        const slot = runbook().slotAt.get(node.index)
         // Trusted or not: a record dropped while untrusted would forget an agent's change.
         if (
           (blockRecord.run === undefined && blockRecord.wrote === undefined) ||
@@ -6056,8 +4745,8 @@ const openSession = Effect.fnUntraced(function* (
         const signIns = new Map(had?.signIns)
         let signedIn = false
         for (const [index, names] of walked.names) {
-          const signIn = runbook.slotAt.get(index)?.id
-          const now = runbook.credentialSlotAt.has(index) ? credentials.outputs(index) : undefined
+          const signIn = runbook().slotAt.get(index)?.id
+          const now = runbook().credentialSlotAt.has(index) ? credentials.outputs(index) : undefined
           if (signIn === undefined || now === undefined) continue
           const before = signIns.get(signIn)
           const moved = Array.from(names).filter(
@@ -6104,13 +4793,13 @@ const openSession = Effect.fnUntraced(function* (
 
   const nextFilesToRender = (): ReadonlyArray<number> =>
     inOnePass(() => {
-      const asking = runbook.document.blocks.flatMap((node) => {
+      const asking = runbook().document.blocks.flatMap((node) => {
         const blockRecord = recordAt(node.index)
         const now = nextFilesRequestOf(node)
         if (now === undefined || now === "rendering") {
           unkeep(node.index)
           blockRecord.nextFiles =
-            now === undefined || instructionMode
+            now === undefined || instructionMode()
               ? undefined
               : { asked: undefined, shown: { _tag: "Rendering" }, kept: undefined }
           return []
@@ -6118,7 +4807,7 @@ const openSession = Effect.fnUntraced(function* (
         if (now.key === blockRecord.nextFiles?.asked?.key && !readsAny(node.index, movedPlaces))
           return []
         unkeep(node.index)
-        if (instructionMode) {
+        if (instructionMode()) {
           blockRecord.nextFiles = undefined
           return []
         }
@@ -6152,7 +4841,7 @@ const openSession = Effect.fnUntraced(function* (
         yield* Effect.gen(function* () {
           const read = yield* Effect.result(
             Effect.gen(function* () {
-              const slot = runbook.slotAt.get(index)
+              const slot = runbook().slotAt.get(index)
               const refused =
                 slot === undefined
                   ? undefined
@@ -6242,7 +4931,7 @@ const openSession = Effect.fnUntraced(function* (
   const autoAccept = (index: number, version: NextFilesVersion): Effect.Effect<void> =>
     lock.withPermit(
       Effect.gen(function* () {
-        const slot = runbook.slotAt.get(index)
+        const slot = runbook().slotAt.get(index)
         if (closing() || slot === undefined || !autoAccepts(slot, version)) return
         if (!(yield* options.autoAccept)) return
         const again = yield* keptAgain(slot)
@@ -6256,7 +4945,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const autoAcceptShown = Effect.suspend(() =>
     Effect.forEach(
-      runbook.slots.flatMap((slot) => {
+      runbook().slots.flatMap((slot) => {
         const shown = records.get(slot.index)?.nextFiles?.shown
         return shown?._tag === "Rendered" ? [{ index: slot.index, version: shown.version }] : []
       }),
@@ -6267,7 +4956,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const editedFilesChanged = (from: EditedFiles): Effect.Effect<void> =>
     Effect.forEach(
-      runbook.slots,
+      runbook().slots,
       (slot) =>
         lock.withPermit(
           Effect.gen(function* () {
@@ -6309,7 +4998,7 @@ const openSession = Effect.fnUntraced(function* (
   const drawnTicks = (): ReadonlyMap<TickKey, boolean> =>
     new Map([
       ...loggedShown().flatMap((shown) => [...shownTickedItems(shown)]),
-      ...runbook.authoredTicks,
+      ...runbook().authoredTicks,
     ])
 
   const authoredTickOf = (tick: TickKey): boolean | undefined => drawnTicks().get(tick)
@@ -6331,7 +5020,7 @@ const openSession = Effect.fnUntraced(function* (
   ): Effect.Effect<{ readonly result: A; readonly sequence?: number }> =>
     Effect.clockWith((clock) =>
       Effect.zipWith(options.instructionMode, policyAndAccepting, (on, [policy, accepting]) => {
-        instructionMode = on
+        instructionModeNow = on
         editedPolicy = policy
         autoAccepting = accepting
         const events: EngineEvent[] = []
@@ -6344,7 +5033,7 @@ const openSession = Effect.fnUntraced(function* (
         events.push(...inOnePass(() => derivedOutputChanges()))
         const restarted = restarts(emit)
         const started = credentials.enter(startWith, emit)
-        const asked = credentials.syncRows(emit, !instructionMode)
+        const asked = credentials.syncRows(emit, !instructionMode())
         const reread = viewDataToRead()
         noteReadsChanged(by)
         const rerenderFiles = nextFilesToRender()
@@ -6416,7 +5105,7 @@ const openSession = Effect.fnUntraced(function* (
           : credentials.begin(started, trust.runner.openProvider),
       ),
       Effect.tap(() =>
-        trust._tag === "Trusted" && !instructionMode ? checkResumed(trust.runner) : Effect.void,
+        trust._tag === "Trusted" && !instructionMode() ? checkResumed(trust.runner) : Effect.void,
       ),
       Effect.tap(({ asked }) => credentials.check(asked)),
       Effect.tap(({ reread }) =>
@@ -6438,7 +5127,7 @@ const openSession = Effect.fnUntraced(function* (
     )
 
   const sourceRunOf = (block: BlockId): SourceRun => {
-    const slot = runbook.slots.find((candidate) => candidate.id === block)
+    const slot = runbook().slots.find((candidate) => candidate.id === block)
     const status = slot === undefined ? undefined : statusOf(slot)
     if (slot !== undefined && status?._tag === "Done")
       return { _tag: "Done", outputs: outputsPublished(slot) ?? new Map() }
@@ -6447,8 +5136,8 @@ const openSession = Effect.fnUntraced(function* (
     return status?._tag === "Failed" ? { _tag: "Failed" } : { _tag: "Pending" }
   }
 
-  const store = makeCredentialStore(runbook.credentialSlots.map((slot) => slot.id))
-  const credentials = makeCredentials(runbook.credentialSlots, {
+  const store = makeCredentialStore(runbook().credentialSlots.map((slot) => slot.id))
+  const credentials = makeCredentials(runbook().credentialSlots, {
     update,
     unlocked: (work) =>
       Effect.acquireUseRelease(
@@ -6457,7 +5146,7 @@ const openSession = Effect.fnUntraced(function* (
         () => lock.take(1),
       ),
     usersOf: (block) => {
-      const slot = runbook.slots.find((candidate) => candidate.id === block)
+      const slot = runbook().slots.find((candidate) => candidate.id === block)
       return slot === undefined ? [] : usersRunning(slot)
     },
     closing,
@@ -6481,20 +5170,49 @@ const openSession = Effect.fnUntraced(function* (
     network: options.network,
     rereadTrust: options.rereadTrust,
     resuming: resume?.credentials ?? new Map(),
-    secretsRead: credentialSecretsOf,
+    secretsRead: (block) => credentialSecretsOf(block),
     roles: (block) => {
-      const target = runbook.slots.find((candidate) => candidate.id === block)
+      const target = runbook().slots.find((candidate) => candidate.id === block)
       const credential =
-        target === undefined ? undefined : runbook.credentialSlotAt.get(target.index)
+        target === undefined ? undefined : runbook().credentialSlotAt.get(target.index)
       return credential === undefined ? [] : rolesOfCredential(credential)
     },
   })
+
+  const sessionReads = makeReads({
+    options,
+    tally,
+    runbook,
+    records,
+    runAt,
+    credentials,
+    trusted,
+    instructionMode,
+    liveWaits,
+    renderOfValue,
+  })
+  const { inOnePass, readingAs, readsAPress, outputsMoved } = sessionReads
+  const { formNowAt, submitStateOf, readFormAt, signInFormAt, readsLive, valueSourcesOf } =
+    sessionReads
+  const { formSourcesOf, fillSourcesOf, rolesOfCredential, rolesNeededBy, ignoresTargetsOf } =
+    sessionReads
+  const { credentialRequestOf, credentialSecretsOf, credentialInstructionOf } = sessionReads
+  const { outputsPublished, outputsAsRead, outputRead, referenceReaderOf, derivedOutputs } =
+    sessionReads
+  const { readsAsSubmitted, earlierRunOf, keptAt } = sessionReads
+  const { mayHide, conditionMetAt, hiddenAt, hiddenByAt } = sessionReads
+  const { emptyInputsIn, renderingRead, stillRendering, unsubmittedReadBy, unsubmittedFor } =
+    sessionReads
+  const { unsubmittedHolding, reviewFor, blockersOf, usersRunning } = sessionReads
+  const { waitsOf, notReady, statusOf, lifecycleStatusOf } = sessionReads
+  const { repositoryRunOf, repositoryFor, readsFor, walkReads, readsOf, upstreamOf } = sessionReads
+  const { formsReadThrough, sensitiveNameRefusal } = sessionReads
 
   const saving = yield* makeSaving({
     rows: ROWS,
     saver,
     resume,
-    runbook: () => runbook,
+    runbook,
     recordOf: (index) => records.get(index),
     credentials,
     store,
@@ -6512,7 +5230,7 @@ const openSession = Effect.fnUntraced(function* (
   const isCurrent = (run: Run) => runAt(run.slot.index) === run
 
   const holderOf = (run: Run): Slot | undefined => {
-    for (const [index, held] of records) if (held.run === run) return runbook.slotAt.get(index)
+    for (const [index, held] of records) if (held.run === run) return runbook().slotAt.get(index)
     return undefined
   }
 
@@ -6594,67 +5312,6 @@ const openSession = Effect.fnUntraced(function* (
       })
     })
 
-  const walkReads = (slot: Slot) => {
-    const isForm = (index: number) => ifClass(runbook.document.blocks[index], "form") !== undefined
-    const places = new Set([
-      ...valueSourcesOf(slot.node),
-      ...slot.readsOutputs.map((from) => from.index).filter(isForm),
-    ])
-    const sources = new Set<number>()
-    /** The output names read of each block, by this one and by the forms it reads through. */
-    const names = new Map<number, Set<string>>()
-    const named = (index: number, keys: ReadonlySet<string>) =>
-      names.set(index, new Set([...(names.get(index) ?? []), ...keys]))
-    for (const place of places) {
-      for (const { index, keys } of runbook.slotAt.get(place)?.readsOutputs ?? [])
-        named(index, keys)
-      const node = runbook.document.blocks[place]
-      if (node !== undefined)
-        for (const from of inputsReadBy(node, runbook.blockIndices)) places.add(from.index)
-      const form = readFormAt(place)
-      if (form === undefined) continue
-      for (const [block, keys] of readByForm(form)) {
-        const index = runbook.blockIndices.get(block)
-        if (index === undefined) continue
-        named(index, keys)
-        ;(isForm(index) ? places : sources).add(index)
-      }
-    }
-    return { places, sources, names }
-  }
-
-  const readsOf = (
-    slot: Slot,
-    { places, sources } = walkReads(slot),
-  ): ReadonlyArray<ReadSource> => {
-    return [
-      ...Array.from(places, (index) => readFormAt(index)),
-      ...Array.from(sources, (index) =>
-        runbook.credentialSlotAt.has(index)
-          ? credentials.stateOf(index)
-          : outputsOfRun(runAt(index)),
-      ),
-    ]
-  }
-
-  const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
-    const indices = new Set<number>()
-    for (const { id: block } of slot.node.shared.envFrom ?? []) {
-      const from = runbook.slots.find((candidate) => candidate.id === block)
-      if (from !== undefined) indices.add(from.index)
-    }
-    for (const { index } of slot.readsOutputs) indices.add(index)
-    for (const { target, blocker } of slot.waits)
-      if (blocker.capability === "git-credential") indices.add(target)
-    return Array.from(indices, (index) => ({
-      credential: runbook.credentialSlotAt.has(index) ? credentials.stateOf(index) : undefined,
-      roleIds: runbook.credentialSlotAt.has(index)
-        ? Object.fromEntries(credentials.roleEnv(index))
-        : {},
-      form: readFormAt(index),
-    }))
-  }
-
   const approvalWaits = (approval: ApprovalId): boolean =>
     Array.from(waitingRuns).some(
       (wait) => wait.approval === approval && !isStopped(wait) && !wait.second,
@@ -6692,7 +5349,7 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const copyFor = (slot: Slot): number | undefined =>
-    runbook.scriptBlocks.has(slot.index) ? runbook.copy.version : undefined
+    runbook().scriptBlocks.has(slot.index) ? runbook().copy.version : undefined
 
   const stopAsked = (slot: Slot, action: StopAsked["action"]): StopAsked => {
     const { run, form, markedDone } = recordAt(slot.index)
@@ -7036,90 +5693,6 @@ const openSession = Effect.fnUntraced(function* (
           on ? Effect.fail(new InstructionModeOn({ command: request._tag })) : Effect.void,
         )
 
-  const outputsPublished = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
-    world === "now" ? outputsLogged(slot) : outputsInWorld(slot)
-
-  const outputsLogged = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
-    outputsOfRun(runAt(slot.index)) ?? records.get(slot.index)?.published
-
-  const outputsInWorld = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
-    inOnePass(({ published }) => {
-      if (!published.has(slot.index)) {
-        published.set(slot.index, undefined)
-        published.set(
-          slot.index,
-          typeof world !== "string" ? derivedAsAsked(slot, world) : derivedOnceTrusted(slot),
-        )
-      }
-      return published.get(slot.index)
-    })
-
-  const derivedAsAsked = (
-    slot: Slot,
-    press: Press,
-  ): ReadonlyMap<string, Held<string>> | undefined => {
-    switch (slot.node.class) {
-      case "form":
-        return press.gave.has(slot.index)
-          ? derivedOutputs(slot, press.forms.get(slot.index)?.now)
-          : undefined
-      case "credential":
-        return renewed(slot, press.outputs.get(slot.index))
-      case "display":
-      case "task":
-        return press.outputs.get(slot.index)
-    }
-  }
-
-  const renewed = (
-    slot: Slot,
-    then: ReadonlyMap<string, Held<string>> | undefined,
-  ): ReadonlyMap<string, Held<string>> | undefined => {
-    const credential = runbook.credentialSlotAt.get(slot.index)
-    const now = outputsLogged(slot)
-    if (credential === undefined || then === undefined || now === undefined) return then
-    const declared = credential.node.block.outputs(credential.node.props)
-    return new Map(
-      Array.from(then, ([key, value]) => [
-        key,
-        (declared[key]?.renews === true ? now.get(key) : undefined) ?? value,
-      ]),
-    )
-  }
-
-  const derivedOnceTrusted = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined => {
-    switch (slot.node.class) {
-      case "form":
-        return statusOf(slot)?._tag === "Done" || readsAsSubmitted(slot)
-          ? derivedOutputs(slot)
-          : undefined
-      case "credential": {
-        if (statusOf(slot)?._tag !== "Done" || !credentials.comesBack(slot.index))
-          return outputsLogged(slot)
-        const request = credentialRequestOf(slot)
-        return credentials.savedOutputs(
-          slot.index,
-          Result.isSuccess(request) ? request.success : undefined,
-        )
-      }
-      case "display":
-      case "task":
-        return outputsLogged(slot)
-    }
-  }
-
-  const earlierRunOf = (slot: Slot): boolean => {
-    const run = runAt(slot.index)
-    return (
-      slot.readsOutsideState && run?.fromEarlierRun === true && (outputsOfRun(run)?.size ?? 0) > 0
-    )
-  }
-
-  const keptAt = (index: number): ReadonlyMap<string, Held<string>> | undefined => {
-    const state = runAt(index)?.state
-    return state?._tag === "Failed" ? Option.getOrUndefined(state.kept) : undefined
-  }
-
   /** Logs the run's lines not yet sent. */
   const flush = (run: Run, emit: (event: EngineEvent) => void) => {
     const start = Math.max(run.flushed, run.log.start())
@@ -7305,9 +5878,9 @@ const openSession = Effect.fnUntraced(function* (
     roleIds: ReadonlyMap<BlockId, ReadonlyMap<string, string>>,
   ): Effect.Effect<ReadonlyArray<EnvSource>> =>
     Effect.forEach(slot.node.shared.envFrom ?? [], ({ id: block }) => {
-      const target = runbook.slots.find((candidate) => candidate.id === block)
+      const target = runbook().slots.find((candidate) => candidate.id === block)
       const credential =
-        target === undefined ? undefined : runbook.credentialSlotAt.get(target.index)
+        target === undefined ? undefined : runbook().credentialSlotAt.get(target.index)
       const roles = roleIds.get(block)
       if (target !== undefined && credential !== undefined && roles !== undefined)
         return Effect.succeed(
@@ -7323,7 +5896,7 @@ const openSession = Effect.fnUntraced(function* (
     slot: Slot,
   ): Effect.Effect<Option.Option<GitCredentialRef>, TaskFailed> => {
     const wait = slot.waits.find(({ blocker }) => blocker.capability === "git-credential")
-    const credential = wait === undefined ? undefined : runbook.credentialSlotAt.get(wait.target)
+    const credential = wait === undefined ? undefined : runbook().credentialSlotAt.get(wait.target)
     const map = credential?.block.gitCredential
     if (wait === undefined || credential === undefined || map === undefined)
       return Effect.succeed(Option.none())
@@ -7347,7 +5920,7 @@ const openSession = Effect.fnUntraced(function* (
         ? `${name} from ${earlier} is left out, as ${later}, later in envFrom, sets its own login and gives no ${name}.`
         : `${name} is set by both ${earlier} and ${later} in envFrom. The run gets ${later}'s, the later one.`,
       location: {
-        file: runbook.document.file,
+        file: runbook().document.file,
         span: slot.node.span,
         block: saidBlock({
           tag: slot.node.tag,
@@ -7612,8 +6185,8 @@ const openSession = Effect.fnUntraced(function* (
       sensitive: sensitiveNames(slot.node.shared.env ?? {}, referenceReaderOf(slot)),
       roleIds: new Map(
         (slot.node.shared.envFrom ?? []).flatMap(({ id: block }) => {
-          const index = runbook.blockIndices.get(block)
-          return index !== undefined && runbook.credentialSlotAt.has(index)
+          const index = runbook().blockIndices.get(block)
+          return index !== undefined && runbook().credentialSlotAt.has(index)
             ? [[block, credentials.roleEnv(index)] as const]
             : []
         }),
@@ -7826,7 +6399,8 @@ const openSession = Effect.fnUntraced(function* (
       case "display":
         return []
       case "credential":
-        return runbook.credentialSlotAt.has(slot.index) && credentials.taken(slot.index).length > 0
+        return runbook().credentialSlotAt.has(slot.index) &&
+          credentials.taken(slot.index).length > 0
           ? ["credential"]
           : []
       case "form":
@@ -7981,9 +6555,9 @@ const openSession = Effect.fnUntraced(function* (
   const envLayersNamed = (slot: Slot): ReadonlyArray<EnvLayer<string>> => {
     const named = (names: Iterable<string>) => new Map(Array.from(names, (name) => [name, name]))
     return (slot.node.shared.envFrom ?? []).flatMap(({ id: block }): EnvLayer<string>[] => {
-      const target = runbook.slots.find((candidate) => candidate.id === block)
+      const target = runbook().slots.find((candidate) => candidate.id === block)
       if (target === undefined) return []
-      const credential = runbook.credentialSlotAt.get(target.index)?.block
+      const credential = runbook().credentialSlotAt.get(target.index)?.block
       if (credential === undefined) {
         const state = runAt(target.index)?.state
         return state?._tag === "Done"
@@ -8052,14 +6626,14 @@ const openSession = Effect.fnUntraced(function* (
 
   const refreshOnDisk = (emit: (event: EngineEvent) => void, read?: ReadonlySet<RunbookPath>) => {
     const seen = new Set<BlockId>()
-    for (const slot of runbook.slots) {
+    for (const slot of runbook().slots) {
       if (seen.has(slot.id)) continue
       seen.add(slot.id)
       const paths = pathsOf(slot)
       if (read !== undefined && !paths.some((named) => read.has(named))) continue
       const blockRecord = recordAt(slot.index)
       const was = blockRecord.onDisk
-      const now = filesOnDiskOf(paths, runbook.files, disk)
+      const now = filesOnDiskOf(paths, runbook().files, disk)
       blockRecord.onDisk = now
       if (JSON.stringify(now) !== JSON.stringify(was))
         emit({ _tag: "FilesOnDiskChanged", block: slot.id })
@@ -8075,11 +6649,11 @@ const openSession = Effect.fnUntraced(function* (
     const form = blockForm?.now
     const outputs = outputsPublished(slot)
     const credential =
-      runbook.credentialSlotAt.has(slot.index) && credentials.waitingFor(slot.index) === undefined
+      runbook().credentialSlotAt.has(slot.index) && credentials.waitingFor(slot.index) === undefined
         ? credentials.shown(slot.index, credentials.stateOf(slot.index))
         : undefined
-    const taken = runbook.credentialSlotAt.has(slot.index) ? credentials.taken(slot.index) : []
-    const noun = runbook.credentialSlotAt.get(slot.index)?.block.reach?.noun
+    const taken = runbook().credentialSlotAt.has(slot.index) ? credentials.taken(slot.index) : []
+    const noun = runbook().credentialSlotAt.get(slot.index)?.block.reach?.noun
     const instruction = instructionOf(slot)
     const labels = labelsFor(slot)
     const sections = form === undefined ? [] : sectionsOf(form)
@@ -8178,40 +6752,42 @@ const openSession = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         // A file missing before and outside the folder now hashes the same, and reads differently.
         if (
-          next.document.hash.combined === runbook.document.hash.combined &&
-          sameFiles(next.files, runbook.files)
+          next.document.hash.combined === runbook().document.hash.combined &&
+          sameFiles(next.files, runbook().files)
         ) {
-          const copy = copyOf(next.runbookFolder, roots.runbook, runbook.copy)
-          const copyChanged = copy.version !== runbook.copy.version
-          runbook = { ...runbook, copy }
+          const copy = copyOf(next.runbookFolder, roots.runbook, runbook().copy)
+          const copyChanged = copy.version !== runbook().copy.version
+          runbookHeld = { ...runbook(), copy }
           const { warnings } = next.document
-          const warned = !sameWarnings(warnings, runbook.document.warnings)
+          const warned = !sameWarnings(warnings, runbook().document.warnings)
           if (copyChanged || warned)
             yield* update((emit) => {
               if (!warned) return
-              runbook = {
-                ...runbook,
-                document: { ...runbook.document, warnings },
-                documentView: { ...runbook.documentView, warnings },
+              runbookHeld = {
+                ...runbook(),
+                document: { ...runbook().document, warnings },
+                documentView: { ...runbook().documentView, warnings },
               }
-              emit({ _tag: "DocumentChanged", hash: runbook.document.hash.combined })
+              emit({ _tag: "DocumentChanged", hash: runbook().document.hash.combined })
             })
           return { _tag: "Unchanged" } as const
         }
         const [first, ...rest] = runningIds()
         if (first !== undefined) return { _tag: "Running", blocks: [first, ...rest] } as const
         const sizesBefore = storeSizes()
-        const hashChanged = next.document.hash.combined !== runbook.document.hash.combined
+        const hashChanged = next.document.hash.combined !== runbook().document.hash.combined
 
         const read = yield* readBlocks(next.document, next.texts, next.patterns)
         const taken = holdRunbook(
           next,
           read,
-          copyOf(next.runbookFolder, roots.runbook, runbook.copy),
+          copyOf(next.runbookFolder, roots.runbook, runbook().copy),
         )
-        const before = new Map([...runbook.slots].reverse().map((slot) => [slot.id, slot]))
+        const before = new Map([...runbook().slots].reverse().map((slot) => [slot.id, slot]))
         const still = new Set(taken.slots.map((slot) => slot.id))
-        const removed = runbook.slots.filter((slot) => !still.has(slot.id)).map((slot) => slot.id)
+        const removed = runbook()
+          .slots.filter((slot) => !still.has(slot.id))
+          .map((slot) => slot.id)
         const kept = new Set(
           taken.slots.flatMap((slot) => {
             const was = before.get(slot.id)
@@ -8221,7 +6797,10 @@ const openSession = Effect.fnUntraced(function* (
               key !== undefined &&
               key === keepKeyOf(was.node) &&
               sameUneditedPrefills(nowBefore ?? [], read.forms.get(slot.index) ?? []) &&
-              sameRecord(runbook.fileHashes.get(slot.id) ?? {}, taken.fileHashes.get(slot.id) ?? {})
+              sameRecord(
+                runbook().fileHashes.get(slot.id) ?? {},
+                taken.fileHashes.get(slot.id) ?? {},
+              )
               ? [slot.id]
               : []
           }),
@@ -8230,7 +6809,7 @@ const openSession = Effect.fnUntraced(function* (
 
         reloading = true
         const stopping = yield* update((emit) => {
-          for (const slot of runbook.slots) {
+          for (const slot of runbook().slots) {
             if (isKept(slot.id)) continue
             const ran = outputsOfRun(runAt(slot.index)) !== undefined
             if (ran || (!still.has(slot.id) && records.get(slot.index)?.published !== undefined))
@@ -8248,7 +6827,7 @@ const openSession = Effect.fnUntraced(function* (
             }
           }
           const unnamed = new Map(
-            runbook.document.blocks.flatMap((node) => {
+            runbook().document.blocks.flatMap((node) => {
               const had = records.get(node.index)
               const asked = had?.viewData?.asked
               return node.id === undefined && had?.viewData !== undefined && asked !== undefined
@@ -8291,9 +6870,9 @@ const openSession = Effect.fnUntraced(function* (
                 : { ...trust, chosen: trust.chosen && takenFor !== "watcher" }
           const stopped = credentials.reload(taken.credentialSlots, kept)
           store.useBlocks(taken.credentialSlots.map((slot) => slot.id))
-          runbook = taken
-          for (const named of disk.keys()) if (!runbook.files.has(named)) disk.delete(named)
-          const hash = runbook.document.hash.combined
+          runbookHeld = taken
+          for (const named of disk.keys()) if (!runbook().files.has(named)) disk.delete(named)
+          const hash = runbook().document.hash.combined
           emit({ _tag: "DocumentChanged", hash })
           emit({ _tag: "TrustChanged", trust: trustState() })
           for (const slot of formsChanged) {
@@ -8302,7 +6881,7 @@ const openSession = Effect.fnUntraced(function* (
               logFields(slot, fieldViews(form, formSourcesOf(slot.index)), emit)
           }
           refreshOnDisk(emit)
-          for (const node of runbook.document.blocks) {
+          for (const node of runbook().document.blocks) {
             const was = node.id === undefined ? unnamed.get(node.index) : undefined
             const now = was === undefined ? undefined : viewDataAskOf(node)
             if (was === undefined || now === undefined || now === "rendering") continue
@@ -8318,7 +6897,7 @@ const openSession = Effect.fnUntraced(function* (
         yield* update(() => undefined)
         yield* PubSub.publish(changed, undefined)
         tally.reloaded({
-          blocks: runbook.document.blocks.length,
+          blocks: runbook().document.blocks.length,
           before: sizesBefore,
           stores: storeSizes(),
         })
@@ -8331,7 +6910,7 @@ const openSession = Effect.fnUntraced(function* (
     files: ReadonlyMap<RunbookPath, FileFact>,
     folder: RunbookFolderRead | undefined,
   ): ParseResult => {
-    const started = startParse(text, registry, { file: runbook.document.file, appVersion })
+    const started = startParse(text, registry, { file: runbook().document.file, appVersion })
     return started.finish(files, started.readsFolder ? folder : undefined)
   }
 
@@ -8365,7 +6944,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const folderIfCopied = (folder: Effect.Effect<RunbookFolderRead>) =>
     Effect.suspend((): Effect.Effect<RunbookFolderRead | undefined> =>
-      runbook.copy.read === undefined ? Effect.succeed(undefined) : folder,
+      runbook().copy.read === undefined ? Effect.succeed(undefined) : folder,
     )
 
   const attempt = (
@@ -8384,10 +6963,10 @@ const openSession = Effect.fnUntraced(function* (
               new Map(
                 Array.from(read.files, ([named, fact]) => [
                   named,
-                  runbook.files.get(named) ?? fact,
+                  runbook().files.get(named) ?? fact,
                 ]),
               ),
-              runbook.copy.read ?? read.runbookFolder,
+              runbook().copy.read ?? read.runbookFolder,
             )
       const refusedHash = lastRead === undefined ? undefined : runbookHash(lastRead)
       reloadHold =
@@ -8446,13 +7025,13 @@ const openSession = Effect.fnUntraced(function* (
         ),
       ),
     summary: () => {
-      const { title } = runbook.document.frontMatter
+      const { title } = runbook().document.frontMatter
       return {
         session: id,
         name: sessionName,
-        path: runbook.document.file,
+        path: runbook().document.file,
         ...(title === undefined ? {} : { title }),
-        blocks: runbook.slots.length,
+        blocks: runbook().slots.length,
       }
     },
 
@@ -8461,15 +7040,15 @@ const openSession = Effect.fnUntraced(function* (
     view: () => ({
       session: id,
       name: sessionName,
-      path: runbook.document.file,
-      ...(runbook.document.frontMatter.title === undefined
+      path: runbook().document.file,
+      ...(runbook().document.frontMatter.title === undefined
         ? {}
-        : { title: runbook.document.frontMatter.title }),
+        : { title: runbook().document.frontMatter.title }),
       ...lastLogged(),
       trust: trustState(),
-      blocks: inOnePass(() => runbook.slots.map(summaryOf)),
+      blocks: inOnePass(() => runbook().slots.map(summaryOf)),
       shown: loggedShown(),
-      warnings: runbook.document.warnings,
+      warnings: runbook().document.warnings,
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
       ...(previousFinished === undefined ? {} : { previousFinished }),
       ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
@@ -8481,11 +7060,11 @@ const openSession = Effect.fnUntraced(function* (
       ...viewTicks(),
     }),
 
-    documentView: () => runbook.documentView,
+    documentView: () => runbook().documentView,
 
     trust: (hash, runner) =>
       update((emit): TrustResult => {
-        const current = runbook.document.hash.combined
+        const current = runbook().document.hash.combined
         if (hash !== current) return { _tag: "HashChanged", current }
         if (trust._tag === "Trusted") {
           trust = { ...trust, chosen: true }
@@ -8497,7 +7076,7 @@ const openSession = Effect.fnUntraced(function* (
         return { _tag: "Trusted" }
       }),
 
-    documentHash: () => runbook.document.hash,
+    documentHash: () => runbook().document.hash,
 
     rememberedTrust: (hashes) =>
       update((emit) =>
@@ -8571,15 +7150,15 @@ const openSession = Effect.fnUntraced(function* (
     // No lock: it reads slot, `texts` and `documentView` in one sync step, as a reload sets them.
     getScriptFiles: (block) =>
       Effect.suspend(() => {
-        const slot = runbook.slots.find((candidate) => candidate.id === block)
+        const slot = runbook().slots.find((candidate) => candidate.id === block)
         if (slot === undefined) return Effect.fail(new UnknownBlock({ session: id, block }))
         const scripted = Option.getOrUndefined(slot.runnable)?.node
         return Effect.succeed({
-          document: runbook.documentView.hash,
+          document: runbook().documentView.hash,
           files:
             scripted === undefined
               ? []
-              : heldScriptFiles(scripted, runbook.texts.get(slot.index) ?? NO_FILES).map(
+              : heldScriptFiles(scripted, runbook().texts.get(slot.index) ?? NO_FILES).map(
                   (held): ScriptFile => ({
                     ...held,
                     language: scriptLanguageOf(scripted, held.text),
@@ -8601,7 +7180,7 @@ const openSession = Effect.fnUntraced(function* (
         const signIn =
           suggest === undefined
             ? undefined
-            : signInFor(runbook.document.blocks, slot.node.shared, suggest.provider)
+            : signInFor(runbook().document.blocks, slot.node.shared, suggest.provider)
         if (suggest === undefined || signIn === undefined)
           return yield* refuse("noSuggest", `${block} suggests nothing for "${said(named)}".`)
         if (trust._tag === "Untrusted")
@@ -8623,14 +7202,14 @@ const openSession = Effect.fnUntraced(function* (
         )
           return { _tag: "NotOffered" }
         const login = () => {
-          const at = runbook.blockIndices.get(from)
+          const at = runbook().blockIndices.get(from)
           return at === undefined ? undefined : credentials.login(at)
         }
         if (list === undefined || login() === undefined) return { _tag: "SignIn", block: from }
         const parent = () => {
           if (suggest.parent === undefined) return undefined
           // A Reload while a list is read can move the block, or take it away.
-          const now = runbook.slots.find((each) => each.id === slot.id)
+          const now = runbook().slots.find((each) => each.id === slot.id)
           return now === undefined ? { waitsFor: suggest.parent } : parentRead(now, suggest.parent)
         }
         const answer = yield* Effect.timeoutOption(
@@ -8760,7 +7339,7 @@ const openSession = Effect.fnUntraced(function* (
             )
           if (parsed._tag === "Parsed")
             for (const [named, fact] of parsed.files)
-              if (runbook.files.has(named)) disk.set(named, fact)
+              if (runbook().files.has(named)) disk.set(named, fact)
           return attempt(parsed, files, by)
         })
         return by === "reread" ? askedByPerson(reloaded) : reloaded
@@ -8771,7 +7350,7 @@ const openSession = Effect.fnUntraced(function* (
           update((emit) => {
             const read = new Set<RunbookPath>()
             for (const [named, fact] of facts) {
-              if (!runbook.files.has(named)) continue
+              if (!runbook().files.has(named)) continue
               disk.set(named, fact)
               read.add(named)
             }
@@ -8781,7 +7360,7 @@ const openSession = Effect.fnUntraced(function* (
 
       reloadFolder: (folder) =>
         readThenTake(folderIfCopied(folder), (read) =>
-          read === undefined || runbook.copy.read === undefined
+          read === undefined || runbook().copy.read === undefined
             ? Effect.void
             : Effect.gen(function* () {
                 const waiting = reloadHold
@@ -8791,7 +7370,7 @@ const openSession = Effect.fnUntraced(function* (
                     read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
                   }
                 yield* takeDocument(
-                  yield* parseHeld(runbook.source, new Map(runbook.files), read),
+                  yield* parseHeld(runbook().source, new Map(runbook().files), read),
                   "watcher",
                 )
               }),
@@ -8828,12 +7407,12 @@ const openSession = Effect.fnUntraced(function* (
         Effect.gen(function* () {
           const slot = yield* byId(block)
           if (recordAt(slot.index).onDisk?.hash !== hash) return { _tag: "NotShown" } as const
-          const files = new Map(runbook.files)
+          const files = new Map(runbook().files)
           for (const named of pathsOf(slot)) {
             const fact = disk.get(named)
             if (fact !== undefined) files.set(named, fact)
           }
-          const next = parseWith(runbook.source, files, read ?? runbook.copy.read)
+          const next = parseWith(runbook().source, files, read ?? runbook().copy.read)
           if (next._tag === "Invalid") return { _tag: "Invalid", errors: next.errors } as const
           const mended = filesNamedBy(slot)
           const taken = yield* takeDocument(next, "person")
@@ -8848,7 +7427,7 @@ const openSession = Effect.fnUntraced(function* (
         const policy = yield* options.editedFiles
         const autoAcceptOn = yield* options.autoAccept
         const instruction = yield* options.instructionMode
-        const slot = runbook.slots.find((candidate) => candidate.id === block)
+        const slot = runbook().slots.find((candidate) => candidate.id === block)
         if (slot === undefined) return yield* new UnknownBlock({ session: id, block })
         const blockRecord = records.get(slot.index)
         const { kept, shown } = blockRecord?.nextFiles ?? {}
@@ -9292,7 +7871,7 @@ const openSession = Effect.fnUntraced(function* (
               class: slot.node.class,
               expected: ["credential"],
             })
-          if (!runbook.credentialSlotAt.has(slot.index))
+          if (!runbook().credentialSlotAt.has(slot.index))
             return { _tag: "NotAllowed", state: "Misconfigured" } as const
           const state = credentials.stateOf(slot.index)
           const approved = asks ? approvedAction(action, state) : undefined
@@ -9452,14 +8031,14 @@ const openSession = Effect.fnUntraced(function* (
 
     outputs: () =>
       Object.fromEntries(
-        runbook.slots.flatMap((slot) => {
+        runbook().slots.flatMap((slot) => {
           const outputs = outputsPublished(slot)
           return outputs === undefined ? [] : [[slot.id, outputsView(outputs)]]
         }),
       ),
 
     repositories: () =>
-      runbook.slots.flatMap((slot) => {
+      runbook().slots.flatMap((slot) => {
         const state = runAt(slot.index)?.state
         return state?._tag === "Done" ? Option.toArray(state.repository) : []
       }),
@@ -9480,7 +8059,7 @@ const openSession = Effect.fnUntraced(function* (
           if (closing()) return
           yield* update(denyAll)
           closeState = "closing"
-          yield* Effect.forEach(runbook.slots, (slot) => stop(slot, "keep"), {
+          yield* Effect.forEach(runbook().slots, (slot) => stop(slot, "keep"), {
             concurrency: "unbounded",
             discard: true,
           })
@@ -9496,7 +8075,7 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   yield* update((emit) => {
-    for (const slot of runbook.slots) {
+    for (const slot of runbook().slots) {
       const form = formNowAt(slot.index)
       if (form !== undefined) logFields(slot, fieldViews(form, formSourcesOf(slot.index)), emit)
       const run = runAt(slot.index)
@@ -9513,8 +8092,8 @@ const openSession = Effect.fnUntraced(function* (
     yield* Effect.forkIn(
       options.watch(
         session,
-        () => runbook.files,
-        () => runbook.copy.read?._tag === "Read",
+        () => runbook().files,
+        () => runbook().copy.read?._tag === "Read",
       ),
       scope,
     )

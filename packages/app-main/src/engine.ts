@@ -13,7 +13,7 @@ import { FolderOpener } from "@runbooks/core/domain/system/folderOpener"
 import { PathPicker } from "@runbooks/core/domain/system/pathPicker"
 import { RecentSessions } from "@runbooks/core/domain/system/recentSessions"
 import type { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
-import { TrustedCustomCa } from "@runbooks/core/domain/system/customCa"
+import { TrustedCustomCa } from "@runbooks/core/trustedCustomCa"
 import {
   type Engine,
   type LiveEnvironment,

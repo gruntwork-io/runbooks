@@ -336,6 +336,32 @@ describe("each file of the core and the blocks", () => {
   })
 })
 
+const reachesTheEngine = ({ files }: ImportGraph) =>
+  files.filter(({ name }) => name.startsWith("packages/core/src/engine/")).map(chain)
+
+describe("each file under the engine", () => {
+  const files = [
+    ...new Bun.Glob("packages/core/src/{domain,services,credential,errors}/**/*.{ts,tsx}").scanSync(
+      {
+        cwd: REPO,
+      },
+    ),
+  ]
+    .filter((file) => !/\.test\.tsx?$/.test(file))
+    .sort()
+
+  it("is found", () => {
+    expect(files).toContain("packages/core/src/domain/files/shapes.ts")
+    expect(files).toContain("packages/core/src/services/GitClient.ts")
+    expect(files).toContain("packages/core/src/credential/plugin.ts")
+    expect(files).toContain("packages/core/src/errors/bug.ts")
+  })
+
+  it.each(files)("%s reaches no file of the engine, types included", (file) => {
+    expect(reachesTheEngine(importGraph(REPO, file, { types: true }))).toEqual([])
+  })
+})
+
 describe("each file of the window", () => {
   const files = [...new Bun.Glob("packages/app-renderer/src/**/*.{ts,tsx}").scanSync({ cwd: REPO })]
     .filter(

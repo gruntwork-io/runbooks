@@ -16,7 +16,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { IDENTIFIER } from "../../document/envName.ts"
 import { MAX_NAME_CHARS } from "../../document/nameLimit.ts"
-import { LIMITS } from "../../engine/protocol.ts"
+import { LIMITS } from "../../limits.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
 import { FileSystem, temporaryFolder } from "../../services/FileSystem.ts"
 import { type CutLine, linesCut, ProcessSpawner } from "../../services/ProcessSpawner.ts"
