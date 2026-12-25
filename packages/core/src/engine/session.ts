@@ -3125,15 +3125,18 @@ const openSession = Effect.fnUntraced(function* (
     const run = runAt(index)
     return run === undefined ? records.get(index)?.wrote : wroteOf(run)
   }
-  const turnSeed = (index: number, seed: Written | undefined, turned: Owning) => {
-    if (seed === undefined || !("seeded" in seed)) return
+  const setWritten = (index: number, written: Written) => {
     const run = runAt(index)
     if (run !== undefined) {
-      run.written = turned
+      run.written = written
       return
     }
     const record = records.get(index)
-    if (record?.wrote !== undefined) record.wrote = { ...record.wrote, written: turned }
+    if (record?.wrote !== undefined) record.wrote = { ...record.wrote, written }
+  }
+  const turnSeed = (index: number, seed: Written | undefined, turned: Owning) => {
+    if (seed === undefined || !("seeded" in seed)) return
+    setWritten(index, turned)
   }
   let nextRequestOrder = 0
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
@@ -3937,15 +3940,12 @@ const openSession = Effect.fnUntraced(function* (
       return
     }
     if (sameKeeps(had, now)) return
-    const next: Written = {
+    setWritten(index, {
       output: render.output,
       files: ownedIn(written, render.output),
       kept: now,
       ...cutIn(written, render.output),
-    }
-    if (blockRecord.run !== undefined) blockRecord.run.written = next
-    else if (blockRecord.wrote !== undefined)
-      blockRecord.wrote = { ...blockRecord.wrote, written: next }
+    })
   }
 
   const settleReadsChanged = (index: number, render: KeptRender | undefined) => {
@@ -5704,6 +5704,14 @@ const openSession = Effect.fnUntraced(function* (
       emit({ _tag: "LogLines", block: run.slot.id, run: run.id, offset: start + at, lines: batch })
   }
 
+  const logRestored = (slot: Slot, emit: (event: EngineEvent) => void) => {
+    const run = runAt(slot.index)
+    if (run === undefined) return
+    flush(run, emit)
+    if (run.state._tag === "Done")
+      emit({ _tag: "OutputsPublished", block: slot.id, outputs: outputsView(run.state.outputs) })
+  }
+
   const holdOutput = (
     state: Running,
     runnable: Runnable,
@@ -6383,12 +6391,22 @@ const openSession = Effect.fnUntraced(function* (
     return Effect.as(Scope.close(run.state.scope, Exit.void), true)
   }
 
+  const dropRun = (slot: Slot, emit: (event: EngineEvent) => void) => {
+    const blockRecord = recordAt(slot.index)
+    const { run } = blockRecord
+    if (run === undefined) return
+    if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
+    if (Option.exists(slot.runnable, ({ node }) => node.block.renderOutput !== undefined))
+      blockRecord.wrote = wroteOf(run)
+    blockRecord.run = undefined
+  }
+
   const reset = (slot: Slot) =>
     Effect.andThen(
       stop(slot, "drop"),
       update((emit) => {
         const blockRecord = recordAt(slot.index)
-        const { form, run } = blockRecord
+        const { form } = blockRecord
         if (form !== undefined && form.submit.state !== "never")
           form.submit = { state: "reset", last: form.submit.last }
         clearNotices(slot, emit)
@@ -6399,11 +6417,7 @@ const openSession = Effect.fnUntraced(function* (
         blockRecord.viewData = undefined
         blockRecord.held = NOTHING_KEPT
         blockRecord.wroteNothing = false
-        if (run === undefined) return
-        if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
-        if (Option.exists(slot.runnable, ({ node }) => node.block.renderOutput !== undefined))
-          blockRecord.wrote = wroteOf(run)
-        blockRecord.run = undefined
+        dropRun(slot, emit)
       }),
     )
 
@@ -8093,11 +8107,7 @@ const openSession = Effect.fnUntraced(function* (
     for (const slot of runbook().slots) {
       const form = formNowAt(slot.index)
       if (form !== undefined) logFields(slot, fieldViews(form, formSourcesOf(slot.index)), emit)
-      const run = runAt(slot.index)
-      if (run === undefined) continue
-      flush(run, emit)
-      if (run.state._tag === "Done")
-        emit({ _tag: "OutputsPublished", block: slot.id, outputs: outputsView(run.state.outputs) })
+      logRestored(slot, emit)
     }
   })
   // Subscribed before the loop runs, so no change made before its first take is missed.
