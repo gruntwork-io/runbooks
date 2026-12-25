@@ -1,5 +1,4 @@
 import nodePath from "node:path"
-import type { Duration } from "effect"
 import {
   Array as Arr,
   Clock,
@@ -56,7 +55,6 @@ import {
   nestedMarkdownKey,
   PropError,
   type PropErrors,
-  roleKey,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
 import {
@@ -83,10 +81,9 @@ import {
 } from "@runbooks/blocks-core/registry"
 import { type EnvPrefix, trimLikeRust } from "@runbooks/blocks-core/given"
 import { Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
-import { CredentialAction, targetText } from "../credential/lifecycle.ts"
+import { CredentialAction } from "../credential/lifecycle.ts"
 import { type HeldRequest, maskRequest, revealRequest } from "../credential/heldRequest.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
-import type { ShownState } from "../credential/shownState.ts"
 import { type ConfigError, ConfigWarning, MAX_ERRORS, type Span } from "../document/configError.ts"
 import { type FoundError, FoundErrors } from "../document/foundErrors.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
@@ -114,7 +111,7 @@ import {
   type FilledMarkdown,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
-import { type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
+import { shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
@@ -149,14 +146,12 @@ import {
 import {
   type ActResult,
   type Approval,
-  type ApprovalTarget,
   ApprovalId,
   type BlockAction,
   type BlockSummary,
   type BlockView,
   type CancelResult,
   type Answer,
-  type ChoiceView,
   type DocumentBlock,
   type MarkdownTrees,
   type DocumentView,
@@ -264,6 +259,14 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeAsks, OPENED_BY_AGENT } from "./sessionRequests/asks.ts"
+import {
+  questionHolds,
+  questionVerdict,
+  repliesOnly,
+  personOnly,
+  offeredBy,
+} from "./sessionRequests/question.ts"
 import { makeAsked, sameForm, sameFormEntered } from "./sessionRequests/asked.ts"
 import { makeNewWaits } from "./sessionRequests/newWaits.ts"
 import { makePresses } from "./sessionRequests/presses.ts"
@@ -359,8 +362,6 @@ export interface TimedRender {
   readonly millis: number
   readonly tookTooLong: boolean
 }
-
-const QUESTION_TIMEOUT: Duration.Input = "2 seconds"
 
 export type TaskOf<B> = Extract<B, { readonly class: "task" }>
 
@@ -757,137 +758,6 @@ export const runbookFolderOf = (
 })
 
 type Notices = Arr.NonEmptyReadonlyArray<Notice>
-
-interface Met {
-  readonly question: QuestionWords
-  readonly choices: Arr.NonEmptyReadonlyArray<Choice<string>>
-}
-
-interface Taken {
-  readonly subject: string
-  readonly choices: ReadonlyArray<string>
-}
-
-type QuestionVerdict =
-  | { readonly _tag: "Clear" }
-  | { readonly _tag: "TooLong"; readonly fails: TaskFailed }
-  | { readonly _tag: "Ask"; readonly met: Met }
-  | { readonly _tag: "NotOffered"; readonly offered: ReadonlyArray<string> }
-  | { readonly _tag: "Unchecked" }
-  | { readonly _tag: "Gone" }
-
-const questionHolds = (asked: RunAsked, verdict: QuestionVerdict): boolean => {
-  switch (verdict._tag) {
-    case "Clear":
-      return asked.fails === undefined
-    case "TooLong":
-      return asked.fails !== undefined
-    case "Ask":
-    case "NotOffered":
-    case "Unchecked":
-    case "Gone":
-      return false
-    default:
-      return Function.absurd(verdict)
-  }
-}
-
-const answers = (taken: Taken | undefined, answer: Answer, met: Option.Option<Met>): boolean =>
-  "ahead" in answer ||
-  (taken?.subject === answer.subject &&
-    Option.exists(met, ({ question }) => question.subject === answer.subject))
-
-const questionVerdict = (
-  looked: Option.Option<Met> | "unchecked",
-  answer: Answer | undefined,
-  taken: Taken | undefined,
-): QuestionVerdict => {
-  const met = looked === "unchecked" ? Option.none<Met>() : looked
-  if (Option.isSome(met) && met.value.question.subject.length > LIMITS.maxQuestionChars)
-    return { _tag: "TooLong", fails: subjectTooLong(met.value.question.subject.length) }
-  if (
-    answer !== undefined &&
-    !("ahead" in answer) &&
-    Option.isSome(met) &&
-    answers(taken, answer, met)
-  ) {
-    const offered = taken?.choices ?? []
-    if (!offered.includes(answer.choice)) return { _tag: "NotOffered", offered }
-    if (!met.value.choices.some(({ key }) => key === answer.choice))
-      return { _tag: "Ask", met: met.value }
-  }
-  if (answer === undefined || !answers(taken, answer, met)) {
-    if (Option.isSome(met)) return { _tag: "Ask", met: met.value }
-    if (answer !== undefined) return { _tag: looked === "unchecked" ? "Unchecked" : "Gone" }
-  }
-  return { _tag: "Clear" }
-}
-
-const choiceView = (choice: Choice<string>): ChoiceView => {
-  const { key, label } = choice
-  if (choice.personOnly !== true) return { key, label, does: choice.does }
-  return {
-    key,
-    label,
-    personOnly: true,
-    ...(choice.destructive === true ? { destructive: true } : {}),
-    ...(choice.effects === undefined ? {} : { effects: choice.effects }),
-  }
-}
-
-const choicesOf = (
-  question: Question,
-  offered: Arr.NonEmptyReadonlyArray<Choice<string>>,
-): Effect.Effect<Arr.NonEmptyReadonlyArray<Choice<string>>> => {
-  const named: ReadonlyArray<string> = question.choices
-  const unknown = named.filter((key) => !offered.some((choice) => choice.key === key))
-  if (unknown.length > 0)
-    return bugInRunbooks(
-      `a question offers ${unknown.map((key) => JSON.stringify(key)).join(", ")}, which its block has no choice for`,
-    )
-  const kept = offered.filter((choice) => named.includes(choice.key))
-  return Arr.isReadonlyArrayNonEmpty(kept)
-    ? Effect.succeed(kept)
-    : bugInRunbooks("a question offers none of its block's choices")
-}
-
-const repliesOnly = (slot: Slot, choice: string): boolean =>
-  Option.exists(
-    slot.runnable,
-    ({ node }) =>
-      node.block.question?.choices.some(
-        (offered) => offered.key === choice && offered.effects !== undefined,
-      ) === true,
-  )
-
-const sameQuestion = (a: QuestionView, b: QuestionView): boolean =>
-  a.subject === b.subject &&
-  a.subjectLabel === b.subjectLabel &&
-  a.heading === b.heading &&
-  a.message === b.message &&
-  a.origin === b.origin &&
-  a.choices.length === b.choices.length &&
-  a.choices.every((choice, i) => choice.key === b.choices[i]?.key)
-
-const subjectTooLong = (length: number): TaskFailed =>
-  new TaskFailed({
-    message: `The block asked a question about a subject of ${length.toLocaleString("en-US")} characters, more than the ${LIMITS.maxQuestionChars.toLocaleString("en-US")} a question's subject may have, so nothing of the block's ran. A subject is never cut, as an answer names it.`,
-  })
-
-const personOnly = (slot: Slot, choice: string): boolean =>
-  Option.exists(
-    slot.runnable,
-    ({ node }) =>
-      node.block.question?.choices.some(
-        (offered) => offered.key === choice && offered.personOnly === true,
-      ) === true,
-  )
-
-const choicesBy = (runnable: Runnable): ReadonlyArray<Choice<string>> =>
-  runnable.node.block.question?.choices ?? []
-
-const offeredBy = (runnable: Runnable): ReadonlyArray<string> =>
-  choicesBy(runnable).map(({ key }) => key)
 
 interface BlockRead {
   readonly node: BlockNode
@@ -2242,26 +2112,6 @@ export type PersonRequest =
 
 const QUESTION_OPEN = { _tag: "Refused", reason: { _tag: "QuestionOpen" } } as const
 
-const OPENED_BY_AGENT = {
-  _tag: "Refused",
-  reason: {
-    _tag: "OpenedByAgent",
-    message:
-      "The window doesn't show a session that an agent opened, so the person can't approve this. Close this session, ask them to open the runbook in the window, and work in the session they opened: it goes on from what this one holds.",
-  },
-} as const
-
-const sameAsked = (held: Pending["asked"], asked: Pending["asked"]): boolean => {
-  switch (held._tag) {
-    case "run":
-      return asked._tag === "run" && asked.answer?.choice === held.answer?.choice
-    case "act":
-      return asked._tag === "act" && sameAction(held.action, asked.action)
-    case "stop":
-      return asked._tag === "stop" && asked.action === held.action
-  }
-}
-
 export type ReadSource = Form | CredentialState | ReadonlyMap<string, Held<string>> | undefined
 
 export interface Upstream {
@@ -2270,90 +2120,10 @@ export interface Upstream {
   readonly form: Form | undefined
 }
 
-const decodeApprovalId = Schema.decodeSync(ApprovalId)
-const sameAction = Schema.toEquivalence(CredentialAction)
-
 const neverWaits = (
   tag: CredentialAction["_tag"],
 ): tag is (typeof NEVER_WAITING_CREDENTIAL_ACTIONS)[number] =>
   (NEVER_WAITING_CREDENTIAL_ACTIONS as ReadonlyArray<string>).includes(tag)
-
-function targetOf(
-  action: CredentialAction,
-  state: ShownState | undefined,
-): { readonly target: ApprovalTarget } | Record<string, never> {
-  switch (action._tag) {
-    case "SignInTo": {
-      if (!("role" in action)) {
-        const named =
-          state?._tag === "ChoosingTarget" &&
-          state.level.name === action.level &&
-          state.needsSignIn?.id === action.id
-            ? state.needsSignIn.name
-            : undefined
-        return {
-          target: {
-            level: targetText(action.level),
-            id: targetText(action.id),
-            ...(named === undefined ? {} : { name: targetText(named) }),
-          },
-        }
-      }
-      const row =
-        state?._tag === "Ready"
-          ? (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(action.role))
-          : undefined
-      return {
-        target: {
-          role: targetText(row?.role ?? action.role),
-          ...(row?.id === undefined ? {} : { id: targetText(row.id) }),
-          ...(row?.name === undefined ? {} : { name: targetText(row.name) }),
-        },
-      }
-    }
-    case "ChooseTarget": {
-      const named =
-        state?._tag === "ChoosingTarget" && action.id !== null
-          ? state.options.find((option) => option.id === action.id)?.name
-          : undefined
-      return {
-        target: {
-          level: targetText(action.level),
-          id: action.id === null ? null : targetText(action.id),
-          ...(named === undefined ? {} : { name: targetText(named) }),
-        },
-      }
-    }
-    case "ChangeTarget":
-    case "Switch":
-      return { target: { level: targetText(action.level) } }
-    case "SignIn": {
-      if (state?._tag !== "Switching") return {}
-      const [level, id] = Object.entries(action.targets ?? {})[0] ?? []
-      if (level === undefined || id === undefined) return {}
-      const named = state.choices
-        .find((choice) => choice.level.name === level)
-        ?.options.find((option) => option.id === id)?.name
-      return {
-        target: {
-          level: targetText(level),
-          id: targetText(id),
-          ...(named === undefined ? {} : { name: targetText(named) }),
-        },
-      }
-    }
-    case "Confirm":
-    case "Decline":
-    case "Cancel":
-    case "CheckAgain":
-    case "SignOut":
-      return {}
-    default: {
-      const unhandled: never = action
-      return unhandled
-    }
-  }
-}
 
 function approvedAction(
   action: CredentialAction,
@@ -2837,18 +2607,10 @@ const openSession = Effect.fnUntraced(function* (
     return record
   }
   const runAt = (index: number): Run | undefined => records.get(index)?.run
-  let nextRequestOrder = 0
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
   const withdrawAtReload = () => {
     withdrawnByReload = requestsAsked()
   }
-  const takenBy = (asking: Asking | undefined): Taken | undefined =>
-    asking === undefined
-      ? undefined
-      : {
-          subject: asking.question.subject,
-          choices: asking.question.choices.map(({ key }) => key),
-        }
   const log = makeWindow(EVENT_LOG, options.firstSequence)
   const lastLogged = (): { readonly sequence?: number } =>
     log.end() === 0 ? {} : { sequence: log.end() - 1 }
@@ -4548,18 +4310,6 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const personAsked = (slot: Slot, subject?: string): boolean => {
-    const asking = askingOf(slot.id)
-    return (
-      asking?.metByPerson === true && (subject === undefined || asking.question.subject === subject)
-    )
-  }
-
-  const askToStop = (slot: Slot, action: StopAsked["action"]) =>
-    options.opener === "person" && hiddenAt(slot.index)
-      ? Effect.succeed({ _tag: "Refused", reason: { _tag: "Hidden" } } as const)
-      : ask(slot, action, stopAsked(slot, action))
-
   const askingChanges = (): ReadonlyArray<EngineEvent> => {
     const dropped = withdrawnByReload.flatMap(askingIn)
     withdrawnByReload = withdrawnByReload.filter((request) => {
@@ -4577,96 +4327,6 @@ const openSession = Effect.fnUntraced(function* (
       ),
     ]
   }
-
-  const withdrawAsking = (slot: Slot): Effect.Effect<boolean> =>
-    update((emit) => {
-      const held = askingOf(slot.id)
-      if (held !== undefined) emit(unasked(held))
-      return held !== undefined
-    })
-
-  const withdrawAsked = (slot: Slot, subject: string, asPerson: boolean): Effect.Effect<boolean> =>
-    update((emit) => {
-      const held = askingOf(slot.id)
-      if (held?.question.subject === subject) {
-        emit(unasked(held))
-        return true
-      }
-      const request = requestOf(slot.id)
-      if (!asPerson || request?._tag !== "Approval") return false
-      if (request.pending.replaced?.asking.question.subject !== subject) return false
-      const pending = { ...request.pending, replaced: undefined }
-      recordAt(slot.index).request = { ...request, pending }
-      return true
-    })
-
-  const questionMet = (slot: Slot, runnable: Runnable, runner: Runner) =>
-    Effect.gen(function* () {
-      const { block, props } = runnable.node
-      const choices = block.question?.choices
-      if (choices === undefined) return Option.none<Met>()
-      const values = readsFor(slot).values
-      const resolved = yield* Effect.option(
-        runner.resolve(
-          { roots, repository: repositoryFor(slot) },
-          block.paths?.(props, values) ?? {},
-          repositoryPathOf(block),
-        ),
-      )
-      if (Option.isNone(resolved)) return Option.none<Met>()
-      const asked = yield* Effect.exit(
-        runner.ask(block, props, { values, paths: resolved.value, roots }),
-      )
-      if (Exit.isFailure(asked)) return "unchecked" as const
-      if (Option.isNone(asked.value)) return Option.none<Met>()
-      const offered = yield* choicesOf(asked.value.value, choices)
-      return Option.some<Met>({ question: shownQuestion(asked.value.value), choices: offered })
-    }).pipe(
-      Effect.timeoutOption(QUESTION_TIMEOUT),
-      Effect.map(Option.getOrElse(() => "unchecked" as const)),
-    )
-
-  const askQuestion = (slot: Slot, { question, choices }: Met, origin: Origin, asked: RunAsked) =>
-    update((emit): RunResult => {
-      const blockRecord = recordAt(slot.index)
-      const request = blockRecord.request
-      let held: Extract<PersonRequest, { readonly _tag: "Asking" }> | undefined
-      switch (request?._tag) {
-        case "Approval":
-          emit(dismissed(request.pending))
-          held = request.pending.replaced
-          break
-        case "Asking":
-          held = request
-          break
-        case undefined:
-          break
-        default:
-          Function.absurd(request)
-      }
-      const shown: QuestionView = {
-        subject: question.subject,
-        ...(question.subjectLabel === undefined ? {} : { subjectLabel: question.subjectLabel }),
-        heading: question.heading,
-        message: question.message,
-        choices: Arr.map(choices, choiceView),
-        origin,
-      }
-      blockRecord.request = {
-        _tag: "Asking",
-        order: held?.order ?? nextRequestOrder++,
-        asking: {
-          question: shown,
-          metByPerson: origin === "person" || held?.asking.metByPerson === true,
-          slot,
-          asked,
-        },
-      }
-      // A request that took the question's place told clients it was gone.
-      if (request?._tag !== "Asking" || !sameQuestion(request.asking.question, shown))
-        emit({ _tag: "QuestionChanged", block: slot.id, question: shown })
-      return { _tag: "Asked", subject: question.subject }
-    })
 
   /** Ends a request that ran nothing: the question it stood in for is the person's to answer. */
   const withdrawn = (held: Pending): ReadonlyArray<EngineEvent> => {
@@ -4728,75 +4388,6 @@ const openSession = Effect.fnUntraced(function* (
           blockRecord.request = { ...blockRecord.request, asking: { ...held, question } }
         emit({ _tag: "QuestionChanged", block: held.slot.id, question })
       }
-    }
-  }
-
-  const ask = (slot: Slot, action: Approval["action"], asked: Pending["asked"]) => {
-    if (options.opener === "agent") return Effect.succeed(OPENED_BY_AGENT)
-    return Effect.map(
-      update((emit) => {
-        const blockRecord = recordAt(slot.index)
-        const request = blockRecord.request
-        let replaced: Pending["replaced"]
-        switch (request?._tag) {
-          case "Approval": {
-            const held = request.pending
-            if (sameAsked(held.asked, asked)) return held.approval.approval
-            replaced = held.replaced
-            emit(dismissed(held))
-            break
-          }
-          case "Asking":
-            if (request.asking.metByPerson) replaced = request
-            emit(unasked(request.asking))
-            break
-          case undefined:
-            break
-          default:
-            Function.absurd(request)
-        }
-        const nextRunVersion =
-          asked._tag === "run" ? records.get(slot.index)?.nextRun?.version : undefined
-        const nextFilesVersion = asked._tag === "run" ? asked.nextFilesVersion : undefined
-        const choice =
-          asked._tag === "run" && asked.answer !== undefined
-            ? choicesBy(asked.runnable).find(({ key }) => key === asked.answer?.choice)
-            : undefined
-        const approval: Approval = {
-          approval: decodeApprovalId(crypto.randomUUID()),
-          block: slot.id,
-          action,
-          ...(nextRunVersion === undefined ? {} : { nextRunVersion }),
-          ...(choice?.does === undefined
-            ? {}
-            : { answer: { choice: choice.key, does: choice.does } }),
-          ...(asked._tag === "act"
-            ? targetOf(asked.action, credentials.shown(slot.index, asked.state))
-            : {}),
-          ...(nextFilesVersion === undefined ? {} : { nextFilesVersion }),
-        }
-        blockRecord.request = {
-          _tag: "Approval",
-          order: nextRequestOrder++,
-          pending: { approval, slot, replaced, asked },
-        }
-        emit({ _tag: "ApprovalRequested", approval })
-        return approval.approval
-      }),
-      (approval) => ({ _tag: "AwaitingApproval", approval }) as const,
-    )
-  }
-
-  const asksApproval = (origin: Origin, command: string): Effect.Effect<boolean, Forbidden> => {
-    switch (origin) {
-      case "person":
-        return Effect.succeed(false)
-      case "agent":
-        return Effect.flatMap(options.agents, (agents) =>
-          agents.access
-            ? Effect.succeed(agents.confirm)
-            : Effect.fail(new Forbidden({ command, origin, reason: "agentAccessOff" })),
-        )
     }
   }
 
@@ -5669,6 +5260,30 @@ const openSession = Effect.fnUntraced(function* (
       waitingRuns,
       personsWait,
     })
+
+  const {
+    takenBy,
+    personAsked,
+    askToStop,
+    withdrawAsking,
+    withdrawAsked,
+    questionMet,
+    askQuestion,
+    ask,
+    asksApproval,
+  } = makeAsks({
+    ...sessionReads,
+    options,
+    records,
+    recordAt,
+    credentials,
+    update,
+    requestOf,
+    askingOf,
+    unasked,
+    dismissed,
+    stopAsked,
+  })
 
   const runBlock: Session["runBlock"] = (
     block,

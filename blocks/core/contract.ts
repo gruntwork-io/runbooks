@@ -454,7 +454,7 @@ export interface RenderedOutput {
 
 export interface TaskQuestion<P, N extends string, C extends string, R> {
   readonly choices: readonly [Choice<C>, ...Array<Choice<C>>]
-  /** The engine stops it at a time limit, QUESTION_TIMEOUT in session.ts. */
+  /** The engine stops it at a time limit, QUESTION_TIMEOUT in packages/core/src/engine/sessionRequests/asks.ts. */
   readonly ask: (
     p: P,
     input: QuestionInput<N>,
