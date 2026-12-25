@@ -43,7 +43,6 @@ import type {
   RunbookFolder,
   RunbookPath,
   RunbookTexts,
-  RunEnv,
   RenderedOutput,
   ResumedCheck,
   ResumedRun,
@@ -273,6 +272,7 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeResumedRuns } from "./sessionRuns/resumed.ts"
 import { makeRunEnvs, type RunEnvBuilt, type RunReadsTaken } from "./sessionRuns/runEnv.ts"
 import { keptFindings, makeRunEvents, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
 import { makeRunRecords, wroteOf } from "./sessionRuns/records.ts"
@@ -5078,64 +5078,17 @@ const openSession = Effect.fnUntraced(function* (
     sensitiveNameRefusal,
     sayPathNotRead,
   })
+  const { checkResumed } = makeResumedRuns({
+    scope,
+    records,
+    recordAt,
+    update,
+    repositoryFor,
+    holderOf,
+    postNotice,
+    runBase,
+  })
   const suggestions = makeSuggestions(scope)
-
-  const checkRun = (run: Run, runner: Runner, env: RunEnv) =>
-    Effect.gen(function* () {
-      const { slot, state } = run
-      if (state._tag !== "Done" || Option.isNone(slot.runnable)) return
-      const { block, props } = slot.runnable.value.node
-      const answer = yield* Effect.exit(
-        runner.checkResumed(block, props, {
-          env,
-          repository: Option.map(state.repository, (ref) => ({
-            ...ref,
-            branch: Option.orElse(state.checkedOut, () => ref.branch),
-          })),
-          ...(run.findings === undefined ? {} : { findings: run.findings }),
-          ...Option.match(repositoryFor(run.slot), {
-            onNone: () => ({}),
-            onSome: (namedRepository) => ({ namedRepository }),
-          }),
-        }),
-      )
-      if (Exit.isFailure(answer) || Option.isNone(answer.value)) return
-      const found = answer.value.value
-      yield* update((emit) => {
-        const holder = holderOf(run)
-        if (holder === undefined) return
-        switch (found._tag) {
-          case "Gone":
-            emit({ _tag: "OutputsWithdrawn", block: holder.id })
-            recordAt(holder.index).run = undefined
-            break
-          case "Changed":
-            break
-          default:
-            Function.absurd(found)
-        }
-        postNotice(holder, found.notice, emit)
-      })
-    })
-
-  const checkResumed = (runner: Runner): Effect.Effect<void> =>
-    Effect.suspend(() => {
-      const runsToCheck = new Set(
-        Array.from(records.values()).flatMap(({ run }) => (run?.awaitsCheck === true ? [run] : [])),
-      )
-      if (runsToCheck.size === 0) return Effect.void
-      for (const run of runsToCheck) run.awaitsCheck = false
-      return Effect.flatMap(runBase, (base) => {
-        const env: RunEnv = Object.fromEntries(base)
-        return Effect.forEach(
-          runsToCheck,
-          (run) => Effect.forkIn(checkRun(run, runner, env), scope),
-          {
-            discard: true,
-          },
-        )
-      })
-    })
 
   const approvalWaits = (approval: ApprovalId): boolean =>
     Array.from(waitingRuns).some(
