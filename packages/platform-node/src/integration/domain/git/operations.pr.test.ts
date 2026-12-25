@@ -74,6 +74,7 @@ describe("runGitSteps", () => {
       git: {
         getCurrentBranch: () => Effect.succeed("runbook/123"),
         status: () => Effect.succeed([{ path: "sub/", status: "??" }]),
+        hasRef: () => Effect.succeed(true),
         hasCommitsNotIn: () => Effect.succeed(true),
         createBranch: () => Effect.sync(() => void steps.push("createBranch")),
         stageAll: () => Effect.sync(() => void steps.push("stageAll")),
@@ -108,7 +109,7 @@ describe("runGitSteps", () => {
     expect(steps).toEqual(["stageAll", "createBranch", "commit", "push"])
   })
 
-  it("with nothing staged, measures HEAD against origin's base, else the local base branch", async () => {
+  it("with nothing staged, measures HEAD against the local base branch where origin has none", async () => {
     const steps: string[] = []
     const refs: string[] = []
 
@@ -116,15 +117,8 @@ describe("runGitSteps", () => {
       git: {
         getCurrentBranch: () => Effect.succeed("runbook/122"),
         status: () => Effect.succeed([]),
-        hasCommitsNotIn: (_repoPath, ref) =>
-          Effect.suspend(() => {
-            refs.push(ref)
-            return ref.startsWith("refs/remotes/")
-              ? Effect.fail(
-                  new GitError({ command: "git rev-list", stderr: "bad revision", exitCode: 128 }),
-                )
-              : Effect.succeed(true)
-          }),
+        hasRef: (_repoPath, ref) => Effect.succeed(ref === "refs/heads/main"),
+        hasCommitsNotIn: (_repoPath, ref) => Effect.sync(() => refs.push(ref) > 0),
         hasCommitsNotOnRemote: () => Effect.succeed(true),
         createBranch: () => Effect.sync(() => void steps.push("createBranch")),
         stageAll: () => Effect.sync(() => void steps.push("stageAll")),
@@ -136,7 +130,7 @@ describe("runGitSteps", () => {
 
     await Effect.runPromise(openRequest("github", "tok", params).pipe(Effect.provide(layer)))
 
-    expect(refs).toEqual(["refs/remotes/origin/main", "refs/heads/main"])
+    expect(refs).toEqual(["refs/heads/main"])
     expect(steps).toEqual(["stageAll", "createBranch", "push"])
   })
 
@@ -149,6 +143,7 @@ describe("runGitSteps", () => {
         getRemoteUrl: () => Effect.succeed("https://gitlab.com/acme/infra.git"),
         getCurrentBranch: () => Effect.succeed("runbook/122"),
         status: () => Effect.succeed([]),
+        hasRef: () => Effect.succeed(true),
         hasCommitsNotIn: () => Effect.succeed(true),
         hasCommitsNotOnRemote: (_repoPath, remote) =>
           Effect.sync(() => void remotes.push(remote)).pipe(Effect.as(false)),
@@ -230,6 +225,7 @@ describe("runGitSteps", () => {
         getRemoteUrl: () => Effect.succeed("https://gitlab.com/acme/infra.git"),
         getCurrentBranch: () => Effect.succeed("runbook/123"),
         status: () => Effect.succeed([]),
+        hasRef: () => Effect.succeed(true),
         hasCommitsNotIn: () => Effect.succeed(true),
         createBranch: () => Effect.sync(() => void steps.push("createBranch")),
         stageAll: () => Effect.sync(() => void steps.push("stageAll")),
@@ -361,6 +357,7 @@ describe("head branch with an open PR/MR", () => {
         git: {
           ...onOpenBranch(steps),
           status: () => Effect.succeed([]),
+          hasRef: () => Effect.succeed(true),
           hasCommitsNotIn: () => Effect.succeed(true),
           hasCommitsNotOnRemote: () => Effect.succeed(remoteLacks),
         },
@@ -493,6 +490,7 @@ describe("head branch with an open PR/MR", () => {
 
 describe("createPullRequest labels", () => {
   const gitOk = {
+    getCurrentBranch: () => Effect.succeed("main"),
     status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
     createBranch: () => Effect.void,
     stageAll: () => Effect.void,
