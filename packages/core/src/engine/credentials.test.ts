@@ -3275,12 +3275,43 @@ describe("walking a credential block's detection sources in order", () => {
     expect(askedOf("cloud")).toEqual(["env"])
   })
 
-  it("goes past a login that lacks what the block requires, to a later source's login that meets it", async () => {
+  it.each(["requirementNotMet", "pinMismatch"] as const)(
+    "goes past a login that lacks what the block requires, to a later source's login that meets it: %s",
+    async (kind) => {
+      const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
+      await withCloud(
+        runbookOf(
+          KEYS,
+          '<CloudLogin id="cloud" scopes={["repo"]} sources={["env", { block: "keys" }]} />',
+        ),
+        {
+          cloud: cloud({
+            detect: (sources) =>
+              sources[0]?.kind === "env"
+                ? Effect.fail(credentialError(kind, "No repo scope.", { unmet }))
+                : Effect.succeed(Option.some({ identity: who("222"), source: "keys" })),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.run("keys")
+            expect(yield* rb.until("cloud", "Found")).toEqual({
+              _tag: "Found",
+              identity: who("222"),
+              source: "keys",
+            })
+          }),
+      )
+      expect(askedOf("cloud")).toEqual(["env", "keys"])
+    },
+  )
+
+  it("asks each source it goes on to with the block's pins and what it requires", async () => {
     const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
     await withCloud(
       runbookOf(
         KEYS,
-        '<CloudLogin id="cloud" scopes={["repo"]} sources={["env", { block: "keys" }]} />',
+        '<CloudLogin id="cloud" account="222" role="Admin" scopes={["repo"]} sources={["env", { block: "keys" }]} />',
       ),
       {
         cloud: cloud({
@@ -3293,14 +3324,11 @@ describe("walking a credential block's detection sources in order", () => {
       (rb) =>
         Effect.gen(function* () {
           yield* rb.run("keys")
-          expect(yield* rb.until("cloud", "Found")).toEqual({
-            _tag: "Found",
-            identity: who("222"),
-            source: "keys",
-          })
+          yield* rb.until("cloud", "Ready")
         }),
     )
-    expect(askedOf("cloud")).toEqual(["env", "keys"])
+    const constraints = { pins: { account: "222", role: "Admin" }, requirements: unmet }
+    expect(argsOf("cloud", "detect").map(([, asked]) => asked)).toEqual([constraints, constraints])
   })
 
   it("keeps at most 20 of what a login lacks, each redacted and cut, and counts the rest in unmetMore", async () => {
@@ -4304,8 +4332,11 @@ describe("signing in", () => {
             accessKey: Redacted.make("AKIAFITS"),
             secretKey: Redacted.make("😀".repeat(32_769)),
           }
-          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })).toEqual({
+            _tag: "Accepted",
+          })
           const state = yield* rb.until("cloud", "SignedOut")
+          expect(state).toMatchObject({ lastError: { kind: "invalidParams" } })
           const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
           expect(message).toBe(
             "Secret key (32,769) is longer than 32,768 characters, the most a sign-in takes. Shorten it and sign in again.",
