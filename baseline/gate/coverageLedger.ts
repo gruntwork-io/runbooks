@@ -99,12 +99,17 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "blocks/command/block.test.ts",
     "is refused before the session is trusted, having written and spawned nothing, and read only inside the runbook's folder, but for the home folder's real path, which it compares the folder with",
   ),
-  of(["Command", "Inputs"])(
-    ["resetRerun", "reloadEdit"],
-    "e2e/sessions.spec.ts",
-    "shows the blocks as they were left on the next launch, and starts them over after a reset",
+  of(["Command"])(
+    ["resetRerun"],
+    "e2e/step-count.spec.ts",
+    "the header, Contents and the Sessions dialog give one count as steps show, fail, hide and start over",
   ),
 
+  of(["Inputs"])(
+    ["resetRerun"],
+    "e2e/inputs.spec.ts",
+    "prefilled: a reader that has run says which form's changes hold its next run",
+  ),
   of(["Inputs"])(
     ["trust"],
     "blocks/inputs/block.test.ts",

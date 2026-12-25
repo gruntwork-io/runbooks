@@ -1,7 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { type ElectronApplication, expect, type Page } from "@playwright/test"
-import { sizeWindow } from "./fixtures.ts"
+import { type ElectronApplication, expect } from "@playwright/test"
 import { readFromMain } from "./main-process.ts"
 
 export const stateFile = (userDataDir: string) => path.join(userDataDir, "Local State")
@@ -75,22 +74,4 @@ export async function quitLeaving(
     file,
     JSON.stringify({ ...state, windowStates: { ...state.windowStates, main } }),
   )
-}
-
-/** Sizes the window, and waits until the next start would open it so. */
-export async function sizeForNextStart(
-  app: ElectronApplication,
-  page: Page,
-  userDataDir: string,
-  width: number,
-  height: number,
-) {
-  await sizeWindow(app, page, width, height)
-  const bounds = await readFromMain(
-    app,
-    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getBounds(),
-    undefined,
-  )
-  if (bounds === undefined) throw new Error("There is no window.")
-  await saves(userDataDir, placed(bounds))
 }
