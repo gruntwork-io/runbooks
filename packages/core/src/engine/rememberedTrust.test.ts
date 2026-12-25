@@ -5,7 +5,11 @@ import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import type { DocumentHash } from "../document/document.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
-import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import {
+  type ProviderCall,
+  testCredentialProviders,
+} from "../test-utils/TestCredentialProviders.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import {
@@ -17,6 +21,7 @@ import {
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asCredential } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
 import {
   Caller,
@@ -50,9 +55,14 @@ const FILES = {
 interface Machine {
   readonly files: Record<string, string>
   readonly database: MemorySessionDatabase
+  readonly calls: ProviderCall[]
 }
 
-const machine = (): Machine => ({ files: { ...FILES }, database: memorySessionDatabase() })
+const machine = (): Machine => ({
+  files: { ...FILES },
+  database: memorySessionDatabase(),
+  calls: [],
+})
 
 const start = async <A, E>(
   on: Machine,
@@ -76,7 +86,7 @@ const start = async <A, E>(
           processEnvironment: {},
         }),
       ),
-      Effect.provide(testCredentialProviders({}, [])),
+      Effect.provide(testCredentialProviders({}, on.calls)),
       Effect.provide(testSettingsStore({ agentAccess: true })),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
@@ -389,6 +399,32 @@ describe("trusting a runbook until it changes", () => {
     )
     expect(result).toEqual({ trusted: false, hash: result.hash })
     expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
+  })
+
+  it("starts a sign-in's look for a trust whose caller goes while it is saved", async () => {
+    const on = machine()
+    on.files[RUNBOOK] = '<CloudLogin id="login" detect={false} />\n'
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        const hold = makeHold()
+        on.database.holding.set("putSession", hold)
+        const now = { startImmediately: true }
+        const trusting = yield* Effect.forkChild(trust(session), now)
+        yield* Deferred.await(hold.reached)
+        const gone = yield* Effect.forkChild(Fiber.interrupt(trusting), now)
+        on.database.holding.delete("putSession")
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(gone)
+        yield* settle
+        const view = yield* engine.getBlock({ session, block: blockId("login") })
+        return asCredential(view).credential?._tag
+      }),
+    )
+    expect(result).not.toBe("Detecting")
+    expect(on.calls.length).toBeGreaterThan(0)
   })
 
   it("comes back trusted when the person trusted the session again after the runbook's trust was forgotten", async () => {

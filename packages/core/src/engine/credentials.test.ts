@@ -54,6 +54,7 @@ import type { SystemTrustShape } from "../services/SystemTrust.ts"
 import { TargetsParams } from "../plugin/generated/credential.ts"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
 import { settle } from "../test-utils/settle.ts"
+import { type Hold, makeHold } from "../test-utils/TestSessionDatabase.ts"
 import { asCredential, asTask, statusOf } from "../test-utils/views.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import {
@@ -841,6 +842,70 @@ describe("detecting a credential", () => {
     )
     expect(callsOf("cloud")).not.toContain("env")
   })
+
+  it.each([
+    ["SignedOut", { _tag: "CheckAgain" }, "Found"],
+    ["SignedOut", { _tag: "SignIn", method: "sso", fields: {} }, "Ready"],
+    ["Confirming", { _tag: "Cancel" }, "Found"],
+  ] as const)(
+    "goes on from %s after %o, though the request for it ends meanwhile",
+    async (from, action, to) => {
+      // Holds the second settings read, before the action's change; for `Confirming`, the end of the call it stops.
+      const gate: { hold?: Hold; reads: number } = { reads: 0 }
+      const settings = Layer.effect(
+        SettingsStore,
+        Effect.map(SettingsStore, (store) => ({
+          ...store,
+          get: Effect.suspend(() => {
+            const { hold } = gate
+            if (hold === undefined || ++gate.reads < 2) return store.get
+            delete gate.hold
+            return Deferred.succeed(hold.reached, undefined).pipe(
+              Effect.andThen(Deferred.await(hold.release)),
+              Effect.andThen(store.get),
+            )
+          }),
+        })),
+      ).pipe(Layer.provide(testSettingsStore({ agentAccess: true })))
+      let looks = 0
+      const hold = makeHold()
+      const stopping = () =>
+        Deferred.succeed(hold.reached, undefined).pipe(Effect.andThen(Deferred.await(hold.release)))
+      await withCloud(
+        '<CloudLogin id="cloud" />',
+        {
+          cloud: cloud({
+            detect: () =>
+              from === "SignedOut" && ++looks === 1
+                ? Effect.succeed(Option.none())
+                : found(who("111")),
+            signIn: () => Stream.make(signedIn(who("111"))),
+            ...(from === "Confirming" && { env: Effect.onInterrupt(Effect.never, stopping) }),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            if (from === "Confirming") {
+              yield* rb.until("cloud", "Found")
+              yield* rb.act("cloud", { _tag: "Confirm" })
+            }
+            yield* rb.until("cloud", from)
+            if (from !== "Confirming") gate.hold = hold
+            const now = { startImmediately: true }
+            const acting = yield* Effect.forkChild(rb.act("cloud", action), now)
+            yield* Deferred.await(hold.reached)
+            const tag = Effect.map(rb.view("cloud"), (view) => asCredential(view).credential?._tag)
+            expect(yield* tag).toBe(from)
+            const gone = yield* Effect.forkChild(Fiber.interrupt(acting), now)
+            yield* Deferred.succeed(hold.release, undefined)
+            yield* Fiber.join(gone)
+            yield* settle
+            expect(yield* tag).toBe(to)
+          }),
+        { settings },
+      )
+    },
+  )
 
   it("waits, as a task does, for the block whose outputs its props read, but not for what its title reads", async () => {
     await withCloud(

@@ -3,6 +3,7 @@ import {
   Array as Arr,
   Cause,
   Clock,
+  Context,
   DateTime,
   Deferred,
   Effect,
@@ -1266,6 +1267,12 @@ const ENDS_UNACCEPTED: ReadonlyArray<CredentialStateTag> = [
   "Found",
   "Switching",
 ]
+
+type Restore = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+
+export const AsCaller = Context.Reference<Restore>("runbooks/engine/AsCaller", {
+  defaultValue: () => (work) => work,
+})
 
 export function makeCredentials(
   first: ReadonlyArray<PlacedSlot>,
@@ -2931,7 +2938,6 @@ export function makeCredentials(
         })
         .pipe(
           Effect.andThen(Effect.forkIn(work, host.scope, { startImmediately: true })),
-          Effect.uninterruptible,
           Effect.andThen(host.unlocked(Effect.interruptible(Deferred.await(done)))),
         )
     })
@@ -3922,9 +3928,11 @@ export function makeCredentials(
     },
 
     act: (index, asked, open, origin) =>
-      Effect.suspend(() => {
+      // A state must not outlive the request that was to start what ends it.
+      Effect.uninterruptibleMask((restore) => {
         const credential = at(index)
         return actOn(credential, asked, open, origin).pipe(
+          Effect.provideService(AsCaller, restore),
           Effect.map((result) => shownResult(credential, asked, result)),
         )
       }),
