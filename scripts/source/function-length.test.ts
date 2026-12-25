@@ -18,9 +18,6 @@ const LONGER = [
   "packages/app-renderer/src/returning.ts useReturning",
   "packages/app-renderer/src/sessions/sessionMenu.tsx SessionMenu",
   "packages/app-renderer/src/suggestInput.tsx SuggestInput",
-  "packages/core/src/credential/fake.ts fakeCredentialPlugin",
-  "packages/core/src/credential/fake.ts fakeCredentialPlugin > (inline)",
-  "packages/core/src/credential/fake.ts fakeCredentialPlugin > (inline) > Effect.sync",
   "packages/core/src/credential/plugin.ts openPluginProvider",
   "packages/core/src/credential/plugin.ts openPluginProvider > Effect.gen",
   "packages/core/src/domain/git/gitCliClient.ts makeGitClient",
@@ -176,6 +173,6 @@ describe("a function's length", () => {
     const functions = files.flatMap((file) =>
       functionsIn(file, readFileSync(path.join(REPO, file), "utf8")),
     )
-    expect(problemsOf(functions, shrinkOnly(LONGER, 24))).toEqual([])
+    expect(problemsOf(functions, shrinkOnly(LONGER, 21))).toEqual([])
   })
 })

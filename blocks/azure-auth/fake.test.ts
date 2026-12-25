@@ -174,6 +174,34 @@ describe("the Azure fake's refusal of a sign-in's fields", () => {
   })
 })
 
+describe("the Azure fake's refusal of a Tenant ID field that names another tenant than the pin", () => {
+  const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
+  const FABRIKAM = "00000000-0000-0000-0000-0000000fab01"
+  const answer = async (pin: string, typed: string) => {
+    const { session } = await openFake(AZURE_FAKE)
+    return refused(session.signIn("cli", { tenantId: typed }, { pins: { tenant: pin } }))
+  }
+
+  it("names both, and a domain for the tenant the pin names by its id", async () => {
+    expect(await answer("fakecontoso.onmicrosoft.com", CONTOSO)).toEqual({
+      kind: "pinMismatch",
+      message: `The block pins tenant fakecontoso.onmicrosoft.com, but the Tenant ID field says ${CONTOSO}.`,
+    })
+    for (const typed of ["fakecontoso.onmicrosoft.com", FABRIKAM])
+      expect(await answer(CONTOSO, typed)).toMatchObject({ kind: "pinMismatch" })
+  })
+
+  it("takes a field that names the tenant the pin does, in either case, and one left blank", async () => {
+    for (const [pin, typed] of [
+      ["fakecontoso.onmicrosoft.com", "FakeContoso.OnMicrosoft.Com"],
+      [CONTOSO, CONTOSO.toUpperCase()],
+      [CONTOSO, " "],
+      [CONTOSO, "\u0085"],
+    ] as const)
+      expect(await answer(pin, typed)).toHaveProperty("result")
+  })
+})
+
 describe("the Azure fake's refusal of the block's settings", () => {
   const configured = async (settings: { readonly [name: string]: string }) =>
     refusalOf((await openFake(AZURE_FAKE, { settings })).configured)

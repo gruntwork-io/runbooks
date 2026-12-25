@@ -1,13 +1,20 @@
 import {
   type FakeIdentityInput,
-  type FakeIdentityValue,
   type FakeLogin,
+  type FakeRead,
   type FakeScript,
+  type FakeSource,
+  type FakeSignInRequest,
+  type FakeValue,
+  fakeValues,
+  holdsIn,
+  levelValues,
   shownName,
 } from "@runbooks/core/credential/fake"
 import { debugQuoted, listed, quotedWithin } from "@runbooks/core/credential/rustDebug"
+import type { PluginRefusal } from "@runbooks/core/plugin/memory"
 import { EnvPrefix, trimLikeRust } from "@runbooks/blocks-core/given"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { CLOUDS, isTenantId, TENANT_EXPECTED, TENANT_GUID } from "./block.ts"
 
 export const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
@@ -225,64 +232,117 @@ const IDENTITY_NAMES = {
   subscriptionName: "AZURE_SUBSCRIPTION_NAME",
 } as const
 
-const gives = (
-  names: string | ReadonlyArray<string>,
-  value: string | undefined,
-  to: FakeIdentityValue["to"],
-): ReadonlyArray<FakeIdentityValue> =>
-  value === undefined ? [] : [names].flat().map((name) => ({ name, value, to }))
-
 const nameOf = (level: string, id: string | undefined): string | undefined =>
   id === undefined ? undefined : TARGETS[level]?.find((target) => target.id === id)?.name
 
 const detectedAuthType = (kind: FakeLogin["kind"]): string =>
   kind === "servicePrincipal" ? "service_principal" : kind === "guest" ? "device_code" : "cli"
 
-const identity = ({ via, login, targets }: FakeIdentityInput): ReadonlyArray<FakeIdentityValue> => {
+const NAMES = {
+  token: "ARM_CLIENT_SECRET",
+  tenant: "AZURE_TENANT_ID",
+  subscription: ["AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID"],
+  cloud: "ARM_ENVIRONMENT",
+  principal: "AZURE_PRINCIPAL_NAME",
+  ...IDENTITY_NAMES,
+}
+
+const values = ({ via, login, targets, settings }: FakeIdentityInput): ReadonlyArray<FakeValue> => {
+  const script = { prefix: "AZURE", names: NAMES }
   const tenant = targets["tenant"]?.id
   return [
-    ...gives(
-      IDENTITY_NAMES.authMethod,
+    ...fakeValues(script, "token", login.token, ["env"], true),
+    ...levelValues(script, targets),
+    ...fakeValues(script, "cloud", settings["cloud"] ?? "public"),
+    ...fakeValues(script, "principal", login.principal),
+    ...fakeValues(
+      script,
+      "authMethod",
       via.kind === "signIn" ? via.method : detectedAuthType(login.kind),
-      ["env", "output"],
     ),
-    ...gives(IDENTITY_NAMES.objectId, LOGINS.find(({ token }) => token === login.token)?.objectId, [
-      "env",
-      "output",
-    ]),
-    ...gives(IDENTITY_NAMES.principalType, login.kind, ["env", "output"]),
-    ...gives(
-      IDENTITY_NAMES.clientId,
+    ...fakeValues(script, "objectId", LOGINS.find(({ token }) => token === login.token)?.objectId),
+    ...fakeValues(script, "principalType", login.kind),
+    ...fakeValues(
+      script,
+      "clientId",
       login.kind === "servicePrincipal" ? login.principal : undefined,
-      ["env", "output"],
     ),
-    ...gives(IDENTITY_NAMES.armTenant, login.token === SECRET ? tenant : undefined, [
-      "env",
-      "output",
-    ]),
-    ...gives(IDENTITY_NAMES.tenantName, nameOf("tenant", tenant), ["output"]),
-    ...gives(IDENTITY_NAMES.subscriptionName, nameOf("subscription", targets["subscription"]?.id), [
+    ...fakeValues(script, "armTenant", login.token === SECRET ? tenant : undefined),
+    ...fakeValues(script, "tenantName", nameOf("tenant", tenant), ["output"]),
+    ...fakeValues(script, "subscriptionName", nameOf("subscription", targets["subscription"]?.id), [
       "output",
     ]),
   ]
 }
 
+/** A service principal's ID and tenant, without which there is none, unless an earlier block says who signed in. */
+const reads = (
+  source: FakeSource,
+  environment: { readonly [name: string]: string },
+): FakeRead | undefined => {
+  const holds = holdsIn(source, environment)
+  const saidWho = source.kind === "values" && holds(IDENTITY_NAMES.objectId) !== undefined
+  const needed = [IDENTITY_NAMES.clientId[0], IDENTITY_NAMES.armTenant]
+  if (
+    source.kind !== "named" &&
+    !saidWho &&
+    needed.some((name) => trimLikeRust(holds(name) ?? "") === "")
+  )
+    return undefined
+  return { kept: new Map(), targets: {}, expiry: "lifetime", chosen: {} }
+}
+
+const signingIn = ({ method, fields, pins }: FakeSignInRequest) => {
+  const signed = { fields, token: undefined, chosen: {}, notes: [] }
+  const pin = pins["tenant"]?.toLowerCase()
+  const typed = trimLikeRust(fields["tenantId"] ?? "").toLowerCase()
+  const label = method.fields.find(({ name }) => name === "tenantId")?.label
+  return pin === undefined || typed === "" || typed === pin
+    ? Effect.succeed(signed)
+    : Effect.fail<PluginRefusal>({
+        kind: "pinMismatch",
+        message: `The block pins tenant ${pin}, but the ${label} field says ${typed}.`,
+      })
+}
+
+const METHODS: FakeScript["methods"] = [
+  {
+    name: "cli",
+    label: "Azure CLI",
+    fields: [TENANT_ID],
+    prompts: ["waiting"],
+    signsInAs: "fake-azure-user-0001",
+  },
+  {
+    name: "device_code",
+    label: "Device Code",
+    fields: [TENANT_ID],
+    prompts: ["openUrl"],
+    signsInAs: "fake-azure-guest-0001",
+  },
+  {
+    name: "service_principal",
+    label: "Service Principal",
+    tokenField: ["clientSecret", "federatedToken"],
+    fields: [
+      { name: "clientId", label: "Client ID", required: true, secret: false },
+      { ...TENANT_ID, required: true },
+      { name: "clientSecret", label: "Client Secret", required: false, secret: true },
+      {
+        name: "clientCertificatePath",
+        label: "Certificate (PEM file path)",
+        required: false,
+        secret: false,
+      },
+      { name: "federatedToken", label: "Federated Token", required: false, secret: true },
+    ],
+    oneOf: [["clientSecret", "clientCertificatePath", "federatedToken"]],
+  },
+]
+
 export const AZURE_FAKE: FakeScript = {
   prefix: "AZURE",
-  names: {
-    token: "ARM_CLIENT_SECRET",
-    tenant: "AZURE_TENANT_ID",
-    subscription: ["AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID"],
-    cloud: "ARM_ENVIRONMENT",
-    principal: "AZURE_PRINCIPAL_NAME",
-    ...IDENTITY_NAMES,
-  },
-  sourceNeeds: {
-    names: [IDENTITY_NAMES.clientId[0], IDENTITY_NAMES.armTenant],
-    unlessValuesHold: IDENTITY_NAMES.objectId,
-  },
-  settings: { cloud: CLOUD_NAMES },
-  settingDefaults: { cloud: "public" },
+  names: NAMES,
   choices: {
     location: [
       { value: "eastus", label: "East US", detail: "(US) East US" },
@@ -291,44 +351,22 @@ export const AZURE_FAKE: FakeScript = {
     ],
   },
   notSignedInWords: "This block isn't signed in to Azure. Sign in first.",
-  settingChecks,
-  constraintsCheck,
-  sourcesCheck,
-  fieldProblems,
-  methods: [
-    {
-      name: "cli",
-      label: "Azure CLI",
-      fields: [TENANT_ID],
-      prompts: ["waiting"],
-      signsInAs: "fake-azure-user-0001",
-    },
-    {
-      name: "device_code",
-      label: "Device Code",
-      fields: [TENANT_ID],
-      prompts: ["openUrl"],
-      signsInAs: "fake-azure-guest-0001",
-    },
-    {
-      name: "service_principal",
-      label: "Service Principal",
-      tokenField: ["clientSecret", "federatedToken"],
-      fields: [
-        { name: "clientId", label: "Client ID", required: true, secret: false },
-        { ...TENANT_ID, required: true },
-        { name: "clientSecret", label: "Client Secret", required: false, secret: true },
-        {
-          name: "clientCertificatePath",
-          label: "Certificate (PEM file path)",
-          required: false,
-          secret: false,
-        },
-        { name: "federatedToken", label: "Federated Token", required: false, secret: true },
-      ],
-      oneOf: [["clientSecret", "clientCertificatePath", "federatedToken"]],
-    },
-  ],
+  configure: (settings, environment, methods) =>
+    settingChecks(settings) ?? { methods, environment },
+  takesSources: (sources) => sourcesCheck(sources) ?? sources,
+  takesRequirements: (call, pins, requirements) =>
+    constraintsCheck(call, pins, requirements) ?? requirements,
+  takesFields: ({ method, fields }) => fieldProblems({ method, fields }) ?? fields,
+  signingIn,
+  reads,
+  describes: (input) => ({
+    principal: input.login.principal,
+    kind: input.login.kind,
+    targets: input.targets,
+    values: values(input),
+    file: false,
+  }),
+  methods: METHODS,
   levels: [
     { name: "tenant", label: "Tenant", chosen: "afterSignIn" },
     { name: "subscription", label: "Subscription", chosen: "afterSignIn", optional: true },
@@ -338,7 +376,6 @@ export const AZURE_FAKE: FakeScript = {
   reach: {
     level: "tenant",
     refused: { [FABRIKAM]: "needsMfa" },
-    field: "tenantId",
     idPattern:
       "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$",
     badId: `not ${TENANT_EXPECTED}`,
@@ -348,5 +385,4 @@ export const AZURE_FAKE: FakeScript = {
   pinnedByName: ["subscription"],
   requirements: ["roles"],
   logins: LOGINS,
-  identity,
 }

@@ -1,5 +1,17 @@
 /** Refuses a bad value or a missing field as the aws plugin does, in its words, and answers describe as the plugin does. */
-import { type FakeIdentityInput, type FakeScript, shownName } from "@runbooks/core/credential/fake"
+import {
+  type FakeIdentityInput,
+  type FakeLogin,
+  type FakeRead,
+  type FakeScript,
+  type FakeSource,
+  type FakeValue,
+  fakeValues,
+  holdsIn,
+  levelValues,
+  parseRfc3339,
+  shownName,
+} from "@runbooks/core/credential/fake"
 import { debugQuoted, listed, quotedWithin } from "@runbooks/core/credential/rustDebug"
 import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { Schema } from "effect"
@@ -144,24 +156,220 @@ const DEFAULT_REGION = {
   secret: false,
 }
 
+const FIELD_CHECKS: { readonly [field: string]: (value: string) => string | undefined } = {
+  defaultRegion: regionCheck("defaultRegion"),
+  ssoRegion: regionCheck("ssoRegion"),
+  ssoStartUrl: startUrlCheck,
+}
+
+const takesFields: NonNullable<FakeScript["takesFields"]> = ({
+  method,
+  fields,
+  missing,
+  listed: offered,
+}) => {
+  if (missing.length > 0) return `the ${method} method needs ${missing.join(", ")}`
+  for (const { name } of offered) {
+    const value = fields[name]
+    const why = value === undefined || value === "" ? undefined : FIELD_CHECKS[name]?.(value)
+    if (why !== undefined) return why
+  }
+  for (const { name, choices } of offered) {
+    const value = fields[name]
+    if (value === undefined || choices === undefined) continue
+    const values = choices.map((choice) => choice.value)
+    if (!values.includes(value))
+      return `there is no AWS profile ${quotedProfile(value)} in ~/.aws/config or ~/.aws/credentials: ${values.length === 0 ? "there are no profiles" : `the profiles are ${listed(values.map(quotedProfile), ", ", MAX_LISTED_PROFILES)}`}`
+  }
+  return fields
+}
+
+interface AwsLogin extends FakeLogin {
+  readonly values: { readonly accessKeyId: string; readonly sessionToken?: string }
+}
+
+const LOGINS: ReadonlyArray<AwsLogin> = [
+  {
+    token: "fake-aws-secret-0001",
+    principal: "arn:aws:iam::111111111111:user/fake-dev",
+    kind: "user",
+    targets: { account: "111111111111", role: null },
+    fixedTargets: true,
+    values: { accessKeyId: "AKIAFAKE0001" },
+  },
+  {
+    token: "fake-aws-slow-secret-0001",
+    principal: "arn:aws:iam::111111111111:user/fake-slow",
+    kind: "user",
+    targets: { account: "111111111111", role: null },
+    fixedTargets: true,
+    values: { accessKeyId: "AKIAFAKESLOW0001" },
+    signOutMillis: 3000,
+  },
+  {
+    token: "fake-aws-role-0001",
+    principal: "arn:aws:sts::111111111111:assumed-role/Admin/fake-session",
+    kind: "role",
+    targets: { account: "111111111111", role: "Admin" },
+    fixedTargets: true,
+    values: { accessKeyId: "ASIAFAKE0001", sessionToken: "fake-aws-session-0001" },
+  },
+  {
+    token: "fake-aws-sso-0001",
+    principal: "fake-sso@example.com",
+    kind: "user",
+    lifetimeMillis: 8 * 60 * 60_000,
+    foundTargets: { account: "111111111111", role: "Admin" },
+    values: { accessKeyId: "ASIAFAKESSO0001", sessionToken: "fake-aws-sso-session-0001" },
+  },
+]
+
+const NAMES = {
+  token: "AWS_SECRET_ACCESS_KEY",
+  accessKeyId: "AWS_ACCESS_KEY_ID",
+  sessionToken: "AWS_SESSION_TOKEN",
+  expiresAt: "AWS_CREDENTIAL_EXPIRATION",
+  ...IDENTITY_NAMES,
+  securityToken: "AWS_SECURITY_TOKEN",
+  profile: "AWS_PROFILE",
+  defaultProfile: "AWS_DEFAULT_PROFILE",
+}
+
+const REGION_NAMES = ["AWS_REGION", "AWS_DEFAULT_REGION"]
+
+const reads = (
+  source: FakeSource,
+  environment: { readonly [name: string]: string },
+): FakeRead | string | undefined => {
+  const holds = holdsIn(source, environment)
+  const accessKeyId = holds(NAMES.accessKeyId)
+  if (accessKeyId === undefined) return undefined
+  const sessionToken = holds(NAMES.sessionToken)
+  const region = (source.kind === "env" ? REGION_NAMES : ["AWS_REGION"]).find(
+    (name) => holds(name) !== undefined,
+  )
+  const value = region === undefined ? undefined : holds(region)
+  const why = value === undefined ? undefined : notARegion(value)
+  if (why !== undefined)
+    return `${source.kind === "env" ? (source.prefix ?? "") : ""}${region}: ${why}`
+  const dated = holds(NAMES.expiresAt)
+  return {
+    kept: new Map([
+      ["accessKeyId", accessKeyId],
+      ...(sessionToken === undefined ? [] : [["sessionToken", sessionToken] as const]),
+      ...(value === undefined ? [] : [["defaultRegion", value] as const]),
+    ]),
+    targets: {},
+    expiry: (dated === undefined ? undefined : parseRfc3339(dated)) ?? "none",
+    chosen: {},
+  }
+}
+
+/** What was read, else what was typed, else what the login comes with: a read holds nothing else. */
+const partValue = (input: FakeIdentityInput, part: "accessKeyId" | "sessionToken") => {
+  const kept = input.kept.get(part)
+  if (kept !== undefined || input.via.kind === "detected") return kept
+  const method = input.via.method
+  const typed = METHODS.some(
+    ({ name, fields }) => name === method && fields.some((field) => field.name === part),
+  )
+  if (!typed) return LOGINS.find(({ token }) => token === input.login.token)?.values[part]
+  const value = input.fields.get(part)
+  return value === "" ? undefined : value
+}
+
+const values = (input: FakeIdentityInput): ReadonlyArray<FakeValue> => {
+  const script = { prefix: "AWS", names: NAMES }
+  const sessionToken = partValue(input, "sessionToken")
+  const region =
+    input.fields.get("defaultRegion") ||
+    input.kept.get("defaultRegion") ||
+    input.settings["defaultRegion"] ||
+    "us-east-1"
+  return [
+    ...fakeValues(script, "token", input.login.token, ["env", "output"], true),
+    ...levelValues(script, input.targets),
+    ...REGION_NAMES.map((name): FakeValue => ({
+      name,
+      value: region,
+      to: ["env", "output"],
+      sensitive: false,
+    })),
+    ...fakeValues(script, "accessKeyId", partValue(input, "accessKeyId")),
+    ...(sessionToken === undefined
+      ? fakeValues(script, "sessionToken", "", ["output"], true)
+      : fakeValues(script, "sessionToken", sessionToken, ["env", "output"], true)),
+    ...fakeValues(script, "expiresAt", input.expiresAt),
+    ...fakeValues(script, "accountId", input.targets["account"]?.id ?? ""),
+    ...fakeValues(script, "accountName", accountName(input), ["output"]),
+    ...fakeValues(script, "principalArn", principalArn(input), ["output"]),
+    ...fakeValues(script, "roleName", input.targets["role"]?.name ?? "", ["output"]),
+    ...fakeValues(
+      script,
+      "authMethod",
+      input.via.kind === "signIn" ? input.via.method : "credentials",
+      ["output"],
+    ),
+  ]
+}
+
+const describes: NonNullable<FakeScript["describes"]> = (input) => {
+  const { account, role } = input.targets
+  return {
+    principal: principalArn(input) || input.login.principal,
+    kind: role === undefined || role === null ? input.login.kind : "role",
+    targets:
+      account === undefined || account === null
+        ? input.targets
+        : { ...input.targets, account: { ...account, name: accountName(input) || account.id } },
+    values: values(input),
+    file: false,
+  }
+}
+
+const METHODS: FakeScript["methods"] = [
+  {
+    name: "credentials",
+    label: "Static Credentials",
+    tokenField: "secretAccessKey",
+    fields: [
+      { name: "accessKeyId", label: "Access Key ID", required: true, secret: false },
+      { name: "secretAccessKey", label: "Secret Access Key", required: true, secret: true },
+      { name: "sessionToken", label: "Session Token", required: false, secret: true },
+      DEFAULT_REGION,
+    ],
+  },
+  {
+    name: "sso",
+    label: "AWS SSO",
+    fields: [
+      { name: "ssoStartUrl", label: "SSO Start URL", required: true, secret: false },
+      { name: "ssoRegion", label: "SSO Region", required: false, secret: false },
+      DEFAULT_REGION,
+    ],
+    prompts: ["openUrl", "waiting"],
+    signsInAs: "fake-aws-sso-0001",
+  },
+  {
+    name: "profile",
+    label: "Local Profile",
+    fields: [
+      {
+        name: "profile",
+        label: "Profile",
+        required: true,
+        secret: false,
+        choices: [{ value: "fake-dev", label: "fake-dev" }],
+      },
+      DEFAULT_REGION,
+    ],
+    signsInAs: "fake-aws-secret-0001",
+  },
+]
+
 export const AWS_FAKE: FakeScript = {
   prefix: "AWS",
-  names: {
-    token: "AWS_SECRET_ACCESS_KEY",
-    accessKeyId: "AWS_ACCESS_KEY_ID",
-    sessionToken: "AWS_SESSION_TOKEN",
-    expiresAt: "AWS_CREDENTIAL_EXPIRATION",
-    ...IDENTITY_NAMES,
-    securityToken: "AWS_SECURITY_TOKEN",
-    profile: "AWS_PROFILE",
-    defaultProfile: "AWS_DEFAULT_PROFILE",
-  },
-  tokenTo: ["env", "output"],
-  parts: {
-    accessKeyId: { required: true, typedIn: "accessKeyId" },
-    sessionToken: { sensitive: true, typedIn: "sessionToken", emptyTo: ["output"] },
-  },
-  readsExpiry: true,
+  names: NAMES,
   choices: {
     region: [
       { value: "eu-west-1", label: "eu-west-1" },
@@ -170,95 +378,17 @@ export const AWS_FAKE: FakeScript = {
       { value: "us-west-2", label: "us-west-2" },
     ],
   },
-  sourceRegion: {
-    field: "defaultRegion",
-    env: ["AWS_REGION", "AWS_DEFAULT_REGION"],
-    values: ["AWS_REGION"],
-    refusal: (variable, value) => {
-      const why = notARegion(value)
-      return why === undefined ? undefined : `${variable}: ${why}`
-    },
-  },
-  fieldNames: { defaultRegion: ["AWS_REGION", "AWS_DEFAULT_REGION"] },
-  fieldDefaults: { defaultRegion: { otherwise: "us-east-1" } },
-  fieldChecks: {
-    defaultRegion: regionCheck("defaultRegion"),
-    ssoRegion: regionCheck("ssoRegion"),
-    ssoStartUrl: startUrlCheck,
-  },
+  fieldNames: { defaultRegion: REGION_NAMES },
   notSignedInWords: "not signed in to AWS: sign in first",
-  settingChecks,
-  sourcesCheck,
-  fieldProblems: ({ method, missing }) =>
-    missing.length === 0 ? undefined : `the ${method} method needs ${missing.join(", ")}`,
-  notAChoice: ({ value, choices }) =>
-    `there is no AWS profile ${quotedProfile(value)} in ~/.aws/config or ~/.aws/credentials: ${choices.length === 0 ? "there are no profiles" : `the profiles are ${listed(choices.map(quotedProfile), ", ", MAX_LISTED_PROFILES)}`}`,
-  constraintsCheck,
-  principalOf: (input) => principalArn(input) || input.login.principal,
-  card: (input) => {
-    const { account, role } = input.targets
-    return {
-      kind: role === undefined || role === null ? input.login.kind : "role",
-      targets:
-        account === undefined || account === null
-          ? input.targets
-          : { ...input.targets, account: { ...account, name: accountName(input) || account.id } },
-    }
-  },
-  identity: (input) => [
-    {
-      name: IDENTITY_NAMES.accountId,
-      value: input.targets["account"]?.id ?? "",
-      to: ["env", "output"],
-    },
-    { name: IDENTITY_NAMES.accountName, value: accountName(input), to: ["output"] },
-    { name: IDENTITY_NAMES.principalArn, value: principalArn(input), to: ["output"] },
-    { name: IDENTITY_NAMES.roleName, value: input.targets["role"]?.name ?? "", to: ["output"] },
-    {
-      name: IDENTITY_NAMES.authMethod,
-      value: input.via.kind === "signIn" ? input.via.method : "credentials",
-      to: ["output"],
-    },
-  ],
-  methods: [
-    {
-      name: "credentials",
-      label: "Static Credentials",
-      tokenField: "secretAccessKey",
-      fields: [
-        { name: "accessKeyId", label: "Access Key ID", required: true, secret: false },
-        { name: "secretAccessKey", label: "Secret Access Key", required: true, secret: true },
-        { name: "sessionToken", label: "Session Token", required: false, secret: true },
-        DEFAULT_REGION,
-      ],
-    },
-    {
-      name: "sso",
-      label: "AWS SSO",
-      fields: [
-        { name: "ssoStartUrl", label: "SSO Start URL", required: true, secret: false },
-        { name: "ssoRegion", label: "SSO Region", required: false, secret: false },
-        DEFAULT_REGION,
-      ],
-      prompts: ["openUrl", "waiting"],
-      signsInAs: "fake-aws-sso-0001",
-    },
-    {
-      name: "profile",
-      label: "Local Profile",
-      fields: [
-        {
-          name: "profile",
-          label: "Profile",
-          required: true,
-          secret: false,
-          choices: [{ value: "fake-dev", label: "fake-dev" }],
-        },
-        DEFAULT_REGION,
-      ],
-      signsInAs: "fake-aws-secret-0001",
-    },
-  ],
+  configure: (settings, environment, methods) =>
+    settingChecks(settings) ?? { methods, environment },
+  takesSources: (sources) => sourcesCheck(sources) ?? sources,
+  takesRequirements: (call, pins, requirements) =>
+    constraintsCheck(call, pins, requirements) ?? requirements,
+  takesFields,
+  reads,
+  describes,
+  methods: METHODS,
   levels: [
     { name: "account", label: "AWS account", chosen: "afterSignIn" },
     { name: "role", label: "Role", chosen: "afterSignIn" },
@@ -275,39 +405,5 @@ export const AWS_FAKE: FakeScript = {
     ],
   },
   requirements: [],
-  logins: [
-    {
-      token: "fake-aws-secret-0001",
-      principal: "arn:aws:iam::111111111111:user/fake-dev",
-      kind: "user",
-      targets: { account: "111111111111", role: null },
-      fixedTargets: true,
-      values: { accessKeyId: "AKIAFAKE0001" },
-    },
-    {
-      token: "fake-aws-slow-secret-0001",
-      principal: "arn:aws:iam::111111111111:user/fake-slow",
-      kind: "user",
-      targets: { account: "111111111111", role: null },
-      fixedTargets: true,
-      values: { accessKeyId: "AKIAFAKESLOW0001" },
-      signOutMillis: 3000,
-    },
-    {
-      token: "fake-aws-role-0001",
-      principal: "arn:aws:sts::111111111111:assumed-role/Admin/fake-session",
-      kind: "role",
-      targets: { account: "111111111111", role: "Admin" },
-      fixedTargets: true,
-      values: { accessKeyId: "ASIAFAKE0001", sessionToken: "fake-aws-session-0001" },
-    },
-    {
-      token: "fake-aws-sso-0001",
-      principal: "fake-sso@example.com",
-      kind: "user",
-      lifetimeMillis: 8 * 60 * 60_000,
-      foundTargets: { account: "111111111111", role: "Admin" },
-      values: { accessKeyId: "ASIAFAKESSO0001", sessionToken: "fake-aws-sso-session-0001" },
-    },
-  ],
+  logins: LOGINS,
 }
