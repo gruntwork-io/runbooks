@@ -22,7 +22,8 @@ import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-
 import {
   deleteBranch,
   type CreatePullRequestParams,
-  gitUnread,
+  couldNotStart,
+  gitUnreadIn,
   openRequest,
 } from "@runbooks/core/domain/git/operations"
 import {
@@ -280,6 +281,22 @@ const reasonOf = (error: OpenError, secret: string, held: ReadonlyArray<string> 
   }
 }
 
+const reasonIn = (
+  folder: string,
+  error: OpenError,
+  secret: string,
+  held: ReadonlyArray<string>,
+): Effect.Effect<string, never, FileSystem> =>
+  error._tag === "SpawnError"
+    ? couldNotStart(error, folder)
+    : Effect.succeed(reasonOf(error, secret, held))
+
+const unreadIn =
+  (folder: string, lead: string, held: ReadonlyArray<string>) => (error: GitError | SpawnError) =>
+    Effect.flatMap(gitUnreadIn(folder, lead, held)(error), (message) =>
+      Effect.fail(failed(message)),
+    )
+
 interface ApiCall {
   readonly provider: GitProvider
   readonly credential: Bound
@@ -381,17 +398,18 @@ const pullRequest = (
     const remoteUrl = yield* gitClient
       .getRemoteUrl(repo)
       .pipe(
-        Effect.mapError((error) =>
+        Effect.catch((error) =>
           isNoOrigin(error)
-            ? failed(
-                `The repository at ${repo} has no origin remote, so there is no ${named.lower} to open. Add an origin that points at the repository on your ${decided === undefined ? "GitHub or GitLab" : GIT_PROVIDER_FACTS[decided].name} host.`,
+            ? Effect.fail(
+                failed(
+                  `The repository at ${repo} has no origin remote, so there is no ${named.lower} to open. Add an origin that points at the repository on your ${decided === undefined ? "GitHub or GitLab" : GIT_PROVIDER_FACTS[decided].name} host.`,
+                ),
               )
-            : failed(
-                gitUnread(
-                  `Runbooks could not read the origin of the repository at ${repo}, so nothing was committed.`,
-                  held,
-                )(error),
-              ),
+            : unreadIn(
+                repo,
+                `Runbooks could not read the origin of the repository at ${repo}, so nothing was committed.`,
+                held,
+              )(error),
         ),
       )
     const provider =
@@ -429,7 +447,13 @@ const pullRequest = (
 
     const changes = yield* gitClient
       .status(repo)
-      .pipe(Effect.mapError((error) => failed(reasonOf(error, credential.token, held))))
+      .pipe(
+        Effect.catch((error) =>
+          Effect.flatMap(reasonIn(repo, error, credential.token, held), (reason) =>
+            Effect.fail(failed(reason)),
+          ),
+        ),
+      )
     yield* refuseLinksIntoGit(repo, changes)
 
     if (
@@ -437,31 +461,30 @@ const pullRequest = (
       (yield* gitClient
         .hasLocalBranch(repo, branch)
         .pipe(
-          Effect.mapError((error) =>
-            failed(
-              gitUnread(`Runbooks could not ask git about the repository at ${repo}.`, held)(error),
-            ),
+          Effect.catch(
+            unreadIn(repo, `Runbooks could not ask git about the repository at ${repo}.`, held),
           ),
         ))
     ) {
       const current = yield* gitClient
         .getCurrentBranch(repo)
         .pipe(
-          Effect.mapError((error) =>
-            failed(
-              gitUnread(
-                "Runbooks could not read which branch is checked out, so it deleted nothing and committed nothing.",
-                held,
-              )(error),
+          Effect.catch(
+            unreadIn(
+              repo,
+              "Runbooks could not read which branch is checked out, so it deleted nothing and committed nothing.",
+              held,
             ),
           ),
         )
       if (current !== branch) {
         say(`Deleting the local branch ${branch}…`)
         yield* deleteBranch(repo, branch).pipe(
-          Effect.mapError((error) =>
-            failed(
-              `Runbooks could not delete the local branch ${branch}: ${reasonOf(error, credential.token, held)}`,
+          Effect.catch((error) =>
+            Effect.flatMap(reasonIn(repo, error, credential.token, held), (reason) =>
+              Effect.fail(
+                failed(`Runbooks could not delete the local branch ${branch}: ${reason}`),
+              ),
             ),
           ),
         )
@@ -575,7 +598,9 @@ const pullRequest = (
             )
           }
         }
-        return Effect.fail(failed(reasonOf(error, credential.token, held)))
+        return Effect.flatMap(reasonIn(repo, error, credential.token, held), (reason) =>
+          Effect.fail(failed(reason)),
+        )
       }),
       Effect.tapError(() =>
         gitClient.getCurrentBranch(repo).pipe(

@@ -3,6 +3,7 @@ import { Effect, Option, Redacted, Schema } from "effect"
 import type { ResumedCheck, ResumedRun } from "@runbooks/blocks-core/contract"
 import { namedWord } from "@runbooks/core/domain/exec/blockEnv"
 import { variablesTokens } from "@runbooks/core/domain/git/token-host"
+import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient } from "@runbooks/core/services/GitClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
@@ -34,7 +35,11 @@ const stateOf = (resumed: ResumedRun, opened: PullRequestFindings, folder: strin
 
 export const checkResumed = (
   resumed: ResumedRun,
-): Effect.Effect<Option.Option<ResumedCheck>, never, GitClient | GitHubClient | GitLabClient> =>
+): Effect.Effect<
+  Option.Option<ResumedCheck>,
+  never,
+  FileSystem | GitClient | GitHubClient | GitLabClient
+> =>
   Effect.gen(function* () {
     const found = Option.fromUndefinedOr(resumed.findings).pipe(
       Option.flatMap((saved) => Schema.decodeUnknownOption(PullRequestFindings)(saved)),

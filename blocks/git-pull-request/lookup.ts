@@ -3,6 +3,7 @@ import { Effect, Option, Order } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import { isNoOrigin } from "@runbooks/core/domain/git/failure"
+import { couldNotStart } from "@runbooks/core/domain/git/operations"
 import type { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
 import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
@@ -59,15 +60,13 @@ const noLabelsOf = (refused: OriginRefused): NoLabels => {
   }
 }
 
-const gitUnread = (error: GitError | SpawnError) =>
-  new LookupFailed({
-    message: quoted(
-      error._tag === "SpawnError"
-        ? `Runbooks could not start ${error.command}. Install Git and try again.`
-        : `${error.command} failed.`,
-      undefined,
-    ),
-  })
+const gitUnread = (folder: string) => (error: GitError | SpawnError) =>
+  Effect.flatMap(
+    error._tag === "SpawnError"
+      ? couldNotStart(error, folder)
+      : Effect.succeed(`${error.command} failed.`),
+    (why) => Effect.fail(new LookupFailed({ message: quoted(why, undefined) })),
+  )
 
 export interface Located {
   readonly folder: string
@@ -83,7 +82,11 @@ export const locateIn = (folder: string, provider: GitProvider, credential: Cred
     const git = yield* GitClient
     const remoteUrl = yield* git
       .getRemoteUrl(folder)
-      .pipe(Effect.mapError((error) => (isNoOrigin(error) ? none("noOrigin") : gitUnread(error))))
+      .pipe(
+        Effect.catch((error): Effect.Effect<never, NoLabels | LookupFailed, FileSystem> =>
+          isNoOrigin(error) ? Effect.fail(none("noOrigin")) : gitUnread(folder)(error),
+        ),
+      )
     const bound = yield* boundCredential(provider, credential, remoteUrl).pipe(
       Effect.mapError(noLabelsOf),
     )
@@ -239,7 +242,7 @@ const stateOf = (
     const [state, branchLocal] = yield* Effect.all(
       [
         Effect.option(requestState(found, number)),
-        git.hasLocalBranch(found.folder, branch).pipe(Effect.mapError(gitUnread)),
+        git.hasLocalBranch(found.folder, branch).pipe(Effect.catch(gitUnread(found.folder))),
       ],
       { concurrency: 2 },
     )

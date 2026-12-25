@@ -1,7 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
 import { BlockId, defineTask, LookupFailed } from "@runbooks/blocks-core/contract"
-import { GitError, GitHubApiError, GitLabApiError, RetryAfterMillis } from "@runbooks/core/errors"
+import {
+  GitError,
+  GitHubApiError,
+  GitLabApiError,
+  RetryAfterMillis,
+  SpawnError,
+} from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { type EngineClient, Forbidden, LIMITS, type SessionId } from "@runbooks/core/protocol"
@@ -125,7 +131,8 @@ interface World {
   readonly unreadable?: GitError
   readonly branches?: ReadonlySet<string>
   readonly branchUnreadable?: string
-  readonly originUnread?: GitError
+  readonly originUnread?: GitError | SpawnError
+  readonly folderThere?: boolean
 }
 
 const checkout = defineTask({
@@ -269,6 +276,10 @@ const withLookups = <A>(
   const heldAt = (at: string) => world?.files?.[at.replace(inRepository, "")]
   const files = {
     ...base,
+    exists: (at: string) =>
+      world?.folderThere === undefined || !at.endsWith("/infra")
+        ? base.exists(at)
+        : Effect.succeed(world.folderThere),
     stat: (at: string) => {
       const held = heldAt(at)
       return held === undefined
@@ -780,6 +791,30 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
         { world: { status: [], ahead: () => Effect.succeed(0), originUnread } },
       )
     }
+  })
+
+  it("says the repository's folder is gone where git can't start in it, and to install Git only where it is there", async () => {
+    const originUnread = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
+    for (const folderThere of [false, true])
+      await withLookups(
+        never,
+        ({ ask, signIn }) =>
+          Effect.gen(function* () {
+            yield* signIn("gh", "pr-gh")
+            for (const request of [LABELS, { _tag: "State", number: 7, branch: "add-vpc" }]) {
+              const failed = yield* Effect.flip(ask("pr-gh", request))
+              expect(failed).toBeInstanceOf(LookupFailed)
+              const message = failed instanceof LookupFailed ? failed.message : ""
+              if (folderThere)
+                expect(message).toBe("Runbooks could not start git. Install Git and try again.")
+              else
+                expect(message).toMatch(
+                  /^The folder \S+\/infra is gone, so Runbooks could not start git in it\. /,
+                )
+            }
+          }),
+        { world: { status: [], ahead: () => Effect.succeed(0), originUnread, folderThere } },
+      )
   })
 
   it("is refused to an agent, which sends no request to a forge", async () => {

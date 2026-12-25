@@ -88,6 +88,25 @@ export const gitUnread =
       : redactSecrets(asked.stderr.trim(), secrets)
   }
 
+export const couldNotStart = (
+  { command }: SpawnError,
+  folder: string,
+): Effect.Effect<string, never, FileSystem> =>
+  Effect.flatMap(FileSystem, (files) => files.exists(folder)).pipe(
+    Effect.map((there) =>
+      there
+        ? `Runbooks could not start ${command}. Install Git and try again.`
+        : `The folder ${folder} is gone, so Runbooks could not start git in it. Clone the repository there again, then try again.`,
+    ),
+  )
+
+export const gitUnreadIn =
+  (folder: string, lead: string, secrets: ReadonlyArray<string>) =>
+  (error: GitError | SpawnError): Effect.Effect<string, never, FileSystem> =>
+    error._tag === "SpawnError"
+      ? Effect.map(couldNotStart(error, folder), (why) => `${lead} ${why}`)
+      : Effect.succeed(gitUnread(lead, secrets)(error))
+
 const inRepo = (repoPath: string, rel: string) =>
   repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`
 

@@ -27,6 +27,7 @@ import {
   OpenRequestExists,
   GitLabApiError,
   RetryAfterMillis,
+  SpawnError,
 } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient, type GitClientShape, type StatusEntry } from "@runbooks/core/services/GitClient"
@@ -570,7 +571,8 @@ interface World {
   readonly commit?: () => Effect.Effect<void, GitError>
   readonly aheadOfOrigin?: boolean
   readonly uncounted?: GitError
-  readonly originUnread?: GitError
+  readonly originUnread?: GitError | SpawnError
+  readonly folderGone?: boolean
   readonly currentUnread?: (read: number) => boolean
   readonly git?: Partial<GitClientShape>
   readonly state?: (
@@ -862,7 +864,8 @@ const run = async (
       }),
   })
   const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
-  const fs = testFileSystem(world.files ?? {}, [REPO, `${REPO}/.git`], world.links ?? {})
+  const folders = world.folderGone === true ? [] : [REPO, `${REPO}/.git`]
+  const fs = testFileSystem(world.files ?? {}, folders, world.links ?? {})
   const env = { GITHUB_TOKEN: GITHUB, ...options.env }
   const input: Parameters<typeof runPullRequest>[1] = {
     env: Object.fromEntries(
@@ -3020,6 +3023,31 @@ describe("GitPullRequest's run", () => {
     expect(result.failure).not.toContain("hunter2pw")
     expect(result.failure).not.toContain(GITHUB)
     expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+  })
+
+  it("says the repository's folder is gone where git can't start in it, and to install Git only where it is there", async () => {
+    const cannotStart = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
+    const gone = `The folder ${REPO} is gone, so Runbooks could not start git in it. Clone the repository there again, then try again.`
+    const install = "Runbooks could not start git. Install Git and try again."
+    const lead = `Runbooks could not read the origin of the repository at ${REPO}, so nothing was committed.`
+    const values = { values: { branchName: "add-vpc" } }
+    for (const [folderGone, said] of [
+      [true, gone],
+      [false, install],
+    ] as const) {
+      const origin = await run(
+        {},
+        { repo: github(), originUnread: cannotStart, folderGone },
+        values,
+      )
+      expect(origin.failure).toBe(`${lead} ${said}`)
+      const status = await run(
+        {},
+        { repo: github(), git: { status: () => Effect.fail(cannotStart) }, folderGone },
+        values,
+      )
+      expect(status.failure).toBe(said)
+    }
   })
 
   it("leaves the branch it is on alone when asked to replace it: the run resumes on it", async () => {
