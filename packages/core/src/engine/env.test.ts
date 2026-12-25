@@ -1101,42 +1101,35 @@ describe("a run's generated files", () => {
 })
 
 describe("a credential source", () => {
-  it("refuses names no auth block passes, before creating or spawning anything", async () => {
-    const result = await build({
-      base: baseEnvironment({ PATH: "/usr/bin" }),
-      sources: [
-        gitLogin([
-          value("GITHUB_TOKEN", "ghp_block"),
-          value("PATH", "/tmp/evil-bin"),
-          value("BASH_ENV", "/tmp/evil.sh"),
-          value("ENV", "/tmp/evil.sh"),
-          value("LD_PRELOAD", "/tmp/evil.so"),
-          value("DYLD_INSERT_LIBRARIES", "/tmp/evil.dylib"),
-          value("NODE_OPTIONS", "--require /tmp/evil.js"),
-          value("RUNBOOK_ERROR_LOG", "/elsewhere"),
-        ]),
+  it.each([
+    [
+      "that no sign-in may give",
+      [
+        value("PATH", "/tmp/evil-bin"),
+        value("BASH_ENV", "/tmp/evil.sh"),
+        value("ENV", "/tmp/evil.sh"),
+        value("LD_PRELOAD", "/tmp/evil.so"),
+        value("DYLD_INSERT_LIBRARIES", "/tmp/evil.dylib"),
+        value("NODE_OPTIONS", "--require /tmp/evil.js"),
+        value("RUNBOOK_ERROR_LOG", "/elsewhere"),
       ],
-      own: {},
-    })
-    expect(Result.isFailure(result) && result.failure).toMatchObject({ _tag: "TaskFailed" })
-    const message = Result.isFailure(result) ? result.failure.message : ""
-    expect(message).toContain(
       "BASH_ENV, DYLD_INSERT_LIBRARIES, ENV, LD_PRELOAD, NODE_OPTIONS, PATH, RUNBOOK_ERROR_LOG",
-    )
-    for (const given of ["evil", "ghp_block"]) expect(message).not.toContain(given)
-  })
-
-  it("refuses an override that isn't an auth block's, and runs nothing", async () => {
-    const result = await build({
-      base: new Map(),
-      sources: [gitLogin([value("GITHUB_TOKEN", "t"), value("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")])],
-      own: {},
-    })
-    expect(Result.isFailure(result) && result.failure).toMatchObject({
-      _tag: "TaskFailed",
-      message: "git gave AWS_ACCESS_KEY_ID, which it does not declare, so the run did not start.",
-    })
-  })
+    ],
+    ["of another sign-in's", [value("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")], "AWS_ACCESS_KEY_ID"],
+  ])(
+    "refuses names it does not declare, naming each and quoting no value: %s",
+    async (_, given, names) => {
+      const result = await build({
+        base: baseEnvironment({ PATH: "/usr/bin" }),
+        sources: [gitLogin([value("GITHUB_TOKEN", "ghp_block"), ...given])],
+        own: {},
+      })
+      expect(Result.isFailure(result) && result.failure).toMatchObject({
+        _tag: "TaskFailed",
+        message: `git gave ${names}, which it does not declare, so the run did not start.`,
+      })
+    },
+  )
 
   it("passes every auth block's vars over the session's", async () => {
     const result = await build({

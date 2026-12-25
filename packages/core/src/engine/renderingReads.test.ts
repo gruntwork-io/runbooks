@@ -1016,7 +1016,7 @@ describe("a run that needs a role whose id renders", () => {
     )
   })
 
-  it("waits for the submitted field, over an edit not submitted since", async () => {
+  it("waits for the submitted field, over an edit not submitted since, and starts with it", async () => {
     await withEngine(
       needsRole(false),
       Effect.gen(function* () {
@@ -1025,6 +1025,10 @@ describe("a run that needs a role whose id renders", () => {
         const running = yield* Effect.forkChild(rb.run())
         yield* settle
         expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+        yield* open
+        expect((yield* Fiber.join(running))._tag).toBe("Started")
+        yield* rb.ended()
+        expect(valuesAt(ran, "env.TENANT_BILLING")).toEqual(["API"])
       }),
       { providers: { cloud: reaching("user") } },
     )

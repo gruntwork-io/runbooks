@@ -6348,7 +6348,7 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
       })
     })
 
-    it("asks for the sign-in its pinned target needs when Cancel finds the login gone", async () => {
+    it("asks for the sign-in its pinned target needs, and says to choose again, when Cancel finds the login gone", async () => {
       const select = () =>
         Effect.fail(
           credentialError("interactionRequired", "Sign in to GitHub first.", {
@@ -6360,6 +6360,7 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
       expect(await cancelsWithNoLogin(block, { select }, "ChoosingTarget", info)).toMatchObject({
         level: { name: "provider" },
         needsSignIn: { id: "github", message: "Sign in to GitHub first." },
+        note: "What you had chosen is gone from the sign-in: choose again.",
       })
     })
 
@@ -11314,7 +11315,7 @@ describe("an agent's credential action awaiting approval", () => {
     expect(argsOf("cloud", "select")).toEqual([])
   })
 
-  it("names the target an agent's ChooseTarget asks for, the name too when the picker lists it, and keeps a long id to a line", async () => {
+  it("names the target an agent's ChooseTarget asks for, the name too once the picker lists it, and keeps a long id to a line", async () => {
     const asked = (rb: EnvSession, id: string) =>
       Effect.gen(function* () {
         awaiting(yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "role", id })))
@@ -11325,21 +11326,23 @@ describe("an agent's credential action awaiting approval", () => {
       {
         cloud: cloud({
           detect: () => found(who("111")),
-          targets: () => Effect.succeed(ROLES),
+          targets: () => Effect.succeed([{ id: "ReadOnly", name: "Read only" }]),
           select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
         }),
       },
       (rb) =>
         Effect.gen(function* () {
           yield* rb.until("cloud", "Ready")
-          expect(yield* asked(rb, "ReadOnly")).toMatchObject({
-            action: "ChooseTarget",
-            target: { level: "role", id: "ReadOnly" },
-          })
+          const target = { level: "role", id: "ReadOnly" }
+          expect(yield* asked(rb, "ReadOnly")).toMatchObject({ action: "ChooseTarget", target })
+          expect((yield* asked(rb, "ReadOnly"))?.target).toEqual(target)
           const long = (yield* asked(rb, "x".repeat(10_000)))?.target
           expect(long?.id?.length).toBeLessThanOrEqual(200)
           expect(long?.id?.startsWith("xxxx")).toBe(true)
           expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(5_000)
+          yield* rb.act("cloud", { _tag: "ChangeTarget", level: "role" })
+          yield* rb.until("cloud", "ChoosingTarget")
+          expect((yield* asked(rb, "ReadOnly"))?.target).toEqual({ ...target, name: "Read only" })
         }),
       AGENTS,
     )
