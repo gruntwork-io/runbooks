@@ -723,7 +723,7 @@ const clone = (
           ...(note === undefined ? [] : [log(note)]),
           adopted === undefined
             ? log(
-                `Cloning ${shown} into ${namedPath(folder)}${auth ? `, with the token for ${auth.host}` : ""}`,
+                `Cloning ${shown} into ${namedPath(folder)}${auth ? `, with the token for ${auth.host} if it asks for a login` : ""}`,
               )
             : log(
                 `Adopting the checkout at ${namedPath(adopting)}, a checkout of ${shown}: cloning its commits into ${namedPath(folder)}, with no network. ${
