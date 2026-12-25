@@ -59,13 +59,13 @@ const noLabelsOf = (refused: OriginRefused): NoLabels => {
   }
 }
 
-const gitUnread = (secret: string) => (error: GitError | SpawnError) =>
+const gitUnread = (error: GitError | SpawnError) =>
   new LookupFailed({
     message: quoted(
       error._tag === "SpawnError"
         ? `Runbooks could not start ${error.command}. Install Git and try again.`
-        : `${error.command} failed: ${error.stderr}`,
-      secret,
+        : `${error.command} failed.`,
+      undefined,
     ),
   })
 
@@ -83,11 +83,7 @@ export const locateIn = (folder: string, provider: GitProvider, credential: Cred
     const git = yield* GitClient
     const remoteUrl = yield* git
       .getRemoteUrl(folder)
-      .pipe(
-        Effect.mapError((error) =>
-          isNoOrigin(error) ? none("noOrigin") : gitUnread(credential.token)(error),
-        ),
-      )
+      .pipe(Effect.mapError((error) => (isNoOrigin(error) ? none("noOrigin") : gitUnread(error))))
     const bound = yield* boundCredential(provider, credential, remoteUrl).pipe(
       Effect.mapError(noLabelsOf),
     )
@@ -243,7 +239,7 @@ const stateOf = (
     const [state, branchLocal] = yield* Effect.all(
       [
         Effect.option(requestState(found, number)),
-        git.hasLocalBranch(found.folder, branch).pipe(Effect.mapError(gitUnread(found.token))),
+        git.hasLocalBranch(found.folder, branch).pipe(Effect.mapError(gitUnread)),
       ],
       { concurrency: 2 },
     )
