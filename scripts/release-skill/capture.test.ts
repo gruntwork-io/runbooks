@@ -10,6 +10,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { runInThisContext } from "node:vm"
 import {
   BASE_ENV,
   type Clock,
@@ -21,6 +22,7 @@ import {
   removeScratch,
   requireTool,
   scratchFolder,
+  startHidden,
 } from "../../.claude/skills/release/capture-checks.ts"
 import { Schema } from "effect"
 import { frameId } from "@runbooks/app-renderer/blockLink"
@@ -102,10 +104,29 @@ describe("capture.ts's launch", () => {
   })
 
   it("never shows the window, before the app is let start", () => {
-    const hide = source.indexOf("BrowserWindow.prototype.show = () => {}")
-    expect(hide).toBeGreaterThan(-1)
-    expect(source).toContain("BrowserWindow.prototype.showInactive = () => {}")
-    expect(source.indexOf("start()", hide)).toBeGreaterThan(hide)
+    const seen: string[] = []
+    class BrowserWindow {
+      show() {
+        seen.push("shown")
+      }
+      showInactive() {
+        seen.push("shown with no focus")
+      }
+    }
+    Reflect.set(globalThis, "runbooksE2eStart", () => {
+      seen.push("started")
+      const window = new BrowserWindow()
+      window.show()
+      window.showInactive()
+    })
+    try {
+      const inTheApp = runInThisContext(`(${String(startHidden)})`) as typeof startHidden
+      inTheApp({ BrowserWindow })
+    } finally {
+      Reflect.deleteProperty(globalThis, "runbooksE2eStart")
+    }
+    expect(seen).toEqual(["started"])
+    expect(source).toContain("await runInMain(app, startHidden, undefined)")
   })
 })
 

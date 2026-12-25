@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
@@ -58,11 +66,18 @@ function standIn() {
   const factors: number[] = []
   const navigated: Array<() => void> = []
   const attached: Array<Parameters<ZoomedWindow["webContents"]["on"]>[1]> = []
+  const throwOnceDestroyed = () => {
+    if (destroyed) throw new TypeError("Object has been destroyed")
+  }
   const window: ZoomedWindow = {
     isDestroyed: () => destroyed,
     webContents: {
-      getZoomLevel: () => level,
+      getZoomLevel: () => {
+        throwOnceDestroyed()
+        return level
+      },
       setZoomLevel: (next) => {
+        throwOnceDestroyed()
         set.push(next)
         if (loaded) level = next
       },
@@ -244,23 +259,25 @@ describe("the window's zoom", () => {
     )
   })
 
-  it("changes all the same when the settings file can't be written", async () => {
-    const newer = JSON.stringify({ version: 99, settings: {} })
-    writeFileSync(settingsFile, newer)
+  it("changes all the same when the settings file can't be written, and saves the next change once it can", async () => {
     const at = standIn()
     const zoom = at.make()
     at.load()
+    const data = path.dirname(settingsFile)
     await serving(
       zoom,
       Effect.gen(function* () {
+        yield* settled
+        chmodSync(data, 0o500)
         zoom.actions.zoomIn()
         yield* settled
+        expect(at.level()).toBe(0.5)
+        chmodSync(data, 0o700)
+        expect(savedZoom()).toBeUndefined()
         zoom.actions.zoomIn()
-        yield* settled
-        expect(at.level()).toBe(1)
+        yield* until(() => savedZoom() === 1)
       }),
     )
-    expect(readFileSync(settingsFile, "utf8")).toBe(newer)
   })
 
   it("gives an embedded page its zoom when it attaches and at each of its navigations", () => {

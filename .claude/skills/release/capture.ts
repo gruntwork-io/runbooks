@@ -25,6 +25,7 @@ import {
   removeScratch,
   requireTool,
   scratchFolder,
+  startHidden,
   stopPageWatch,
   watchPage,
 } from "./capture-checks.ts"
@@ -125,17 +126,7 @@ export async function openHidden(
       env: { HOME: home, ...BASE_ENV, ...options.env },
       chromiumSandbox: true,
     })
-    await runInMain(
-      app,
-      ({ BrowserWindow }) => {
-        BrowserWindow.prototype.show = () => {}
-        BrowserWindow.prototype.showInactive = () => {}
-        const start: unknown = Reflect.get(globalThis, "runbooksE2eStart")
-        if (typeof start !== "function") throw new Error("e2e/start-gate.mjs did not load")
-        start()
-      },
-      undefined,
-    )
+    await runInMain(app, startHidden, undefined)
     const page = await app.firstWindow()
     await page
       .getByRole("banner")

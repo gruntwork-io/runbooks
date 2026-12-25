@@ -76,7 +76,7 @@ function withCipher<A>(
 ): { readonly result: A; readonly logged: ReadonlyArray<string> } {
   const logged: string[] = []
   const logger = Logger.make(({ message, cause }) => {
-    logged.push(`${JSON.stringify(message)} ${String(cause)}`)
+    logged.push(Bun.inspect({ message, cause }))
   })
   const result = Effect.runSync(
     Effect.flatMap(SessionCipher, use).pipe(
