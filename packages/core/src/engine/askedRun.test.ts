@@ -588,12 +588,15 @@ const CHANGES: ReadonlyArray<Changed> = [
     page: nested,
     change: (rb) => rb.set("nested", { Name: "web" }),
     after: { V_NAME: "web" },
+    // While sign-ins are checked the form takes no entry.
+    waits: ["render"],
   },
   {
     name: "an entry in the step's own form",
     page: owned,
     change: (rb) => rb.set("gen", { Name: "web" }),
     after: { V_NAME: "web" },
+    waits: ["render"],
   },
   {
     name: "an agent's set_inputs",
@@ -839,8 +842,31 @@ const renewed = Effect.gen(function* () {
   expect(world.envReads).toBeGreaterThan(reads)
 })
 
+/** An entry, by the run's route, in a form that the step holds. */
+const refusedEntry = (block: string) => (rb: Rb, route: Route) =>
+  Effect.gen(function* () {
+    const send = rb.engine.setValues({ ...rb.target(block), values: { Name: "web" } })
+    const { rejected } = yield* route === "agent" ? asAgent(send) : send
+    expect(rejected).toEqual({ Name: expect.stringContaining("gen is about to run") })
+    yield* settle
+  })
+
 const KEPT: ReadonlyArray<Kept> = [
   { name: "nothing changes", page: byId, seen: { V_NAME: "api" } },
+  {
+    name: "an entry in a form nested in the step is refused",
+    page: nested,
+    change: refusedEntry("nested"),
+    seen: { V_NAME: "api" },
+    waits: ["sign-in check"],
+  },
+  {
+    name: "an entry in the step's own form is refused",
+    page: owned,
+    change: refusedEntry("gen"),
+    seen: { V_NAME: "api" },
+    waits: ["sign-in check"],
+  },
   {
     name: "an entry is changed back before the wait ends",
     page: byId,

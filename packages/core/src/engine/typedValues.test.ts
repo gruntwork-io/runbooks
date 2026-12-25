@@ -325,24 +325,26 @@ describe("a step whose own form holds a typed value that uses an output", () => 
     expect(seen).toMatchObject({ given: idle(), taken: blocked(waits()) })
   })
 
-  it("holds the next run, and changes nothing of the run it is typed during", async () => {
+  it("is refused during a run, and one typed after it holds the next run", async () => {
     const seen = await withPage(page([text("Bucket", { default: "plain" })]), (s) =>
       Effect.gen(function* () {
         const hold = yield* Latch.make()
         world.hold = hold
         yield* s.person.RunBlock(s.target("fill"))
-        yield* s.set({ Bucket: LINK })
+        const { rejected } = yield* s.set({ Bucket: LINK })
         const during = yield* s.status
         yield* hold.open
         const ended = yield* s.person.WaitForBlock({
           ...s.target("fill"),
           timeoutMillis: 10_000,
         })
+        yield* s.set({ Bucket: LINK })
         const again = yield* s.person.RunBlock(s.target("fill"))
-        return { during, after: statusOf(ended.block), again, given: world.given }
+        return { rejected, during, after: statusOf(ended.block), again, given: world.given }
       }),
     )
     expect(seen).toMatchObject({
+      rejected: { Bucket: expect.stringContaining("fill is running") },
       during: { _tag: "Running" },
       after: { _tag: "Done", outcome: "success" },
       again: { _tag: "Refused", reason: { _tag: "Blocked", by: [waits()] } },

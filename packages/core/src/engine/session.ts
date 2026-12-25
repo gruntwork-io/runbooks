@@ -457,6 +457,8 @@ export interface Run {
   readonly origin: Origin | undefined
   readonly keptBy: Origin | undefined
   fromEarlierRun: boolean
+  /** Started to write a change, not asked for by anybody. */
+  readonly byItself: boolean
 }
 
 export interface Wrote {
@@ -1751,6 +1753,7 @@ function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined)
         state._tag === "Done" &&
         Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined),
       fromEarlierRun: true,
+      byItself: false,
     }
   }
   switch (saved._tag) {
@@ -3464,6 +3467,38 @@ const openSession = Effect.fnUntraced(function* (
       ? `The block's configuration has errors, so it holds no values: ${slot.node.errors.map((e) => e.message).join(" ")}`
       : "The block has no form."
 
+  /** The step whose run holds a block's form: the block, or the one its form is written in. */
+  const stepOf = (slot: Slot): Slot | undefined => {
+    switch (slot.node.class) {
+      case "task":
+        return slot
+      case "form": {
+        const { nestedIn } = slot.node
+        return nestedIn === undefined ? undefined : runbook().slotAt.get(nestedIn)
+      }
+      case "display":
+      case "credential":
+        return undefined
+    }
+  }
+
+  /** Why nobody can change this form now, or undefined while it is open. */
+  const heldForm = (slot: Slot): string | undefined => {
+    const form = formNowAt(slot.index)
+    // A page's values are sent once, so a refusal would lose them.
+    if (form === undefined || form.every(({ field }) => field.setBy === "view")) return undefined
+    const step = stepOf(slot)
+    if (step === undefined) return undefined
+    const run = runAt(step.index)
+    if (run?.state._tag === "Running")
+      return run.byItself
+        ? undefined
+        : `Not entered, because ${step.id} is running. Try again when the run ends.`
+    return liveWaits(step.id).some((wait) => wait.checking !== undefined && wait.startsItself)
+      ? `Not entered, because ${step.id} is about to run: its sign-ins are being checked. Try again when the run ends, or if it doesn't start.`
+      : undefined
+  }
+
   const changeForm = (
     slot: Slot,
     held: BlockForm,
@@ -3514,7 +3549,11 @@ const openSession = Effect.fnUntraced(function* (
 
   const actionsOf = (slot: Slot, status: BlockStatus | undefined): ReadonlyArray<BlockAction> => {
     const values: ReadonlyArray<BlockAction> =
-      formNowAt(slot.index) !== undefined ? ["setValues", "confirmValues"] : []
+      formNowAt(slot.index) === undefined
+        ? []
+        : heldForm(slot) === undefined
+          ? ["setValues", "confirmValues"]
+          : ["confirmValues"]
     switch (slot.node.class) {
       case "display":
         return []
@@ -4290,8 +4329,9 @@ const openSession = Effect.fnUntraced(function* (
             const slot = yield* formOrTaskSlot(block)
             const { result, ...logged } = yield* updateLogged((emit): SetValuesResult => {
               const held = recordAt(slot.index).form
-              if (held === undefined) {
-                const reason = noForm(slot)
+              const refusal = heldForm(slot)
+              if (held === undefined || refusal !== undefined) {
+                const reason = refusal ?? noForm(slot)
                 const rejected = Object.fromEntries(
                   [...Object.keys(values), ...Object.keys(parts)].map((key) => [key, reason]),
                 )
