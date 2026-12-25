@@ -25,7 +25,7 @@ const decodeBlockId = Schema.decodeUnknownOption(BlockId)
 
 export const TOYS_FOLDER = path.join(import.meta.dir, "toys")
 
-/** The unit tests that run with the toys in: each that a toy can change, and so all of scripts/ but what LEFT_OUT names. */
+/** The unit tests that run with the toys in: each that a toy can change, and so all of scripts/ but what LEFT_OUT names. Not the feature list's: a toy has no row. */
 export const UNIT_TESTS = [
   "blocks/index.test.ts",
   "blocks/views.test.ts",

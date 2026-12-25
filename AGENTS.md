@@ -19,7 +19,7 @@ The packages are TypeScript projects, not bun workspaces. `scripts/packages.ts` 
 | `packages/ui/` | ui | The UI kit and theme | none |
 | `packages/cli/` | cli | `runbooks test`, `validate`, `mcp` | blocks-core, core, platform-node, blocks |
 
-Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `scripts/` (checks, tools, lint rules in `scripts/oxlint-plugin.ts`), `plugin/` (plugin schemas), `resources/plugins.lock`, `testdata/` (sample runbooks, baseline fixtures) and `docs/` (the docs site, serving each `blocks/<name>/docs.mdx`; the runbooks only its pages show are in `docs/examples/`).
+Also: `e2e/` (Playwright specs; `e2e/map/features.ts` lists what the app does, a row a feature), `baseline/` ([The baseline](#the-baseline)), `scripts/` (checks, tools, lint rules in `scripts/oxlint-plugin.ts`), `plugin/` (plugin schemas), `resources/plugins.lock`, `testdata/` (sample runbooks, baseline fixtures) and `docs/` (the docs site, serving each `blocks/<name>/docs.mdx`; the runbooks only its pages show are in `docs/examples/`).
 
 ## Tooling
 
@@ -74,6 +74,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - A test's git reads neither the person's git settings nor the machine's, and gets no repository that a hook or `git rebase -x` names: `.env.test` turns both settings off and holds nothing else, and `scripts/forget-git-variables.ts` drops each other `GIT_` variable for `bun test` from the repository's root (`bunfig.toml`), `e2e/playwright.config.ts` and the fixture gate (`scripts/source/git-settings-in-tests.test.ts`, which misses a test that sets such a variable itself, a git started in a `Worker`, what Playwright's config and the fixture gate drop, and the person's own ignore and attributes files, which git reads all the same).
 - A test step expects `skip` only of a credential block (`scripts/test-files/skips.test.ts`).
 - Each block's docs page holds the props table its schema gives (`scripts/docs/coverage.test.ts`; `just props-tables` writes it).
+- Each protocol command, tag, docs page, palette command, menu item, MCP tool and CLI command is in a row of `e2e/map/features.ts`, and a row names none that is gone (`e2e/map/features.test.ts`; it misses a command or menu item shown only under a condition it doesn't set, a command under a CLI command, and an item of the right-click menu or the window's own Menu and a key, which a row gives in words).
 - An example in the docs opens with no error but a block or a file it leaves out. A page links to nothing in this repository that isn't there, and shows or links to no runbook that a patch in `baseline/behaviour-changes/` rewrites (`scripts/docs/examples.test.ts`).
 - Comment lines stay under 1% of production code and 0.5% of test code (`just comment-budget` measures them; in Claude Code a hook in `.claude/settings.json` runs `scripts/comment-budget.ts --diff --hook`; CI runs `scripts/source/comment-budget.test.ts`).
 - This file names only paths that exist, recipes the justfile has, and in kebab case only lint rules, lint plugins and packages (`scripts/agents-md.test.ts`).
@@ -105,7 +106,7 @@ The credential blocks must stay consistent: a change to one is evaluated for all
 
 ### Adding a block
 
-Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixtures and tests, and changes outside its folder only its registry lines, the lines of `blocks/oneUserMembers.test.ts` it makes true or false, `e2e/<name>.spec.ts`, its docs entries, in `scripts/packages.ts` an export no block imported yet, a "New Features" entry in `.github/release-notes/unreleased.md`, and for a credential block its provider's line (`blocks/fakes.ts` and `resources/plugins.lock`, or `blocks/inProcess.ts`); `just gate-toy-block-count` and `just gate-toy-block` hold each class's toy block to that.
+Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixtures and tests, and changes outside its folder only its registry lines, the lines of `blocks/oneUserMembers.test.ts` it makes true or false, `e2e/<name>.spec.ts`, its docs entries, its row in `e2e/map/features.ts`, in `scripts/packages.ts` an export no block imported yet, a "New Features" entry in `.github/release-notes/unreleased.md`, and for a credential block its provider's line (`blocks/fakes.ts` and `resources/plugins.lock`, or `blocks/inProcess.ts`); `just gate-toy-block-count` and `just gate-toy-block` hold each class's toy block to that.
 
 ## Testing
 

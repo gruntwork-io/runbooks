@@ -1,0 +1,24 @@
+// The feature list names the app's commands, tags and ways in, and its test
+// reads them from the window, the main process and the CLI together, which no
+// package may. The list is walked by the specs beside it.
+{
+  "extends": "../../tsconfig.packages.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "tsBuildInfoFile": "../../node_modules/.tmp/e2e-map.tsbuildinfo"
+  },
+  "references": [
+    { "path": "../../blocks/core" },
+    { "path": "../../packages/core" },
+    { "path": "../../blocks" },
+    { "path": "../../packages/ui" },
+    { "path": "../../packages/platform-node" },
+    { "path": "../../packages/cli" },
+    { "path": "../../packages/app-main" }
+  ],
+  "include": ["**/*"]
+}

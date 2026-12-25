@@ -14,6 +14,7 @@
     "paths": {
       // app-main: packages/app-main. For scripts/cli/, which writes the launchers the app installs.
       "@runbooks/app-main/cliInstall": ["./packages/app-main/src/system/cliInstall.ts"],
+      "@runbooks/app-main/menuEntries": ["./packages/app-main/src/system/menuEntries.ts"],
 
       // app-renderer: packages/app-renderer. The window's own tests and its build import it
       // by relative path; these are for the tests in scripts/, which open it beside the registry.
@@ -21,6 +22,8 @@
       "@runbooks/app-renderer/blockLink": ["./packages/app-renderer/src/blockLink.tsx"],
       "@runbooks/app-renderer/files/checkout": ["./packages/app-renderer/src/files/checkout.tsx"],
       "@runbooks/app-renderer/logDownload": ["./packages/app-renderer/src/logs/download.ts"],
+      "@runbooks/app-renderer/pageSources": ["./packages/app-renderer/src/pageSources.ts"],
+      "@runbooks/app-renderer/paletteCommands": ["./packages/app-renderer/src/palette/commands.ts"],
       "@runbooks/app-renderer/windowCommands": [
         "./packages/app-renderer/src/palette/windowCommands.ts"
       ],
