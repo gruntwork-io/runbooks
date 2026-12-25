@@ -76,6 +76,8 @@ const OPENED = Schema.decodeUnknownSync(DocumentView)({
 })
 
 const windowColourer = makeWindowColourer()
+/** For tests that aren't about a card's colours, which come from another thread at no fixed time. */
+const NO_COLOURS: Colourer = { colour: () => () => {} }
 
 const scopes: Scope.Closeable[] = []
 const stops: Array<() => void> = []
@@ -1216,9 +1218,9 @@ describe("the Files panel as the generated folder is read again", () => {
   })
 
   it("changes nothing it shows for an answer that says the same", async () => {
-    realTimers()
     const { split, live, reads } = await shown({
       generated: { folder: FOLDER, files: TEMPLATE },
+      colourer: NO_COLOURS,
     })
     await screen.findByText("3 files generated")
     await userEvent.click(screen.getByRole("treeitem", { name: "config" }))
@@ -1247,7 +1249,7 @@ describe("the Files panel as the generated folder is read again", () => {
   })
 
   it("keeps the open folder, the focus, the scrolling and each other file's text as one file changes and another goes", async () => {
-    const given: Main = { generated: { folder: FOLDER, files: TEMPLATE } }
+    const given: Main = { generated: { folder: FOLDER, files: TEMPLATE }, colourer: NO_COLOURS }
     const { split, live, reads, reviews } = await shown(given)
     await screen.findByText("3 files generated")
     await userEvent.click(screen.getByRole("treeitem", { name: "config" }))
