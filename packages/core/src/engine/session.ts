@@ -178,7 +178,6 @@ import {
   SHOWN_POLICY,
   type Template,
   templateOf,
-  valueAt,
   writtenOf,
 } from "../document/valueTemplate.ts"
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
@@ -273,6 +272,7 @@ import {
 import {
   confirm,
   enter,
+  enteredRead,
   fieldErrors,
   fieldViews,
   type Form,
@@ -282,6 +282,7 @@ import {
   readValuesOf,
   fieldOutputsOf,
   hasPrefill,
+  heldFill,
   keptValues,
   prefillWaits,
   typedWaits,
@@ -304,6 +305,7 @@ import {
   inputsIn,
   makeForm,
   sectionsOf,
+  outputReadOf,
   outputsOf,
   type FormOutputs,
   resumeValues,
@@ -4516,16 +4518,7 @@ const openSession = Effect.fnUntraced(function* (
       input: ([name, ...keys], decides) => {
         const held = name === undefined ? undefined : values.get(name)
         if (held === undefined) return undefined
-        const value = filledRead(
-          decidedRead(
-            valueAt(reveal(held), keys),
-            pending.has(name!) ? "notDone" : "done",
-            decides,
-          ),
-          "",
-        )
-        if (value === undefined || value === NOT_DONE) return value
-        return held.sensitive ? Redacted.make(value) : value
+        return heldFill(held, keys, pending.has(name!) ? "notDone" : "done", decides)
       },
       output: (block, key, decides) => {
         const slot = runbook().slots.find((candidate) => candidate.id === block)
@@ -4873,17 +4866,7 @@ const openSession = Effect.fnUntraced(function* (
       (held === undefined && outputsInPass(target)?.get(key) === "rendering")
     )
       return { _tag: "Waiting", sensitive }
-    const read = decidedRead(held === undefined ? undefined : reveal(held), "done", decides)
-    switch (read._tag) {
-      case "Value":
-        return { _tag: "Value", value: read.value, sensitive }
-      case "Empty":
-        return { _tag: "Value", value: "", sensitive }
-      case "Waiting":
-        return { _tag: "Waiting", sensitive }
-      case "Missing":
-        return { _tag: "Missing", sensitive }
-    }
+    return outputReadOf(held, sensitive, decides)
   }
 
   const enteredOf = (slot: Slot, block: BlockId, key: string): Held<string> | undefined => {
@@ -4909,11 +4892,7 @@ const openSession = Effect.fnUntraced(function* (
         const entered = enteredOf(slot, reference.block, reference.key)
         return entered === undefined
           ? output
-          : {
-              _tag: "Entered",
-              value: reveal(entered),
-              sensitive: entered.sensitive || output.sensitive || output._tag === "Waiting",
-            }
+          : enteredRead(entered, output.sensitive || output._tag === "Waiting")
       }
       for (const reader of readersOf()) {
         const got = reader(reference.path, decides)
@@ -5329,7 +5308,7 @@ const openSession = Effect.fnUntraced(function* (
     const reader = referenceReaderOf(slot)
     const { values: held, pending } = formValuesOf(slot.node)
     const values: TaskValues = new Map(
-      Array.from(held, ([name, value]) => [name, Redacted.make(reveal(value))] as const),
+      Array.from(held, ([name, value]) => [name, redacted(value)] as const),
     )
     const outputs: BlockOutputs = new Map(
       slot.readsOutputs.flatMap((read) => {
