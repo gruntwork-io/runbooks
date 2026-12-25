@@ -164,8 +164,11 @@ describe("a finish", () => {
           const done = yield* actions("done")
           const again = yield* s.client.RunBlock(target("done"))
           const checked = yield* actions("checked")
+          yield* s.client.CloseSession({ session: s.session })
+          yield* s.client.ResumeSession({ session: s.session })
+          const resumed = yield* actions("done")
           yield* s.client.ResetBlock(target("done"))
-          return { done, again, checked, reset: yield* actions("done") }
+          return { done, again, checked, resumed, reset: yield* actions("done") }
         }),
       () => ({ exit: 0 }),
     )
@@ -173,6 +176,7 @@ describe("a finish", () => {
       done: ["reset"],
       again: { _tag: "Refused", reason: { _tag: "AlreadyDone" } },
       checked: ["run", "reset"],
+      resumed: ["reset"],
       reset: ["run"],
     })
   })

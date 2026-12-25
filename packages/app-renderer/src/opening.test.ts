@@ -1,6 +1,12 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { BlockView, DocumentView, SessionView, TrustState } from "@runbooks/core/protocol"
+import {
+  BlockView,
+  DocumentBlock,
+  DocumentView,
+  SessionView,
+  TrustState,
+} from "@runbooks/core/protocol"
 import { type Live, makeLiveStore, type Opened } from "./live.ts"
 import type { Place } from "./place.ts"
 import { installDom } from "./testDom.ts"
@@ -31,6 +37,30 @@ const document = Schema.decodeUnknownSync(DocumentView)({
   })),
   warnings: [],
 })
+
+const lastBroken: DocumentView = {
+  ...document,
+  blocks: [
+    ...document.blocks.slice(0, 2),
+    Schema.decodeUnknownSync(DocumentBlock)({
+      _tag: "Misconfigured",
+      index: 2,
+      tag: "Example",
+      block: "Example",
+      class: "task",
+      span: SPAN,
+      step: true,
+      errors: [
+        {
+          _tag: "ConfigError",
+          code: "badProp",
+          message: "<Example> needs the `command` prop.",
+          location: { file: "/work/deploy/runbook.mdx", span: SPAN },
+        },
+      ],
+    }),
+  ],
+}
 
 const DONE = { _tag: "Done", outcome: "success" }
 const IDLE = { _tag: "Idle" }
@@ -155,6 +185,10 @@ describe("where a runbook opens", () => {
   it.each([
     ["no step is done or has failed", { blocks: viewsOf({ build: IDLE, tag: IDLE }) }],
     ["every step is done", { blocks: viewsOf({ build: DONE, tag: DONE, announce: DONE }) }],
+    [
+      "the only one left can't run",
+      { document: lastBroken, blocks: viewsOf({ build: DONE, tag: DONE }) },
+    ],
     [
       "none of those left can be done now",
       { blocks: viewsOf({ build: DONE, tag: UNTRUSTED, announce: UNTRUSTED }) },

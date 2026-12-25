@@ -315,7 +315,7 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
       })
     })
 
-    it("names the sessions unused since a time and beyond a count, least recently used first, up to a limit", async () => {
+    it("names the sessions unused since a time and beyond a count, least recently used first, up to a limit, and a finished one no sooner", async () => {
       const found = await withDatabase(
         Effect.gen(function* () {
           const db = yield* SessionDatabase
@@ -327,6 +327,7 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
             ["s5", 30],
           ] as const)
             yield* db.putSession(session(id, { usedAt }))
+          yield* db.putSession(session("s4", { usedAt: 40, finishedAt: Option.some(40) }))
           return {
             unusedSince25: yield* db.expired({ before: 25, keep: 10, limit: 10 }),
             beyondTwo: yield* db.expired({ before: 0, keep: 2, limit: 10 }),

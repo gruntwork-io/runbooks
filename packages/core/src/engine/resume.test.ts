@@ -80,6 +80,7 @@ import {
   type Forbidden,
   type LaunchResult,
   LIMITS,
+  type LogPage,
   type OpenResult,
   type ReferenceState,
   type ResumeResult,
@@ -124,6 +125,7 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
     ["a", "b", "c", "d", "e"].map((c) => line(c.repeat(LIMITS.maxLogLineLength))),
   ),
   hang: Stream.never,
+  startsThenHangs: Stream.concat(Stream.make(line("starting")), Stream.never),
   counted: Stream.suspend(() => {
     counted.runs++
     return SCRIPTS.deploy!
@@ -528,7 +530,7 @@ const warned = <A, E, R>(program: Effect.Effect<A, E, R>) =>
   })
 
 describe("resuming a session", () => {
-  it("finds the values, runs and trust a person left, with no secret in clear on disk", async () => {
+  it("finds the values, runs and trust a person left, with no secret in clear on disk, and the runs again at the start after", async () => {
     const on = machine(FORM_AND_DEPLOY)
     const first = await start(on, fillAndDeploy)
     for (const text of ["form-SECRET", "tok-SECRET", "eu-west-1", "deploying"])
@@ -567,6 +569,13 @@ describe("resuming a session", () => {
     expect(deployEvents).toEqual(
       expect.arrayContaining(["LogLines", "OutputsPublished", "BlockStatusChanged"]),
     )
+    const later = await start(
+      on,
+      Effect.flatMap(open, (rb) => rb.task("deploy")),
+    )
+    expect(later.status).toEqual(resumed.deploy.status)
+    expect(later.outputs).toEqual(resumed.deploy.outputs)
+    expect(later.log?.lines).toEqual(resumed.deploy.log?.lines)
   })
 
   it("keeps a form's Submit across a reload that adds a second block of its id", async () => {
@@ -1154,21 +1163,26 @@ describe("resuming a session", () => {
     })
   })
 
-  it("brings back a run the app closed on as cancelled, and one it stopped on without closing as failed", async () => {
-    const on = machine('<Run id="hang" command="hang" />')
+  it("brings back a run the app closed on as cancelled, with its log, and one it stopped on without closing as failed", async () => {
+    const on = machine('<Run id="hang" command="startsThenHangs" />')
+    const linesOf = ({ log }: { readonly log?: LogPage | undefined }) =>
+      log?.lines.map(({ text }) => text) ?? []
     await start(
       on,
       Effect.gen(function* () {
         const rb = yield* open
         yield* rb.trust
         yield* rb.start("hang")
+        yield* eventually(rb.task("hang"), (hang) => linesOf(hang).length > 0)
       }),
     )
+    const cutOff = await start(
+      on,
+      Effect.flatMap(open, (rb) => rb.task("hang")),
+    )
+    expect(cutOff.status).toEqual({ _tag: "Failed", error: new TaskCancelled({}) })
+    expect(linesOf(cutOff)).toEqual(["starting"])
     const statusNow = Effect.flatMap(open, (rb) => rb.status("hang"))
-    expect(await start(on, statusNow)).toEqual({
-      _tag: "Failed",
-      error: new TaskCancelled({}),
-    })
 
     const saved = on.database.events().find((row) => row.kind === "run")
     if (saved === undefined) throw new Error("The run was not saved.")
@@ -2429,7 +2443,7 @@ describe("the saved sessions", () => {
     ])
   })
 
-  it("resumes a finished one in place of the open session, which closes and stays saved, and it stays finished", async () => {
+  it("resumes a finished one in place of the open session, which closes and stays saved, and it stays finished, with its folder", async () => {
     const on = machine(FINISHING)
     const first = await start(
       on,
@@ -2438,9 +2452,12 @@ describe("the saved sessions", () => {
         yield* rb.trust
         yield* rb.set("form", { region: "eu-west-1" })
         yield* rb.run("done")
+        on.files[`/work/${rb.view.session}/notes.txt`] = "a script's"
+        yield* rb.close
         return rb.view
       }),
     )
+    expect(on.files[`/work/${first.session}/notes.txt`]).toBe("a script's")
     const found = await start(
       on,
       Effect.gen(function* () {
@@ -2615,30 +2632,42 @@ describe("the saved sessions", () => {
     expect(found.open).toHaveLength(2)
   })
 
-  it("starts the open session's runbook over in a new session, in its place, keeping the old one saved", async () => {
-    const on = machine(FORM.replace("  type: string", "  type: string\n  default: us-east-1"))
+  it("starts the open session's runbook over in a new session, in its place, keeping the old one saved, with what it did", async () => {
+    const on = machine(
+      `${FORM.replace("  type: string", "  type: string\n  default: us-east-1")}\n\n${DEPLOY}`,
+    )
+    const deployIn = (session: SessionId) =>
+      Effect.map(
+        engineDo((engine) => engine.getBlock({ session, block: blockId("deploy"), logLimit: 10 })),
+        asTask,
+      )
     const found = await start(
       on,
       Effect.gen(function* () {
         const rb = yield* open
         yield* rb.trust
-        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.set("form", { region: "eu-west-1", token: "tok-SECRET" })
+        yield* rb.run("deploy")
+        const deployed = yield* deployIn(rb.view.session)
         const reset = yield* engineDo((engine) => engine.resetSession({ session: rb.view.session }))
         if (reset._tag !== "Opened") throw new Error("not opened")
         const form = yield* engineDo((engine) =>
           engine.getBlock({ session: reset.session.session, block: blockId("form"), logLimit: 10 }),
         )
-        return { old: rb.view, fresh: reset.session, form, open: yield* opens }
+        const undone = (yield* deployIn(reset.session.session)).status
+        return { old: rb.view, deployed, fresh: reset.session, form, undone, open: yield* opens }
       }),
     )
     expect(found.fresh.session).not.toBe(found.old.session)
     expect(found.fresh.name).not.toBe(found.old.name)
     expect(found.fresh.trust.trusted).toBe(false)
     expect(found.fresh.resumed).toBeUndefined()
+    expect(found.undone).toEqual(UNTRUSTED)
     expect(valuesOf(asForm(found.form).fields).region).toEqual({
       _tag: "Shown",
       value: "us-east-1",
     })
+    expect(valuesOf(asForm(found.form).fields).token).toBeUndefined()
     expect(found.open.map(({ session }) => session)).toEqual([found.fresh.session])
     expect(
       on.database
@@ -2648,9 +2677,19 @@ describe("the saved sessions", () => {
     ).toEqual([found.old.session, found.fresh.session].sort())
     const next = await start(
       on,
-      Effect.map(open, (rb) => rb.view.session),
+      Effect.gen(function* () {
+        const { session } = (yield* open).view
+        yield* engineDo((engine) => engine.resumeSession({ session: found.old.session }))
+        return { session, old: yield* deployIn(found.old.session) }
+      }),
     )
-    expect(next).toBe(found.fresh.session)
+    expect(next.session).toBe(found.fresh.session)
+    expect(found.deployed.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(next.old).toMatchObject({
+      status: found.deployed.status,
+      outputs: found.deployed.outputs,
+      log: { lines: found.deployed.log?.lines },
+    })
   })
 
   it("leaves a session that closed and opened again while a reset of it started over to the one that opened", async () => {
