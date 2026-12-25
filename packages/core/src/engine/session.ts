@@ -166,12 +166,7 @@ import {
 } from "../document/valueTemplate.ts"
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
 import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
-import {
-  type ConditionReads,
-  conditionHolds,
-  describeHidden,
-  enclosingConditions,
-} from "../document/showCondition.ts"
+import { enclosingConditions } from "../document/showCondition.ts"
 import { configuredAs, inputsReadBy, lookupOrder } from "./nodeReads.ts"
 import {
   type ActResult,
@@ -301,6 +296,7 @@ import {
 import { statusOf as credentialStatus } from "./credentialMachine.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeConditionsRead } from "./sessionReads/conditions.ts"
 import { makeFormReads } from "./sessionReads/forms.ts"
 import { makeOutputReads, outputsOfRun } from "./sessionReads/outputs.ts"
 import { makePass, NONE_SUPPOSED } from "./sessionReads/pass.ts"
@@ -4258,51 +4254,6 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
-  const mayHide = (node: BlockNode): boolean =>
-    conditionOf(node) !== undefined || runbook().enclosing.has(node.index)
-
-  const conditionOf = (node: BlockNode) =>
-    node._tag === "Misconfigured" ? undefined : node.showWhen
-
-  const conditionReads: ConditionReads = {
-    status: ({ block }) => {
-      const target = runbook().slotAt.get(runbook().blockIndices.get(block) ?? -1)
-      return target === undefined ? undefined : runStatusOf(target)
-    },
-    output: ({ block, key }) => {
-      const target = runbook().slotAt.get(runbook().blockIndices.get(block) ?? -1)
-      if (target === undefined) return undefined
-      const value = outputsAsRead(target, readFormAt)?.get(key)
-      return value === "rendering" ? undefined : value?.value
-    },
-  }
-
-  const conditionMetAt = (index: number): boolean => {
-    const node = runbook().document.blocks[index]
-    const condition = node === undefined ? undefined : conditionOf(node)
-    return condition === undefined || conditionHolds(condition, conditionReads)
-  }
-
-  const runsTaskAt = (index: number): boolean => {
-    const slot = runbook().slotAt.get(index)
-    if (slot === undefined || ifClass(slot.node, "task") === undefined) return false
-    return runStatusOf(slot)?._tag === "Running"
-  }
-
-  const showsByOwn = (index: number): boolean => runsTaskAt(index) || conditionMetAt(index)
-
-  const hiddenAt = (index: number): boolean =>
-    !showsByOwn(index) || (runbook().enclosing.get(index) ?? []).some((outer) => !showsByOwn(outer))
-
-  const hiddenByAt = (index: number): string | undefined => {
-    const outer = (runbook().enclosing.get(index) ?? []).find((each) => !showsByOwn(each))
-    const node = runbook().document.blocks[outer ?? index]
-    const condition = node === undefined ? undefined : conditionOf(node)
-    return node === undefined || condition === undefined
-      ? undefined
-      : describeHidden(condition, conditionReads, outer === undefined ? undefined : blockName(node))
-  }
-
   const passedViewDataFor = (node: ConfiguredNode): ViewDataView | undefined => {
     const declared = passedViewDataOf(node.block)
     if (declared === undefined || !declared.passes(node.props)) return undefined
@@ -4961,22 +4912,6 @@ const openSession = Effect.fnUntraced(function* (
     if (submitStateOf(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
       return notReady(slot) ?? { _tag: "Done", outcome: "success" }
     return runStatusOf(slot) ?? notReady(slot) ?? { _tag: "Idle" }
-  }
-
-  const runStatusOf = (slot: Slot): BlockStatus | undefined => {
-    const run = runAt(slot.index)
-    switch (run?.state._tag) {
-      case "Running":
-        return { _tag: "Running" }
-      case "Done": {
-        const { outcome, exitCode } = run.state
-        return { _tag: "Done", outcome, ...(exitCode === undefined ? {} : { exitCode }) }
-      }
-      case "Failed":
-        return { _tag: "Failed", error: run.state.error }
-      case undefined:
-        return undefined
-    }
   }
 
   const credentialStatusOf = (slot: Slot): BlockStatus => {
@@ -5994,6 +5929,8 @@ const openSession = Effect.fnUntraced(function* (
     statusOf: (slot) => statusOf(slot),
     notReady: (slot) => notReady(slot),
   })
+  const { runStatusOf, mayHide, conditionOf, conditionMetAt, hiddenAt, hiddenByAt } =
+    makeConditionsRead({ runbook, runAt, readFormAt, outputsAsRead })
 
   const saving = yield* makeSaving({
     rows: ROWS,
