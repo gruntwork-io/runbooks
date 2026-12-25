@@ -4,11 +4,11 @@ import { actionOf, AgentListener, NEVER_LISTENING } from "../domain/agentAccess/
 import { CliInstaller } from "../domain/system/cliInstaller.ts"
 import { FolderOpener } from "../domain/system/folderOpener.ts"
 import { PathPicker } from "../domain/system/pathPicker.ts"
-import { TrustedCustomCa, trustedCustomCaView } from "../domain/system/customCa.ts"
 import { FirstLaunch } from "../domain/system/firstLaunch.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
 import type { FileSystem } from "../services/FileSystem.ts"
 import { Engine, type EngineOptions } from "./engine.ts"
+import { TrustedCustomCa, trustedCustomCaView } from "./trustedCustomCa.ts"
 import {
   AgentAccessMiddleware,
   Caller,

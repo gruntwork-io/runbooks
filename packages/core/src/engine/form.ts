@@ -1,4 +1,4 @@
-import { Array as Arr, Function, Predicate, Result, Schema } from "effect"
+import { Array as Arr, Function, Predicate, Redacted, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls } from "@runbooks/blocks-core/contract"
 import {
   emptyValueOf,
@@ -13,12 +13,13 @@ import {
   type Validation,
 } from "@runbooks/blocks-core/form"
 import type { TreeNode } from "../document/tree.ts"
+import { filledRead, type FillSources, NOT_DONE } from "../document/fill.ts"
 import { markedOneLine } from "../document/invisible.ts"
 import { drawsAsMarkdown, markdownTree, textTree } from "../document/markdown.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"
 import { namesRead, outputsReadBy } from "../document/valueReads.ts"
-import { decidedRead, valueAt } from "../document/valueTemplate.ts"
+import { decidedRead, type Presence, valueAt } from "../document/valueTemplate.ts"
 import type { ShownOptions } from "../domain/boilerplate/options.ts"
 import { said } from "../domain/boilerplate/said.ts"
 import { showsOf, UNDECIDED } from "../domain/boilerplate/showWhen.ts"
@@ -1072,6 +1073,42 @@ export function inputReader(
         return { _tag: empty ? "Waiting" : "Missing", sensitive }
     }
   }
+}
+
+export const outputReadOf = (
+  held: Held<string> | undefined,
+  sensitive: boolean,
+  decides: boolean,
+): InputRead => {
+  const read = decidedRead(held === undefined ? undefined : reveal(held), "done", decides)
+  switch (read._tag) {
+    case "Value":
+      return { _tag: "Value", value: read.value, sensitive }
+    case "Empty":
+      return { _tag: "Value", value: "", sensitive }
+    case "Waiting":
+      return { _tag: "Waiting", sensitive }
+    case "Missing":
+      return { _tag: "Missing", sensitive }
+  }
+}
+
+export const enteredRead = (entered: Held<string>, sensitive: boolean) =>
+  ({
+    _tag: "Entered",
+    value: reveal(entered),
+    sensitive: entered.sensitive || sensitive,
+  }) as const
+
+export const heldFill = (
+  held: Held<FieldValue>,
+  keys: ReadonlyArray<string>,
+  at: Presence,
+  decides: boolean,
+): ReturnType<FillSources["input"]> => {
+  const value = filledRead(decidedRead(valueAt(reveal(held), keys), at, decides), "")
+  if (value === undefined || value === NOT_DONE) return value
+  return held.sensitive ? Redacted.make(value) : value
 }
 
 export const unreviewedOf = (form: Form, sources: FormSources): ReadonlyArray<string> =>

@@ -15,7 +15,7 @@ import {
 } from "../gitlab/auth.ts"
 import { configuredGhHost, isGitHubHost, tryNormalizeGitHubHost } from "./github-host.ts"
 import { DEFAULT_GITLAB_HOST, envTokenHost, isGitLabHost } from "./gitlab-host.ts"
-import type { TokenProvider } from "./token-host.ts"
+import type { GitProvider } from "./providers.ts"
 
 /** The hosts gh is logged into, and the one `GH_HOST` names. */
 export const githubHosts: Effect.Effect<
@@ -32,7 +32,7 @@ export const githubHosts: Effect.Effect<
 export const providerOfHost = (
   host: string,
   github: ReadonlyArray<string>,
-): Effect.Effect<TokenProvider | undefined, never, Environment | FileSystem> =>
+): Effect.Effect<GitProvider | undefined, never, Environment | FileSystem> =>
   Effect.gen(function* () {
     const name = host.trim().toLowerCase()
     if (isGitHubHost(name, github)) return "github"
@@ -44,7 +44,7 @@ export const providerOfHost = (
 
 /** The token `host` gets: the environment's, when it is for that host, or else the one gh or glab holds. */
 export const tokenForHost = (
-  provider: TokenProvider,
+  provider: GitProvider,
   host: string,
 ): Effect.Effect<
   Redacted.Redacted<string> | undefined,
@@ -56,13 +56,21 @@ export const tokenForHost = (
     const env = yield* (yield* Environment).getAll()
     const held = (token: string | undefined) =>
       token === undefined ? undefined : Redacted.make(token)
-    if (provider === "github")
-      return held(
-        githubEnvCredentialForHost(name, env)?.token ??
-          (yield* detectCliCredentials(name).pipe(Effect.orElseSucceed(() => undefined))),
-      )
-    const written = mayAutoSendEnvToken(name, env) ? yield* detectEnvCredentials() : undefined
-    if (written !== undefined) return held(written.token)
-    const read = yield* readGlabTokenForHost(name)
-    return read.kind === "token" ? held(read.token) : undefined
+    switch (provider) {
+      case "github":
+        return held(
+          githubEnvCredentialForHost(name, env)?.token ??
+            (yield* detectCliCredentials(name).pipe(Effect.orElseSucceed(() => undefined))),
+        )
+      case "gitlab": {
+        const written = mayAutoSendEnvToken(name, env) ? yield* detectEnvCredentials() : undefined
+        if (written !== undefined) return held(written.token)
+        const read = yield* readGlabTokenForHost(name)
+        return read.kind === "token" ? held(read.token) : undefined
+      }
+      default: {
+        const unhandled: never = provider
+        return unhandled
+      }
+    }
   })

@@ -4,12 +4,12 @@ import { MAX_FILES_LISTED, MAX_NESTED_LISTED, MAX_NESTED_PATH_CHARS } from "./ch
 import { lineDiff } from "./lineDiff.ts"
 import {
   type DiffLine,
-  LIMITS,
   type RepositoryChange,
   type RepositoryChanges,
   type RepositoryDiff,
   RepositoryUnreadable,
-} from "../../engine/protocol.ts"
+} from "./shapes.ts"
+import { LIMITS } from "../../limits.ts"
 import type { GitError, SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import {
@@ -306,7 +306,18 @@ export const repositoryChangeSummary = (
       .filter((file) => !file.folder)
       .slice(0, MAX_FILES_LISTED)
       .map(({ path, change }): ListedChange => ({ path: cutPath(path), change }))
-    const ahead = base === undefined ? 0 : yield* commitsAheadOfBase(folder, base)
+    const ahead =
+      base === undefined
+        ? 0
+        : yield* commitsAheadOfBase(folder, base).pipe(
+            Effect.mapError(
+              (error) =>
+                new RepositoryUnreadable({
+                  folder,
+                  message: `${error.command} failed${gitFailure(error)}`,
+                }),
+            ),
+          )
     return {
       files: listed.length - nested.length,
       counted,

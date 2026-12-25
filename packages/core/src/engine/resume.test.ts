@@ -7104,6 +7104,38 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(seen.reset.notices).toBeUndefined()
   })
 
+  it("goes on with a check after the request that began it has ended, tells what it changed, and saves it", async () => {
+    const { on } = machineWithDisk(
+      [
+        '<Checked id="lost" url="https://example.com/acme/lost-slow.git" />',
+        '<Run id="after" command="deploy" dependsOn="lost" />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.andThen(open, (rb) => Effect.andThen(rb.trust, rb.run("lost"))),
+    )
+    const told = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { view } = yield* Fiber.join(yield* Effect.forkChild(open))
+        yield* askedAtLeast(1)
+        yield* Deferred.succeed(slowCheck.release, undefined)
+        yield* eventAbout(view.session, "NoticesChanged", "lost")
+        const page = yield* engine.readEvents({ session: view.session, timeoutMillis: 0 })
+        return page.events.flatMap(({ event }) =>
+          event._tag === "BlockStatusChanged" ? [[event.block, event.status._tag]] : [],
+        )
+      }),
+    )
+    expect(told.slice(-2)).toEqual([
+      [blockId("lost"), "Idle"],
+      [blockId("after"), "Blocked"],
+    ])
+    expect(on.database.events().filter(({ kind }) => kind === "run")).toEqual([])
+  })
+
   it("keeps a run that started, or a reset, before the check answered: the answer is about a run the block no longer has", async () => {
     const { on } = machineWithDisk(
       [
@@ -7124,6 +7156,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
+        yield* askedAtLeast(2)
         yield* rb.run("ran")
         yield* rb.reset("reset")
         yield* Deferred.succeed(slowCheck.release, undefined)

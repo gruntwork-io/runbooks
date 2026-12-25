@@ -10,7 +10,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import plugin, { THROWING_CALLS, THROWING_NEWS } from "./oxlint-plugin.ts"
+import plugin, { GIT_PROVIDER_IDS, THROWING_CALLS, THROWING_NEWS } from "./oxlint-plugin.ts"
 import { PACKAGES, type PackageName } from "./packages.ts"
 
 const REPO = path.resolve(import.meta.dirname, "..")
@@ -46,6 +46,7 @@ const RULES = [
   "class-choice-names-every-class",
   "no-real-wait-in-unit-tests",
   "no-class-selector-in-unit-tests",
+  "git-provider-choice-names-every-provider",
 ]
 
 interface Finding {
@@ -2323,5 +2324,36 @@ describe("the plugin", () => {
     const rules = Object.keys(plugin.rules)
     expect(rules).toEqual(RULES)
     expect(rules.map((rule) => config.rules[`runbooks/${rule}`])).toEqual(rules.map(() => "error"))
+  })
+})
+
+describe("git-provider-choice-names-every-provider", () => {
+  const RULE = "git-provider-choice-names-every-provider"
+
+  it("reports a comparison with each provider's id, however it is written, and a switch that leaves one out, and no switch that names all, record, other word or test", () => {
+    const ids = [...GIT_PROVIDER_IDS]
+    const [first] = ids
+    const reported = [
+      ...ids.map((id, i) => `export const a${i} = (p: string) => p === "${id}"`),
+      ...ids.map((id, i) => `export const b${i} = (p: any) => "${id}" !== p?.provider`),
+      `export const c = (p: string) => p == \`${first}\``,
+      `export const d = (all: string[]) => all.includes("${first}")`,
+      `export const e = (all: string[]) => all.indexOf("${first}")`,
+      `export function f(p: string) { switch (p) { case "${first}": return 1; default: return 2 } }`,
+    ]
+    const every = ids.map((id) => `case "${id}":`).join(" ")
+    const allowed = [
+      `export function g(p: string) { switch (p) { ${every} return 1 } return 2 }`,
+      `export const h = (p: "${first}") => ({ ${first}: 1 })[p]`,
+      `export const i = (p: string) => p === "${first}.com" || p.startsWith("${first}")`,
+      `export const j = () => normalize("${first}")`,
+    ]
+    const code = [...reported, ...allowed].join("\n")
+    const found = lint({
+      "blocks/git-clone/a.ts": code,
+      "blocks/git-clone/a.test.ts": code,
+      "scripts/a.ts": code,
+    }).filter((finding) => finding.rule === RULE)
+    expect(brief(found)).toEqual(reported.map((_, i) => `${RULE} blocks/git-clone/a.ts:${i + 1}`))
   })
 })

@@ -1,0 +1,226 @@
+import { type BlockId, ifClass, roleKey } from "@runbooks/blocks-core/contract"
+import { Blocker } from "@runbooks/blocks-core/status"
+import { Array as Arr, Option, Schema } from "effect"
+import { holdsRun } from "../../credential/lifecycle.ts"
+import { fieldOutputsOf, isReadable, optionsWaitFor, prefillWaits, typedWaits } from "../form.ts"
+import type { ConfiguredCredential, Run, Slot, Wait } from "../session.ts"
+import type { ReadsHost } from "../sessionReads.ts"
+import type { FormAt, FormReads } from "./forms.ts"
+import type { InputReads } from "./inputs.ts"
+import type { OutputReads } from "./outputs.ts"
+import type { ReadPass } from "./pass.ts"
+import type { SignInReads } from "./signIns.ts"
+
+const sameBlocker = Schema.toEquivalence(Blocker)
+
+interface BlockerReadsHost
+  extends
+    Pick<ReadsHost, "tally" | "runbook" | "records" | "credentials" | "trusted">,
+    Pick<ReadPass, "worldRead" | "inOnePass">,
+    Pick<FormReads, "formNowAt" | "signInFormAt" | "formReaderOf" | "formSourcesOf">,
+    Pick<SignInReads, "rolesOfCredential" | "rolesNeededBy" | "ignoresTargetsOf">,
+    Pick<OutputReads, "enteredOf" | "keptAt">,
+    Pick<
+      InputReads,
+      | "outputKeysHeld"
+      | "heldByInputs"
+      | "emptyInputsOf"
+      | "waitingInputsIn"
+      | "emptyInputsIn"
+      | "renderingRead"
+    > {
+  readonly isDone: (index: number) => boolean
+}
+
+export interface BlockerReads {
+  readonly blockersOf: (slot: Slot) => ReadonlyArray<Blocker>
+  readonly usersRunning: (target: Slot) => ReadonlyArray<BlockId>
+}
+
+export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
+  const { tally, runbook, records, credentials, trusted, worldRead, inOnePass } = host
+  const { formNowAt, signInFormAt, formReaderOf, formSourcesOf } = host
+  const { rolesOfCredential, rolesNeededBy, ignoresTargetsOf, enteredOf, keptAt } = host
+  const { outputKeysHeld, heldByInputs, emptyInputsOf, waitingInputsIn, emptyInputsIn } = host
+  const { renderingRead, isDone } = host
+
+  const isSatisfied = ({ target, blocker, outputsOnly }: Wait, formAt: FormAt): boolean => {
+    switch (blocker.capability) {
+      case "values": {
+        const form = formAt(target)
+        return form !== undefined && isReadable(form, formSourcesOf(target, formAt))
+      }
+      case "run":
+        return isDone(target) || (outputsOnly && keptAt(target) !== undefined)
+      case "env":
+      case "git-credential":
+      case "repository":
+        return isDone(target)
+    }
+  }
+
+  const listRunning = (): ReadonlyArray<Run> => {
+    tally.listed()
+    return Array.from(records.values())
+      .flatMap(({ run }) => (run?.state._tag === "Running" ? [run] : []))
+      .sort((a, b) => a.slot.index - b.slot.index)
+  }
+
+  const runningNow = (): ReadonlyArray<Run> => inOnePass((pass) => (pass.running ??= listRunning()))
+
+  const usersRunning = (target: Slot): ReadonlyArray<BlockId> =>
+    runningNow().flatMap(({ slot }) =>
+      slot.waits.some(
+        ({ target: waited, blocker }) =>
+          waited === target.index &&
+          (blocker.capability === "env" || blocker.capability === "git-credential"),
+      )
+        ? [slot.id]
+        : [],
+    )
+
+  const exclusiveOf = (slot: Slot): ReadonlyArray<Blocker> => {
+    if (Option.isNone(slot.runnable)) return []
+    const self = slot.runnable.value
+    return runningNow().flatMap((run) => {
+      if (Option.isNone(run.slot.runnable)) return []
+      const running = run.slot.runnable.value
+      const runsAlone =
+        running.exclusive && self.runsCommands
+          ? ("running" as const)
+          : self.exclusive && running.runsCommands
+            ? ("waiting" as const)
+            : undefined
+      return runsAlone === undefined
+        ? []
+        : [{ _tag: "Exclusive" as const, block: run.slot.id, runsAlone }]
+    })
+  }
+
+  const waitsOnlyForFields = (slot: Slot, { target, blocker }: Wait): boolean => {
+    const form = formNowAt(slot.index)
+    const read = slot.readsOutputs.find(({ index }) => index === target)
+    if (ifClass(slot.node, "form") === undefined || blocker.capability !== "run") return false
+    if (form === undefined || read === undefined) return false
+    const byFields = fieldOutputsOf(form).get(blocker.block)
+    return (
+      byFields !== undefined &&
+      Array.from(read.keys).every((key) => byFields.has(key)) &&
+      !optionsWaitFor(form, formSourcesOf(slot.index)).has(blocker.block)
+    )
+  }
+
+  const enteredInPlace = (slot: Slot, { target, outputsOnly, onlyTemplated }: Wait): boolean => {
+    const read = slot.readsOutputs.find(({ index }) => index === target)
+    return (
+      outputsOnly &&
+      read !== undefined &&
+      Array.from(onlyTemplated ? outputKeysHeld(slot, read.id) : read.keys).every(
+        (key) => enteredOf(slot, read.id, key) !== undefined,
+      )
+    )
+  }
+
+  const armTakesNoRead = (slot: Slot, { onlyTemplated, blocker }: Wait): boolean =>
+    onlyTemplated && outputKeysHeld(slot, blocker.block).size === 0
+
+  const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
+    const waiting = slot.waits
+      .filter((wait) => !isSatisfied(wait, formReaderOf(slot.node.class)))
+      .filter((wait) => !waitsOnlyForFields(slot, wait))
+      .filter((wait) => !armTakesNoRead(slot, wait))
+      .filter((wait) => !enteredInPlace(slot, wait))
+      .map((wait) => wait.blocker)
+    const listed: ReadonlyArray<Blocker> = [
+      ...(trusted() || worldRead() === "trusted" ? [] : [{ _tag: "Untrusted" as const }]),
+      ...waiting,
+      ...emptyInputsOf(slot),
+      ...(heldByInputs(slot.node.class) ? [...prefillHeld(slot), ...heldByOwnTyped(slot)] : []),
+      ...targetBlockersOf(slot),
+      ...exclusiveOf(slot),
+    ]
+    return Arr.dedupeWith(listed, sameBlocker)
+  }
+
+  const targetBlockersOf = (slot: Slot): ReadonlyArray<Blocker> =>
+    rolesNeededBy(slot).flatMap(({ signIn, wanted }) => unreachedIn(slot, signIn, wanted))
+
+  const unreachedIn = (
+    slot: Slot,
+    signIn: ConfiguredCredential,
+    wanted: ReadonlyArray<string>,
+  ): ReadonlyArray<Blocker> => {
+    const state = credentials.stateOf(signIn.index)
+    if (state?._tag !== "Ready") return []
+    const reads = rolesOfCredential(signIn)
+    return wanted.flatMap((name): ReadonlyArray<Blocker> => {
+      const read = reads.find(({ role }) => roleKey(role.role) === roleKey(name))
+      if (read === undefined) return []
+      const unreachable = {
+        _tag: "TargetUnreachable" as const,
+        block: signIn.id,
+        role: read.role.role,
+      }
+      switch (read.id._tag) {
+        case "NotNeeded":
+          return []
+        case "Invalid":
+          return [unreachable]
+        case "Pending": {
+          const waiting = read.id.blocks.flatMap((block): ReadonlyArray<Blocker> => {
+            const target = runbook().slots.find((candidate) => candidate.id === block)
+            return target === undefined || isDone(target.index)
+              ? []
+              : [{ _tag: "WaitingFor", block, capability: "run" }]
+          })
+          const forms = runbook().slotAt.get(signIn.index)?.reads ?? []
+          const held = waitingInputsIn(forms, read.id.waited ?? [], signInFormAt)
+          const empty = emptyInputsIn(forms, read.id.inputs, signInFormAt)
+          if (waiting.length > 0 || held.length > 0 || empty.length > 0)
+            return [...waiting, ...held, ...empty]
+          return renderingRead(slot).length > 0 ? [] : [unreachable]
+        }
+        case "Own":
+        case "Known": {
+          if (ignoresTargetsOf(state)) return []
+          const row = (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(name))
+          return row !== undefined && holdsRun(row.status) ? [unreachable] : []
+        }
+      }
+    })
+  }
+
+  const heldByOwnTyped = (slot: Slot): ReadonlyArray<Blocker> => {
+    const form = formNowAt(slot.index)
+    return form === undefined
+      ? []
+      : typedWaits(form, formSourcesOf(slot.index)).map((block) => ({
+          _tag: "WaitingFor",
+          block,
+          capability: "run",
+        }))
+  }
+
+  const prefillHeld = (slot: Slot): ReadonlyArray<Blocker> => {
+    if (!runbook().reachingPrefill.has(slot.index)) return []
+    const waitedFor = (blocks: ReadonlyArray<BlockId>) =>
+      blocks.map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "run" }))
+    const formAt = formReaderOf(slot.node.class)
+    const read = slot.reads.flatMap(({ index }) => {
+      const form = runbook().reachingPrefill.has(index) ? formAt(index) : undefined
+      return form === undefined
+        ? []
+        : waitedFor(prefillWaits(form, formSourcesOf(index, formAt)).blocks)
+    })
+    const form = formNowAt(slot.index)
+    if (form === undefined) return read
+    const { fields, blocks } = prefillWaits(form, formSourcesOf(slot.index))
+    return [
+      ...read,
+      ...fields.map((input): Blocker => ({ _tag: "EmptyInput", block: slot.id, input })),
+      ...waitedFor(blocks),
+    ]
+  }
+
+  return { blockersOf, usersRunning }
+}

@@ -151,6 +151,7 @@ const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone 
   getCurrentBranch: givesUp(git((c) => c.getCurrentBranch(REPO))),
   getRemoteUrl: givesUp(git((c) => c.getRemoteUrl(REPO))),
   hasLocalBranch: givesUp(git((c) => c.hasLocalBranch(REPO, "topic"))),
+  hasRef: givesUp(git((c) => c.hasRef(REPO, "HEAD"))),
   getInfo: givesUp(git((c) => c.getInfo(REPO))),
   diff: givesUp(git((c) => c.diff(REPO))),
   diffCounts: givesUp(git((c) => c.diffCounts(REPO, ["a"]))),

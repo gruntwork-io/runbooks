@@ -3,6 +3,7 @@ import { Effect, Fiber, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { ERROR_TEXT_BOUNDS } from "@runbooks/core/services/ProcessSpawner"
 import { UNPARSEABLE_FORGE_HOSTS } from "@runbooks/core/test-utils/unparseableForgeHosts"
+import { forgeClientContract, type ForgeScene } from "@runbooks/core/test-utils/forgeClientContract"
 import { FORGE_HTTP, makeForgeHttp } from "./forgeHttp.ts"
 import { GitLabHttpClientLive, makeGitLabHttpClient } from "./GitLabHttpClient.ts"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
@@ -47,6 +48,36 @@ const validate = (token: string, host?: string) =>
     return yield* client.validateToken(token, host)
   }).pipe(Effect.provide(GitLabHttpClientLive))
 
+const createAnswer = (scene: ForgeScene) => {
+  switch (scene) {
+    case "opened":
+    case "labelsRefused":
+      return json(
+        {
+          iid: 7,
+          web_url: "https://gitlab.com/acme/infra/-/merge_requests/7",
+          source_branch: "add-vpc",
+        },
+        201,
+      )
+    case "alreadyOpen":
+      return json(
+        { message: ["Another open merge request already exists for this source branch: !7"] },
+        409,
+      )
+    case "refused":
+      return json({ message: "403 Forbidden" }, 403)
+    case "noSuchBase":
+      return json({ message: { target_branch: ["does not exist"] } }, 400)
+  }
+}
+
+forgeClientContract("GitLabHttpClient", {
+  client: () => makeGitLabHttpClient(),
+  arrange: (scene) => mockFetch(() => createAnswer(scene)),
+  labelsAlone: false,
+})
+
 describe("GitLabHttpClient bounds", () => {
   const listLabels = Effect.gen(function* () {
     const client = yield* GitLabClient
@@ -65,7 +96,7 @@ describe("GitLabHttpClient bounds", () => {
       baseBranch: "main",
       headBranch: "topic",
     })
-  }).pipe(Effect.provide(GitLabHttpClientLive))
+  }).pipe(Effect.catchTag("OpenRequestExists", Effect.die), Effect.provide(GitLabHttpClientLive))
   const fullPage = (page: number) =>
     Array.from({ length: 100 }, (_, i) => ({ name: `label-${page}-${i}` }))
 
@@ -584,7 +615,7 @@ describe("GitLabHttpClient.createPullRequest", () => {
     Effect.gen(function* () {
       const client = yield* GitLabClient
       return yield* client.createPullRequest(token, params)
-    }).pipe(Effect.provide(GitLabHttpClientLive))
+    }).pipe(Effect.catchTag("OpenRequestExists", Effect.die), Effect.provide(GitLabHttpClientLive))
 
   it("says a 429 is a rate limit, with the wait its Retry-After gives, and a 403 is not", async () => {
     const refusals = []
@@ -667,19 +698,6 @@ describe("GitLabHttpClient.createPullRequest", () => {
     )
 
     expect(sentBody!).toEqual({ source_branch: "b", target_branch: "main", title: "t" })
-  })
-
-  it("fails with GitLabApiError carrying status 409 when an MR already exists", async () => {
-    mockFetch(
-      () => new Response("Cannot Create: This merge request already exists", { status: 409 }),
-    )
-
-    const result = await Effect.runPromise(Effect.result(createMR("glpat-abc")))
-    expect(result._tag).toBe("Failure")
-    if (result._tag === "Failure") {
-      expect(result.failure).toBeInstanceOf(GitLabApiError)
-      expect(result.failure.status).toBe(409)
-    }
   })
 })
 
@@ -1399,7 +1417,9 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
       makeGitLabHttpClient().createPullRequest(TOKEN, params, kept308.origin),
     )
     const message = await failureOf(
-      makeGitLabHttpClient().createPullRequest(TOKEN, params, refused.origin),
+      makeGitLabHttpClient()
+        .createPullRequest(TOKEN, params, refused.origin)
+        .pipe(Effect.catchTag("OpenRequestExists", Effect.die)),
     )
 
     expect([opened.number, opened308.number]).toEqual([42, 42])

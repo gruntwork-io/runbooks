@@ -3631,6 +3631,27 @@ describe("a session's watcher", () => {
       expect(await hanging(RUNBOOK, CHANGED, "person")).toEqual(ended)
     })
 
+    it("says that the session is unknown to a View > Reload whose read ends once it is closed, and takes nothing", async () => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("off")
+            yield* rb.trust
+            const slow = heldRead(RUNBOOK)
+            watched.heldRead = slow
+            yield* rb.write(RUNBOOK, CHANGED)
+            const asked = yield* Effect.forkChild(Effect.flip(reread(rb.view.session)))
+            yield* Deferred.await(slow.taken)
+            yield* rb.close
+            yield* Deferred.succeed(slow.open, undefined)
+            return { refused: (yield* Fiber.join(asked))._tag, logged: yield* rb.logged }
+          }),
+        { runbook: WAITS, files: DEPLOY },
+      )
+      expect(result.refused).toBe("UnknownSession")
+      expect(result.logged).not.toContain("DocumentChanged")
+    })
+
     it("leaves the folder's newest copy, and a named file's newest text, when a View > Reload that read them earlier ends later", async () => {
       const saved = async (file: string) => {
         const { result } = await withWatch(
@@ -3885,6 +3906,71 @@ describe("a session's watcher", () => {
           whileWaiting: { trusted: false, changed: true },
           answered: "Reloaded",
         })
+      })
+
+      it("keeps the trust when Reload script takes a file while a Reload waits for its read", async () => {
+        const seen = await racing(
+          (_rb, watched) =>
+            Effect.gen(function* () {
+              const engine = yield* Engine
+              const rb = yield* opened("notice")
+              const target = { session: rb.view.session, block: blockId("deploy") }
+              yield* rb.trust
+              yield* tick(DEBOUNCE)
+              yield* tick(SETTLES_IN)
+              yield* saving(rb, SAVED_SCRIPT)
+              yield* tick(DEBOUNCE)
+              const hash = (yield* engine.getBlock(target)).filesOnDisk?.hash
+              if (hash === undefined) return yield* Effect.die(new Error("No file to load."))
+              const slow = holding(watched, "/rb/lib.sh")
+              const script = yield* Effect.forkChild(engine.reloadFiles({ ...target, hash }))
+              yield* Deferred.await(slow.taken)
+              const asked = yield* asking(rb)
+              yield* release(slow)
+              const answers = [(yield* Fiber.join(script))._tag, yield* answerOf(asked)]
+              return { answers, ...(yield* trustOf(rb)) }
+            }),
+          { runbook: runbookOf(WAITS, COPIES), files: { ...DEPLOY, "/rb/lib.sh": "v1\n" } },
+        )
+        expect(seen).toEqual({ answers: ["Reloaded", "Reloaded"], trusted: true, changed: true })
+      })
+
+      it("runs what was saved when a run is asked for while the watcher takes the save", async () => {
+        const ran: string[] = []
+        const records = (command: string) => () => {
+          ran.push(command)
+          return Stream.empty
+        }
+        let readings: number | undefined
+        let ask = () => {}
+        const seen = await racing(
+          (rb) =>
+            Effect.gen(function* () {
+              const run = yield* Effect.map(Effect.context<Engine | Caller>(), (context) =>
+                Effect.runForkWith(context),
+              )
+              let asked: Fiber.Fiber<unknown, unknown> | undefined
+              ask = () => {
+                asked = run(rb.run("deploy"))
+              }
+              readings = 0
+              yield* rb.write(RUNBOOK, WITH_FORM.replace('command="deploy"', 'command="other"'))
+              yield* tick(DEBOUNCE)
+              if (asked === undefined) return yield* Effect.die(new Error("No run was asked for."))
+              yield* Fiber.join(asked)
+              return { ran, status: statusOf(yield* rb.block("deploy"))._tag }
+            }),
+          {
+            runbook: WITH_FORM,
+            scripts: { deploy: records("deploy"), other: records("other") },
+            readingForm: () => {
+              if (readings === undefined) return
+              readings += 1
+              if (readings === 2) ask()
+            },
+          },
+        )
+        expect(seen).toEqual({ ran: ["other"], status: "Done" })
       })
 
       it.each([

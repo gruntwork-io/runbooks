@@ -27,14 +27,15 @@ import {
   makeGitProvider,
   type TokenCheck,
 } from "./provider.ts"
-import { cutHost, type GitProvider, PROVIDER_LABELS } from "./request.ts"
+import { GIT_PROVIDER_FACTS, type GitProvider } from "../git/providers.ts"
+import { cutHost } from "./request.ts"
 
 const RETRY = "Check again or sign in again"
 
 const refusalOf =
   (provider: GitProvider, host: string, trust: Option.Option<SystemTrustShape>, secret?: string) =>
   (error: ForgeApiError): CredentialError => {
-    const at = `${PROVIDER_LABELS[provider]} at ${cutHost(host)}`
+    const at = `${GIT_PROVIDER_FACTS[provider].name} at ${cutHost(host)}`
     const certificate = certificateFailureText(error, at, RETRY, trust, secret)
     if (certificate !== undefined)
       return new CredentialError({ kind: "tlsError", message: certificate })
@@ -63,6 +64,47 @@ const checked = (validation: {
   expiresAt: expiryOf(validation.expiresAt),
 })
 
+const cliTokenOf = (provider: GitProvider, host: string) => {
+  switch (provider) {
+    case "github":
+      return detectCliCredentials(host)
+    case "gitlab":
+      return readGlabTokenForHost(host).pipe(
+        Effect.flatMap((read) =>
+          read.kind === "oauth-stale" ? detectCliCredentialsForHost(host) : Effect.succeed(read),
+        ),
+        Effect.flatMap((read) =>
+          read.kind === "unanswered"
+            ? Effect.fail(new Cause.TimeoutError())
+            : Effect.succeed(read.kind === "token" ? read.token : undefined),
+        ),
+      )
+    default: {
+      const unhandled: never = provider
+      return unhandled
+    }
+  }
+}
+
+const cliHostsOf = (provider: GitProvider) => {
+  switch (provider) {
+    case "github":
+      return Effect.map(detectGhConfigHosts(), (hosts): CliHosts => ({
+        hosts,
+        defaultHost: Option.none(),
+      }))
+    case "gitlab":
+      return Effect.map(detectConfigHosts(), (info): CliHosts => ({
+        hosts: info.hosts,
+        defaultHost: Option.some(info.defaultHost),
+      }))
+    default: {
+      const unhandled: never = provider
+      return unhandled
+    }
+  }
+}
+
 export const gitCredentialProvider: Effect.Effect<
   InProcessProvider,
   never,
@@ -84,10 +126,16 @@ export const gitCredentialProvider: Effect.Effect<
         platform,
       }),
     )
+  const forges: Readonly<Record<GitProvider, ForgeClientShape<ForgeApiError>>> = {
+    github,
+    gitlab,
+  }
   const services: GitAuthServices = {
     check: (provider, host, token) => {
-      const forge: ForgeClientShape<ForgeApiError> = provider === "github" ? github : gitlab
-      return withTrustReread(trust, forge.validateToken(Redacted.value(token), host)).pipe(
+      return withTrustReread(
+        trust,
+        forges[provider].validateToken(Redacted.value(token), host),
+      ).pipe(
         Effect.map(checked),
         Effect.mapError(refusalOf(provider, host, trust, Redacted.value(token))),
       )
@@ -103,37 +151,14 @@ export const gitCredentialProvider: Effect.Effect<
         ),
     }),
     cliToken: (provider, host, environment) =>
-      (provider === "github"
-        ? detectCliCredentials(host)
-        : readGlabTokenForHost(host).pipe(
-            Effect.flatMap((read) =>
-              read.kind === "oauth-stale"
-                ? detectCliCredentialsForHost(host)
-                : Effect.succeed(read),
-            ),
-            Effect.flatMap((read) =>
-              read.kind === "unanswered"
-                ? Effect.fail(new Cause.TimeoutError())
-                : Effect.succeed(read.kind === "token" ? read.token : undefined),
-            ),
-          )
-      ).pipe(
+      cliTokenOf(provider, host).pipe(
         Effect.map((token) => Option.map(Option.fromUndefinedOr(token), Redacted.make)),
         Effect.provide(asProvider(environment)),
       ),
     glabMaySend: (target, host, environment) =>
       mayAutoSendGlabToken(target, host).pipe(Effect.provide(asProvider(environment))),
     cliHosts: (provider, environment) =>
-      (provider === "github"
-        ? Effect.map(detectGhConfigHosts(), (hosts): CliHosts => ({
-            hosts,
-            defaultHost: Option.none(),
-          }))
-        : Effect.map(detectConfigHosts(), (info): CliHosts => ({
-            hosts: info.hosts,
-            defaultHost: Option.some(info.defaultHost),
-          }))
-      ).pipe(
+      cliHostsOf(provider).pipe(
         Effect.orElseSucceed((): CliHosts => ({ hosts: [], defaultHost: Option.none() })),
         Effect.provide(asProvider(environment)),
       ),

@@ -498,16 +498,57 @@ const openAndAsk = async (length: number, views = 0) => {
       return lastStatus
     }).pipe(
       Effect.provideService(SessionWork, {
+        ...SessionWork.defaultValue(),
         decided: () => {
           decided++
         },
-        read: () => {},
-        reloaded: () => {},
       }),
     ),
   )
   expect(status?._tag).toBe("Blocked")
   return decided
+}
+
+type SessionCommands = Effect.Success<ReturnType<typeof commandsFor>>
+
+const tallied = async (
+  counted: "evaluated" | "derived" | "listed",
+  runbook: string,
+  before: (rb: SessionCommands) => Effect.Effect<unknown, unknown, Caller>,
+  steps: (rb: SessionCommands) => Effect.Effect<unknown, unknown, Caller>,
+) => {
+  let count = 0
+  return withEngine(
+    runbook,
+    { ok },
+    Effect.gen(function* () {
+      const rb = yield* commandsFor(yield* open)
+      yield* rb.trust
+      yield* before(rb)
+      count = 0
+      yield* steps(rb)
+      // Read here: closing the session does more of the counted work.
+      return count
+    }).pipe(
+      Effect.provideService(SessionWork, {
+        ...SessionWork.defaultValue(),
+        [counted]: () => {
+          count++
+        },
+      }),
+    ),
+  )
+}
+
+const resetAndViews = (block: string) => (rb: SessionCommands) =>
+  Effect.gen(function* () {
+    yield* rb.reset(block)
+    for (let i = 0; i < 3; i++) yield* rb.view
+  })
+
+const expectNoMoreAtTheLargerSize = (small: number, large: number) => {
+  expect(small).toBeGreaterThan(0)
+  expect(large).toBeLessThan(1.5 * small)
 }
 
 describe("Engine", () => {
@@ -617,6 +658,54 @@ describe("Engine", () => {
     let four = 0
     for (let i = 0; i < 4; i++) four += await openAndAsk(5, 5)
     expect((await openAndAsk(20, 5)) / four).toBeLessThan(2)
+  })
+
+  it("works out what holds a block once for all the blocks it reads, not once for each", async () => {
+    const reading = (read: number) =>
+      tallied(
+        "evaluated",
+        [
+          ...Array.from(
+            { length: 40 },
+            (_, k) => `<Run id="e${k}" command="emit" outputs={["x"]} />`,
+          ),
+          `<Run id="r" command="ok" env={{ ${Array.from(
+            { length: read },
+            (_, k) => `V${k}: "{{ .outputs.e${k}.x }}"`,
+          ).join(", ")} }} />`,
+        ].join("\n\n"),
+        () => Effect.void,
+        resetAndViews("e0"),
+      )
+    expectNoMoreAtTheLargerSize(await reading(5), await reading(40))
+  })
+
+  it("works out a form's outputs once for a run that reads many of them, not once for each", async () => {
+    const reading = (read: number) =>
+      tallied(
+        "derived",
+        [
+          withFields(
+            '<Form id="c">',
+            Array.from({ length: 40 }, (_, k) => [
+              `- name: f${k}`,
+              "  type: string",
+              "  default: a",
+            ]).flat(),
+          ),
+          `<Run id="r" command="ok" env={{ ${Array.from(
+            { length: read },
+            (_, k) => `V${k}: "{{ .outputs.c.f${k} }}"`,
+          ).join(", ")} }} />`,
+        ].join("\n\n"),
+        (rb) => rb.run("c"),
+        (rb) =>
+          Effect.gen(function* () {
+            expect((yield* rb.run("r"))._tag).toBe("Started")
+            yield* rb.wait("r")
+          }),
+      )
+    expectNoMoreAtTheLargerSize(await reading(5), await reading(40))
   })
 
   it("unblocks a task's dependents when it is done and blocks them again when it is reset", async () => {
@@ -1194,6 +1283,29 @@ describe("Engine", () => {
             value: 4,
           },
         )
+      }).pipe(Effect.ensuring(Deferred.succeed(stopping.release, undefined))),
+    )
+  })
+
+  it("never stops a run asked for after a cancel, though both wait for the session's lock", async () => {
+    const stopping = makeHold()
+    await withEngine(
+      '<Run id="a" command="slow" />\n\n<Run id="b" command="hang" />',
+      { slow: slowToStop(stopping), hang: hanging().script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* Effect.forkChild(rb.cancel("a"))
+        yield* Deferred.await(stopping.reached)
+        const cancelling = yield* Effect.forkChild(rb.cancel("b"))
+        yield* settle
+        const running = yield* Effect.forkChild(rb.run("b"))
+        yield* settle
+        yield* Deferred.succeed(stopping.release, undefined)
+        expect(yield* Fiber.join(cancelling)).toBe("notRunning")
+        expect((yield* Fiber.join(running))._tag).toBe("Started")
+        expect((yield* rb.status("b"))?._tag).toBe("Running")
       }).pipe(Effect.ensuring(Deferred.succeed(stopping.release, undefined))),
     )
   })
@@ -2341,7 +2453,18 @@ describe("Engine exclusive runs", () => {
     )
   })
 
-  // SessionWork can't count each status's read of the running tasks, so the clock compares the fastest reset of two lengths: 7 to 11 times as slow where a reset costs the runbook's length, over 20 where it costs the square.
+  it("lists the running tasks once for all the blocks of a step, not once for each", async () => {
+    const resetting = (length: number) =>
+      tallied(
+        "listed",
+        Array.from({ length }, (_, k) => `<Run id="t${k}" command="ok" />`).join("\n\n"),
+        () => Effect.void,
+        resetAndViews("t0"),
+      )
+    expectNoMoreAtTheLargerSize(await resetting(5), await resetting(40))
+  })
+
+  // The tally misses work inside a listing or a status, so the clock compares the fastest reset of two lengths: 7 to 11 times as slow where a reset costs the runbook's length, over 20 where it costs the square.
   it("resets a task of a runbook eight times as long in about eight times the time, not sixty-four", async () => {
     const fastestReset = (length: number) => {
       const ids = Array.from({ length }, (_, k) => `r${k}`)
@@ -4391,11 +4514,10 @@ describe("Engine values", () => {
         return field
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
+          ...SessionWork.defaultValue(),
           read: () => {
             read++
           },
-          reloaded: () => {},
         }),
       ),
     )
@@ -5559,6 +5681,114 @@ describe("an agent's run awaiting approval", () => {
     expect(seen.map((values) => values["region"])).toEqual(["-prod"])
   })
 
+  it("starts an agent's approved run with the value asked for, though a task gives another while the approval waits for a save", async () => {
+    const { script, seen } = recorder()
+    const database = memorySessionDatabase()
+    const [building, saved] = [makeGate(), makeGate()]
+    const saving = makeHold()
+    await withEngine(
+      [
+        '<Quiet id="build" command="build" outputs={["tag"]} />',
+        reading('<Form id="config">', "{{ .outputs.build.tag }}"),
+        reading('<Ask id="deploy" command="record">', "{{ .outputs.config.region }}", "</Ask>"),
+        '<Run id="other" command="other" />',
+      ].join("\n\n"),
+      {
+        record: script,
+        build: gated(building, [{ _tag: "Output", key: "tag", value: "one" }]),
+        other: gated(saved),
+      },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        for (const block of ["build", "other"]) yield* rb.run(block)
+        yield* Deferred.await(building.taken)
+        yield* Deferred.await(saved.taken)
+        for (const form of ["config", "deploy"]) yield* asAgent(rb.confirm(form))
+        yield* asAgent(rb.run("config"))
+        const approval = awaiting(yield* asAgent(rb.run("deploy")))
+        database.holding.set("putEvent", saving)
+        yield* Deferred.succeed(saved.open, undefined)
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putEvent")
+        const approving = yield* Effect.forkChild(resolve(approval, true))
+        yield* settle
+        yield* Deferred.succeed(building.open, undefined)
+        yield* rb.wait("build")
+        yield* Deferred.succeed(saving.release, undefined)
+        yield* Fiber.join(approving)
+        yield* rb.wait("deploy")
+      }).pipe(Effect.ensuring(Deferred.succeed(saving.release, undefined))),
+      "person",
+      database,
+      AGENTS,
+    )
+    expect(seen.map((values) => values["region"])).toEqual(["-prod"])
+  })
+
+  const approvingWhileSaving = <A>(
+    during: (
+      rb: Effect.Success<ReturnType<typeof commandsFor>>,
+      approving: Fiber.Fiber<unknown, unknown>,
+      save: Effect.Effect<unknown>,
+    ) => Effect.Effect<A, unknown, Engine | Caller>,
+  ) => {
+    const database = memorySessionDatabase()
+    const saved = makeGate()
+    const saving = makeHold()
+    return withEngine(
+      '<Run id="deploy" command="ok" />\n\n<Run id="other" command="other" />',
+      { ok, other: gated(saved) },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        yield* rb.run("other")
+        yield* Deferred.await(saved.taken)
+        const approval = awaiting(yield* asAgent(rb.run("deploy")))
+        database.holding.set("putEvent", saving)
+        yield* Deferred.succeed(saved.open, undefined)
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putEvent")
+        const approving = yield* Effect.forkChild(resolve(approval, true))
+        yield* eventually(
+          Effect.map(rb.task("deploy"), (task) => task.approval),
+          (now) => now === undefined,
+        )
+        return yield* during(rb, approving, Deferred.succeed(saving.release, undefined))
+      }).pipe(Effect.ensuring(Deferred.succeed(saving.release, undefined))),
+      "person",
+      database,
+      AGENTS,
+    )
+  }
+
+  it("is no longer awaiting it once approved, though the answer is still being saved", async () => {
+    await approvingWhileSaving((rb, approving) =>
+      Effect.gen(function* () {
+        expect(approving.pollUnsafe()).toBeUndefined()
+        expect((yield* rb.task("deploy")).approval).toBeUndefined()
+      }),
+    )
+  })
+
+  it("starts once approved, though the approval's request is given up while the answer is being saved", async () => {
+    await approvingWhileSaving((rb, approving, save) =>
+      Effect.gen(function* () {
+        const givingUp = yield* Effect.forkChild(Fiber.interrupt(approving), {
+          startImmediately: true,
+        })
+        yield* save
+        yield* Fiber.join(givingUp)
+        const ended = yield* rb.wait("deploy")
+        expect(statusOf(ended.block)).toEqual({ _tag: "Done", outcome: "success" })
+      }),
+    )
+  })
+
   it("withdraws an agent's approval, asked while a task a form it reads from reads was running, once the task gives its output, starting nothing", async () => {
     const seen = await askedWhileATaskRuns(({ rb, resolve, approval, finish }) =>
       Effect.gen(function* () {
@@ -6226,6 +6456,52 @@ describe("the step count, from what the engine sends", () => {
 })
 
 describe("a run's resources", () => {
+  it("are released before the run's end is told: the block is Running until they are", async () => {
+    const releasing = makeHold()
+    const hold = defineTask({
+      ...TOY_REGISTRY.Run,
+      run: () =>
+        Stream.fromEffectDrain(
+          Effect.acquireRelease(Effect.void, () =>
+            Effect.andThen(
+              Deferred.succeed(releasing.reached, undefined),
+              Deferred.await(releasing.release),
+            ),
+          ),
+        ),
+    })
+    await runOnQuickClock(
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* Deferred.await(releasing.reached)
+        yield* settle
+        expect(yield* rb.status("a")).toEqual({ _tag: "Running" })
+        yield* Deferred.succeed(releasing.release, undefined)
+        expect(statusOf((yield* rb.wait("a")).block)).toEqual({ _tag: "Done", outcome: "success" })
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(releasing.release, undefined)),
+        Effect.provide(
+          Engine.layer({
+            registry: { ...TOY_REGISTRY, Run: hold },
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: {},
+          }),
+        ),
+        Effect.provide(testCredentialProviders({}, [])),
+        Effect.provide(testSettingsStore()),
+        Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
+        Effect.provide(testSessionStore()),
+        Effect.provide(makeTestFileSystem({ [RUNBOOK]: '<Run id="a" command="hold" />' })),
+        Effect.provideService(Caller, { origin: "person" }),
+      ),
+    )
+  })
+
   it("are released when the run ends, not when the engine does", async () => {
     const released: string[] = []
     const hold = defineTask({

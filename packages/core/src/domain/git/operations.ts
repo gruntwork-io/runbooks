@@ -1,6 +1,6 @@
-import { Effect, Option } from "effect"
+import { Effect, Option, Result } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
-import type { GitIdentity } from "../../services/GitClient.ts"
+import type { GitClientShape, GitIdentity } from "../../services/GitClient.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type {
   ForgeApiError,
@@ -9,12 +9,14 @@ import type {
   PullRequestParams,
   PullRequestResult,
 } from "../../services/ForgeClient.ts"
-import { GitHubClient } from "../../services/GitHubClient.ts"
-import { GitLabClient } from "../../services/GitLabClient.ts"
 import { SystemTrust } from "../../services/SystemTrust.ts"
 import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
-import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
+import type { SpawnError } from "../../errors/index.ts"
+import { GIT_PROVIDER_FACTS, type GitProvider, type GitProviderFacts } from "./providers.ts"
+import { isNoOrigin } from "./failure.ts"
+import { redactSecrets } from "../vcs/redact.ts"
 import { gitCredentialUsername } from "./url.ts"
+import { forgeClientFor } from "../vcs/forgeClient.ts"
 import { withTrustReread } from "../vcs/forge-failure.ts"
 
 const PROTECTED_BRANCHES = new Set([
@@ -66,6 +68,45 @@ export const deleteBranch = (repoPath: string, branch: string) =>
     return yield* gitClient.deleteBranch(repoPath, branch)
   })
 
+export const whileAsking = (lead: string) => (error: GitError | SpawnError) =>
+  error._tag === "SpawnError"
+    ? error
+    : new GitError({
+        command: error.command,
+        stderr: `${lead} ${error.command} failed:\n${error.stderr}`,
+        ...(error.stoppedByRunbooks
+          ? { exitCode: 1, stoppedByRunbooks: true }
+          : { exitCode: error.exitCode }),
+      })
+
+export const gitUnread =
+  (lead: string, secrets: ReadonlyArray<string>) =>
+  (error: GitError | SpawnError): string => {
+    const asked = whileAsking(lead)(error)
+    return asked._tag === "SpawnError"
+      ? `${lead} Runbooks could not start ${asked.command}. Install Git and try again.`
+      : redactSecrets(asked.stderr.trim(), secrets)
+  }
+
+export const couldNotStart = (
+  { command }: SpawnError,
+  folder: string,
+): Effect.Effect<string, never, FileSystem> =>
+  Effect.flatMap(FileSystem, (files) => files.exists(folder)).pipe(
+    Effect.map((there) =>
+      there
+        ? `Runbooks could not start ${command}. Install Git and try again.`
+        : `The repository's folder is gone. Clone the repository again, then try again. The folder was ${folder}.`,
+    ),
+  )
+
+export const gitUnreadIn =
+  (folder: string, lead: string, secrets: ReadonlyArray<string>) =>
+  (error: GitError | SpawnError): Effect.Effect<string, never, FileSystem> =>
+    error._tag === "SpawnError"
+      ? Effect.map(couldNotStart(error, folder), (why) => `${lead} ${why}`)
+      : Effect.succeed(gitUnread(lead, secrets)(error))
+
 const inRepo = (repoPath: string, rel: string) =>
   repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`
 
@@ -73,7 +114,15 @@ const detectEmbeddedRepos = (repoPath: string) =>
   Effect.gen(function* () {
     const git = yield* GitClient
     const fs = yield* FileSystem
-    const entries = yield* git.status(repoPath)
+    const entries = yield* git
+      .status(repoPath)
+      .pipe(
+        Effect.mapError(
+          whileAsking(
+            "Runbooks could not tell which folders are repositories of their own, so it committed nothing.",
+          ),
+        ),
+      )
     const dirs = entries
       .filter((e) => e.status === "??" && e.path.endsWith("/"))
       .map((e) => e.path.replace(/\/+$/, ""))
@@ -84,7 +133,7 @@ const detectEmbeddedRepos = (repoPath: string) =>
       }
     }
     return embedded
-  }).pipe(Effect.catch(() => Effect.succeed<string[]>([])))
+  })
 
 const FALLBACK_COMMIT_EMAIL = "runbooks-noreply@gruntwork.io"
 
@@ -107,48 +156,62 @@ const resolveAuthor = (forge: ForgeClientShape<ForgeApiError>, token: string, ho
     ),
   )
 
-export const gitlabInstanceForRemoteUrl = (remoteUrl: string, purpose: string) => {
-  const baseUrl = gitlabBaseUrlFromRemoteUrl(remoteUrl)
-  if (baseUrl) return Effect.succeed(baseUrl)
-  // The remote stays out of the message: one that doesn't parse may still hold a credential.
-  return Effect.fail(
-    new GitError({
-      command: "resolve gitlab instance",
-      stderr: remoteUrl
-        ? "Couldn't tell which GitLab instance this repository's origin remote is on, so the GitLab " +
-          "token was not sent anywhere. Point origin at the project on your GitLab instance (an " +
-          `https:// URL or git@<host>:<group>/<project>.git) before ${purpose}.`
-        : "This repository has no origin remote, so there is no GitLab instance to send the GitLab " +
-          `token to. Add an origin that points at the project on your GitLab instance before ${purpose}.`,
-      exitCode: 1,
-    }),
-  )
-}
-
-const gitlabInstanceForRepo = (repoPath: string, purpose: string) =>
+const instanceFromOrigin = (
+  repoPath: string,
+  { name, request }: GitProviderFacts,
+  instanceOf: (remoteUrl: string) => string | undefined,
+) =>
   Effect.gen(function* () {
     const gitClient = yield* GitClient
-    const remoteUrl = yield* gitClient.getRemoteUrl(repoPath).pipe(Effect.orElseSucceed(() => ""))
-    return yield* gitlabInstanceForRemoteUrl(remoteUrl, purpose)
+    const remoteUrl = yield* gitClient.getRemoteUrl(repoPath).pipe(
+      Effect.catchIf(isNoOrigin, () => Effect.succeed("")),
+      Effect.mapError(
+        whileAsking(
+          `Runbooks could not read this repository's origin, so it sent the ${name} token nowhere.`,
+        ),
+      ),
+    )
+    const instance = instanceOf(remoteUrl)
+    if (instance) return instance
+    // The remote stays out of the message: one that doesn't parse may still hold a credential.
+    return yield* new GitError({
+      command: `resolve ${name.toLowerCase()} instance`,
+      stderr: remoteUrl
+        ? `Couldn't tell which ${name} instance this repository's origin remote is on, so the ${name} ` +
+          `token was not sent anywhere. Point origin at the project on your ${name} instance (an ` +
+          `https:// URL or git@<host>:<group>/<project>.git) before creating a ${request.lower}.`
+        : `This repository has no origin remote, so there is no ${name} instance to send the ${name} ` +
+          `token to. Add an origin that points at the project on your ${name} instance before creating a ${request.lower}.`,
+      exitCode: 1,
+    })
   })
 
-const hasCommitsNotOnBase = (repoPath: string, baseBranch: string) =>
+const againstBase = <A>(
+  repoPath: string,
+  baseBranch: string,
+  unborn: A,
+  count: (git: GitClientShape, ref: string) => Effect.Effect<A, GitError | SpawnError>,
+) =>
   Effect.gen(function* () {
-    const gitClient = yield* GitClient
-    return yield* gitClient.hasCommitsNotIn(repoPath, `refs/remotes/origin/${baseBranch}`).pipe(
-      Effect.catch(() => gitClient.hasCommitsNotIn(repoPath, `refs/heads/${baseBranch}`)),
-      Effect.orElseSucceed(() => false),
-    )
+    const git = yield* GitClient
+    for (const ref of [`refs/remotes/origin/${baseBranch}`, `refs/heads/${baseBranch}`]) {
+      if (!(yield* git.hasRef(repoPath, ref))) continue
+      const counted = yield* count(git, ref).pipe(
+        Effect.catch((error) =>
+          Effect.flatMap(git.hasRef(repoPath, "HEAD"), (born) =>
+            born ? Effect.fail(error) : Effect.succeed(unborn),
+          ),
+        ),
+      )
+      return Option.some(counted)
+    }
+    return Option.none<A>()
   })
 
 export const commitsAheadOfBase = (repoPath: string, baseBranch: string) =>
-  Effect.gen(function* () {
-    const gitClient = yield* GitClient
-    return yield* gitClient.countCommitsNotIn(repoPath, `refs/remotes/origin/${baseBranch}`).pipe(
-      Effect.catch(() => gitClient.countCommitsNotIn(repoPath, `refs/heads/${baseBranch}`)),
-      Effect.orElseSucceed(() => 0),
-    )
-  })
+  againstBase(repoPath, baseBranch, 0, (git, ref) => git.countCommitsNotIn(repoPath, ref)).pipe(
+    Effect.map(Option.getOrElse(() => 0)),
+  )
 
 export type OpenedPullRequest = PullRequestResult & {
   readonly alreadyOpen: boolean
@@ -161,7 +224,7 @@ const adoptOpenRequest = (
   { owner, repo, baseBranch, headBranch }: OpenPullRequestQuery,
   host: string | undefined,
   refusal: string,
-  provider: "github" | "gitlab",
+  provider: GitProvider,
   changed: boolean,
   onProgress?: (line: string) => void,
 ) =>
@@ -176,8 +239,8 @@ const adoptOpenRequest = (
       )
     if (Option.isNone(found))
       return yield* new PullRequestAlreadyOpen({ refusal, lookup: { _tag: "NotFound" } })
-    const [noun, symbol] = provider === "github" ? ["pull request", "#"] : ["merge request", "!"]
-    const open = `A ${noun} from ${query.headBranch} is already open (${symbol}${found.value.number})`
+    const noun = GIT_PROVIDER_FACTS[provider].request.lower
+    const open = `A ${noun} from ${query.headBranch} is already open (${GIT_PROVIDER_FACTS[provider].sign}${found.value.number})`
     yield* makeReport(onProgress)(
       changed
         ? `${open}, so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.`
@@ -201,7 +264,7 @@ const makeReport = (onProgress?: (line: string) => void) => (line: string) =>
 
 const runGitSteps = (
   token: string,
-  provider: "github" | "gitlab",
+  provider: GitProvider,
   params: CreatePullRequestParams,
   author: GitIdentity | undefined,
   onProgress?: (line: string) => void,
@@ -224,7 +287,13 @@ const runGitSteps = (
 
     const current = yield* gitClient
       .getCurrentBranch(params.repoPath)
-      .pipe(Effect.orElseSucceed(() => ""))
+      .pipe(
+        Effect.mapError(
+          whileAsking(
+            "Runbooks could not read which branch is checked out, so it committed nothing.",
+          ),
+        ),
+      )
     const resuming = current === params.headBranch
 
     const embedded = yield* detectEmbeddedRepos(params.repoPath)
@@ -241,10 +310,21 @@ const runGitSteps = (
 
     const hasStaged = (yield* gitClient.status(params.repoPath)).some((e) => e.status !== "??")
     if (!hasStaged) {
-      if (!(yield* hasCommitsNotOnBase(params.repoPath, params.baseBranch))) {
+      const onBase = yield* againstBase(params.repoPath, params.baseBranch, false, (git, ref) =>
+        git.hasCommitsNotIn(params.repoPath, ref),
+      ).pipe(
+        Effect.mapError(
+          whileAsking(
+            `Runbooks could not tell whether this branch has commits that ${params.baseBranch} doesn't have, so it committed nothing.`,
+          ),
+        ),
+      )
+      if (!Option.getOrElse(onBase, () => false)) {
         return yield* new GitError({
           command: "commit",
-          stderr: `Nothing to commit: no files changed, and there are no commits that ${params.baseBranch} doesn't already have.`,
+          stderr: Option.isNone(onBase)
+            ? `Nothing to commit: no files changed. Runbooks found no branch ${params.baseBranch} in this repository, neither origin's copy nor a local one, so it has no commits to compare with it. Check Base Branch.`
+            : `Nothing to commit: no files changed, and there are no commits that ${params.baseBranch} doesn't already have.`,
           exitCode: 1,
         })
       }
@@ -252,7 +332,7 @@ const runGitSteps = (
         return yield* new GitError({
           command: "commit",
           stderr: alreadyPushedMessage(
-            provider === "github" ? "pull request" : "merge request",
+            GIT_PROVIDER_FACTS[provider].request.lower,
             current || "HEAD",
             params.baseBranch,
             params.headBranch,
@@ -295,20 +375,28 @@ const runGitSteps = (
     return changed
   })
 
-export const createPullRequest = (
+export const openRequest = (
+  provider: GitProvider,
   token: string,
   params: CreatePullRequestParams,
   onProgress?: (line: string) => void,
 ) =>
   Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    const author = yield* resolveAuthor(ghClient, token, params.host)
-    const changed = yield* runGitSteps(token, "github", params, author, onProgress)
+    const facts = GIT_PROVIDER_FACTS[provider]
+    const { instanceOfOrigin, request, sign } = facts
+    const forge = yield* forgeClientFor(provider)
+    const host =
+      instanceOfOrigin === undefined
+        ? params.host
+        : yield* instanceFromOrigin(params.repoPath, facts, instanceOfOrigin)
+
+    const author = yield* resolveAuthor(forge, token, host)
+    const changed = yield* runGitSteps(token, provider, params, author, onProgress)
 
     const report = makeReport(onProgress)
 
-    yield* report("Opening pull request…")
-    const prParams: PullRequestParams = {
+    yield* report(`Opening ${request.lower}…`)
+    const asked: PullRequestParams = {
       owner: params.owner,
       repo: params.repo,
       title: params.title,
@@ -319,75 +407,28 @@ export const createPullRequest = (
     }
 
     const trust = yield* Effect.serviceOption(SystemTrust)
-    const created = ghClient.createPullRequest(token, prParams, params.host)
-    const pr = yield* withTrustReread(trust, created).pipe(
-      Effect.map((opened): OpenedPullRequest => ({ ...opened, alreadyOpen: false, changed })),
-      Effect.catchIf(
-        (e) => e.status === 422 && /pull request already exists/i.test(e.message),
-        (e) =>
-          adoptOpenRequest(
-            ghClient,
-            token,
-            prParams,
-            params.host,
-            e.message,
-            "github",
-            changed,
-            onProgress,
-          ),
-      ),
+    const created = forge.createPullRequest(token, asked, host).pipe(
+      Effect.map(Result.succeed),
+      Effect.catchTag("OpenRequestExists", (exists) => Effect.succeed(Result.fail(exists))),
     )
+    const answer = yield* withTrustReread(trust, created)
+    const opened: OpenedPullRequest = Result.isSuccess(answer)
+      ? { ...answer.success, alreadyOpen: false, changed }
+      : yield* adoptOpenRequest(
+          forge,
+          token,
+          asked,
+          host,
+          answer.failure.refusal,
+          provider,
+          changed,
+          onProgress,
+        )
 
-    if (pr.labelsRefused !== undefined)
+    if (opened.labelsRefused !== undefined)
       yield* report(
-        `Warning: PR #${pr.number} was created but labels could not be applied: ${pr.labelsRefused}`,
+        `Warning: ${request.abbrev} ${sign}${opened.number} was created but labels could not be applied: ${opened.labelsRefused}`,
       )
 
-    return pr
-  })
-
-export const createMergeRequest = (
-  token: string,
-  params: CreatePullRequestParams,
-  onProgress?: (line: string) => void,
-) =>
-  Effect.gen(function* () {
-    const glClient = yield* GitLabClient
-    const report = makeReport(onProgress)
-
-    const baseUrl = yield* gitlabInstanceForRepo(params.repoPath, "creating a merge request")
-
-    const author = yield* resolveAuthor(glClient, token, baseUrl)
-    const changed = yield* runGitSteps(token, "gitlab", params, author, onProgress)
-
-    yield* report("Opening merge request…")
-    const mrParams: PullRequestParams = {
-      owner: params.owner,
-      repo: params.repo,
-      title: params.title,
-      body: params.body,
-      baseBranch: params.baseBranch,
-      headBranch: params.headBranch,
-      labels: params.labels,
-    }
-
-    const trust = yield* Effect.serviceOption(SystemTrust)
-    const created = glClient.createPullRequest(token, mrParams, baseUrl)
-    return yield* withTrustReread(trust, created).pipe(
-      Effect.map((opened): OpenedPullRequest => ({ ...opened, alreadyOpen: false, changed })),
-      Effect.catchIf(
-        (e) => e.status === 409,
-        (e) =>
-          adoptOpenRequest(
-            glClient,
-            token,
-            mrParams,
-            baseUrl,
-            e.message,
-            "gitlab",
-            changed,
-            onProgress,
-          ),
-      ),
-    )
+    return opened
   })

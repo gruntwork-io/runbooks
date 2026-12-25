@@ -1476,6 +1476,45 @@ describe("reloading a session's runbook", () => {
     )
   })
 
+  it("takes the newest save alone when it was read while the run that held back an older one still stops", () => {
+    const run = makeGate()
+    const stop = makeGate()
+    const text = (last: string) => runbookOf('<Run id="kept" command="kept" />', last)
+    const stopsSlowly: Script = () =>
+      Stream.fromEffectDrain(
+        Effect.andThen(Deferred.succeed(run.taken, undefined), Effect.never),
+      ).pipe(
+        Stream.ensuring(
+          Effect.andThen(Deferred.succeed(stop.taken, undefined), Deferred.await(stop.open)),
+        ),
+      )
+    return withEngine(
+      text("First."),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.start("kept")
+        yield* Deferred.await(run.taken)
+        yield* rb.save(text("Second."))
+        const recording = yield* rb.record
+        const { sequence } = yield* rb.session
+        const cancelling = yield* Effect.forkChild(rb.cancel("kept"))
+        yield* Deferred.await(stop.taken)
+        const saving = yield* Effect.forkChild(rb.save(text("Third.")))
+        yield* settle
+        yield* Deferred.succeed(stop.open, undefined)
+        yield* Fiber.join(cancelling)
+        yield* Fiber.join(saving)
+        yield* settle
+        expect(JSON.stringify((yield* rb.document).tree)).toContain("Third.")
+        yield* rb.close
+        const taken = after(yield* Fiber.join(recording), sequence)
+        expect(taken.filter((event) => event === "DocumentChanged")).toHaveLength(1)
+      }),
+      { scripts: { kept: stopsSlowly } },
+    )
+  })
+
   it("ends a wait for a block whose approval a reload withdrew, though the block put at its old place then runs", () => {
     const gate = makeGate()
     return withEngine(
@@ -1850,6 +1889,22 @@ describe("reloading a session's runbook", () => {
         expect((yield* rb.document).hash).not.toBe(hash)
       }),
       { scripts: { kept: says("kept ran", "k") }, files: { "/rb/vars.yml": vars("region") } },
+    ))
+
+  it("says that a block no longer shows what Reload script asks for, though what it shows now is refused", () =>
+    withEngine(
+      '<FileForm id="vars" path="vars.yml" />',
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.write("/rb/vars.yml", vars("zone"))
+        yield* rb.seen("vars.yml")
+        const shown = (yield* rb.block("vars")).filesOnDisk
+        if (shown === undefined) throw new Error("vars shows no files on disk")
+        yield* rb.write("/rb/vars.yml", vars(LONG))
+        yield* rb.seen("vars.yml")
+        expect(yield* rb.reloadFiles("vars", shown.hash)).toEqual({ _tag: "NotShown" })
+      }),
+      { files: { "/rb/vars.yml": vars("region") } },
     ))
 
   it("holds a reload that the files the session holds refuse, though the ones on disk parse", () => {
@@ -3800,8 +3855,7 @@ describe("a reload that starts every block over", () => {
         }
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
-          read: () => {},
+          ...SessionWork.defaultValue(),
           reloaded: ({ blocks, before, stores }) => {
             for (const [store, size] of Object.entries(before))
               most[store] = Math.max(most[store] ?? 0, size)
@@ -3869,8 +3923,7 @@ describe("a reload that starts every block over", () => {
         }
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
-          read: () => {},
+          ...SessionWork.defaultValue(),
           reloaded: ({ blocks, before, stores }) => {
             for (const [store, size] of Object.entries(before))
               most[store] = Math.max(most[store] ?? 0, size)
@@ -3907,8 +3960,7 @@ describe("a reload that starts every block over", () => {
         expect(yield* rb.save(`${at(100)}\n\nHealed.`)).toEqual({ _tag: "Reloaded" })
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
-          read: () => {},
+          ...SessionWork.defaultValue(),
           reloaded: ({ stores }) => {
             waiting.push(stores["removedSaved"] ?? -1)
           },
@@ -3947,8 +3999,7 @@ describe("a reload that starts every block over", () => {
         }
       }).pipe(
         Effect.provideService(SessionWork, {
-          decided: () => {},
-          read: () => {},
+          ...SessionWork.defaultValue(),
           reloaded: ({ blocks, before, stores }) => {
             for (const [store, size] of Object.entries(before))
               most[store] = Math.max(most[store] ?? 0, size)
@@ -4092,6 +4143,34 @@ describe("a wait for a sign-in", () => {
         const early = answered(waiting)
         yield* Deferred.succeed(gate.open, undefined)
         yield* Fiber.join(reloading)
+        const { block, timedOut } = yield* Fiber.join(waiting)
+        expect({ early, status: statusOf(block), timedOut }).toEqual({
+          early: false,
+          status: DONE,
+          timedOut: false,
+        })
+      }),
+      { providers: slowToClose(gate) },
+    )
+  })
+
+  it("goes on while a reload starts it over whose asker gives up meanwhile, and ends signed in", () => {
+    const gate = makeGate()
+    const at = (region: string) => `<CloudLogin id="cloud" account="111" region="${region}" />`
+    return withEngine(
+      runbookOf(at("eu-west-1")),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.wait("cloud")
+        const reloading = yield* Effect.forkChild(rb.save(runbookOf(at("us-east-1"))))
+        yield* Deferred.await(gate.taken)
+        const givenUp = yield* Effect.forkChild(Fiber.interrupt(reloading))
+        const waiting = yield* Effect.forkChild(rb.wait("cloud"))
+        yield* settle
+        const early = answered(waiting)
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* Fiber.join(givenUp)
         const { block, timedOut } = yield* Fiber.join(waiting)
         expect({ early, status: statusOf(block), timedOut }).toEqual({
           early: false,

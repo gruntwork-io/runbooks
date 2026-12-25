@@ -166,9 +166,7 @@ describe("FoundErrors", () => {
     errors.add(found(2, { index: 7 }))
     errors.add(found(3))
     expect(listed(errors)).toEqual([1])
-    expect(errors.hasErrorIn(4)).toBe(true)
-    expect(errors.hasErrorIn(7)).toBe(true)
-    expect(errors.hasErrorIn(5)).toBe(false)
+    expect(errors.erroredSoFar()).toEqual(new Set([4, 7]))
   })
 
   it("cuts the id of the block an error is in as a message cuts it, in each error and in the one that counts the rest", () => {

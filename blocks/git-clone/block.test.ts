@@ -11,6 +11,7 @@ import { registryProblems } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { MAX_SHELL_WORD } from "@runbooks/core/domain/exec/blockEnv"
+import { FORGE_TOKENS } from "@runbooks/core/domain/git/token-host"
 import { LIST_CONFIG, MAX_GITLINKS } from "@runbooks/core/domain/git/env"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -56,7 +57,7 @@ import { gitClone } from "./block.ts"
 import { NAME_MAX_BYTES } from "@runbooks/core/domain/files/folderInside"
 import { previewOf } from "./cloneFolder.ts"
 import { FIELD } from "./fields.ts"
-import { emptyClone, FORGE_TOKENS, QUERY_TIMEOUT_MS, runGitClone } from "./run.ts"
+import { emptyClone, QUERY_TIMEOUT_MS, runGitClone } from "./run.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 
@@ -125,7 +126,15 @@ interface Checkout {
   readonly gitSays?: string
   readonly enterable?: false
   readonly gitlinks?: ReadonlyArray<string>
+  /** By the command after `git -C <folder>`. */
+  readonly fails?: Readonly<Record<string, GitFault>>
 }
+
+type GitFault =
+  | { readonly exit: number; readonly said: ReadonlyArray<string> }
+  | "cannotStart"
+  | "hangs"
+  | "floods"
 
 interface World {
   readonly version?: string
@@ -310,6 +319,8 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         ])
       if (rest === "rev-parse --verify --quiet HEAD^{commit}")
         return answer([], repo.commits === false ? 1 : 0)
+      if (rest === "rev-parse --verify --quiet HEAD")
+        return answer([], repo.commits === false ? 1 : 0)
       // git prints nothing on a detached HEAD.
       if (rest === "branch --show-current") {
         const branch =
@@ -407,7 +418,25 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
             command,
             cause: Object.assign(new Error(`spawn ${command} EACCES`), { code: "EACCES" }),
           })
-        const { stdout, stderr, exitCode, silent } = yield* respond(args, options?.cwd)
+        const fault =
+          args[0] === "-C"
+            ? world.checkouts?.[fromWorking(args[1] ?? "")]?.fails?.[args.slice(2).join(" ")]
+            : undefined
+        if (fault === "cannotStart")
+          return yield* new SpawnError({ command, cause: new Error("spawn git EAGAIN") })
+        const { stdout, stderr, exitCode, silent } =
+          fault === undefined
+            ? yield* respond(args, options?.cwd)
+            : fault === "hangs"
+              ? { stdout: [], stderr: [], exitCode: 0, silent: true as const }
+              : fault === "floods"
+                ? {
+                    stdout: Array.from({ length: COLLECTED_OUTPUT_BOUNDS.lines + 1 }, () => "x"),
+                    stderr: [],
+                    exitCode: 0,
+                    silent: undefined,
+                  }
+                : { stdout: [], stderr: fault.said, exitCode: fault.exit, silent: undefined }
         const stopped = yield* Deferred.make<number>()
         const lines: OutputLine[] = [
           ...stdout.map((line) => ({ line, source: "stdout" as const })),
@@ -1489,6 +1518,92 @@ describe("a clone", () => {
     expect(ended).toMatchObject({
       error: { message: expect.stringContaining(`(exit 128): ${redacted}`) },
     })
+  })
+
+  it("never shows a token it holds and didn't send, where git's words hold it, in a clone or a push", async () => {
+    const held = "SECONDFAKESECRET99"
+    const tokens = JSON.stringify({ GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: held })
+    const runbook = `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${tokens}} />`
+    const cloned = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const
+        }),
+      { cloneError: `remote: refused ${held}` },
+    )
+    const pushed = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          yield* s.ask("c", "seed", `${s.working}/infra`)
+          return [yield* s.wait("c")] as const
+        }),
+      { remotes: { [REPO_URL]: { commits: false } }, pushError: [`remote: refused ${held}`] },
+    )
+    expect(cloned[1]).toContain("remote: refused [REDACTED]")
+    expect(pushed[0]?._tag).toBe("Failed")
+    expect(JSON.stringify([cloned, pushed])).not.toContain(held)
+  })
+
+  it("shows no token the run's variables hold, the person's own set aside too, in a clone or a push", async () => {
+    const given = {
+      GH_TOKEN: "FAKEVALUE-sent-01",
+      GH_ENTERPRISE_TOKEN: "FAKEVALUE-ghes-02",
+      GITHUB_ENTERPRISE_TOKEN: "FAKEVALUE-ghes-03",
+      GITLAB_TOKEN: "FAKEVALUE-lab-04",
+      GITLAB_ACCESS_TOKEN: "FAKEVALUE-lab-05",
+      OAUTH_TOKEN: "FAKEVALUE-oauth-06",
+      CI_JOB_TOKEN: "  FAKEVALUE-job-07  ",
+    }
+    const own = "FAKEVALUE-own-08"
+    const held = [own, ...Object.values(given), "FAKEVALUE-job-07"]
+    const said = `remote: refused ${held.map((value) => `[${value}]`).join(" ")}`
+    const redacted = `remote: refused ${held.map(() => "[[REDACTED]]").join(" ")}`
+    const runbook = `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${JSON.stringify(given)}} />`
+    const env = { GITHUB_TOKEN: own }
+    const cloned = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const
+        }),
+      { cloneError: said },
+      { env },
+    )
+    const pushed = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          yield* s.ask("c", "seed", `${s.working}/infra`)
+          return yield* s.wait("c")
+        }),
+      { remotes: { [REPO_URL]: { commits: false } }, pushError: [said] },
+      { env },
+    )
+    expect(cloned[1]).toContain(redacted)
+    expect(pushed?._tag).toBe("Failed")
+    for (const value of held) expect(JSON.stringify([cloned, pushed])).not.toContain(value.trim())
+  })
+
+  it("redacts nothing for a token variable that is blank", async () => {
+    const line = "remote: kept:        end"
+    const lines = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={{ "CI_JOB_TOKEN": "        " }} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          return (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []
+        }),
+      { cloneError: line },
+    )
+    expect(lines).toContain(line)
   })
 
   it("fails a Local Path that leaves the working folder, is it, or names a folder git reads as .git, with no git run", async () => {
@@ -3922,6 +4037,24 @@ describe("adopting a checkout", () => {
       return [end, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const
     })
 
+  it("says what git said where it can't list the files the clone lacks", async () => {
+    const [[end]] = await withSession(ADOPT, (s) => Effect.all([adopt(s)]), {
+      ...adoptable(),
+      checkouts: {
+        ...adoptable().checkouts,
+        infra: {
+          fails: {
+            "ls-files --deleted": { exit: 128, said: ["fatal: index file corrupt"] },
+          },
+        },
+      },
+    })
+    expect(messageOf(end)).toStartWith(
+      `Runbooks could not check that the clone of ${MINE} checked out every file`,
+    )
+    expect(messageOf(end)).toEndWith("git ls-files --deleted failed:\nfatal: index file corrupt")
+  })
+
   it("clones the checkout's commits into the folder with no network, then points the clone's origin at the checkout's, and gives a clone's outputs from Git URL", async () => {
     const asked: Array<string> = []
     const [[end, log], outputs, spawns, working] = await withSession(
@@ -5777,6 +5910,27 @@ describe("a resumed GitClone's check (checkResumed)", () => {
     return { found: Option.getOrUndefined(found), spawns: git.spawns }
   }
 
+  it("says the repository is gone only where git finds no checkout, not where git fails or refuses the folder", async () => {
+    const noticeFor = async (words: string) => {
+      const { found } = await checkOf(
+        FOLDER,
+        { folders: [FOLDER] },
+        {
+          checkouts: {
+            infra: { fails: { "rev-parse --show-toplevel": { exit: 128, said: [words] } } },
+          },
+        },
+      )
+      return found?._tag
+    }
+    for (const words of [
+      "fatal: bad boolean config value 'maybe' for 'core.ignorecase'",
+      "fatal: detected dubious ownership in repository at '/work/s-1/infra'",
+    ])
+      expect(await noticeFor(words), words).toBeUndefined()
+    expect(await noticeFor("fatal: not a git repository: /gone/.git/worktrees/infra")).toBe("Gone")
+  })
+
   const goneFor = (folder: string, why: string) => ({
     _tag: "Gone" as const,
     notice: {
@@ -6136,5 +6290,320 @@ describe("a clone or a push the host refused access to", () => {
     )
     expect(unreachable.message).not.toContain("answered")
     expect(unreachable.credential).toBeUndefined()
+  })
+})
+
+describe("a git that fails in a GitClone", () => {
+  const LOCAL = '<GitClone id="c" title="Use it" prefilledRepoDir="infra-live" />'
+  const TOP = "rev-parse --show-toplevel"
+  const HEAD = "rev-parse --verify --quiet HEAD^{commit}"
+  const ORIGIN = "remote get-url origin"
+  const BAD_CONFIG = "fatal: bad boolean config value 'maybe' for 'core.ignorecase'"
+  const BAD_REMOTE = "fatal: bad boolean config value 'maybe' for 'remote.origin.prune'"
+  const CORRUPT = `fatal: loose object ${"a".repeat(40)} (stored in .git/objects/aa/a) is corrupt`
+  const NO_START = /Runbooks could not start \S*git\. Install Git and try again\./
+  const PACKS = "rev-parse --path-format=absolute --git-path objects/pack"
+  const URLS = "config --local -z --get-regexp ^remote\\..*\\.url$"
+  const PARTIAL_KEYS =
+    "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$"
+  const said = (...lines: ReadonlyArray<string>) => ({ exit: 128, said: lines })
+
+  const local = (checkout: Checkout, env?: Record<string, string>, runbook = LOCAL) =>
+    withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/infra-live`, { recursive: true })
+          const end = yield* s.run("c")
+          const log = (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []
+          return { end, message: messageOf(end), log, outputs: yield* s.outputs("c") }
+        }),
+      { checkouts: { "infra-live": checkout } },
+      env === undefined ? {} : { env },
+    )
+
+  it("says what git said where it can't give the checkout's top folder, not that there is no checkout", async () => {
+    const lead = "Runbooks could not ask git for the top folder of the checkout at infra-live."
+    const ran = `${lead} git rev-parse --show-toplevel failed:\n`
+    expect((await local({ fails: { [TOP]: said(BAD_CONFIG) } })).message).toBe(ran + BAD_CONFIG)
+    expect((await local({ fails: { [TOP]: "floods" } })).message).toStartWith(
+      `${ran}Runbooks stopped it: `,
+    )
+    expect((await local({ fails: { [TOP]: "cannotStart" } })).message).toMatch(NO_START)
+  })
+
+  it("says git didn't finish where the top folder takes too long", async () => {
+    const asked = (args: ReadonlyArray<string>) => args.includes("--show-toplevel")
+    const message = await withSession(
+      LOCAL,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/infra-live`, { recursive: true })
+          yield* s.start("c")
+          for (let turn = 0; turn < 500 && !s.spawns.some((g) => asked(g.args)); turn++)
+            yield* Effect.yieldNow
+          yield* TestClock.adjust(QUERY_TIMEOUT_MS)
+          return messageOf(yield* s.wait("c"))
+        }),
+      { checkouts: { "infra-live": { fails: { [TOP]: "hangs" } } } },
+      { testClock: true },
+    )
+    expect(message).toContain("git rev-parse --show-toplevel failed:\nIt did not finish within 30")
+  })
+
+  it("still says there is no checkout in a .git folder and in a bare repository", async () => {
+    for (const words of [
+      "fatal: this operation must be run in a work tree",
+      "fatal: cannot use bare repository '/x' (safe.bareRepository is 'explicit')",
+    ])
+      expect((await local({ fails: { [TOP]: said(words) } })).message, words).toBe(
+        "infra-live is not a git checkout: git finds no repository there.",
+      )
+  })
+
+  it("says what git said where it can't tell whether there is a commit, not that there is none", async () => {
+    const lead = "Runbooks could not ask git about /"
+    const broken = await local({ fails: { [HEAD]: said("error: inflate: data", CORRUPT) } })
+    expect(broken.message).toEndWith(
+      `/infra-live. git ${HEAD} failed:\nerror: inflate: data\n${CORRUPT}`,
+    )
+    expect(broken.message).toStartWith(lead)
+    expect((await local({ fails: { [HEAD]: "cannotStart" } })).message).toMatch(NO_START)
+  })
+
+  it("says what git said where HEAD names a commit git can't read, not that there is none", async () => {
+    const empty = "error: object file .git/objects/aa/a is empty"
+    for (const words of [[], [empty]]) {
+      const { message } = await local({
+        fails: {
+          [HEAD]: { exit: 1, said: words },
+          "cat-file commit HEAD": said(...words, "fatal: git cat-file HEAD: bad file"),
+        },
+      })
+      expect(message).toStartWith("Runbooks could not ask git about /")
+      expect(message).toEndWith(
+        `git cat-file commit HEAD failed:\n${[...words, "fatal: git cat-file HEAD: bad file"].join("\n")}`,
+      )
+    }
+  })
+
+  it("uses a checkout whose remote it can't read, and says in the log that the ids aren't given", async () => {
+    for (const [name, checkout] of [
+      ["origin", { remotes: { origin: REPO_URL }, fails: { [ORIGIN]: said(BAD_REMOTE) } }],
+      ["the list", { fails: { remote: said(BAD_REMOTE) } }],
+      [
+        "the first remote",
+        {
+          remotes: { upstream: REPO_URL },
+          fails: { "remote get-url -- upstream": said(BAD_REMOTE) },
+        },
+      ],
+    ] as const) {
+      const { end, log, outputs } = await local(checkout)
+      expect(end, name).toEqual({ _tag: "Done", outcome: "success" })
+      expect(outputs, name).toMatchObject({ repo_owner: { value: "" } })
+      expect(Object.keys(outputs as object), name).not.toContain("org_id")
+      const text = log.join("\n")
+      expect(text, name).toContain("so org_id and repo_id are not given")
+      expect(log, name).toContain(BAD_REMOTE)
+      expect(text, name).not.toContain("has no remote")
+    }
+  })
+
+  it("says in the log that the ids aren't given where git can't start to read the remote", async () => {
+    const { end, log } = await local({
+      remotes: { origin: REPO_URL },
+      fails: { [ORIGIN]: "cannotStart" },
+    })
+    expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(log.join("\n")).toContain("so org_id and repo_id are not given")
+    expect(log.join("\n")).toMatch(NO_START)
+  })
+
+  it("says in the log why it asked GitHub for no ids where two variables hold a token for the host", async () => {
+    const runbook = `<GitClone id="c" title="Use it" prefilledRepoDir="infra-live" env={${JSON.stringify(
+      { GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: `${TOKEN}-2`, GITLAB_HOST: "github.com" },
+    )}} />`
+    const { end, log, outputs } = await local({ remotes: { origin: REPO_URL } }, undefined, runbook)
+    expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(Object.keys(outputs as object)).not.toContain("org_id")
+    const line = log.find((l) => l.includes("org_id and repo_id are not given"))
+    expect(line).toContain("GITHUB_TOKEN and GITLAB_TOKEN are both for github.com")
+  })
+
+  it("shows each line of git's words with no control or bidi character in it", async () => {
+    const words = ["fatal: bad value '\u001b[2J\u202e'", "Stopping at filesystem boundary."]
+    expect((await local({ fails: { [TOP]: said(...words) } })).message).toEndWith(
+      "failed:\nfatal: bad value '[2J'\nStopping at filesystem boundary.",
+    )
+  })
+
+  it("shows git's words with no token and no password of a URL in them", async () => {
+    const leak = `fatal: unable to read 'https://you:hunter2hunter2@host/a' with ${TOKEN}`
+    for (const fails of [{ [TOP]: said(leak) }, { [HEAD]: said(leak) }, { [ORIGIN]: said(leak) }]) {
+      const { end, log } = await local(
+        { remotes: { origin: REPO_URL }, fails },
+        {
+          GITHUB_TOKEN: TOKEN,
+        },
+      )
+      const told = JSON.stringify([end, log])
+      expect(told).toContain("unable to read")
+      expect(told).not.toContain(TOKEN)
+      expect(told).not.toContain("hunter2")
+    }
+  })
+
+  it("shows git's words with no token of the sign-in the block names", async () => {
+    const fs = testFileSystem({}, ["/work/s", "/work/s/infra"])
+    const git = fakeGit(fs, {
+      checkouts: { infra: { fails: { [TOP]: said(`fatal: ${TOKEN}`) } } },
+    })
+    const error = await Effect.runPromise(
+      Stream.runCollect(
+        runGitClone({
+          env: { PATH: Redacted.make(TEST_GIT_PATH) },
+          cwd: "/work/s",
+          roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+          paths: { clone: "/work/s/infra" },
+          gitCredential: {
+            block: blockId("git"),
+            provider: "github",
+            host: "github.com",
+            token: Redacted.make(TOKEN),
+          },
+          values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
+          outputs: new Map(),
+          files: new Map(),
+          sensitive: { values: new Set(), outputs: new Map() },
+          fileBytes: new Map(),
+          envSources: new Map(),
+          answer: Option.some("use"),
+        }),
+      ).pipe(Effect.flip, Effect.scoped, Effect.provide(withGitClient(fs, git.spawner))),
+    )
+    expect(error.message).toContain("git rev-parse --show-toplevel failed:")
+    expect(error.message).not.toContain(TOKEN)
+  })
+
+  const seeding = async (fails: NonNullable<Checkout["fails"]>, env?: Record<string, string>) => {
+    const broken: Record<string, GitFault> = {}
+    return withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          Object.assign(broken, fails)
+          expect((yield* s.ask("c", "seed", `${s.working}/infra`))._tag).toBe("Started")
+          return messageOf(yield* s.wait("c"))
+        }),
+      { remotes: { [REPO_URL]: { commits: false } }, checkouts: { infra: { fails: broken } } },
+      env === undefined ? {} : { env },
+    )
+  }
+
+  it("says what git said where it can't ask where the empty clone pushes, and that there is no origin where there is none", async () => {
+    const read = "remote get-url --push --all origin"
+    expect(await seeding({ [read]: said(BAD_REMOTE) })).toEndWith(
+      `so it pushed nothing. git ${read} failed:\n${BAD_REMOTE}`,
+    )
+    expect(
+      await seeding({ [read]: { exit: 2, said: ["error: No such remote 'origin'"] } }),
+    ).toEndWith("/infra has no origin, so Runbooks pushed nothing.")
+  })
+
+  it("says what git said where it can't ask which branch the empty clone waits for", async () => {
+    const message = await seeding({ "branch --show-current": said(BAD_CONFIG) })
+    expect(message).toStartWith("git can't say which branch /")
+    expect(message).toEndWith(`git branch --show-current failed:\n${BAD_CONFIG}`)
+  })
+
+  it("shows git's words about a checkout it can't run git in with no token in them", async () => {
+    const { message } = await local(
+      { config: "unreadable", gitSays: `fatal: bad config value '${TOKEN}'` },
+      { GITHUB_TOKEN: TOKEN },
+    )
+    expect(message).toContain("git config --list failed there (exit 128): fatal: bad config value")
+    expect(message).not.toContain(TOKEN)
+  })
+
+  it("shows no token it holds in git's words about a checkout it adopts, a clone it checks or an empty clone it pushes", async () => {
+    const env = { GITHUB_TOKEN: TOKEN }
+    const source = "/home/me/infra"
+    const leak = said(`fatal: read ${TOKEN}`)
+    const messages = new Map<string, string>()
+    const adopting = (broken: "source" | "clone", command: string) => {
+      const fails = { [command]: leak }
+      return withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.fs.mkdir(source, { recursive: true })
+            yield* s.set("c", { adoptCheckout: source })
+            expect((yield* s.ask("c"))._tag).toBe("Started")
+            return messageOf(yield* s.wait("c"))
+          }),
+        {
+          checkouts: {
+            [source]: { remotes: { origin: REPO_URL }, ...(broken === "source" ? { fails } : {}) },
+            ...(broken === "clone" ? { infra: { fails } } : {}),
+          },
+          remotes: { [source]: { files: ["README.md"] } },
+        },
+        { env },
+      )
+    }
+    for (const command of [PARTIAL_KEYS, PACKS, URLS])
+      messages.set(`adopting: ${command}`, await adopting("source", command))
+    for (const command of [HEAD, "ls-files --deleted"])
+      messages.set(`adopted: ${command}`, await adopting("clone", command))
+    for (const path of ["", ' prefilledRepoPath="modules"'])
+      messages.set(
+        `cloned:${path}`,
+        await withSession(
+          `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}"${path} />`,
+          (s) => Effect.map(s.run("c"), messageOf),
+          {
+            remotes: { [REPO_URL]: { files: ["modules/a.tf"] } },
+            checkouts: { infra: { fails: { [HEAD]: leak } } },
+          },
+          { env },
+        ),
+      )
+    for (const command of [
+      HEAD,
+      URLS,
+      "branch --show-current",
+      "remote get-url --push --all origin",
+    ])
+      messages.set(`pushing: ${command}`, await seeding({ [command]: leak }, env))
+    for (const [read, message] of messages) {
+      expect(message, read).toContain("fatal: read [REDACTED]")
+      expect(message, read).not.toContain(TOKEN)
+    }
+  })
+
+  it("says what git said where an adoption can't read the checkout", async () => {
+    const source = "/home/me/infra"
+    const adopting = (fails: NonNullable<Checkout["fails"]>) =>
+      withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.fs.mkdir(source, { recursive: true })
+            yield* s.set("c", { adoptCheckout: source })
+            expect((yield* s.ask("c"))._tag).toBe("Started")
+            return messageOf(yield* s.wait("c"))
+          }),
+        { checkouts: { [source]: { remotes: { origin: REPO_URL }, fails } } },
+      )
+    for (const [command, fault, words] of [
+      [PARTIAL_KEYS, "floods", /config --get-regexp .* failed:\nRunbooks stopped it: /],
+      [PARTIAL_KEYS, "cannotStart", NO_START],
+      [PACKS, said(BAD_CONFIG), `git ${PACKS} failed:\n${BAD_CONFIG}`],
+      [URLS, said(BAD_CONFIG), `git ${URLS} failed:\n${BAD_CONFIG}`],
+    ] as const)
+      expect(await adopting({ [command]: fault }), command).toMatch(words)
   })
 })

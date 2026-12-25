@@ -64,6 +64,19 @@ export type OutputGiven = Held<string> | "notRun" | "rendering" | undefined
 
 export type Waiting = Extract<Linked<never>, { readonly _tag: "Waiting" }>
 
+export const comparableLinked = (linked: Linked<Held<FieldValue>> | undefined) => {
+  switch (linked?._tag) {
+    case "Ready":
+      return [linked._tag, reveal(linked.value)]
+    case "Failed":
+      return [linked._tag, linked.error]
+    case "Waiting":
+    case "Rendering":
+    case undefined:
+      return [linked?._tag]
+  }
+}
+
 export function waitingFor(waits: ReadonlyArray<Waiting>): Waiting {
   const outputs = new Map<BlockId, string>()
   for (const wait of waits)

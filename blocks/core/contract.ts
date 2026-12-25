@@ -256,7 +256,7 @@ interface BlockBase<P> {
   readonly children: ChildrenSpec<P>
   readonly references: References<P>
   readonly runbookFiles?: (p: P) => ReadonlyArray<RunbookPath>
-  /** The engine asks it again with the texts read so far, until it names no new file or the rounds run out (FURTHER_ROUNDS in parse.ts). */
+  /** The engine asks it again with the texts read so far, until it names no new file or the rounds run out (FURTHER_ROUNDS in readFiles.ts). */
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   readonly ignoredSettings?: (
     p: P,
@@ -454,7 +454,7 @@ export interface RenderedOutput {
 
 export interface TaskQuestion<P, N extends string, C extends string, R> {
   readonly choices: readonly [Choice<C>, ...Array<Choice<C>>]
-  /** The engine stops it at a time limit, QUESTION_TIMEOUT in session.ts. */
+  /** The engine stops it at a time limit, QUESTION_TIMEOUT in packages/core/src/engine/sessionRequests/asks.ts. */
   readonly ask: (
     p: P,
     input: QuestionInput<N>,
@@ -643,7 +643,7 @@ type DisplayViewData<P, V, R> =
       readonly templates: Templates<P>
     }
 
-interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
+export interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
   readonly class: "display"
   readonly references: OptionalReferences<P>
   readonly shown?: { readonly markdown?: ReadonlyArray<StringPropOf<P>> }

@@ -1,5 +1,5 @@
 import { Context, Effect, type Scope } from "effect"
-import { LIMITS } from "../engine/protocol.ts"
+import { LIMITS } from "../limits.ts"
 import type { GitError, SpawnError } from "../errors/index.ts"
 import type { OutputBounds, SpawnedProcess } from "./ProcessSpawner.ts"
 
@@ -137,6 +137,7 @@ export interface GitClientShape {
     repoPath: string,
     branch: string,
   ) => Effect.Effect<boolean, GitError | SpawnError>
+  readonly hasRef: (repoPath: string, ref: string) => Effect.Effect<boolean, GitError | SpawnError>
   readonly getInfo: (repoPath: string) => Effect.Effect<GitInfo, GitError | SpawnError>
   readonly diff: (
     repoPath: string,

@@ -207,6 +207,19 @@ const give = defineTask({
   run: () => Stream.suspend(() => Stream.make({ _tag: "Output", key: "v", value: given } as const)),
 })
 
+let giveFails = false
+
+const giveOrFail = defineTask({
+  ...give,
+  name: "GiveOrFail",
+  run: () =>
+    Stream.suspend(() =>
+      giveFails
+        ? Stream.fail(new TaskFailed({ message: "It gave none." }))
+        : Stream.make({ _tag: "Output", key: "v", value: given } as const),
+    ),
+})
+
 const cloner = defineTask({
   name: "Cloner",
   since: "0.1.0",
@@ -264,6 +277,7 @@ const REGISTRY = {
   Unplaced: unplaced,
   Emit: emit,
   Give: give,
+  GiveOrFail: giveOrFail,
   Cloner: cloner,
   RepoWriter: repoWriter,
 }
@@ -638,6 +652,40 @@ describe("a task's next files", () => {
     )
   })
 
+  it("are said to render as soon as a value they read changes", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ main: "two" })
+        expect(yield* rb.state).toEqual({ _tag: "Rendering" })
+      }),
+    )
+  })
+
+  it("are rendered again after a reload that puts a block before theirs", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.reload(
+          `${form('<Form id="first">', ["- name: a", "  type: string"])}\n\n${RUNBOOK_TEXT}`,
+        )
+        yield* rb.set({ main: "two" })
+        const next = yield* eventually(Effect.option(rb.getNextFiles), Option.isSome)
+        expect(rb.listed(next.value)).toEqual([
+          ["main.txt", "modified", ["deletion one", "addition two"]],
+        ])
+      }),
+    )
+  })
+
   it("list a file the run before wrote that the render no longer gives as removed, and Update removes it", async () => {
     await withEngine(
       RUNBOOK_TEXT,
@@ -951,6 +999,28 @@ describe("a task's next files", () => {
         expect([yield* rb.exists("extra.txt"), yield* rb.read("main.txt")]).toEqual([
           false,
           "one\n",
+        ])
+      }),
+    )
+  })
+
+  it("go on after a reset and a first run that failed, from what the block wrote before the reset", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "more" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.reset
+        yield* rb.rendered()
+        failNextRender = "The template could not be rendered."
+        yield* rb.set({ extra: "" })
+        yield* eventually(rb.state, (got) => got?._tag === "Failed")
+        yield* rb.start()
+        expect((yield* rb.wait).status).toMatchObject({ _tag: "Failed" })
+        expect(rb.listed(yield* rb.rendered())).toEqual([
+          ["extra.txt", "deleted", ["deletion more"]],
         ])
       }),
     )
@@ -1852,6 +1922,40 @@ describe("auto-accept", () => {
         Effect.gen(function* () {
           const { rb } = yield* rerun("same")
           expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual(["zero\n", 2])
+        }),
+        AGENTS,
+      )
+    })
+
+    it("writes what the person's run gives after an agent's run of the same block that failed", async () => {
+      await withEngine(
+        through("{{ .dep }}", '<GiveOrFail id="up" />').replace(
+          "- name: flag",
+          '- name: dep\n  type: string\n  default: "{{ .outputs.up.v }}"\n- name: flag',
+        ),
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          given = "one"
+          yield* rb.run("up")
+          yield* rb.waitFor("up")
+          yield* rb.run("base")
+          yield* rb.start()
+          yield* rb.wait
+          yield* settled(rb)
+          const before = yield* rb.state
+          giveFails = true
+          yield* asAgent(rb.run("up"))
+          yield* rb.waitFor("up")
+          giveFails = false
+          given = "two"
+          yield* rb.run("up")
+          yield* rb.waitFor("up")
+          const next = yield* settled(rb, before)
+          expect([yield* rb.read("main.txt"), yield* rb.runs, next.waits]).toEqual([
+            "two\n",
+            2,
+            undefined,
+          ])
         }),
         AGENTS,
       )
@@ -4375,6 +4479,38 @@ describe("auto-accept", () => {
       )
     })
 
+    it("reads the output folder again at a person's Keep: an edit since is refused, whatever file it names, and shown at a new version", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* editedAfterRun(rb)
+          const seen = yield* rb.rendered(yield* rb.state)
+          yield* rb.write("main.txt", "mine again\n")
+          const refused = { _tag: "Refused", reason: { _tag: "NextFilesChanged" } } as const
+          expect(yield* rb.keep(seen.version, ["main.txt"])).toEqual(refused)
+          expect(yield* rb.keep(seen.version, ["extra.txt"])).toEqual(refused)
+          const now = yield* rb.rendered()
+          expect([now.version === seen.version, marks(now)[2]]).toEqual([false, undefined])
+        }),
+        { autoAccept: false },
+      )
+    })
+
+    it("answers a Keep on a form with the class it is for", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const { session } = yield* opened()
+          const keep = { session, block: blockId("cfg"), nextFilesVersion: NEVER }
+          expect(
+            yield* Effect.flip(engine.keepNextFiles({ ...keep, files: ["main.txt"] })),
+          ).toMatchObject({ _tag: "WrongClass", class: "form", expected: ["task"] })
+        }),
+      )
+    })
+
     it("says why a change waits: instruction mode before an agent's change, an agent's change before auto-accept off, then nothing once auto-accept takes the person's change", async () => {
       await withEngine(
         RUNBOOK_TEXT,
@@ -4600,6 +4736,100 @@ describe("auto-accept", () => {
             [[], undefined, undefined, undefined],
           ])
           expect(yield* rb.read("theirs.txt")).toBe("theirs\n")
+        }),
+        ON,
+      )
+    })
+
+    it("writes the held file and not a change that waits beside it once ask turns to the template's file", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const settings = yield* SettingsStore
+          yield* editedAfterRun(rb)
+          const held = yield* settled(rb, yield* rb.state)
+          yield* settings.change({ autoAccept: false })
+          yield* rb.set({ extra: "g" })
+          const waiting = yield* rb.rendered(seenAt(held))
+          yield* settings.change({ editedFiles: "template" })
+          yield* eventually(rb.runs, (count) => count > 2)
+          yield* rb.wait
+          const after = yield* rb.rendered(seenAt(waiting))
+          expect([yield* written(rb), marks(after)]).toEqual([
+            ["two\n", "f\n", 3],
+            [[["extra.txt", undefined, undefined]], undefined, undefined, "autoAcceptOff"],
+          ])
+        }),
+        { ...ON, agentAccess: true },
+      )
+    })
+
+    it("writes no file once ask turns to the template's file where the held one was put back as the last run left it", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* editedAfterRun(rb)
+          const held = yield* settled(rb, yield* rb.state)
+          yield* rb.write("main.txt", "one\n")
+          yield* (yield* SettingsStore).change({ editedFiles: "template" })
+          const after = yield* settled(rb, seenAt(held))
+          expect([marks(held)[1], yield* written(rb), rb.listed(after).map(([at]) => at)]).toEqual([
+            1,
+            ["one\n", "f\n", 2],
+            ["main.txt"],
+          ])
+        }),
+        ON,
+      )
+    })
+
+    it("reads the output folder again once the setting changes, and keeps an edit made since", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* editedAfterRun(rb)
+          const before = yield* rb.rendered(yield* rb.state)
+          yield* rb.write("extra.txt", "mine too\n")
+          yield* (yield* SettingsStore).change({ editedFiles: "mine" })
+          const after = yield* rb.rendered(seenAt(before))
+          expect([marks(before)[2], marks(after)[2]]).toEqual([undefined, 2])
+        }),
+        { autoAccept: false, editedFiles: "ask" },
+      )
+    })
+
+    it("starts no run once ask turns to the template's file where no file is held", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* editedAfterRun(rb)
+          const waiting = yield* rb.rendered(yield* rb.state)
+          yield* (yield* SettingsStore).change({ editedFiles: "template" })
+          const after = yield* rb.rendered(seenAt(waiting))
+          yield* settled(rb)
+          expect([yield* written(rb), after.waits]).toEqual([["mine\n", "e\n", 1], "autoAcceptOff"])
+        }),
+        { autoAccept: false, editedFiles: "ask" },
+      )
+    })
+
+    it("writes no held file in instruction mode, though ask turns to the template's file", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const settings = yield* SettingsStore
+          yield* editedAfterRun(rb)
+          const held = yield* settled(rb, yield* rb.state)
+          yield* settings.change({ instructionMode: true })
+          yield* settings.change({ editedFiles: "template" })
+          yield* rb.rendered(seenAt(held))
+          yield* settled(rb)
+          expect(yield* written(rb)).toEqual(["mine\n", "f\n", 2])
         }),
         ON,
       )

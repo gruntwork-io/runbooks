@@ -433,6 +433,7 @@ const summarize = (
   }: Pick<Repository, "files" | "status"> & { readonly counts?: GitClientShape["diffCounts"] },
   base: string | undefined,
   count: GitClientShape["countCommitsNotIn"] = () => Effect.die("no commits counted"),
+  has: (ref: string) => boolean = () => true,
 ) => {
   const fs = testFileSystem(
     Object.fromEntries(
@@ -449,6 +450,7 @@ const summarize = (
             status: () => Effect.succeed([...status]),
             diff: () => Effect.die("the summary reads no committed text"),
             diffCounts: counts ?? (() => Effect.die("no tracked file changed, so no counts")),
+            hasRef: (_folder, ref) => Effect.succeed(has(ref)),
             countCommitsNotIn: count,
           }),
         ),
@@ -761,17 +763,39 @@ describe("summarizing a repository's changed files", () => {
     expect(summary.listed).toEqual([{ path: `${long.slice(0, 254)}…`, change: "deleted" }])
   })
 
-  it("counts the commits ahead of the local base when origin's copy can't be read, and none when neither can", async () => {
+  it("counts the commits ahead of the local base where origin has none, and none where neither is there", async () => {
     const asked: string[] = []
-    const local = await summarize({ files: {}, status: [] }, "main", (_folder, ref) => {
+    const count: GitClientShape["countCommitsNotIn"] = (_folder, ref) => {
       asked.push(ref)
-      return ref === "refs/heads/main" ? Effect.succeed(4) : unreachable(ref)
-    })
+      return Effect.succeed(4)
+    }
+    const local = await summarize(
+      { files: {}, status: [] },
+      "main",
+      count,
+      (ref) => ref !== "refs/remotes/origin/main",
+    )
     expect(local.ahead).toBe(4)
-    expect(asked).toEqual(["refs/remotes/origin/main", "refs/heads/main"])
-    expect(
-      (await summarize({ files: {}, status: [] }, "main", (_f, ref) => unreachable(ref))).ahead,
-    ).toBe(0)
+    expect(asked).toEqual(["refs/heads/main"])
+    expect((await summarize({ files: {}, status: [] }, "main", count, () => false)).ahead).toBe(0)
+  })
+
+  it("counts none ahead in a repository with no commit yet", async () => {
+    const summary = await summarize(
+      { files: {}, status: [] },
+      "main",
+      (_folder, ref) => unreachable(ref),
+      (ref) => ref !== "HEAD",
+    )
+    expect(summary.ahead).toBe(0)
+  })
+
+  it("fails with git's command and words when git can't count the commits ahead of the base", async () => {
+    const failed = summarize({ files: {}, status: [] }, "main", (_folder, ref) => unreachable(ref))
+    expect(await failed.catch((error: unknown) => error)).toMatchObject({
+      _tag: "RepositoryUnreadable",
+      message: "git rev-list refs/remotes/origin/main..HEAD failed: bad ref",
+    })
   })
 
   it("asks git for no commit count without a base, and counts none for an answer that is no count", async () => {

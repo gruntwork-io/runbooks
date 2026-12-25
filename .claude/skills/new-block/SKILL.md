@@ -21,7 +21,7 @@ Write these down before any code. They go in the PR description.
 - **What it names**: each prop that holds another block's id, and the capability (`Capability` in `blocks/core/contract.ts`) that block must provide.
 - **How it fails**: a problem in how the runbook is written is a configuration error, reported before anything runs (a prop the schema refuses, `writtenChecks`, a form's `fields` failing with `PropError`s). A failure while it runs is its status, shown in the block (a task's `TaskError`, a credential block's `CredentialFailure`). AGENTS.md's Conventions say which is which.
 - **What it may do to the machine**: a task's or a credential block's `effects` (`MachineEffect`). A choice of its question that does more, such as a push, declares it on the choice (`Choice.effects`, person-only), not on the block.
-- **Anything it shows or asks beyond its class**: one of the five channels AGENTS.md lists (`findings`, `question`, notices, `viewData`, `lookup`). If the block needs a member no channel or existing member carries, stop: that is a contract change to `blocks/core/contract.ts`, its own PR, before the block.
+- **Anything it shows or asks beyond its class**: one of the five channels AGENTS.md lists (`findings`, `question`, notices, `viewData`, `lookup`). If the block needs a member no channel or existing member carries, stop. A member one block alone needs doesn't go into the contract: solve it in the block, carry it on a channel, or give it a second block that sets it. With two blocks, it is a contract change to `blocks/core/contract.ts`, in its own PR.
 
 Pick the class from what it gives the runbook (`BlockClass` and the four block types in `blocks/core/contract.ts`; the class table in AGENTS.md):
 
@@ -103,7 +103,7 @@ Outside code, a block also changes:
 - `.github/release-notes/unreleased.md`: an entry under `## ✨ New Features`, written with the block, as the file's comment says: a line under `### Also new`, or a `### ` section of its own with the smallest snippet that shows it, for a block an author will want shown. The release skill's Format section (`.claude/skills/release/SKILL.md`) gives the shape, and the entry links the docs page, `https://runbooks.gruntwork.io/authoring/blocks/<tag in lower case>/`.
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `messages`, or `cosmetic` props. Its own `title` and `description` need no line in `cosmetic`, and neither does a prop its `messages` names.
 - `docs/cspell.json`: new words its docs page uses.
-- `blocks/oneUserMembers.test.ts`, which lists the members of the contract one block alone sets: a line for a member the block is the first to set, with the next block to use it or why there is none, and no line any more for one it is the second to set.
+- `blocks/oneUserMembers.test.ts`, which lists the members of the contract one block alone sets, and only shrinks: for a member the block is the second to set, take its line out and lower the ceiling. A block that is the only one to set a member gets no line: see step 1.
 - `blocks/tokenHosts.test.ts`, for a block that makes a call with a git login's token: a way in `WAYS` that makes the call.
 - `scripts/packages.ts`: under `blocks`, each export of another package that no block's own code imported before. The lint rule `import-outside-package-reads` names the line to add.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
@@ -118,7 +118,8 @@ bun test --isolate blocks/index.test.ts blocks/oneUserMembers.test.ts blocks/vie
 ```
 
 - "every block in the registry > ships docs.mdx, and testdata ...": until steps 5 and 6.
-- "names each member of the block contract only one block sets ...": until its lines above are there. It prints each.
+- "names each member of the block contract only one block sets ...": a member only this block sets, which it prints, to be handled as step 1 says, or a listed line it has made untrue, to take out.
+- "only shrinks the list of members ...": until the ceiling is the list's length.
 - A task or credential block: "every block's instruction > shows no value it reads, for each task and credential block in each block's testdata": until step 6 gives it a fixture with the block written well-formed.
 - A block with `cosmetic` props: "every block's cosmetic props > change nothing its functions give, for each block in each block's testdata": until step 6 too. If they go beyond its own `title` and `description`, "every block's cosmetic props > are the watch mode page's table, but title and description ...": until the row in `watch.mdx` above is there.
 

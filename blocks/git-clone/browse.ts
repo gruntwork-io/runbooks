@@ -1,9 +1,9 @@
 import { Schema } from "effect"
+import { GIT_PROVIDERS } from "@runbooks/core/domain/git/providers"
 
 export const MAX_LISTED = 500
 
-export const Forge = Schema.Literals(["github", "gitlab"])
-export type Forge = typeof Forge.Type
+export const Forge = Schema.Literals(GIT_PROVIDERS)
 
 export const Owner = Schema.Struct({
   id: Schema.Int,

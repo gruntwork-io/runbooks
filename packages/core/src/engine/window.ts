@@ -11,6 +11,27 @@ export interface Window<A> {
   readonly slice: (from: number, to?: number) => ReadonlyArray<A>
 }
 
+export function batches<A>(
+  items: ReadonlyArray<A>,
+  size: (item: A) => number,
+  limit: number,
+): Array<readonly [number, ReadonlyArray<A>]> {
+  const runs: Array<readonly [number, Array<A>]> = []
+  let total = 0
+  items.forEach((item, at) => {
+    const itemSize = size(item)
+    const current = runs.at(-1)
+    if (current === undefined || total + itemSize > limit) {
+      runs.push([at, [item]])
+      total = itemSize
+    } else {
+      current[1].push(item)
+      total += itemSize
+    }
+  })
+  return runs
+}
+
 export function makeWindow<A>(bounds: WindowBounds<A>, start = 0): Window<A> {
   const items: A[] = []
   const sizes: number[] = []

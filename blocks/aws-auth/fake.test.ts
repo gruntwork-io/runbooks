@@ -205,7 +205,15 @@ describe("the AWS fake's refusal of a profile it doesn't have", () => {
     const choices = profiles.map((value) => ({ value, label: value }))
     const { session } = await openFake({
       ...AWS_FAKE,
-      machine: () => ({ choices: { profile: { profile: choices } } }),
+      configure: (_settings, environment, methods) => ({
+        environment,
+        methods: methods.map((method) => ({
+          ...method,
+          fields: method.fields.map((field) =>
+            field.name === "profile" ? { ...field, choices } : field,
+          ),
+        })),
+      }),
     })
     return refused(session.signIn("profile", { profile: asked }))
   }

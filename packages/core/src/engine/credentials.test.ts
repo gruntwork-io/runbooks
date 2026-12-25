@@ -775,6 +775,24 @@ describe("detecting a credential", () => {
     )
   })
 
+  it("tells an action on a sign-in with a configuration error that it is misconfigured", async () => {
+    await withCloud('<CloudLogin id="cloud" detect="later" />', { cloud: cloud() }, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.status("cloud")).toEqual({ _tag: "Misconfigured" })
+        for (const action of [
+          { _tag: "SignIn", method: "sso", fields: {} },
+          { _tag: "SignOut" },
+          { _tag: "CheckAgain" },
+        ] as const)
+          expect(yield* rb.act("cloud", action)).toEqual({
+            _tag: "NotAllowed",
+            state: "Misconfigured",
+          })
+      }),
+    )
+    expect(callsOf("cloud")).toEqual([])
+  })
+
   it("falls through to manual auth when nothing is found", async () => {
     await withCloud('<CloudLogin id="cloud" method="sso" />', { cloud: cloud() }, (rb) =>
       Effect.gen(function* () {
@@ -2828,6 +2846,25 @@ describe("confirming a found login", () => {
     )
     expect(movesOf("cloud")).toEqual(["Detecting", "Found", "Confirming", "Ready"])
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
+  })
+
+  it("is blocked by a changed form it reads, though a login was found", async () => {
+    await withCloud(
+      runbookOf(
+        '<Form id="config">\n```yaml\n- name: role\n  type: string\n  default: ops\n```\n</Form>',
+        '<CloudLogin id="cloud" title="As {{ .inputs.role }}" inputsId="config" />',
+      ),
+      { cloud: cloud({ detect: () => found(who("111")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.set("config", { role: "dev" })
+          expect(yield* rb.status("cloud")).toEqual({
+            _tag: "Blocked",
+            by: [{ _tag: "Unsubmitted", block: blockId("config") }],
+          })
+        }),
+    )
   })
 
   it("takes only Cancel while confirming, and the check goes on", async () => {
@@ -10277,6 +10314,19 @@ describe("a task that names the block for its git credential", () => {
     expect(callsOf("git").filter((method) => method === "env")).toHaveLength(2)
   })
 
+  it("gives the run the credential of a sign-in that a reload has moved", async () => {
+    await withCloud(RUNBOOK_TEXT, { git: git(Effect.succeed(gitEnv("ghp-SECRET"))) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("git", "SignedOut")
+        yield* rb.act("git", SSO)
+        yield* rb.until("git", "Ready")
+        yield* rb.reload(`<Run id="first" command="first" />\n\n${RUNBOOK_TEXT}`)
+        expect(yield* rb.run("clone")).toEqual(done)
+        expect(revealedCredential(URL, rb)?.token).toBe("ghp-SECRET")
+      }),
+    )
+  })
+
   it("gives none when the block's values for a run hold no git credential, or the task names no block", async () => {
     const outputsOnly: CredentialEnv = {
       ...gitEnv("ghp-SECRET"),
@@ -12438,11 +12488,10 @@ describe("the redactor's lists a session compiles from the values it holds", () 
           }),
           SessionWork,
           {
+            ...SessionWork.defaultValue(),
             decided: () => {
               throw new Error("The session's first status fails.")
             },
-            read: () => {},
-            reloaded: () => {},
           },
         ).pipe(
           Effect.provide(

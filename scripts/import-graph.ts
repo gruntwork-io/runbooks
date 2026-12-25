@@ -9,6 +9,8 @@ export interface Loaded {
 export interface ImportGraph {
   readonly files: ReadonlyArray<Loaded>
   readonly modules: ReadonlyArray<Loaded>
+  /** Relative type-only imports that name no file as written, such as one with no extension. */
+  readonly unresolved: ReadonlyArray<Loaded>
 }
 
 type Paths = Readonly<Record<string, ReadonlyArray<string>>>
@@ -96,6 +98,7 @@ export function importGraph(
   const start = path.resolve(root, entry)
   const via = new Map<string, ReadonlyArray<string>>([[start, []]])
   const modules = new Map<string, Loaded>()
+  const unresolved: Loaded[] = []
   for (const file of via.keys()) {
     const chain = [...(via.get(file) ?? []), relative(file)]
     const { loads, typeOnly } = importsOf(file, staticOnly, types)
@@ -103,17 +106,19 @@ export function importGraph(
       ...loads.map((loaded) => [loaded, "loaded"] as const),
       ...typeOnly.map((typed) => [typed, "typed"] as const),
     ]) {
-      const target =
-        spec.startsWith("./") || spec.startsWith("../")
-          ? fileOf(path.resolve(path.dirname(file), spec))
-          : resolveAlias(root, paths, spec)
+      const isRelative = spec.startsWith("./") || spec.startsWith("../")
+      const target = isRelative
+        ? fileOf(path.resolve(path.dirname(file), spec))
+        : resolveAlias(root, paths, spec)
       if (target === undefined) {
         if (!modules.has(spec)) modules.set(spec, { name: spec, via: chain })
       } else if (!via.has(target) && (read === "loaded" || existsSync(target))) {
         via.set(target, chain)
+      } else if (isRelative && !existsSync(target)) {
+        unresolved.push({ name: spec, via: chain })
       }
     }
   }
   const files = [...via].map(([file, chain]) => ({ name: relative(file), via: chain }))
-  return { files, modules: [...modules.values()] }
+  return { files, modules: [...modules.values()], unresolved }
 }

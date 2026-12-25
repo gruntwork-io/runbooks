@@ -98,7 +98,8 @@
     "runbooks/object-guard-outside-predicate": "error",
     "runbooks/class-choice-names-every-class": "error",
     "runbooks/no-real-wait-in-unit-tests": "error",
-    "runbooks/no-class-selector-in-unit-tests": "error"
+    "runbooks/no-class-selector-in-unit-tests": "error",
+    "runbooks/git-provider-choice-names-every-provider": "error"
   },
   "overrides": [
     {
@@ -1385,11 +1386,12 @@
         "packages/core/src/credential/heldRequest.ts",
         "packages/core/src/credential/plugin.ts",
         "packages/core/src/credential/shownState.ts",
+        "packages/core/src/document/checks/fields.ts",
         "packages/core/src/document/fill.ts",
         "packages/core/src/document/graph.ts",
         "packages/core/src/document/markdown.ts",
         "packages/core/src/document/mdx.ts",
-        "packages/core/src/document/parse.ts",
+        "packages/core/src/document/readSource.ts",
         "packages/core/src/document/yamlData.ts",
         "packages/core/src/domain/boilerplate/formSpec.ts",
         "packages/core/src/domain/boilerplate/goAliases.ts",
@@ -1402,7 +1404,6 @@
         "packages/core/src/domain/vcs/forgeCli.ts",
         "packages/core/src/engine/engine.ts",
         "packages/core/src/engine/linked.ts",
-        "packages/core/src/engine/session.ts",
         "packages/core/src/engine/settings.ts",
         "packages/core/src/plugin/memory.ts",
         "packages/core/src/remote-source.ts",

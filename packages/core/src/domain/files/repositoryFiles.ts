@@ -1,13 +1,13 @@
 import path from "node:path"
 import { Effect, Option, Order } from "effect"
 import {
-  LIMITS,
   type RepositoryEntry,
   type RepositoryFile,
   type RepositoryFolder,
   type RepositoryInfo,
   RepositoryUnreadable,
-} from "../../engine/protocol.ts"
+} from "./shapes.ts"
+import { LIMITS } from "../../limits.ts"
 import type { GitError, SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { GitClient } from "../../services/GitClient.ts"

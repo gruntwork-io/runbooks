@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
-import { LIMITS } from "../../engine/protocol.ts"
+import { LIMITS } from "../../limits.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 
 export const RENDER_SIZE_POLL_MILLIS = 100

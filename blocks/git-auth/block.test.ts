@@ -31,10 +31,10 @@ import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asCredential } from "@runbooks/core/test-utils/views"
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import {
   GITHUB_NAMES,
   GITLAB_NAMES,
-  type GitProvider,
   METHODS,
   oauthClientIdFor,
   TOKEN_FIELD,
@@ -209,6 +209,9 @@ describe("GitAuth's request", () => {
       "[gitlab.com/-/user_settings/personal_access_tokens](https://gitlab.com/-/user_settings/personal_access_tokens)",
     )
     expect(auto?.answer).toContain("Run `glab auth login` in your terminal.")
+    expect(auto?.answer).toContain("**Option 1: glab CLI.**")
+    const [github] = request(props({})).methodLooks?.["oauth"]?.help ?? []
+    expect(github?.answer).toContain("**Option 1: GitHub CLI.**")
     expect(auto?.answer).toContain("Set `GITLAB_TOKEN` to your GitLab access token.")
     const [ownCreate, ownAuto] = pat({ instanceUrl: "https://gitlab.example.com" })?.help ?? []
     expect(ownCreate?.answer).toContain(
