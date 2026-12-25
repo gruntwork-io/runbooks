@@ -676,6 +676,28 @@ describe("an agent and a folder already there", () => {
     )
   })
 
+  it("leaves no approval open when agent access is turned off while its run looks for the folder", async () => {
+    const looking = heldLook()
+    await withSession(
+      FRESH,
+      (rb, fs) =>
+        Effect.gen(function* () {
+          yield* fs.mkdir(`${rb.working}/repo`, { recursive: true }).pipe(Effect.orDie)
+          yield* asAgent(rb.confirm("clone"))
+          yield* looking.hold
+          const asking = yield* Effect.forkChild(Effect.exit(asAgent(rb.ask("clone", "use"))))
+          yield* looking.reached
+          yield* rb.changeSettings({ agentAccess: false })
+          yield* settle
+          yield* looking.answer
+          yield* Fiber.join(asking)
+          const { block } = yield* rb.wait("clone")
+          expect(asTask(block).approval).toBeUndefined()
+        }),
+      { confirmAgentRuns: true, reach: looking.reach },
+    )
+  })
+
   it("asks the person to approve its use in place of the question, saying so; approved, the run uses the folder", async () => {
     await withSession(
       FRESH,
@@ -710,6 +732,30 @@ describe("an agent and a folder already there", () => {
           expect(rb.seen.get("clone")?.answer).toEqual(Option.some("use"))
         }),
       { confirmAgentRuns: true },
+    )
+  })
+
+  it("leaves nothing to cancel once its approved run has ended, for a cancel sent as it was approved", async () => {
+    const looking = heldLook()
+    await withSession(
+      FRESH,
+      (rb) =>
+        Effect.gen(function* () {
+          yield* asAgent(rb.confirm("clone"))
+          const awaiting = yield* asAgent(rb.ask("clone"))
+          if (awaiting._tag !== "AwaitingApproval")
+            throw new Error(`Expected an approval: ${awaiting._tag}`)
+          yield* looking.hold
+          const approving = yield* Effect.forkChild(rb.resolve(awaiting.approval, true))
+          yield* looking.reached
+          const cancelling = yield* Effect.forkChild(rb.cancel("clone"))
+          yield* settle
+          yield* looking.answer
+          yield* Fiber.join(approving)
+          expect(yield* Fiber.join(cancelling)).toBe("notRunning")
+          expect(statusOf(yield* rb.view("clone"))).toEqual(done)
+        }),
+      { confirmAgentRuns: true, reach: looking.reach },
     )
   })
 

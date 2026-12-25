@@ -5728,6 +5728,67 @@ describe("an agent's run awaiting approval", () => {
     expect(seen.map((values) => values["region"])).toEqual(["-prod"])
   })
 
+  const approvingWhileSaving = <A>(
+    during: (
+      rb: Effect.Success<ReturnType<typeof commandsFor>>,
+      approving: Fiber.Fiber<unknown, unknown>,
+      save: Effect.Effect<unknown>,
+    ) => Effect.Effect<A, unknown, Engine | Caller>,
+  ) => {
+    const database = memorySessionDatabase()
+    const saved = makeGate()
+    const saving = makeHold()
+    return withEngine(
+      '<Run id="deploy" command="ok" />\n\n<Run id="other" command="other" />',
+      { ok, other: gated(saved) },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        yield* rb.run("other")
+        yield* Deferred.await(saved.taken)
+        const approval = awaiting(yield* asAgent(rb.run("deploy")))
+        database.holding.set("putEvent", saving)
+        yield* Deferred.succeed(saved.open, undefined)
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putEvent")
+        const approving = yield* Effect.forkChild(resolve(approval, true))
+        yield* eventually(
+          Effect.map(rb.task("deploy"), (task) => task.approval),
+          (now) => now === undefined,
+        )
+        return yield* during(rb, approving, Deferred.succeed(saving.release, undefined))
+      }).pipe(Effect.ensuring(Deferred.succeed(saving.release, undefined))),
+      "person",
+      database,
+      AGENTS,
+    )
+  }
+
+  it("is no longer awaiting it once approved, though the answer is still being saved", async () => {
+    await approvingWhileSaving((rb, approving) =>
+      Effect.gen(function* () {
+        expect(approving.pollUnsafe()).toBeUndefined()
+        expect((yield* rb.task("deploy")).approval).toBeUndefined()
+      }),
+    )
+  })
+
+  it("starts once approved, though the approval's request is given up while the answer is being saved", async () => {
+    await approvingWhileSaving((rb, approving, save) =>
+      Effect.gen(function* () {
+        const givingUp = yield* Effect.forkChild(Fiber.interrupt(approving), {
+          startImmediately: true,
+        })
+        yield* save
+        yield* Fiber.join(givingUp)
+        const ended = yield* rb.wait("deploy")
+        expect(statusOf(ended.block)).toEqual({ _tag: "Done", outcome: "success" })
+      }),
+    )
+  })
+
   it("withdraws an agent's approval, asked while a task a form it reads from reads was running, once the task gives its output, starting nothing", async () => {
     const seen = await askedWhileATaskRuns(({ rb, resolve, approval, finish }) =>
       Effect.gen(function* () {
