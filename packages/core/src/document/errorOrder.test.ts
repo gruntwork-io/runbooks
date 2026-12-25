@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Result, Schema, Stream } from "effect"
-import { defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
+import { defineTask, PermissionBits, RunbookPath } from "@runbooks/blocks-core/contract"
 import { configErrors } from "../test-utils/configErrors.ts"
 import { reachLoginBlock } from "../test-utils/probeBlocks.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
@@ -226,6 +226,30 @@ describe("a problem another one silences", () => {
     })
     expect(problems(page("Note")).warnings).toEqual(["unusedSignIn 3:1", ...own])
   })
+
+  it("is the warning of a folder scripts get no copy of, and not of a setting that does nothing, when the runbook is refused", () => {
+    const Set = {
+      ...TOY_REGISTRY.Run,
+      name: "Set",
+      ignoredSettings: () => [
+        {
+          _tag: "InFile" as const,
+          prop: "command",
+          message: "it does nothing",
+          at: { file: "folder/boilerplate.yml", line: 2, column: 3 },
+        },
+      ],
+    }
+    const warnings = (tag: string) =>
+      problemsWith(
+        { Set },
+        `<${tag} />\n\n<Set id="a" command="ls" />\n\n<Script id="c" command="ls $RUNBOOK_SOURCE_FILES" />`,
+        {},
+        { _tag: "Unreadable" },
+      ).warnings
+    expect(warnings("Nope")).toEqual(["ignoredSetting 2:3 command"])
+    expect(warnings("Note")).toEqual(["notCopied 1:1", "ignoredSetting 2:3 command"])
+  })
 })
 
 describe("the order the parser asks blocks in", () => {
@@ -253,5 +277,31 @@ describe("the order of a runbook's edges", () => {
     ).finish(new Map())
     const edges = result._tag === "Parsed" ? result.document.edges : []
     expect(edges.map(({ from, to }) => `${from} to ${to}`)).toEqual(["2 to 0", "1 to 0"])
+  })
+})
+
+describe("the order of what blocks read", () => {
+  it("names what their props read before what their files read, where a block with a file comes first", () => {
+    const text = "# {{ .outputs.x.fromfile }}\n"
+    const files: FileFact = {
+      _tag: "Found",
+      hash: FOUND.hash,
+      texts: [
+        {
+          path: "main.tf",
+          text,
+          bytes: Buffer.from(text),
+          mode: PermissionBits.make(0o644),
+        },
+      ],
+    }
+    const result = startParse(
+      `<Run id="gen" path="files" />\n\n<Run id="x" command="ls" />\n\n<Run id="c" command="echo {{ .outputs.x.fromprop }}" />`,
+      TOY_REGISTRY,
+      { file: "demo/runbook.mdx", appVersion: "0.36.0" },
+    ).finish(new Map([[Schema.decodeSync(RunbookPath)("files"), files]]))
+    expect(configErrors(result).map(({ message }) => message)).toContainEqual(
+      expect.stringContaining("doesn't declare `fromprop`, `fromfile`, which other blocks read"),
+    )
   })
 })
