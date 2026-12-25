@@ -1,4 +1,3 @@
-baseline/step3Fixtures.test.ts Schedule.spaced "50 millis"
 blocks/git-clone/block.test.ts Effect.sleep 200
 blocks/git-clone/block.test.ts Effect.sleep 50
 blocks/git-clone/block.test.ts Effect.sleep 50
