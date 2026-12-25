@@ -1,7 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
 import { BlockId, defineTask, LookupFailed } from "@runbooks/blocks-core/contract"
-import { GitError, GitHubApiError, GitLabApiError, RetryAfterMillis } from "@runbooks/core/errors"
+import {
+  GitError,
+  GitHubApiError,
+  GitLabApiError,
+  RetryAfterMillis,
+  SpawnError,
+} from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { type EngineClient, Forbidden, LIMITS, type SessionId } from "@runbooks/core/protocol"
@@ -53,6 +59,9 @@ const ACCOUNTS = {
 type Account = keyof typeof ACCOUNTS
 
 const forge = forgeProvider(ACCOUNTS)
+
+/** A token the block holds that isn't its login's, as one of a variable it takes is. */
+const HELD = "fake-gitlab-token-held-91d4"
 
 const holdsNoToken = (text: string) => {
   for (const { token } of Object.values(ACCOUNTS)) expect(text).not.toContain(token)
@@ -121,7 +130,9 @@ interface World {
   readonly ahead: (ref: string) => ReturnType<GitClientShape["countCommitsNotIn"]>
   readonly unreadable?: GitError
   readonly branches?: ReadonlySet<string>
-  readonly branchUnreadable?: boolean
+  readonly branchUnreadable?: string
+  readonly originUnread?: GitError | SpawnError
+  readonly folderThere?: boolean
 }
 
 const checkout = defineTask({
@@ -178,6 +189,7 @@ const withLookups = <A>(
   options: {
     readonly appTrust?: SystemTrustShape
     readonly world?: World
+    readonly workingFolders?: string
   } = {},
 ): Promise<A> => {
   const { appTrust, world } = options
@@ -222,6 +234,7 @@ const withLookups = <A>(
               : Effect.fail(world.unreadable)
           }),
     diffCounts: (...args) => world?.counts?.(...args) ?? nothing("for line counts"),
+    hasRef: () => Effect.succeed(true),
     countCommitsNotIn: (_folder, ref) =>
       world === undefined
         ? nothing("to count commits")
@@ -233,14 +246,19 @@ const withLookups = <A>(
       ? {}
       : {
           hasLocalBranch: (_folder: string, branch: string) =>
-            world.branchUnreadable === true
+            world.branchUnreadable !== undefined
               ? Effect.fail(
-                  new GitError({ command: "git rev-parse", stderr: "fatal: no", exitCode: 128 }),
+                  new GitError({
+                    command: "git rev-parse",
+                    stderr: world.branchUnreadable,
+                    exitCode: 128,
+                  }),
                 )
               : Effect.succeed(world.branches?.has(branch) === true),
         }),
     getRemoteUrl: (folder) =>
       Effect.suspend(() => {
+        if (world?.originUnread !== undefined) return Effect.fail(world.originUnread)
         asked.push(folder)
         const remote = REMOTES[folder.split("/").at(-1) ?? ""]
         return remote === undefined
@@ -259,6 +277,10 @@ const withLookups = <A>(
   const heldAt = (at: string) => world?.files?.[at.replace(inRepository, "")]
   const files = {
     ...base,
+    exists: (at: string) =>
+      world?.folderThere === undefined || !at.endsWith("/infra")
+        ? base.exists(at)
+        : Effect.succeed(world.folderThere),
     stat: (at: string) => {
       const held = heldAt(at)
       return held === undefined
@@ -298,7 +320,7 @@ const withLookups = <A>(
       GitHubPullRequest: gitHubPullRequest,
     },
     appVersion: "0.31.0",
-    workingFolders: "/work",
+    workingFolders: options.workingFolders ?? "/work",
     stateFolders: "/state",
     processEnvironment: {},
   }).pipe(
@@ -747,6 +769,74 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
     )
   })
 
+  it("names git's command where it can't read the origin, not that there is none, and none of git's words, which may hold a token", async () => {
+    for (const token of [ACCOUNTS.gh.token, HELD]) {
+      const originUnread = new GitError({
+        command: "git remote get-url origin",
+        stderr: `fatal: bad config, https://${token}@github.com/acme/infra`,
+        exitCode: 128,
+      })
+      await withLookups(
+        never,
+        ({ ask, calls, signIn }) =>
+          Effect.gen(function* () {
+            yield* signIn("gh", "pr-gh")
+            for (const request of [LABELS, { _tag: "State", number: 7, branch: "add-vpc" }]) {
+              const failed = yield* Effect.flip(ask("pr-gh", request))
+              expect(failed).toEqual(
+                new LookupFailed({ message: "git remote get-url origin failed." }),
+              )
+            }
+            expect(calls).toEqual([])
+          }),
+        { world: { status: [], ahead: () => Effect.succeed(0), originUnread } },
+      )
+    }
+  })
+
+  it("says the repository's folder is gone where git can't start in it, and to install Git only where it is there", async () => {
+    const originUnread = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
+    for (const folderThere of [false, true])
+      await withLookups(
+        never,
+        ({ ask, signIn }) =>
+          Effect.gen(function* () {
+            yield* signIn("gh", "pr-gh")
+            for (const request of [LABELS, { _tag: "State", number: 7, branch: "add-vpc" }]) {
+              const failed = yield* Effect.flip(ask("pr-gh", request))
+              expect(failed).toBeInstanceOf(LookupFailed)
+              const message = failed instanceof LookupFailed ? failed.message : ""
+              if (folderThere)
+                expect(message).toBe("Runbooks could not start git. Install Git and try again.")
+              else
+                expect(message).toMatch(
+                  /^The repository's folder is gone\. .* The folder was \S+\/infra\.$/,
+                )
+            }
+          }),
+        { world: { status: [], ahead: () => Effect.succeed(0), originUnread, folderThere } },
+      )
+  })
+
+  it("keeps what to do about a folder that is gone where its path is long enough to be cut", async () => {
+    const originUnread = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
+    const workingFolders = `/${"deep/".repeat(60)}work`
+    await withLookups(
+      never,
+      ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          const failed = yield* Effect.flip(ask("pr-gh", LABELS))
+          const message = failed instanceof LookupFailed ? failed.message : ""
+          expect(message).toStartWith(
+            "The repository's folder is gone. Clone the repository again, then try again. The folder was /deep/",
+          )
+          expect(message).toEndWith("…")
+        }),
+      { world: { status: [], ahead: () => Effect.succeed(0), originUnread }, workingFolders },
+    )
+  })
+
   it("is refused to an agent, which sends no request to a forge", async () => {
     await withLookups(never, (lookups) =>
       Effect.gen(function* () {
@@ -1106,6 +1196,31 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
     )
   })
 
+  it("fails with git's command and words, and no password, where git can't count the commits ahead", async () => {
+    const world = empty({
+      ahead: () =>
+        Effect.fail(
+          new GitError({
+            command: "git rev-list",
+            stderr: "fatal: unable to read https://bot:hunter2pw@github.com/acme/infra",
+            exitCode: 128,
+          }),
+        ),
+    })
+    await withLookups(
+      {},
+      ({ ask }) =>
+        Effect.gen(function* () {
+          const failed = yield* Effect.flip(ask("pr-bare", { ...CHANGES, base: "main" }))
+          expect(failed).toBeInstanceOf(LookupFailed)
+          const message = failed instanceof LookupFailed ? failed.message : ""
+          expect(message).toContain("git rev-list failed: fatal: unable to read https://")
+          expect(message).not.toContain("hunter2pw")
+        }),
+      { world },
+    )
+  })
+
   it("fails with git's words, with no control character in them, when git can't list the changes", async () => {
     const unreadable = new GitError({
       command: "git status",
@@ -1125,6 +1240,25 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
             "fatal: not a git repository",
           )
           expect(failed instanceof LookupFailed && failed.message).not.toContain("\u001b")
+        }),
+      { world: empty({ unreadable }) },
+    )
+  })
+
+  it("shows no token of the block's git credential in git's words when git can't list the changes", async () => {
+    const unreadable = new GitError({
+      command: "git status",
+      stderr: `fatal: refused ${ACCOUNTS.gh.token}`,
+      exitCode: 128,
+    })
+    await withLookups(
+      {},
+      ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          const failed = yield* Effect.flip(ask("pr-gh", CHANGES))
+          expect(failed instanceof LookupFailed && failed.message).toContain("fatal: refused")
+          holdsNoToken(failed instanceof LookupFailed ? failed.message : "")
         }),
       { world: empty({ unreadable }) },
     )
@@ -1276,10 +1410,24 @@ describe("GitPullRequest's lookup, for the state of a request it opened", () => 
           yield* signIn("gh", "pr-gh")
           const failed = yield* Effect.flip(ask("pr-gh", STATE))
           expect(failed).toBeInstanceOf(LookupFailed)
-          expect(messageOf(failed)).toContain("could not ask git")
+          expect(messageOf(failed)).toBe("git rev-parse failed.")
         }),
-      { world: world({ branchUnreadable: true }) },
+      { world: world({ branchUnreadable: "fatal: no" }) },
     )
+  })
+
+  it("gives none of git's words about the branch, which may hold a token", async () => {
+    for (const token of [ACCOUNTS.gh.token, HELD])
+      await withLookups(
+        answering("open"),
+        ({ ask, signIn }) =>
+          Effect.gen(function* () {
+            yield* signIn("gh", "pr-gh")
+            const failed = yield* Effect.flip(ask("pr-gh", STATE))
+            expect(failed).toEqual(new LookupFailed({ message: "git rev-parse failed." }))
+          }),
+        { world: world({ branchUnreadable: `fatal: no ${token}` }) },
+      )
   })
 
   it("refuses a request with no number a request has, or a branch of over 255 characters, asking nothing, and an agent too", async () => {

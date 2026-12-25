@@ -567,15 +567,28 @@ describe("every credential block's envNames", () => {
 describe("every credential block's envGroups", () => {
   const secretInFake = (provider: string): ReadonlySet<string> => {
     const script = (fakeScripts as { readonly [name: string]: FakeScript })[provider]
-    if (script === undefined) return new Set()
-    const parts = Object.entries(script.parts ?? {}).flatMap(([part, { sensitive }]) =>
-      sensitive === true ? [part] : [],
+    const describes = script?.describes
+    if (script === undefined || describes === undefined) return new Set()
+    const vias = [
+      { kind: "detected" as const },
+      ...script.methods.map(({ name }) => ({ kind: "signIn" as const, method: name })),
+    ]
+    const marked = script.logins.flatMap((login) =>
+      vias.flatMap((via) =>
+        describes({
+          via,
+          login,
+          targets: {},
+          pinned: [],
+          fields: new Map(),
+          kept: new Map(),
+          chosen: {},
+          settings: {},
+          expiresAt: undefined,
+        }).values.flatMap(({ name, sensitive }) => (sensitive ? [name] : [])),
+      ),
     )
-    return new Set([
-      ...["token", ...parts].flatMap((part) => fakeName(script, part)),
-      ...(script.tokenVariable === undefined ? [] : [script.tokenVariable]),
-      ...(script.moreTokenVariables ?? []),
-    ])
+    return marked.length === 0 ? new Set() : new Set([...marked, ...fakeName(script, "token")])
   }
 
   it("has a block with a group to hold to them", () => {
@@ -587,6 +600,8 @@ describe("every credential block's envGroups", () => {
       const groups = block.envGroups ?? []
       const names = groups.flat()
       const secrets = secretInFake(block.provider)
+      if (groups.length > 0)
+        expect(secrets.size, `no secret name is known for ${block.provider}`).toBeGreaterThan(0)
       expect(groups.filter((group) => group.length < 2)).toEqual([])
       expect(names.filter((name) => !block.envNames.includes(name))).toEqual([])
       expect(names.filter((name, at) => names.indexOf(name) !== at)).toEqual([])

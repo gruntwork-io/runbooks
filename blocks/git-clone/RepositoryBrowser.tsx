@@ -1,3 +1,4 @@
+import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import {
   Check as Tick,
   ChevronDown,
@@ -23,14 +24,7 @@ import {
 import { listPlace } from "@runbooks/ui/list-place"
 import type { Listing, Lookup } from "@runbooks/ui/lookup"
 import { Popover, PopoverContent, PopoverTrigger } from "@runbooks/ui/popover"
-import {
-  type BrowseReply,
-  type Forge,
-  MAX_LISTED,
-  type Owner,
-  type Ref,
-  type Repository,
-} from "./browse.ts"
+import { type BrowseReply, MAX_LISTED, type Owner, type Ref, type Repository } from "./browse.ts"
 import { GitHubIcon, GitLabIcon } from "./forgeIcons.tsx"
 import { useSearched } from "./useListing.ts"
 
@@ -59,7 +53,12 @@ const WORDS = {
     ownerFirst: "Select a group first",
     unlisted: "Showing the most recently active",
   },
-} as const satisfies Record<Forge, Record<string, string>>
+} as const satisfies Record<GitProvider, Record<string, string>>
+
+const ICONS = { github: GitHubIcon, gitlab: GitLabIcon } as const satisfies Record<
+  GitProvider,
+  unknown
+>
 
 const insideOwner = (path: string, owner: Owner | undefined): string =>
   owner !== undefined && path.toLowerCase().startsWith(`${owner.path.toLowerCase()}/`)
@@ -70,6 +69,24 @@ const holderOf = (owners: ReadonlyArray<Owner>, repository: string): Owner | und
   owners
     .filter(({ path }) => repository.toLowerCase().startsWith(`${path.toLowerCase()}/`))
     .sort((a, b) => b.path.length - a.path.length)[0]
+
+const seededOwner = (
+  provider: GitProvider,
+  path: string,
+  listed: ReadonlyArray<Owner>,
+  repository: string,
+): Owner | undefined => {
+  switch (provider) {
+    case "github":
+      return { id: 0, kind: "organization", path }
+    case "gitlab":
+      return holderOf(listed, repository)
+    default: {
+      const unhandled: never = provider
+      return unhandled
+    }
+  }
+}
 
 const searching = (search: string | undefined) => (search === undefined ? {} : { search })
 
@@ -199,7 +216,7 @@ export function RepositoryBrowser({
   onRepository,
   onRef,
 }: {
-  readonly forge: Forge
+  readonly forge: GitProvider
   readonly lookup: Lookup
   readonly locked: boolean
   readonly seed: string | undefined
@@ -237,12 +254,10 @@ export function RepositoryBrowser({
   const listedOwners = owners.listing._tag === "Listed" ? owners.listing.value.owners : []
   const seedOwner =
     seed === undefined ? undefined : seed.slice(0, Math.max(0, seed.lastIndexOf("/")))
-  const seeded: Owner | undefined =
+  const seeded =
     seed === undefined || seedOwner === ""
       ? undefined
-      : forge === "github"
-        ? { id: 0, kind: "organization", path: seedOwner ?? "" }
-        : holderOf(listedOwners, seed)
+      : seededOwner(forge, seedOwner ?? "", listedOwners, seed)
   const owner = picked ?? seeded
 
   const repositories = useSearched(
@@ -311,7 +326,7 @@ export function RepositoryBrowser({
     onRef(name)
   }
 
-  const Icon = forge === "github" ? GitHubIcon : GitLabIcon
+  const Icon = ICONS[forge]
   const chosen = listedRepositories.find(
     (each) => each.path.toLowerCase() === repository.toLowerCase(),
   )

@@ -13,8 +13,7 @@ import {
   tryNormalizeGitLabBaseUrl,
   tryNormalizeGitLabHost,
 } from "./gitlab-host.ts"
-
-export type TokenProvider = "github" | "gitlab"
+import { GIT_PROVIDER_FACTS, GIT_PROVIDERS, type GitProvider } from "./providers.ts"
 
 /** Every variable gh and glab read a token from. */
 export const FORGE_TOKEN_ENV_VARS = [
@@ -23,15 +22,27 @@ export const FORGE_TOKEN_ENV_VARS = [
   ...GITLAB_TOKEN_ENV_VARS,
 ] as const
 
-export const TOKEN_NAMES = {
-  github: GITHUB_TOKEN_ENV_VARS,
-  gitlab: ["GITLAB_TOKEN"],
-} as const
+export const FORGE_TOKENS: ReadonlySet<string> = new Set([...FORGE_TOKEN_ENV_VARS, "CI_JOB_TOKEN"])
 
-export const HOST_VARIABLE = { github: "GITHUB_HOST", gitlab: "GITLAB_HOST" } as const
+/** Windows reads variable names case aside, so each name is compared in capitals. */
+export const isForgeToken = (name: string): boolean => FORGE_TOKENS.has(name.toUpperCase())
+
+export const heldTokens = ({
+  env,
+  gitCredential,
+}: {
+  readonly env: RunEnv
+  readonly gitCredential?: { readonly token: Redacted.Redacted<string> } | undefined
+}): ReadonlyArray<string> =>
+  [
+    ...Object.entries(env).flatMap(([name, held]) => (isForgeToken(name) ? [held] : [])),
+    ...(gitCredential === undefined ? [] : [gitCredential.token]),
+  ]
+    .map((held) => Redacted.value(held))
+    .filter((token) => token.trim() !== "")
 
 export interface VariablesToken {
-  readonly provider: TokenProvider
+  readonly provider: GitProvider
   readonly variable: string
   readonly token: Redacted.Redacted<string>
   readonly source: BlockId | undefined
@@ -95,27 +106,33 @@ const enterpriseBinding = (env: RunEnv): Binding | undefined => {
 }
 
 interface Kind {
-  readonly provider: TokenProvider
+  readonly provider: GitProvider
   readonly names: ReadonlyArray<string>
   readonly hosts: ReadonlyArray<string>
   readonly binding: (env: RunEnv) => Binding | undefined
 }
 
-const KINDS: ReadonlyArray<Kind> = [
-  {
-    provider: "github",
-    names: TOKEN_NAMES.github,
-    hosts: ["GITHUB_HOST", "GH_HOST"],
-    binding: githubBinding,
-  },
-  {
-    provider: "github",
-    names: GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
-    hosts: ["GH_HOST"],
-    binding: enterpriseBinding,
-  },
-  { provider: "gitlab", names: TOKEN_NAMES.gitlab, hosts: GITLAB_HOSTS, binding: gitlabBinding },
-]
+const KINDS_OF: Readonly<Record<GitProvider, ReadonlyArray<Omit<Kind, "provider">>>> = {
+  github: [
+    {
+      names: GIT_PROVIDER_FACTS.github.tokenVariables,
+      hosts: ["GITHUB_HOST", "GH_HOST"],
+      binding: githubBinding,
+    },
+    { names: GITHUB_ENTERPRISE_TOKEN_ENV_VARS, hosts: ["GH_HOST"], binding: enterpriseBinding },
+  ],
+  gitlab: [
+    {
+      names: GIT_PROVIDER_FACTS.gitlab.tokenVariables,
+      hosts: GITLAB_HOSTS,
+      binding: gitlabBinding,
+    },
+  ],
+}
+
+const KINDS: ReadonlyArray<Kind> = GIT_PROVIDERS.flatMap((provider) =>
+  KINDS_OF[provider].map((kind): Kind => ({ provider, ...kind })),
+)
 
 type EnvSources = ReadonlyMap<string, BlockId | typeof BLOCK_ENV>
 
@@ -165,7 +182,7 @@ const tokenOf = (
 }
 
 /** A token the runbook gives, blank too, takes the place of the person's own tokens and hosts of its provider. */
-const withoutOwn = (provider: TokenProvider, env: RunEnv, envSources: EnvSources): RunEnv => {
+const withoutOwn = (provider: GitProvider, env: RunEnv, envSources: EnvSources): RunEnv => {
   const kinds = KINDS.filter((kind) => kind.provider === provider)
   if (!kinds.some(({ names }) => names.some((name) => envSources.has(name)))) return env
   const variables = new Set(kinds.flatMap(({ names, hosts }) => [...names, ...hosts]))
@@ -185,6 +202,6 @@ export const variablesTokens = (
 
 export const tokensFor = (
   tokens: ReadonlyArray<VariablesToken>,
-  hostAs: (provider: TokenProvider) => string | undefined,
+  hostAs: (provider: GitProvider) => string | undefined,
 ): ReadonlyArray<VariablesToken> =>
   tokens.filter((token) => token.host !== undefined && token.host === hostAs(token.provider))

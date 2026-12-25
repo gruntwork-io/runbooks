@@ -87,6 +87,7 @@ interface Node {
   readonly alternate?: Node | null
   readonly arguments?: ReadonlyArray<Node>
   readonly elements?: ReadonlyArray<Node | null>
+  readonly cases?: ReadonlyArray<Node>
   readonly expressions?: ReadonlyArray<Node>
   readonly quasis?: ReadonlyArray<Node>
   readonly tag?: Node
@@ -1498,6 +1499,49 @@ const classChoiceNamesEveryClass = {
   },
 }
 
+export const GIT_PROVIDER_IDS: ReadonlySet<string> = new Set(["github", "gitlab"])
+
+const gitProviderChoiceNamesEveryProvider = {
+  meta: {
+    type: "problem",
+    docs: { description: "A choice by git provider names every provider" },
+    messages: {
+      compared:
+        "This compares with one git provider's id, so another provider takes the other side unseen. Read what differs from its record (GIT_PROVIDER_FACTS, @runbooks/core/domain/git/providers) or from a Record<GitProvider, ...> of this module's own words. Where the providers do different things, write a switch that names every one.",
+      partial:
+        "This switch names a git provider and leaves out {{missing}}. Name every provider in a case of its own, so a new one fails the typecheck here.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    if (production(context) === undefined) return {}
+    const isId = (node: Node | undefined) => GIT_PROVIDER_IDS.has(plainText(node) ?? "")
+    return {
+      BinaryExpression: (node: Node) => {
+        if (EQUALITY.has(node.operator ?? "") && (isId(node.left) || isId(node.right)))
+          context.report({ node, messageId: "compared" })
+      },
+      CallExpression: (node: Node) => {
+        const callee = node.callee
+        if (
+          callee?.type === "MemberExpression" &&
+          ["includes", "indexOf"].includes(keyName(callee.property, callee.computed) ?? "") &&
+          node.arguments?.some(isId)
+        )
+          context.report({ node, messageId: "compared" })
+      },
+      SwitchStatement: (node: Node) => {
+        const named = new Set(
+          (node.cases ?? []).map((each) => plainText(each.test ?? undefined) ?? ""),
+        )
+        const missing = [...GIT_PROVIDER_IDS].filter((id) => !named.has(id))
+        if (missing.length === 0 || missing.length === GIT_PROVIDER_IDS.size) return
+        context.report({ node, messageId: "partial", data: { missing: missing.join(", ") } })
+      },
+    }
+  },
+}
+
 const KEPT_WAITS = "scripts/source/kept-waits.txt"
 
 /** What waits, and which of its arguments says how long. */
@@ -1812,5 +1856,6 @@ export default {
     "class-choice-names-every-class": classChoiceNamesEveryClass,
     "no-real-wait-in-unit-tests": noRealWaitInUnitTests,
     "no-class-selector-in-unit-tests": noClassSelectorInUnitTests,
+    "git-provider-choice-names-every-provider": gitProviderChoiceNamesEveryProvider,
   },
 }

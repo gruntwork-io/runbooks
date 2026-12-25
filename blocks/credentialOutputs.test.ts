@@ -47,10 +47,9 @@ const TYPED_SECRET = "fake-typed-secret-0001"
 
 const loginEnvironment = (script: FakeScript, login: FakeLogin) => ({
   ...Object.fromEntries(
-    [
-      ...fakeName(script, "token"),
-      ...(script.tokenVariable === undefined ? [] : [script.tokenVariable]),
-    ].map((name) => [name, login.token]),
+    fakeName(script, "token")
+      .slice(0, 1)
+      .map((name) => [name, login.token]),
   ),
   ...Object.fromEntries(
     Object.entries(login.values ?? {}).flatMap(([part, value]) =>

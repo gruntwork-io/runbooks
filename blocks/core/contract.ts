@@ -256,7 +256,7 @@ interface BlockBase<P> {
   readonly children: ChildrenSpec<P>
   readonly references: References<P>
   readonly runbookFiles?: (p: P) => ReadonlyArray<RunbookPath>
-  /** The engine asks it again with the texts read so far, until it names no new file or the rounds run out (FURTHER_ROUNDS in parse.ts). */
+  /** The engine asks it again with the texts read so far, until it names no new file or the rounds run out (FURTHER_ROUNDS in readFiles.ts). */
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   readonly ignoredSettings?: (
     p: P,

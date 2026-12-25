@@ -3,6 +3,7 @@ import { Cause, Effect, Exit, Fiber, Option, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { ERROR_TEXT_BOUNDS } from "@runbooks/core/services/ProcessSpawner"
 import { UNPARSEABLE_FORGE_HOSTS } from "@runbooks/core/test-utils/unparseableForgeHosts"
+import { forgeClientContract, type ForgeScene } from "@runbooks/core/test-utils/forgeClientContract"
 import { FORGE_HTTP } from "./forgeHttp.ts"
 import { GitHubHttpClientLive, makeGitHubHttpClient } from "./GitHubHttpClient.ts"
 import { makeHangingFetch, makeHeldFetch, paced, stepToReadPages } from "../test-utils/FakeFetch.ts"
@@ -36,6 +37,38 @@ const json = (body: unknown, status = 200) =>
 
 const withClient = <A, E>(effect: Effect.Effect<A, E, GitHubClient>) =>
   effect.pipe(Effect.provide(GitHubHttpClientLive))
+
+const createAnswer = (scene: ForgeScene) => {
+  const refusedFor = (error: object) =>
+    json({ message: "Validation Failed", errors: [{ resource: "PullRequest", ...error }] }, 422)
+  switch (scene) {
+    case "opened":
+    case "labelsRefused":
+      return json(
+        { html_url: "https://github.com/acme/infra/pull/7", number: 7, head: { ref: "add-vpc" } },
+        201,
+      )
+    case "alreadyOpen":
+      return refusedFor({
+        code: "custom",
+        message: "A pull request already exists for acme:add-vpc.",
+      })
+    case "refused":
+      return json({ message: "Resource not accessible by personal access token" }, 403)
+    case "noSuchBase":
+      return refusedFor({ field: "base", code: "invalid" })
+  }
+}
+
+forgeClientContract("GitHubHttpClient", {
+  client: () => makeGitHubHttpClient(),
+  arrange: (scene) =>
+    mockFetch((url) => {
+      if (url.endsWith("/pulls")) return createAnswer(scene)
+      return scene === "labelsRefused" ? json({ message: "Validation Failed" }, 422) : json([])
+    }),
+  labelsAlone: true,
+})
 
 describe("GitHubHttpClient bounds", () => {
   const REPO = {
@@ -567,7 +600,9 @@ describe("GitHubHttpClient pull requests", () => {
       )
       const result = await Effect.runPromise(
         Effect.result(
-          withClient(Effect.flatMap(GitHubClient, (c) => c.createPullRequest("ghp_t", params))),
+          withClient(
+            Effect.flatMap(GitHubClient, (c) => c.createPullRequest("ghp_t", params)),
+          ).pipe(Effect.catchTag("OpenRequestExists", Effect.die)),
         ),
       )
       refusals.push(
@@ -625,7 +660,9 @@ describe("GitHubHttpClient pull requests", () => {
             Effect.gen(function* () {
               yield* TestClock.setTime(NOW)
               const client = yield* GitHubClient
-              return yield* client.createPullRequest("ghp_t", params)
+              return yield* client
+                .createPullRequest("ghp_t", params)
+                .pipe(Effect.catchTag("OpenRequestExists", Effect.die))
             }),
           ).pipe(Effect.provide(TestClock.layer())),
         ),
@@ -1253,19 +1290,21 @@ describe("GitHubHttpClient host routing", () => {
           ),
         ),
         runResult((c) =>
-          c.createPullRequest(
-            "t",
-            {
-              owner: "o",
-              repo: "r",
-              title: "x",
-              body: "",
-              baseBranch: "main",
-              headBranch: "f",
-              labels: ["bug"],
-            },
-            bad,
-          ),
+          c
+            .createPullRequest(
+              "t",
+              {
+                owner: "o",
+                repo: "r",
+                title: "x",
+                body: "",
+                baseBranch: "main",
+                headBranch: "f",
+                labels: ["bug"],
+              },
+              bad,
+            )
+            .pipe(Effect.catchTag("OpenRequestExists", Effect.die)),
         ),
       ]
       for (const result of await Promise.all(attempts)) {
@@ -1506,15 +1545,17 @@ describe("GitHubHttpClient host routing", () => {
       {
         name: "createPullRequest",
         call: (c, owner, repo) =>
-          c.createPullRequest("ghp_t", {
-            owner,
-            repo,
-            title: "T",
-            body: "",
-            baseBranch: "main",
-            headBranch: "feat",
-            labels: ["bug"],
-          }),
+          c
+            .createPullRequest("ghp_t", {
+              owner,
+              repo,
+              title: "T",
+              body: "",
+              baseBranch: "main",
+              headBranch: "feat",
+              labels: ["bug"],
+            })
+            .pipe(Effect.catchTag("OpenRequestExists", Effect.die)),
         answer: () =>
           json(
             { html_url: "https://github.com/o/r/pull/7", number: 7, head: { ref: "feat" } },

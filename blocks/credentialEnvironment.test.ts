@@ -58,10 +58,9 @@ const secretsOf = (block: CredentialBlock<unknown>, prefix: string) =>
 
 const loginEnvironment = (script: FakeScript, login: FakeLogin, prefix: string) => ({
   ...Object.fromEntries(
-    [
-      ...fakeName(script, "token"),
-      ...(script.tokenVariable === undefined ? [] : [script.tokenVariable]),
-    ].map((name) => [`${prefix}${name}`, login.token]),
+    fakeName(script, "token")
+      .slice(0, 1)
+      .map((name) => [`${prefix}${name}`, login.token]),
   ),
   ...Object.fromEntries(
     Object.entries(login.values ?? {}).flatMap(([part, value]) =>

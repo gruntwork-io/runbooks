@@ -1,5 +1,5 @@
 import type { Effect, Option } from "effect"
-import type { GitHubApiError, GitLabApiError } from "../errors/index.ts"
+import type { GitHubApiError, GitLabApiError, OpenRequestExists } from "../errors/index.ts"
 
 export type ForgeApiError = GitHubApiError | GitLabApiError
 
@@ -73,7 +73,7 @@ export interface ForgeClientShape<E> {
     token: string,
     params: PullRequestParams,
     host?: string,
-  ) => Effect.Effect<PullRequestResult, E>
+  ) => Effect.Effect<PullRequestResult, E | OpenRequestExists>
   readonly findOpenPullRequest: (
     token: string,
     query: OpenPullRequestQuery,

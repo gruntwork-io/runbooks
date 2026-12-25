@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import path from "node:path"
 import { Predicate } from "effect"
 import { blocksOf, folderOf, isAlias } from "@runbooks/blocks-core/registry"
+import { shrinkOnly } from "@runbooks/core/test-utils/shrinkOnly"
 import * as registry from "./index.ts"
 
 const ONE_USER: Readonly<Record<string, string>> = {
@@ -28,6 +29,9 @@ const ONE_USER: Readonly<Record<string, string>> = {
   "viewData.passes": "a display block that draws a form's values",
   writtenChecks: "another sign-in block that pins a URL",
 }
+
+const INSTEAD =
+  "A member one block alone needs stays out of the block contract: solve it in the block, carry it on a channel, or give it a second block that sets it."
 
 const KEYED_BY_PROPS: ReadonlyArray<string> = ["references", "templates"]
 
@@ -67,16 +71,23 @@ const saysWho = (member: string, why: string): boolean => {
   return entry !== undefined && !isAlias(entry) && usersOf.get(member)?.has(tag) !== true
 }
 
+it("only shrinks the list of members of the block contract one block alone sets", () => {
+  shrinkOnly(Object.keys(ONE_USER), 21, INSTEAD)
+})
+
 it("names each member of the block contract only one block sets, with its next user or why it has none", () => {
-  expect({
-    unnamed: byOneBlock
+  expect(
+    byOneBlock
       .filter((member) => !Object.hasOwn(ONE_USER, member))
       .map((member) => `${member}, only ${[...(usersOf.get(member) ?? [])].join()}`),
+    INSTEAD,
+  ).toEqual([])
+  expect({
     notOneBlocks: Object.keys(ONE_USER).filter((member) => !byOneBlock.includes(member)),
     withNoReason: Object.keys(ONE_USER).filter(
       (member) => !saysWho(member, ONE_USER[member] ?? ""),
     ),
-  }).toEqual({ unnamed: [], notOneBlocks: [], withNoReason: [] })
+  }).toEqual({ notOneBlocks: [], withNoReason: [] })
 })
 
 it("takes a tag as the next user only with some words after it, and neither an alias nor the block that sets the member now", () => {

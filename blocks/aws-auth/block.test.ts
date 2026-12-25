@@ -4,7 +4,7 @@ import { DateTime, Effect, Layer, Option, Redacted, Schema, Stream } from "effec
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import { fakeCredentialProviders, type FakeScript } from "@runbooks/core/credential/fake"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { serveEngine } from "@runbooks/core/handlers"
 import type { BlockView, EngineClient, WatchMode } from "@runbooks/core/protocol"
@@ -527,9 +527,13 @@ describe("AwsAuth against the fake", () => {
     let given: Record<string, string | undefined> = {}
     const aws = {
       ...AWS_FAKE,
-      machine: (environment: Readonly<Record<string, string>>) => {
+      configure: (
+        _settings: unknown,
+        environment: Readonly<Record<string, string>>,
+        methods: typeof AWS_FAKE.methods,
+      ) => {
         given = Object.fromEntries(Object.keys(identity).map((name) => [name, environment[name]]))
-        return {}
+        return { environment, methods }
       },
     }
     await trusted(
@@ -1954,9 +1958,13 @@ describe("AwsAuth across a reload", () => {
 
 describe("AwsAuth in a session opened again", () => {
   it("says who signed in, by credentials and the account's alias, for a login saved with its region alone or with every output", async () => {
-    const { identity: _, ...regionAlone } = {
+    const regionAlone: FakeScript = {
       ...AWS_FAKE,
-      fieldNames: { defaultRegion: "AWS_REGION" },
+      describes: (input) => {
+        const whole = AWS_FAKE.describes?.(input) ?? expect.unreachable()
+        const others = /^AWS_(DEFAULT_REGION|ACCOUNT_|PRINCIPAL_ARN|ROLE_NAME|AUTH_TYPE)/
+        return { ...whole, values: whole.values.filter(({ name }) => !others.test(name)) }
+      },
     }
     const runbook =
       '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} ssoAccountId="111111111111" ssoRoleName="Admin" />'

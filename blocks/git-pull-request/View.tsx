@@ -1,3 +1,4 @@
+import { GIT_PROVIDER_FACTS } from "@runbooks/core/domain/git/providers"
 import {
   CheckCircle,
   ChevronDown,
@@ -16,7 +17,7 @@ import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { type Listing, type Lookup, useReply } from "@runbooks/ui/lookup"
 import { ChangesReply, LabelsReply, MAX_LABELS, type PullRequestAsk, StateReply } from "./asks.ts"
-import { COMMIT_SECTION, fieldsFor, formNoun, NOUN } from "./fields.ts"
+import { COMMIT_SECTION, fieldsFor, formNoun } from "./fields.ts"
 import type { PullRequestFindings } from "./findings.ts"
 import { gitPullRequestShape } from "./shape.ts"
 import { usePolled, useSettled } from "./useLookup.ts"
@@ -470,8 +471,8 @@ function Opened({
   readonly onToggle: () => void
   readonly changes: Listing<ChangesReply>
 }) {
-  const noun = NOUN[opened.provider]
-  const number = `${opened.provider === "gitlab" ? "!" : "#"}${opened.number}`
+  const noun = GIT_PROVIDER_FACTS[opened.provider].request
+  const number = `${GIT_PROVIDER_FACTS[opened.provider].sign}${opened.number}`
   const branch = (
     <code
       title={markedOneLine(opened.branch)}

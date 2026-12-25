@@ -1,16 +1,25 @@
-import { Order } from "effect"
+import { Effect, Option, Order, Schema } from "effect"
 import {
   type DetectFailure,
-  expandHome,
-  type FakeMachine,
+  type FakeIdentityInput,
+  type FakeLogin,
+  type FakeMethod,
+  type FakeRead,
   type FakeScript,
+  type FakeSource,
+  type FakeSignInRequest,
+  type FakeSigningIn,
   type FakeTarget,
+  type FakeValue,
+  fakeValues,
+  holdsIn,
+  levelValues,
   shownName,
 } from "@runbooks/core/credential/fake"
 import type { PluginRefusal } from "@runbooks/core/plugin/memory"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { listed as listedUpTo, quotedWithin, shownPath } from "@runbooks/core/credential/rustDebug"
 import { EnvPrefix, trimLikeRust } from "@runbooks/blocks-core/given"
-import { Schema } from "effect"
 import { DEFAULT_SCOPES } from "./block.ts"
 
 export const ADMIN_SCOPE = "https://www.googleapis.com/auth/admin.directory.user.readonly"
@@ -21,6 +30,18 @@ const MAX_LISTED_ITEMS = 8
 const MAX_QUOTED_CHARS = 256
 
 const quoted = (value: string): string => quotedWithin(value, MAX_QUOTED_CHARS)
+
+const expandHome = (
+  named: string,
+  environment: { readonly [name: string]: string },
+): string | undefined => {
+  const rest = named === "~" ? "" : named.startsWith("~/") ? named.slice(2) : undefined
+  if (rest === undefined) return named
+  const home = ["HOME", "USERPROFILE"]
+    .map((name) => (Object.hasOwn(environment, name) ? environment[name] : undefined))
+    .find((held) => held !== undefined && trimLikeRust(held) !== "")
+  return home === undefined ? undefined : home.endsWith("/") ? `${home}${rest}` : `${home}/${rest}`
+}
 
 const field = (name: string, label: string, secret = false) => ({
   name,
@@ -125,6 +146,10 @@ const serviceAccountProblems = ({
       : "The project field must be a Google Cloud project ID, such as my-project-123456.")
   )
 }
+
+const WHITE_SPACE_RUN = /\p{White_Space}+/u
+
+type KeyFileProblem = "noHome" | "relative" | "missing" | "notAFile" | "tooLarge"
 
 const NO_CLIENT =
   "Google sign-in is not set up: it needs a Desktop app OAuth client. The block can give one, or set GOOGLE_OAUTH_CLIENT_CREDENTIALS to the client's JSON file, or GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET."
@@ -327,29 +352,15 @@ const CONFIGURATION_NAME_RULE =
 
 const isConfigurationName = (name: string) => name.length <= 248 && /^[a-z][a-z0-9-]*$/.test(name)
 
-const gcloudMachine =
-  (machine: GcloudMachine) =>
-  (environment: { readonly [name: string]: string }): FakeMachine => {
-    const names = machine.configurations.map(({ name }) => name).sort()
-    return {
-      choices: { gcloud: { configuration: configurationChoices(machine, environment) } },
-      refuses: (method, fields) => {
-        const given = fields["configuration"]
-        if (method !== "gcloud" || given === undefined || given === "") return undefined
-        if (!isConfigurationName(given))
-          return {
-            kind: "invalidParams",
-            message: `The configuration field must be ${CONFIGURATION_NAME_RULE}.`,
-          }
-        return names.includes(given)
-          ? undefined
-          : {
-              kind: "invalidParams",
-              message: `gcloud has no configuration ${given}; its configurations are ${names.join(", ")}`,
-            }
-      },
-    }
-  }
+const configurationRefusal = (machine: GcloudMachine, given: string): string | undefined => {
+  if (given === "") return undefined
+  if (!isConfigurationName(given))
+    return `The configuration field must be ${CONFIGURATION_NAME_RULE}.`
+  const names = machine.configurations.map(({ name }) => name).sort()
+  return names.includes(given)
+    ? undefined
+    : `gcloud has no configuration ${given}; its configurations are ${names.join(", ")}`
+}
 
 const PROJECT_NAME = "GOOGLE_CLOUD_PROJECT_NAME"
 
@@ -360,21 +371,412 @@ const PROJECTS: ReadonlyArray<FakeTarget> = [
   { id: "flaky-9999", name: "flaky-9999", unlisted: true, read: "unavailable" },
 ]
 
+interface GoogleLogin extends FakeLogin {
+  readonly authType: string
+  readonly bearer?: true
+}
+
+const LOGINS: ReadonlyArray<GoogleLogin> = [
+  {
+    token: "fake-google-key-0001",
+    principal: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
+    kind: "serviceAccount",
+    authType: "service_account",
+    scopes: EVERY_SCOPE,
+    targets: { project: "fake-project-prod" },
+  },
+  {
+    token: "fake-google-user-0001",
+    principal: "fake-user@example.com",
+    kind: "user",
+    authType: "authorized_user",
+    scopes: EVERY_SCOPE,
+  },
+  {
+    token: "fake-google-gcloud-0001",
+    principal: "fake-gcloud@example.com",
+    kind: "user",
+    authType: "authorized_user",
+    scopes: EVERY_SCOPE,
+    targets: { project: "fake-project-dev" },
+  },
+  {
+    token: "fake-google-locked-0001",
+    principal: "fake-locked@example.com",
+    kind: "user",
+    authType: "authorized_user",
+    scopes: EVERY_SCOPE,
+    targets: { project: "locked-9999" },
+  },
+  {
+    token: "fake-google-flaky-0001",
+    principal: "fake-flaky@example.com",
+    kind: "user",
+    authType: "authorized_user",
+    scopes: EVERY_SCOPE,
+    targets: { project: "flaky-9999" },
+  },
+  {
+    token: "fake-google-adc-0001",
+    principal: "fake-adc@example.com",
+    kind: "user",
+    authType: "authorized_user",
+    scopes: DEFAULT_SCOPES,
+  },
+  {
+    token: "fake-google-access-0001",
+    principal: "fake-token@example.com",
+    kind: "user",
+    authType: "access_token",
+    scopes: DEFAULT_SCOPES,
+    bearer: true,
+  },
+]
+
+const TOKEN_NAMES = ["GOOGLE_CREDENTIALS", ...ACCESS_TOKEN_NAMES]
+
+const ZONE_VARIABLES = ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"] as const
+
+const NAMES = {
+  project: ["GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GOOGLE_PROJECT"],
+  credentialsFile: ["GOOGLE_APPLICATION_CREDENTIALS", "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"],
+  principal: "CLOUDSDK_CORE_ACCOUNT",
+  authType: "GOOGLE_AUTH_TYPE",
+  defaultZone: ZONE_VARIABLES,
+  accessToken: ACCESS_TOKEN_NAMES,
+  configuration: CONFIGURATION_VARIABLE,
+  projectName: PROJECT_NAME,
+  token: TOKEN_NAMES,
+}
+
+const METHODS: ReadonlyArray<FakeMethod> = [
+  {
+    name: "service_account",
+    label: "Service Account Key",
+    tokenField: "key",
+    fields: [
+      field("key", "Service account key (JSON)", true),
+      field("keyFile", "Key file"),
+      field("project", "Project ID"),
+      field("defaultRegion", "Default Region"),
+    ],
+    oneOf: [["key", "keyFile"]],
+  },
+  {
+    name: "oauth",
+    label: "Google Sign-In",
+    fields: [
+      field("clientId", "OAuth client ID"),
+      field("clientSecret", "OAuth client secret", true),
+      field("clientFile", "OAuth client file"),
+      field("defaultRegion", "Default Region"),
+    ],
+    prompts: ["openUrl", "waiting"],
+    signsInAs: "fake-google-user-0001",
+  },
+  {
+    name: "gcloud",
+    label: "gcloud Config",
+    fields: [
+      field("configuration", "gcloud configuration"),
+      field("defaultRegion", "Default Region"),
+    ],
+    signsInAs: "fake-google-gcloud-0001",
+  },
+]
+
+const keyFileRefusal = ({
+  path,
+  problem,
+}: {
+  readonly path: string
+  readonly problem: KeyFileProblem
+}): PluginRefusal => {
+  switch (problem) {
+    case "noHome":
+      return {
+        kind: "invalidParams",
+        message: "keyFile starts with ~, but no home directory is set to expand it",
+      }
+    case "relative":
+      return {
+        kind: "invalidParams",
+        message: "keyFile must be an absolute path",
+      }
+    case "missing":
+      return {
+        kind: "notSignedIn",
+        message: `keyFile ${shownPath(path)}: the file does not exist`,
+      }
+    case "notAFile":
+      return {
+        kind: "invalidParams",
+        message: `keyFile ${shownPath(path)}: the file is a directory, FIFO, socket or device, not a regular file`,
+      }
+    case "tooLarge":
+      return {
+        kind: "invalidParams",
+        message: `keyFile ${shownPath(path)}: the file is larger than ${64 * 1024} bytes`,
+      }
+    default: {
+      const unhandled: never = problem
+      return unhandled
+    }
+  }
+}
+
+const fieldsAsRead = (fields: { readonly [name: string]: string }) =>
+  Object.fromEntries(Object.entries(fields).map(([name, text]) => [name, trimLikeRust(text)]))
+
+/** The plugin trims every text it is given: the variables a token comes in are the only ones it reads here. */
+const environmentAsRead = (environment: { readonly [name: string]: string }) =>
+  Object.fromEntries(
+    Object.entries(environment).map(([name, text]) => [
+      name,
+      TOKEN_NAMES.some((token) => name.endsWith(token)) ? trimLikeRust(text) : text,
+    ]),
+  )
+
+const sourceAsRead = (source: FakeSource): FakeSource =>
+  source.kind === "values" ? { ...source, values: fieldsAsRead(source.values) } : source
+
+const takesFields = (
+  machine: GcloudMachine,
+  method: string,
+  fields: { readonly [name: string]: string },
+) => {
+  const trimmed = fieldsAsRead(fields)
+  const region = trimmed["defaultRegion"] ?? ""
+  const refused =
+    serviceAccountProblems({ method, fields: trimmed }) ??
+    (method === "gcloud"
+      ? configurationRefusal(machine, trimmed["configuration"] ?? "")
+      : undefined) ??
+    (region === "" ? undefined : regionCheck(region))
+  if (refused !== undefined) return refused
+  const keys = ["key", "keyFile"].filter((name) => (trimmed[name] ?? "") !== "")
+  if (method === "service_account" && keys.length !== 1)
+    return keys.length === 0
+      ? "service_account needs key (the key's JSON) or keyFile (the key file's path)."
+      : "Give key or keyFile, not both."
+  return trimmed
+}
+
+const MAX_KEY_FILE_BYTES = 64 * 1024
+
+const readKeyFile = (named: string, environment: { readonly [name: string]: string }) =>
+  Effect.gen(function* () {
+    const failed = (path: string, problem: KeyFileProblem) =>
+      Effect.fail<PluginRefusal>(keyFileRefusal({ path, problem }))
+    const expanded = expandHome(named, environment)
+    if (expanded === undefined) return yield* failed(named, "noHome")
+    if (!expanded.startsWith("/")) return yield* failed(expanded, "relative")
+    const files = yield* FileSystem
+    const stat = yield* Effect.option(files.stat(expanded))
+    if (Option.isNone(stat)) return yield* failed(expanded, "missing")
+    if (!stat.value.isFile) return yield* failed(expanded, "notAFile")
+    if (stat.value.size > MAX_KEY_FILE_BYTES) return yield* failed(expanded, "tooLarge")
+    const text = yield* Effect.option(files.readFile(expanded))
+    if (Option.isNone(text)) return yield* failed(expanded, "missing")
+    return trimLikeRust(text.value)
+  })
+
+const chosenBy = (
+  machine: GcloudMachine,
+  fields: { readonly [name: string]: string },
+  environment: { readonly [name: string]: string },
+) => {
+  const named = fields["configuration"]
+  if (named === undefined) return activeConfiguration(machine, environment)
+  return named === "" ? {} : chosenConfiguration(machine, named)
+}
+
+/** Signs in as the Application Default Credentials where gcloud's active configuration doesn't exist. */
+const staleConfiguration = (
+  machine: GcloudMachine,
+  fields: { readonly [name: string]: string },
+  environment: { readonly [name: string]: string },
+): string | undefined => {
+  const named = trimLikeRust(environment[CONFIGURATION_VARIABLE] ?? "")
+  return named === "" ||
+    (fields["configuration"] ?? "") !== "" ||
+    machine.configurations.some(({ name }) => name === named)
+    ? undefined
+    : staleConfigurationWarning(named, environment)
+}
+
+const signingIn = (machine: GcloudMachine, request: FakeSignInRequest) =>
+  Effect.gen(function* () {
+    const { method, fields, environment } = request
+    const signed: FakeSigningIn = { fields, token: undefined, chosen: {}, notes: [] }
+    if (method.name === "service_account") {
+      const file = fields["keyFile"] ?? ""
+      if (file === "") return signed
+      return { ...signed, fields: { ...fields, key: yield* readKeyFile(file, environment) } }
+    }
+    if (method.name === "oauth") {
+      const given = Object.fromEntries(Object.entries(fields).filter(([, text]) => text !== ""))
+      const refused = clientRefusal(given, environment) ?? clientPathRefusal(given, environment)
+      return refused === undefined
+        ? signed
+        : yield* Effect.fail<PluginRefusal>({ kind: "invalidParams", message: refused })
+    }
+    const chosen = chosenBy(machine, fields, environment)
+    const unusable = anotherAccount(machine, chosen)
+    if (unusable !== undefined) return yield* Effect.fail<PluginRefusal>(unusable)
+    const stale = staleConfiguration(machine, fields, environment)
+    return stale === undefined
+      ? { ...signed, chosen }
+      : { ...signed, chosen, token: "fake-google-adc-0001", notes: [stale] }
+  })
+
+const REGION_VARIABLES = ["CLOUDSDK_COMPUTE_REGION", "GOOGLE_CLOUD_REGION"]
+
+const PROJECT_VARIABLES = [
+  "CLOUDSDK_CORE_PROJECT",
+  "GOOGLE_CLOUD_PROJECT",
+  "GOOGLE_PROJECT",
+  "GCLOUD_PROJECT",
+]
+
+const reads = (
+  machine: GcloudMachine,
+  source: FakeSource,
+  environment: { readonly [name: string]: string },
+): FakeRead | { readonly refused: PluginRefusal } | undefined => {
+  const read: FakeRead = { kept: new Map(), targets: {}, expiry: "lifetime", chosen: {} }
+  if (source.kind === "named") {
+    if (source.name !== "gcloud") return read
+    const chosen = activeConfiguration(machine, environment)
+    if (chosen["configuration"] === undefined) return undefined
+    const refused = anotherAccount(machine, chosen)
+    return refused === undefined ? { ...read, chosen } : { refused }
+  }
+  const raw = holdsIn(source, environment)
+  const holds = (name: string) => {
+    const value = trimLikeRust(raw(name) ?? "")
+    return value === "" ? undefined : value
+  }
+  const heldIn = (names: ReadonlyArray<string>) =>
+    names.map(holds).find((value) => value !== undefined)
+  const project = heldIn(PROJECT_VARIABLES)
+  const kept = [
+    ["configuration", holds(CONFIGURATION_VARIABLE)],
+    ["defaultZone", holds(ZONE_VARIABLES[0])],
+    ["defaultRegion", heldIn(REGION_VARIABLES)],
+  ] as const
+  return {
+    ...read,
+    kept: new Map(
+      kept.flatMap(([part, value]) => (value === undefined ? [] : [[part, value] as const])),
+    ),
+    targets: project === undefined ? {} : { project },
+  }
+}
+
+/** A setting wins over what was read or chosen, and an empty region field asks for none. */
+const regionOf = ({ fields, kept, chosen, settings }: FakeIdentityInput): string | undefined => {
+  const typed = fields.get("defaultRegion")
+  if (typed !== undefined && typed !== "") return typed
+  const came = kept.get("defaultRegion") ?? chosen["defaultRegion"]
+  if (typed === "") return came
+  const setting = trimLikeRust(settings["defaultRegion"] ?? "")
+  return setting === "" ? came : setting
+}
+
+const values = (
+  input: FakeIdentityInput,
+  own: GoogleLogin | undefined,
+): ReadonlyArray<FakeValue> => {
+  const script = { prefix: "GOOGLE", names: NAMES }
+  const { login, targets, settings, kept, chosen } = input
+  const zoneSetting = settings["defaultZone"]
+  const zone =
+    zoneSetting !== undefined && trimLikeRust(zoneSetting) !== ""
+      ? undefined
+      : (kept.get("defaultZone") ?? chosen["defaultZone"])
+  const region = regionOf(input)
+  return [
+    ...(own?.bearer === true ? fakeValues(script, "accessToken", login.token, ["env"], true) : []),
+    ...levelValues(script, targets),
+    ...fakeValues(script, "defaultZone", zoneSetting),
+    ...fakeValues(script, "principal", login.principal),
+    ...fakeValues(script, "authType", own?.authType, ["output"]),
+    ...(region === undefined
+      ? []
+      : REGION_NAMES.map((name): FakeValue => ({
+          name,
+          value: region,
+          to: ["env", "output"],
+          sensitive: false,
+        }))),
+    ...fakeValues(script, "configuration", kept.get("configuration") ?? chosen["configuration"], [
+      "env",
+    ]),
+    ...fakeValues(script, "defaultZone", zone),
+    ...fakeValues(
+      script,
+      "projectName",
+      PROJECTS.find(({ id, unlisted }) => unlisted !== true && id === targets["project"]?.id)
+        ?.name ?? "",
+      ["output"],
+    ),
+  ]
+}
+
+const describes = (input: FakeIdentityInput) => {
+  const own = LOGINS.find(({ token }) => token === input.login.token)
+  return {
+    principal: input.login.principal,
+    kind: input.login.kind,
+    targets: input.targets,
+    values: values(input, own),
+    file: own?.bearer !== true,
+  }
+}
+
+const configured = (
+  machine: GcloudMachine,
+  settings: { readonly [setting: string]: string },
+  environment: { readonly [name: string]: string },
+  methods: ReadonlyArray<FakeMethod>,
+) => {
+  const why = settingChecks(settings)
+  if (why !== undefined) return why
+  const client = clientRefusal({}, environment)
+  const choices = configurationChoices(machine, environment)
+  return {
+    environment: environmentAsRead(environment),
+    methods: methods.map((method) => ({
+      ...method,
+      fields:
+        method.name === "gcloud"
+          ? method.fields.map((each) =>
+              each.name === "configuration" ? { ...each, choices } : each,
+            )
+          : method.fields,
+      ...(method.name === "oauth" && client !== undefined
+        ? { unavailable: { kind: "notConfigured" as const, message: client } }
+        : {}),
+    })),
+  }
+}
+
+const detectFailure = (failures: ReadonlyArray<DetectFailure>): PluginRefusal => {
+  const led = ({ refusal, variable }: DetectFailure): PluginRefusal =>
+    variable === undefined ? refusal : { ...refusal, message: `${variable}: ${refusal.message}` }
+  const unmet = failures.find(({ refusal }) => refusal.kind === "requirementNotMet")
+  return unmet !== undefined
+    ? led(unmet)
+    : {
+        kind: failures[0]?.refusal.kind ?? "internal",
+        message: `Credentials were found but can't be used: ${failures.map((failure) => led(failure).message).join("; ")}`,
+      }
+}
+
 export const googleFake = (machine: GcloudMachine): FakeScript => ({
   prefix: "GOOGLE",
-  tokenVariable: "GOOGLE_CREDENTIALS",
-  names: {
-    project: ["GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GOOGLE_PROJECT"],
-    credentialsFile: ["GOOGLE_APPLICATION_CREDENTIALS", "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"],
-    principal: "CLOUDSDK_CORE_ACCOUNT",
-    authType: "GOOGLE_AUTH_TYPE",
-    defaultZone: ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"],
-    accessToken: ACCESS_TOKEN_NAMES,
-    configuration: CONFIGURATION_VARIABLE,
-    projectName: PROJECT_NAME,
-  },
-  moreTokenVariables: ACCESS_TOKEN_NAMES,
-  parts: { configuration: { to: ["env"] }, defaultZone: { settingWins: true } },
+  names: NAMES,
   choices: {
     region: [
       { value: "europe-west1", label: "europe-west1" },
@@ -387,133 +789,28 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
       { value: "us-central1-f", label: "us-central1-f", parent: "us-central1" },
     ],
   },
-  sourceTargets: {
-    project: ["CLOUDSDK_CORE_PROJECT", "GOOGLE_CLOUD_PROJECT", "GOOGLE_PROJECT", "GCLOUD_PROJECT"],
-  },
-  sourceRegion: {
-    field: "defaultRegion",
-    env: ["CLOUDSDK_COMPUTE_REGION", "GOOGLE_CLOUD_REGION"],
-    values: ["CLOUDSDK_COMPUTE_REGION", "GOOGLE_CLOUD_REGION"],
-    refusal: () => undefined,
-    settingWins: true,
-  },
-  trimmedFields: true,
   fieldNames: { defaultRegion: REGION_NAMES },
-  fieldDefaults: { defaultRegion: { emptyAsksForNone: true } },
-  fieldChecks: { defaultRegion: regionCheck },
-  fieldProblems: serviceAccountProblems,
-  settingChecks,
-  constraintsCheck,
-  sourcesCheck,
-  choiceRefusal: (chosen) => anotherAccount(machine, chosen),
-  detectFailure: (failures) => {
-    const led = ({ refusal, variable }: DetectFailure): PluginRefusal =>
-      variable === undefined ? refusal : { ...refusal, message: `${variable}: ${refusal.message}` }
-    const unmet = failures.find(({ refusal }) => refusal.kind === "requirementNotMet")
-    return unmet !== undefined
-      ? led(unmet)
-      : {
-          kind: failures[0]?.refusal.kind ?? "internal",
-          message: `Credentials were found but can't be used: ${failures.map((failure) => led(failure).message).join("; ")}`,
-        }
-  },
-  machine: gcloudMachine(machine),
-  methods: [
-    {
-      name: "service_account",
-      label: "Service Account Key",
-      tokenField: "key",
-      fields: [
-        field("key", "Service account key (JSON)", true),
-        field("keyFile", "Key file"),
-        field("project", "Project ID"),
-        field("defaultRegion", "Default Region"),
-      ],
-      oneOf: [["key", "keyFile"]],
-      fileFields: {
-        keyFile: {
-          into: "key",
-          maxBytes: 64 * 1024,
-          refusal: ({ path, problem }) => {
-            switch (problem) {
-              case "noHome":
-                return {
-                  kind: "invalidParams",
-                  message: "keyFile starts with ~, but no home directory is set to expand it",
-                }
-              case "relative":
-                return {
-                  kind: "invalidParams",
-                  message: "keyFile must be an absolute path",
-                }
-              case "missing":
-                return {
-                  kind: "notSignedIn",
-                  message: `keyFile ${shownPath(path)}: the file does not exist`,
-                }
-              case "notAFile":
-                return {
-                  kind: "invalidParams",
-                  message: `keyFile ${shownPath(path)}: the file is a directory, FIFO, socket or device, not a regular file`,
-                }
-              case "tooLarge":
-                return {
-                  kind: "invalidParams",
-                  message: `keyFile ${shownPath(path)}: the file is larger than ${64 * 1024} bytes`,
-                }
-              default: {
-                const unhandled: never = problem
-                return unhandled
-              }
-            }
-          },
-        },
-      },
-      oneOfWords: (_group, filled) =>
-        filled.length === 0
-          ? "service_account needs key (the key's JSON) or keyFile (the key file's path)."
-          : "Give key or keyFile, not both.",
-    },
-    {
-      name: "oauth",
-      label: "Google Sign-In",
-      fields: [
-        field("clientId", "OAuth client ID"),
-        field("clientSecret", "OAuth client secret", true),
-        field("clientFile", "OAuth client file"),
-        field("defaultRegion", "Default Region"),
-      ],
-      refusal: (fields, environment) =>
-        clientRefusal(fields, environment) ?? clientPathRefusal(fields, environment),
-      unavailableWithoutEnvironment: (environment) => clientRefusal({}, environment),
-      prompts: ["openUrl", "waiting"],
-      signsInAs: "fake-google-user-0001",
-    },
-    {
-      name: "gcloud",
-      label: "gcloud Config",
-      fields: [
-        field("configuration", "gcloud configuration"),
-        field("defaultRegion", "Default Region"),
-      ],
-      signsInAs: "fake-google-gcloud-0001",
-      chooses: (fields, environment) => {
-        const named = fields["configuration"]
-        return named === undefined
-          ? activeConfiguration(machine, environment)
-          : named === ""
-            ? {}
-            : chosenConfiguration(machine, named)
-      },
-      staleSetting: {
-        variable: "CLOUDSDK_ACTIVE_CONFIG_NAME",
-        field: "configuration",
-        exists: machine.configurations.map(({ name }) => name),
-        signsInAs: "fake-google-adc-0001",
-        warning: staleConfigurationWarning,
-      },
-    },
-  ],
+  configure: (settings, environment, methods) =>
+    configured(machine, settings, environment, methods),
+  takesSources: (sources) => sourcesCheck(sources) ?? sources.map(sourceAsRead),
+  takesRequirements: (call, pins, requirements) =>
+    constraintsCheck(call, pins, requirements) ??
+    requirements.map((requirement) =>
+      requirement.kind === "scopes"
+        ? {
+            ...requirement,
+            scopes: requirement.scopes.flatMap((entry) =>
+              entry.split(WHITE_SPACE_RUN).filter(Boolean),
+            ),
+          }
+        : requirement,
+    ),
+  takesFields: ({ method, fields }) => takesFields(machine, method, fields),
+  signingIn: (request) => signingIn(machine, request),
+  reads: (source, environment) => reads(machine, source, environment),
+  describes,
+  detectFailure,
+  methods: METHODS,
   levels: [
     {
       name: "project",
@@ -526,15 +823,6 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   targets: { project: PROJECTS },
   typedRefusal: ({ principal }) =>
     `Type the ID of a project ${quoted(principal)} can read, such as my-project-123456.`,
-  identity: ({ targets }) => [
-    {
-      name: PROJECT_NAME,
-      value:
-        PROJECTS.find(({ id, unlisted }) => unlisted !== true && id === targets["project"]?.id)
-          ?.name ?? "",
-      to: ["output"],
-    },
-  ],
   refusedRead: {
     warning: ({ principal, id }) =>
       `${quoted(principal)} can't read project ${quoted(id)}: commands that use it may be refused.`,
@@ -542,71 +830,8 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
       `The block uses project ${quoted(id)}, which ${quoted(principal)} can't read. Sign in as an identity with access to it.`,
   },
   named: { adc: "fake-google-adc-0001", gcloud: "fake-google-gcloud-0001" },
-  namedChooses: {
-    gcloud: (environment) => {
-      const active = activeConfiguration(machine, environment)
-      return active["configuration"] === undefined ? undefined : active
-    },
-  },
   requirements: ["scopes"],
-  splitsScopes: true,
-  logins: [
-    {
-      token: "fake-google-key-0001",
-      principal: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
-      kind: "serviceAccount",
-      authType: "service_account",
-      scopes: EVERY_SCOPE,
-      targets: { project: "fake-project-prod" },
-    },
-    {
-      token: "fake-google-user-0001",
-      principal: "fake-user@example.com",
-      kind: "user",
-      authType: "authorized_user",
-      scopes: EVERY_SCOPE,
-    },
-    {
-      token: "fake-google-gcloud-0001",
-      principal: "fake-gcloud@example.com",
-      kind: "user",
-      authType: "authorized_user",
-      scopes: EVERY_SCOPE,
-      targets: { project: "fake-project-dev" },
-    },
-    {
-      token: "fake-google-locked-0001",
-      principal: "fake-locked@example.com",
-      kind: "user",
-      authType: "authorized_user",
-      scopes: EVERY_SCOPE,
-      targets: { project: "locked-9999" },
-    },
-    {
-      token: "fake-google-flaky-0001",
-      principal: "fake-flaky@example.com",
-      kind: "user",
-      authType: "authorized_user",
-      scopes: EVERY_SCOPE,
-      targets: { project: "flaky-9999" },
-    },
-    {
-      token: "fake-google-adc-0001",
-      principal: "fake-adc@example.com",
-      kind: "user",
-      authType: "authorized_user",
-      scopes: DEFAULT_SCOPES,
-    },
-    {
-      token: "fake-google-access-0001",
-      principal: "fake-token@example.com",
-      kind: "user",
-      authType: "access_token",
-      scopes: DEFAULT_SCOPES,
-      bearer: true,
-    },
-  ],
-  file: true,
+  logins: LOGINS,
 })
 
 export const GOOGLE_FAKE = googleFake(DEFAULT_MACHINE)

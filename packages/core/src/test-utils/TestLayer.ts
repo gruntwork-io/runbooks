@@ -177,6 +177,14 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
         exitCode: 1,
       }),
     ),
+  hasRef: (_repoPath, _ref) =>
+    Effect.fail(
+      new GitError({
+        command: "rev-parse",
+        stderr: notConfigured("GitClient", "hasRef"),
+        exitCode: 1,
+      }),
+    ),
   getInfo: (_repoPath) =>
     Effect.fail(
       new GitError({ command: "info", stderr: notConfigured("GitClient", "getInfo"), exitCode: 1 }),

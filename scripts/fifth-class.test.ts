@@ -34,12 +34,12 @@ const isTestSupport = (file: string): boolean =>
 
 /** Each choice by class, by its file and declaration: a fifth class must fail the typecheck in each. */
 const CHOICES = [
-  ["packages/core/src/document/parse.ts", "classTakes"],
-  ["packages/core/src/document/parse.ts", "onlyShows"],
+  ["packages/core/src/document/blockProps.ts", "classTakes"],
+  ["packages/core/src/document/blockProps.ts", "onlyShows"],
   ["packages/core/src/document/parse.ts", "nodeOf"],
-  ["packages/core/src/document/parse.ts", "showConditionOf"],
-  ["packages/core/src/document/parse.ts", "wantsPageRepository"],
-  ["packages/core/src/document/parse.ts", "isSignIn"],
+  ["packages/core/src/document/blockProps.ts", "showConditionOf"],
+  ["packages/core/src/document/blockProps.ts", "wantsPageRepository"],
+  ["packages/core/src/document/blockProps.ts", "isSignIn"],
   ["packages/core/src/stepCount.ts", "saysIfDone"],
   ["packages/cli/src/testFile.ts", "asksOf"],
   ["packages/cli/src/testRun.ts", "runsNothing"],

@@ -620,12 +620,13 @@ describe("what the session menu copies and opens", () => {
   it.each([
     ["Copy Runbook Path", "/work/deploy/runbook.mdx", "/work/deploy/runbook.mdx"],
     ["Copy Runbook Path", "/work/my deploy/runbook.mdx", "'/work/my deploy/runbook.mdx'"],
-    ["Copy Session Folder Path", "/work/deploy/runbook.mdx", FOLDER],
-  ])("on %s of %s, copies it as a shell reads it", async (label, path, copied) => {
+    ["Copy Session Folder Path", FOLDER, FOLDER],
+    ["Copy Session Folder Path", "/my data/sessions/one", "'/my data/sessions/one'"],
+  ])("on %s of %s, copies it as a shell reads it", async (label, of, copied) => {
     const user = userEvent.setup()
     const written = installClipboard()
     const main = folderMain()
-    await barOf(main, {}, { path })
+    await barOf(main, {}, label === "Copy Runbook Path" ? { path: of } : { folder: of })
     await choose(user, label)
     await says(/^Copied$/u)
     expect(written).toEqual([copied])
