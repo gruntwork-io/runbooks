@@ -123,7 +123,6 @@ import {
   type MisconfiguredNode,
   type ParseResult,
   type RunbookDocument,
-  valueSources,
   withError,
   type WrittenInput,
 } from "../document/document.ts"
@@ -134,14 +133,12 @@ import { type FileFact, type RunbookFolderRead, sameCopy } from "../document/fil
 import {
   type FillSources,
   fill,
-  filledRead,
   fillEncodedProps,
   fillJson,
   fillMarkdown,
   fillProps,
   isJsonObject,
   jsonHoldsReference,
-  NOT_DONE,
   type FilledMarkdown,
   type FilledProps,
 } from "../document/fill.ts"
@@ -169,7 +166,6 @@ import {
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
 import {
   evaluate,
-  decidedRead,
   type EvaluateMode,
   holdsReference,
   type Hold,
@@ -188,7 +184,7 @@ import {
   describeHidden,
   enclosingConditions,
 } from "../document/showCondition.ts"
-import { configuredAs, inheritsFields, inputsReadBy, lookupOrder } from "./nodeReads.ts"
+import { configuredAs, inputsReadBy, lookupOrder } from "./nodeReads.ts"
 import {
   type ActResult,
   type Approval,
@@ -277,13 +273,10 @@ import {
   fieldErrors,
   fieldViews,
   type Form,
-  type FormSources,
   type PartValues,
   heldValuesOf,
-  readValuesOf,
   fieldOutputsOf,
   hasPrefill,
-  heldFill,
   keptValues,
   prefillWaits,
   typedWaits,
@@ -326,6 +319,7 @@ import { type RoleRead, roleIdOf } from "./roleIds.ts"
 import { statusOf as credentialStatus } from "./credentialMachine.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
+import { makeFormReads } from "./sessionReads/forms.ts"
 import { makePass, NONE_SUPPOSED } from "./sessionReads/pass.ts"
 import { makeSuggestions } from "./suggestions.ts"
 import {
@@ -3320,7 +3314,6 @@ const openSession = Effect.fnUntraced(function* (
     const record = records.get(index)
     if (record?.wrote !== undefined) record.wrote = { ...record.wrote, written: turned }
   }
-  const formNowAt = (index: number): Form | undefined => formHeld(index)?.now
   let nextRequestOrder = 0
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
   const requestsAsked = (): ReadonlyArray<PersonRequest> =>
@@ -3416,8 +3409,6 @@ const openSession = Effect.fnUntraced(function* (
       record.wrote = restoredWrote(saved, owned)
     }
   }
-
-  const submitStateOf = (index: number): Submit["state"] => formHeld(index)?.submit.state ?? "never"
   let ticks: ReadonlyMap<TickKey, boolean> = resume?.ticks ?? new Map()
   let sessionName = options.name
 
@@ -3502,50 +3493,6 @@ const openSession = Effect.fnUntraced(function* (
     const form = formNowAt(index)
     return form === undefined ? [] : fieldErrors(form, formSourcesOf(index)).map(([name]) => name)
   }
-
-  const readFormAt = (index: number): Form | undefined => {
-    const as = worldRead()
-    if (typeof as !== "string") return as.forms.get(index)?.read
-    return readsLive(index) ? formNowAt(index) : formHeld(index)?.start
-  }
-
-  const signInFormAt = (index: number): Form | undefined => {
-    const as = worldRead()
-    if (typeof as !== "string") return as.forms.get(index)?.signIn
-    const submit = formHeld(index)?.submit
-    return instructionMode() ||
-      options.formValues === "live" ||
-      submit === undefined ||
-      submit.state === "never"
-      ? readFormAt(index)
-      : submit.last
-  }
-
-  const formReaderOf = (kind: BlockNode["class"]): ((index: number) => Form | undefined) => {
-    switch (kind) {
-      case "credential":
-        return signInFormAt
-      case "display":
-      case "form":
-      case "task":
-        return readFormAt
-    }
-  }
-
-  const submittedOrLive = (index: number): boolean => {
-    const node = runbook().slotAt.get(index)?.node
-    if (options.formValues === "live" || node === undefined) return true
-    switch (node.class) {
-      case "form":
-        return node.nestedIn !== undefined || submitStateOf(index) !== "never"
-      case "display":
-      case "task":
-      case "credential":
-        return true
-    }
-  }
-
-  const readsLive = (index: number): boolean => instructionMode() || submittedOrLive(index)
 
   const unsubmittedReadBy = (slot: Slot): ReadonlyArray<Blocker> => {
     if (instructionMode() || ifClass(slot.node, "form") !== undefined) return []
@@ -4301,143 +4248,6 @@ const openSession = Effect.fnUntraced(function* (
   const repositoryFor = (slot: Slot): Option.Option<RepositoryRef> => {
     const state = repositoryRunOf(slot)?.state
     return state?._tag === "Done" ? state.repository : Option.none()
-  }
-
-  const valueSourcesOf = (node: BlockNode): ReadonlyArray<number> =>
-    valueSources(node, node.index, (named) => runbook().blockIndices.get(named)).filter(
-      (index) => index !== undefined,
-    )
-
-  const inheritsAt = (index: number): boolean => {
-    const node = runbook().document.blocks[index]
-    return node !== undefined && inheritsFields(node)
-  }
-
-  const formSourcesOf = (
-    index: number,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ): FormSources => {
-    const node = runbook().document.blocks[index]
-    return {
-      inherits: inheritsAt(index),
-      field: (name) => {
-        if (node === undefined || reading.has(index)) return undefined
-        return readingFrom(index, formAt, (read) => {
-          for (const { index: at } of [...inputsReadBy(node, runbook().blockIndices)].reverse()) {
-            const linked = read.values(at)?.get(name)
-            if (linked !== undefined) return linked
-          }
-          return undefined
-        })
-      },
-      output: (block, key) => {
-        if (reading.has(index)) return "notRun"
-        const slot = runbook().slots.find((candidate) => candidate.id === block)
-        return readingFrom(index, formAt, (read) => {
-          const outputs = slot === undefined ? undefined : read.outputs(slot)
-          return outputs === undefined ? "notRun" : outputs.get(key)
-        })
-      },
-      render: renderOfValue(index),
-      fromEarlierRun: (block) => {
-        const slot = runbook().slots.find((candidate) => candidate.id === block)
-        return slot !== undefined && earlierRunOf(slot)
-      },
-      suggestedBy: (provider) =>
-        node === undefined
-          ? undefined
-          : signInFor(runbook().document.blocks, node.shared, provider)?.id,
-      sensitive: (named) => {
-        if (node === undefined) return false
-        if (named._tag === "Output") {
-          const slot = runbook().slots.find((candidate) => candidate.id === named.block)
-          return slot !== undefined && declaresSensitive(slot, named.key)
-        }
-        for (const { index: at } of [...inputsReadBy(node, runbook().blockIndices)].reverse()) {
-          const field = formAt(at)?.find((entry) => entry.field.name === named.name)?.field
-          if (field !== undefined) return field.sensitive
-        }
-        return false
-      },
-    }
-  }
-
-  const readingFrom = <A>(
-    index: number,
-    formAt: (index: number) => Form | undefined,
-    work: (read: {
-      readonly values: (index: number) => ReadonlyMap<string, Linked<Held<FieldValue>>> | undefined
-      readonly outputs: (slot: Slot) => FormOutputs | undefined
-    }) => A,
-  ): A =>
-    inOneRead(index, ({ values, outputs }) =>
-      work({
-        values: (at) => {
-          if (!values.has(at)) {
-            tally.read()
-            const form = formAt(at)
-            values.set(
-              at,
-              form === undefined ? undefined : linkedFieldsOf(form, formSourcesOf(at, formAt)),
-            )
-          }
-          return values.get(at)
-        },
-        outputs: (slot) => {
-          if (!outputs.has(slot.index)) {
-            tally.read()
-            outputs.set(slot.index, outputsAsRead(slot, formAt))
-          }
-          return outputs.get(slot.index)
-        },
-      }),
-    )
-
-  const formValuesOf = (
-    node: BlockNode,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ) => {
-    const values = new Map<string, Held<FieldValue>>()
-    const pending = new Set<string>()
-    for (const index of valueSourcesOf(node)) {
-      const form = formAt(index)
-      if (form === undefined) continue
-      const read = readValuesOf(form, formSourcesOf(index, formAt))
-      for (const [name, held] of read.held) {
-        values.set(name, held)
-        if (read.pending.has(name)) pending.add(name)
-        else pending.delete(name)
-      }
-    }
-    return { values, pending }
-  }
-
-  const fillSourcesOf = (
-    node: BlockNode,
-    formAt: (index: number) => Form | undefined = readFormAt,
-  ): FillSources => {
-    const { values, pending } = formValuesOf(node, formAt)
-    return {
-      input: ([name, ...keys], decides) => {
-        const held = name === undefined ? undefined : values.get(name)
-        if (held === undefined) return undefined
-        return heldFill(held, keys, pending.has(name!) ? "notDone" : "done", decides)
-      },
-      output: (block, key, decides) => {
-        const slot = runbook().slots.find((candidate) => candidate.id === block)
-        const published = slot === undefined ? undefined : outputsAsRead(slot, formAt)
-        const given = published?.get(key)
-        if (given === "rendering") return NOT_DONE
-        return filledRead(
-          decidedRead(
-            given?.value,
-            slot === undefined ? "none" : published === undefined ? "notDone" : "done",
-            decides,
-          ),
-          "",
-        )
-      },
-    }
   }
 
   const outputsAsRead = (
@@ -6431,6 +6241,32 @@ const openSession = Effect.fnUntraced(function* (
     inOneRead,
     outputsMoved,
   } = makePass({ records })
+  const {
+    formNowAt,
+    submitStateOf,
+    readFormAt,
+    signInFormAt,
+    formReaderOf,
+    submittedOrLive,
+    readsLive,
+    valueSourcesOf,
+    formSourcesOf,
+    formValuesOf,
+    fillSourcesOf,
+  } = makeFormReads({
+    options,
+    tally,
+    runbook,
+    instructionMode,
+    renderOfValue,
+    formHeld,
+    worldRead,
+    reading,
+    inOneRead,
+    outputsAsRead: (slot, formAt) => outputsAsRead(slot, formAt),
+    earlierRunOf: (slot) => earlierRunOf(slot),
+    declaresSensitive: (slot, key) => declaresSensitive(slot, key),
+  })
 
   const saving = yield* makeSaving({
     rows: ROWS,
