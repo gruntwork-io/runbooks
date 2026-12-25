@@ -75,8 +75,11 @@ describe("parseCustomCa", () => {
   })
 
   it("rejects a file that is no certificate at all", () => {
-    const parsed = parseCustomCa(bytes("just some text"))
-    expect(!parsed.ok && parsed.error).toStartWith("The file isn't a certificate.")
+    expect(parseCustomCa(bytes("just some text"))).toEqual({
+      ok: false,
+      error:
+        "The file isn't a certificate. Choose a PEM (.pem, .crt) or DER (.cer) certificate file.",
+    })
   })
 
   it("says which certificate of a bundle is broken", () => {

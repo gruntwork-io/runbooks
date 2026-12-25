@@ -109,6 +109,11 @@ export const testFileSystem = (
       return Effect.succeed(content)
     })
 
+  const holds = (path: string): boolean => {
+    const at = target(path)
+    return at !== undefined && (at in files || dirs.has(at) || special.has(at) || holdsAFile(at))
+  }
+
   const watches = new Set<{
     readonly paths: ReadonlyArray<string>
     readonly depth: number | undefined
@@ -165,13 +170,7 @@ export const testFileSystem = (
         Stream.map((content) => bytesOf(content).subarray(start, end + 1)),
       ),
 
-    exists: (path) =>
-      Effect.sync(() => {
-        const at = target(path)
-        return (
-          at !== undefined && (at in files || dirs.has(at) || special.has(at) || holdsAFile(at))
-        )
-      }),
+    exists: (path) => Effect.sync(() => holds(path)),
 
     writeFile: (path, content, options) =>
       Effect.sync(() => {
@@ -379,6 +378,8 @@ export const testFileSystem = (
 
     walk: (dir) =>
       Stream.suspend(() => {
+        if (!holds(dir))
+          return Stream.fail(new FileReadError({ path: dir, cause: "no such folder" }))
         const under = (f: string) => f.startsWith(dir + "/") || f === dir
         const relative = (f: string) => (f.startsWith(dir + "/") ? f.slice(dir.length + 1) : f)
         const entries: WalkEntry[] = [

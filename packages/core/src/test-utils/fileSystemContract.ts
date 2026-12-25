@@ -152,6 +152,13 @@ export function fileSystemContract(
       expect(await listed(at("lib"))).toEqual([])
     })
 
+    it("fails with a read error to walk a folder that isn't there", async () => {
+      const { fs, root } = make()
+      const missing = path.join(root, "missing")
+      const failed = await Effect.runPromise(Effect.flip(Stream.runCollect(fs.walk(missing))))
+      expect(failed).toMatchObject({ _tag: "FileReadError", path: missing })
+    })
+
     it("measures a folder all the way down, its folders too, and stops once past a bound", async () => {
       const { fs, root } = make()
       const at = (file: string) => path.join(root, file)

@@ -191,6 +191,15 @@ const valuesOf = (text: string) => {
   ]
 }
 
+it("keeps the digits of a whole number too large to hold exactly, but in a variable that holds numbers", () => {
+  const large = "default: 9007199254740993"
+  const text = `variables:\n  - {name: S, ${large}}\n  - {name: F, type: float, ${large}}\n`
+  expect(valuesOf(text)).toEqual([
+    ["S", "9007199254740993"],
+    ["F", 9007199254740992],
+  ])
+})
+
 const VARIABLE = "variables:\n  - name: V\n    default: a\n"
 const LIST = "variables:\n  - name: V\n    type: list\n    default: "
 const MAP = "variables:\n  - name: V\n    type: map\n    default: "
@@ -255,8 +264,12 @@ describe("a bracket at the first column of a boilerplate.yml", () => {
 
 describe("text beside a bracket at the first column", () => {
   it("keeps a ] in a block text", () => {
-    const text = `${VARIABLE.replace("a\n", "|\n      a\n      ]\n")}x: [\n  y\n]\n`
-    expect(valuesOf(text)).toEqual([["V", "a\n]\n"]])
+    const list = "  - name: L\n    type: list\n    default: [\n      y\n]\n"
+    const text = `${VARIABLE.replace("a\n", "|\n      a\n      ]\n")}${list}`
+    expect(valuesOf(text)).toEqual([
+      ["V", "a\n]\n"],
+      ["L", ["y"]],
+    ])
   })
 
   it.each([

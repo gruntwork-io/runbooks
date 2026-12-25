@@ -339,7 +339,7 @@ describe("the generated files", () => {
           Stream.runCollect,
         )
         return { copied, gen: Object.fromEntries(gen) }
-      }).pipe(Effect.provide(makeTestFileSystem(files))),
+      }).pipe(Effect.provideService(FileSystem, testFileSystem(files, ["/run/files"]))),
     )
 
   it("copies each file, a nested one too, and says which it made and which it replaced", async () => {

@@ -206,6 +206,14 @@ describe("a boilerplate.yml Boilerplate and Runbooks would read as different dat
   })
 })
 
+it("copies 10,000 nodes for a file's aliases, and no more", () => {
+  const most = `a: &a [${Array(4_999).fill("x").join(", ")}]\nb: *a\nc: *a\n`
+  expect(foldersOf(most)).toEqual([])
+  expect(foldersOf(`${most}d: &d x\ne: *d\n`)).toEqual([
+    expect.stringMatching(/^5: .*too large to read/),
+  ])
+})
+
 describe("the config Boilerplate gets for an enum's options from an output", () => {
   it("changes them in the variable that has them merged, and in no other", () => {
     const rewritten = boilerplateOptionsConfig(

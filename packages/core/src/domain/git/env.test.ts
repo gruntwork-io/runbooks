@@ -564,7 +564,8 @@ describe("GitClient.environmentIn", () => {
                   lines: [{ line: "fatal: not a git repository", source: "stderr" }],
                   exitCode: 128,
                 }
-          const folder = folders[cwd] ?? {}
+          const folder = folders[path.normalize(cwd)]
+          if (folder === undefined) throw new Error(`git ran in ${cwd}, which the test has not`)
           if (args[0] === "ls-files")
             return {
               lines: index(folder.gitlinks ?? [], folder.stages),
@@ -748,7 +749,12 @@ describe("GitClient.environmentIn", () => {
 
     it(`reads ${GITLINK_CONCURRENCY} gitlinks at once, and no more`, async () => {
       const names = Array.from({ length: 3 * GITLINK_CONCURRENCY }, (_, i) => `g${i}`)
-      const { result, asked, peak } = await runIn({ "/repo": { gitlinks: names } }, true, () => 5)
+      const folders = Object.fromEntries(names.map((name) => [`/repo/${name}`, {}]))
+      const { result, asked, peak } = await runIn(
+        { "/repo": { gitlinks: names }, ...folders },
+        true,
+        () => 5,
+      )
       expect(result._tag).toBe("Success")
       expect(asked).toHaveLength(names.length)
       expect(peak).toBe(GITLINK_CONCURRENCY)
