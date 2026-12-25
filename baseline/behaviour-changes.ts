@@ -427,7 +427,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "A runbook file over 256 KiB, or one that would take seconds to read, doesn't open: a configuration error at the place it passes a limit, for its expressions together (more than an env of about 1,000 closing braces over 10 KB costs), more than 5,000 list items, more than 3,000 of the characters [, *, ~, | and _ that make links, emphasis and tables, or nesting past 100 levels of blocks, elements, quotes and lists, or of the [, { and ( of an expression",
     unpinned:
-      "No baseline fixture or old e2e spec has a runbook near one: the largest runbook under testdata/, blocks/ and e2e/ is 22 KB, the one with the most list items (kitchen-sink) has 50, and the deepest of the repository's 87 MDX files goes 17 levels (the comment of MAX_NESTING in mdx.ts). packages/core/src/document/parse.test.ts, mdx.test.ts, expressionWork.test.ts and markdownWork.test.ts test them, and e2e/too-slow.spec.ts and e2e/runbook.spec.ts the window's refusal.",
+      "No baseline fixture or old e2e spec has a runbook near one: the largest runbook under testdata/, blocks/ and e2e/ is 22 KB, the one with the most list items (kitchen-sink) has 50, and the deepest of the repository's 87 MDX files goes 17 levels (the comment of MAX_NESTING in mdx.ts). packages/core/src/document/parse.test.ts, mdx.test.ts, expressionWork.test.ts and markdownWork.test.ts test them, e2e/too-slow.spec.ts the window's refusal, and e2e/runbook.spec.ts a runbook nested as deep as may be.",
   },
   longMarkdown: {
     before:

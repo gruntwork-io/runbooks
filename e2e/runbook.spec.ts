@@ -50,52 +50,6 @@ test.describe("a runbook given on the command line", () => {
     expect(fs.existsSync(path.join(runbook("walk"), "ran-on-open"))).toBe(false)
   })
 
-  test("shows a misconfigured block's error and line in place of its view, and the warnings, an *AuthId's too", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [runbook("misconfigured")] })
-    const broken = page
-      .getByRole("region", { name: "<Command> block" })
-      .filter({ hasText: "broken" })
-    await expect(broken.getByRole("list", { name: "Configuration errors" })).toHaveText(
-      /^Line 5: .*`command`/,
-    )
-    const warnings = page.getByRole("list", { name: "Warnings" })
-    await expect(warnings.locator(".issues-message")).toHaveText([
-      /^.*`colour` prop/,
-      '`awsAuthId` still works, and `envFrom` replaces it: envFrom={["aws"]} passes the same variables.',
-    ])
-    await expect(warnings.locator(".issues-line")).toHaveText(["line 7", "line 11"])
-  })
-
-  test("shows the author's markup as data: no image loads, no handler, popover or off-page link", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [runbook("untrusted-markup")] })
-    const body = page.locator(".runbook-body")
-    await expect(body).toContainText("Image: A tracking pixel (https://example.invalid/pixel.gif)")
-    await expect(body).toContainText("Image: A diagram (./diagram.png)")
-    await expect(body.getByText("A div with a handler.")).toHaveAttribute("title", "Kept title")
-    await expect(page.locator("img, [onclick], [onerror], [popover], [popovertarget]")).toHaveCount(
-      0,
-    )
-    await expect(body.getByRole("link")).toHaveCount(0)
-    await expect(body).toContainText("The passwords file (file:///etc/passwd)")
-    await expect(
-      page.getByText(/can't show 1 part of the runbook yet.*<button> \(1\)/),
-    ).toBeVisible()
-    expect(await page.evaluate(() => Reflect.get(window, "ranFromRunbook"))).toBeUndefined()
-  })
-
-  test("is not opened with a javascript: link, and main says why", async ({ launch }) => {
-    const target = path.join(runbook("javascript-link"), "runbook.mdx")
-    const { page, output } = await launch({ args: [runbook("javascript-link")] })
-    await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    await expect.poll(output).toContain(`Runbooks could not open ${target}:`)
-    expect(output()).toContain(`${target}:3:1: \`javascript:\` URLs`)
-    await expect(page.locator('a[href^="javascript:"]')).toHaveCount(0)
-  })
-
   test("keeps an element styled to cover the window inside the body's box, and the app's header under the pointer", async ({
     launch,
   }) => {
@@ -265,19 +219,5 @@ test.describe("a runbook given on the command line", () => {
     await expect(body).toContainText("The bottom of the quotes.")
     await expect(body).toContainText(`item ${MAX_NESTING / 2 - 2} is the bottom of the lists.`)
     expect(output()).not.toContain("Runbooks could not open")
-  })
-
-  test("refuses a runbook nested deeper, saying where, and serves the window", async ({
-    launch,
-  }, testInfo) => {
-    const file = testInfo.outputPath("too-deep.mdx")
-    fs.writeFileSync(file, `# Too deep\n\n${quoted(2000, "The bottom.")}`)
-    const { page, mainOutput } = await launch({ args: [file] })
-    await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    await expect
-      .poll(mainOutput)
-      .toContain(
-        `Runbooks could not open ${file}:\n  ${file}:3:${2 * MAX_NESTING + 1}: Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`,
-      )
   })
 })

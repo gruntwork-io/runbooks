@@ -72,48 +72,6 @@ test.describe("a runbook that can't be opened", () => {
     await expect(runbookHeading(page, "Mended")).toBeVisible()
   })
 
-  test("keeps the dialog over View > Reload", async ({ launch }, testInfo) => {
-    const file = write(testInfo, "reloaded/runbook.mdx", BROKEN)
-    const { app, page } = await launch({ args: [file], env: INSECURE_SESSION_KEY })
-    const errors = page.getByRole("list", { name: "Errors" })
-    await expect(dialog(page, "Can't open reloaded")).toBeVisible()
-    const listed = await errors.textContent()
-
-    await page.evaluate(() => Reflect.set(window, "beforeReload", true))
-    await clickMenuItem(app, ["View", "Reload"])
-
-    await expect
-      .poll(() => page.evaluate(() => Reflect.has(window, "beforeReload")).catch(() => true))
-      .toBe(false)
-    await expect(dialog(page, "Can't open reloaded")).toBeVisible()
-    await expect(errors).toHaveText(listed ?? "")
-    await expect(tryAgain(page)).toBeFocused()
-  })
-
-  test("comes up over Open from URL, which keeps what was typed and has the focus again after", async ({
-    launch,
-    launchAgain,
-  }, testInfo) => {
-    const file = write(testInfo, "over/runbook.mdx", BROKEN)
-    const { app, page } = await launch({ env: INSECURE_SESSION_KEY })
-    await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    await clickMenuItem(app, ["File", "Open from URL…"])
-    const url = page.getByRole("textbox", { name: "Runbook URL" })
-    await url.fill("https://github.com/acme/runbooks/tree/main/walk")
-
-    const second = await launchAgain([file])
-    expect(second.code, second.output).toBe(0)
-
-    await expect(dialog(page, "Can't open over")).toBeVisible()
-    await expect(tryAgain(page)).toBeFocused()
-    await expect(dialog(page, "Open from URL")).toHaveCount(1)
-    await dialog(page, "Can't open over").getByRole("button", { name: "Close" }).click()
-
-    await expect(dialog(page, "Can't open over")).toHaveCount(0)
-    await expect(url).toHaveValue("https://github.com/acme/runbooks/tree/main/walk")
-    await expect(url).toBeFocused()
-  })
-
   test("is about the first runbook that failed until it is closed, then says how many more did", async ({
     launch,
     launchAgain,

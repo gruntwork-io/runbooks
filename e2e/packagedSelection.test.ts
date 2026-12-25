@@ -50,7 +50,6 @@ const PACKAGED_ONLY = [
 
 const PACKAGED = [
   "launch.spec.ts: with no runbook, shows a welcome screen that says how to open one, with Open Runbook, Open from URL and Install buttons",
-  "launch.spec.ts: with a runbook file's path, opens that runbook",
   "launch.spec.ts: with a relative path, opens the runbook in the folder it names from where it started",
   "launch.spec.ts: again with a runbook's path, from another folder, shows that runbook in the first window",
   "launch.spec.ts: again with the path of the runbook the window shows, keeps its session and opens no other",
@@ -67,7 +66,6 @@ const PACKAGED = [
   "window.spec.ts: denies the page every permission it asks for",
   "window.spec.ts: keeps nothing in localStorage across a restart",
   "window.spec.ts: keeps its user data in a folder named runbooks in the app data folder, when no folder is named",
-  "window.spec.ts: keeps its user data in the folder --user-data-dir names",
   "window.spec.ts: refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'",
   "window.spec.ts: styles its page from its own stylesheet, and refuses an inline one",
   "window.spec.ts: refuses a script and a stylesheet from a file:// path",

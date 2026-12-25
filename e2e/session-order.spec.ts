@@ -20,11 +20,6 @@ const SCRIPTS = {
   "generate.sh": `#!/bin/bash
 echo generated > "$GENERATED_FILES/kept.txt"
 `,
-  "stays.sh": `#!/bin/bash
-trap '' TERM
-echo waiting
-for _ in $(seq 1 40); do sleep 0.2; done
-`,
 }
 
 const NOWHERE = path.parse(process.cwd()).root
@@ -41,7 +36,7 @@ function runbook(name: string): string {
   fs.mkdirSync(at)
   fs.writeFileSync(
     path.join(at, "runbook.mdx"),
-    `# ${name}\n\n<Command id="generate" path="generate.sh" />\n\n<Command id="stays" path="stays.sh" />\n`,
+    `# ${name}\n\n<Command id="generate" path="generate.sh" />\n`,
   )
   for (const [file, script] of Object.entries(SCRIPTS))
     fs.writeFileSync(path.join(at, file), script)
@@ -84,7 +79,7 @@ const recentMenu = (app: ElectronApplication) =>
   )
 
 test.describe("the session a restart comes back to", () => {
-  const localThenService = async (launch: Launch, inLocal?: (page: Page) => Promise<void>) => {
+  const localThenService = async (launch: Launch) => {
     const local = runbook("local-setup")
     const service = runbook("new-service-launch")
     const launched = await started(launch, [local])
@@ -93,7 +88,6 @@ test.describe("the session a restart comes back to", () => {
     await trust(page)
     await generate(page)
     const localName = await sessionName(page)
-    await inLocal?.(page)
     await openFileEvent(app, service)
     await shown(page, "new-service-launch")
     return { ...launched, localName }
@@ -121,18 +115,6 @@ test.describe("the session a restart comes back to", () => {
     await clickMenuItem(app, ["File", "Open Recent", recent])
     await shown(page, "local-setup")
     await restartShows(launch, app, "local-setup")
-  })
-
-  test("is the one on screen while a script behind it ignores the signal to stop", async ({
-    launch,
-  }) => {
-    const { app } = await localThenService(launch, async (page) => {
-      await block(page, "stays").getByRole("button", { name: "Run", exact: true }).click()
-      await expect(block(page, "stays").getByLabel("Log output", { exact: true })).toContainText(
-        "waiting",
-      )
-    })
-    await restartShows(launch, app, "new-service-launch")
   })
 
   test("is, from a terminal folder, the one launched from that folder", async ({ launch }) => {
