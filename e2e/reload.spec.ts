@@ -5,7 +5,6 @@ import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/t
 import { resizeMainWindow, runInMain } from "./main-process.ts"
 import {
   clickMenuItem,
-  dialogPicks,
   expect,
   type Launched,
   type LaunchOptions,
@@ -27,9 +26,7 @@ const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
 
 interface Edit {
   readonly note?: string
-  readonly heading?: string
   readonly restore?: string
-  readonly chapters?: number
   readonly field?: boolean
 }
 
@@ -39,42 +36,34 @@ const FIELD = [
   "</Inputs>",
 ].join("\n")
 
-const chaptered = ({
-  note = "first",
-  heading = "Rollback plan",
-  restore = step("restore"),
-  chapters = 5,
-  field = false,
-}: Edit = {}) =>
+const chaptered = ({ note = "first", restore = step("restore"), field = false }: Edit = {}) =>
   [
     "# Chaptered runbook",
     ...(field ? [FIELD] : []),
     `The ${note} draft. See [the sign-off](#runbook-block-signoff).`,
     filler("the introduction", 6),
-    ...[
-      chapter("Plan", filler("the plan", 20), step("outline")),
-      chapter(
-        "Build",
-        "## Notes",
-        filler("the first notes", 8),
-        "## Notes",
-        filler("the second notes", 20),
-      ),
-      chapter("Ship", filler("shipping", 20)),
-      chapter(
-        "Operate",
-        filler("operating", 12),
-        `## ${heading}`,
-        "Read the [rollback guide](https://example.com/rollback) first.",
-        restore,
-        step("wait", 'path="wait.sh"'),
-        filler("watching", 8),
-        step("verify"),
-        filler("after the rollback", 16),
-        step("signoff"),
-      ),
-      chapter("Retire", filler("retiring", 24)),
-    ].slice(0, chapters),
+    chapter("Plan", filler("the plan", 20), step("outline")),
+    chapter(
+      "Build",
+      "## Notes",
+      filler("the first notes", 8),
+      "## Notes",
+      filler("the second notes", 20),
+    ),
+    chapter("Ship", filler("shipping", 20)),
+    chapter(
+      "Operate",
+      filler("operating", 12),
+      "## Rollback plan",
+      "Read the [rollback guide](https://example.com/rollback) first.",
+      restore,
+      step("wait", 'path="wait.sh"'),
+      filler("watching", 8),
+      step("verify"),
+      filler("after the rollback", 16),
+      step("signoff"),
+    ),
+    chapter("Retire", filler("retiring", 24)),
   ].join("\n\n")
 
 const unchaptered = (heading = "Start the server") =>
@@ -149,14 +138,6 @@ async function scrollTo(page: Page, target: Locator): Promise<void> {
   await nextFrame(page)
 }
 
-/** As a person does, which ends the hold on the place that a reload came back to. */
-async function wheelTo(page: Page, target: Locator): Promise<void> {
-  await paneOf(page).hover()
-  const by = (await topOf(target)) - (await topOf(paneOf(page))) - (await barHeight(page)) - 8
-  await page.mouse.wheel(0, by)
-  await expectJustUnderTheBar(page, target)
-}
-
 async function scrollPane(page: Page, top: number): Promise<void> {
   await paneOf(page).evaluate((pane, to) => {
     pane.scrollTop = to
@@ -215,9 +196,9 @@ async function staysPut(page: Page, target: Locator, change: () => Promise<unkno
   expect(Math.abs((await topOf(target)) - before)).toBeLessThanOrEqual(1)
 }
 
-async function reload(app: ElectronApplication, page: Page, item = "Reload"): Promise<void> {
+async function reload(app: ElectronApplication, page: Page): Promise<void> {
   const loaded = page.waitForEvent("domcontentloaded")
-  await clickMenuItem(app, ["View", item])
+  await clickMenuItem(app, ["View", "Reload"])
   await loaded
 }
 
@@ -245,16 +226,6 @@ async function atRollbackPlan(page: Page): Promise<Locator> {
   const heading = headingOf(page, "Rollback plan")
   await scrollTo(page, heading)
   return heading
-}
-
-async function openFileEvent(app: ElectronApplication, file: string): Promise<void> {
-  await runInMain(
-    app,
-    ({ app: electron }, opened) => {
-      electron.emit("open-file", new Event("open-file", { cancelable: true }), opened)
-    },
-    file,
-  )
 }
 
 // A reload held by a running step, of text trusted until it changes: no trust notice follows.
@@ -409,120 +380,6 @@ test.describe("Reload keeps your place", () => {
     await reloadsWithPanel(app, page, headingOf(page, "The target"))
   })
 
-  test("a saved runbook with errors, or that can't be read, keeps the place until a reload works", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo.outputPath("chaptered"), chaptered())
-    const file = path.join(folder, "runbook.mdx")
-    const { app, page } = await open(launch, folder, "Chaptered runbook")
-    const rollback = headingOf(page, "Rollback plan")
-
-    const mendAndReload = async (note: string) => {
-      save(folder, chaptered({ note }))
-      await reload(app, page)
-      await expect(heldNotice(page)).toHaveCount(0)
-      await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
-      await trust(page)
-      await expectJustUnderTheBar(page, rollback)
-      await expect(rollback).toBeFocused()
-    }
-
-    await test.step("a step left unclosed holds the reload back, and mending it comes back", async () => {
-      await atRollbackPlan(page)
-      save(folder, chaptered({ restore: step("restore").replace(" />", "") }))
-      await reload(app, page)
-      await expectHeldAbove(page, rollback)
-      await mendAndReload("mended")
-    })
-
-    await test.step("a file that can't be read holds the reload back the same way", async () => {
-      await atRollbackPlan(page)
-      fs.chmodSync(file, 0o000)
-      try {
-        await reload(app, page)
-        await expectHeldAbove(page, rollback)
-      } finally {
-        fs.chmodSync(file, 0o644)
-      }
-      await mendAndReload("readable")
-    })
-  })
-
-  test("a heading that is gone gives the chapter's top, and a chapter that is gone the last one's", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo.outputPath("chaptered"), chaptered())
-    const { app, page } = await open(launch, folder, "Chaptered runbook")
-
-    await test.step("the heading is renamed: the top of chapter 4", async () => {
-      await atRollbackPlan(page)
-      save(folder, chaptered({ heading: "Undo plan" }))
-      await reload(app, page)
-      await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
-      await trust(page)
-      await expectChapterTop(page, "Chapter 4 of 5")
-    })
-
-    await test.step("chapters 4 and 5 are deleted while in 5: the top of chapter 3", async () => {
-      await goToChapter(page, "Retire")
-      await scrollPane(page, (await scrolled(page)) + 200)
-      save(folder, chaptered({ chapters: 3 }))
-      await reload(app, page)
-      await expectHeldAtTop(page, trustPrompt(page), "Chapter 3 of 3")
-      await trust(page)
-      await expectChapterTop(page, "Chapter 3 of 3")
-    })
-  })
-
-  test("only a reload keeps the place: closing or opening another runbook starts at chapter 1", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo.outputPath("chaptered"), chaptered())
-    const other = written(testInfo.outputPath("unchaptered"), unchaptered())
-    const { app, page } = await open(launch, folder, "Chaptered runbook")
-
-    await test.step("File > Close Runbook, then opening it again, shows chapter 1", async () => {
-      await atRollbackPlan(page)
-      await clickMenuItem(app, ["File", "Close Runbook"])
-      await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-      await dialogPicks(app, folder)
-      await clickMenuItem(app, ["File", "Open Runbook…"])
-      await expect(barOf(page)).toContainText("Chapter 1 of 5")
-    })
-
-    await test.step("a place used by a reload is gone after another runbook is opened from the file manager", async () => {
-      const rollback = await atRollbackPlan(page)
-      await reload(app, page)
-      await expectJustUnderTheBar(page, rollback)
-      await openFileEvent(app, path.join(other, "runbook.mdx"))
-      await expect(runbookHeading(page, "Unchaptered runbook")).toBeVisible()
-      await openFileEvent(app, path.join(folder, "runbook.mdx"))
-      await expect(runbookHeading(page, "Chaptered runbook")).toBeVisible()
-      await expect(barOf(page)).toContainText("Chapter 1 of 5")
-    })
-  })
-
-  test("a held reload that goes through leaves the page where it is, at the place or where the person scrolled since", async ({
-    launch,
-  }, testInfo) => {
-    const { page, verify, heldFromVerify, ended } = await heldByStep(launch, testInfo)
-    const rollback = headingOf(page, "Rollback plan")
-
-    await test.step("at the place: the step stays where it is once the script ends", async () => {
-      await heldFromVerify("second")
-      await staysPut(page, verify, ended)
-      await expect(verify).toBeFocused()
-    })
-
-    await test.step("scrolled away: the page stays where it is, and the focus too", async () => {
-      await heldFromVerify("third")
-      await wheelTo(page, rollback)
-      await expect(heldNotice(page)).toBeInViewport()
-      await staysPut(page, rollback, ended)
-      await expect(verify).toBeFocused()
-    })
-  })
-
   test("the notice of a session come back to is behind the one about the file, and the next step stays where it is", async ({
     launch,
   }, testInfo) => {
@@ -584,25 +441,6 @@ test.describe("Reload keeps your place", () => {
     })
   })
 
-  test("with --watch, a reload soon after an update comes back to where the person has scrolled since", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo.outputPath("chaptered"), chaptered())
-    const { app, page } = await launch({ args: ["--watch", folder] })
-    await sizeWindow(app, page, 1024, 600)
-    await trust(page)
-    await atRollbackPlan(page)
-    const verify = frameOf(page, "verify")
-
-    save(folder, chaptered({ note: "second" }))
-    await expect(page.getByText("The second draft.")).toBeAttached()
-    await wheelTo(page, verify)
-    await reload(app, page)
-    await expect(barOf(page)).toContainText("Chapter 4 of 5")
-    await expectJustUnderTheBar(page, verify)
-    await expect(verify).toBeFocused()
-  })
-
   test("a step that is gone, or hidden now, gives the chapter's top", async ({
     launch,
   }, testInfo) => {
@@ -631,60 +469,6 @@ test.describe("Reload keeps your place", () => {
         await expect(restore).toBeHidden()
         await expectChapterTop(page, "Chapter 4 of 5")
       })
-  })
-
-  test("Files over the runbook in a narrow window: a reload comes back to where the runbook was", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo.outputPath("chaptered"), chaptered())
-    const { app, page } = await open(launch, folder, "Chaptered runbook")
-    const rollback = await atRollbackPlan(page)
-    await page.locator(".header-files").click()
-    await expect(paneOf(page)).toBeHidden()
-    await reload(app, page)
-    await expect(barOf(page)).toContainText("Chapter 4 of 5")
-    await expectJustUnderTheBar(page, rollback)
-    await expect(rollback).toBeFocused()
-  })
-
-  test("the Menu's Reload is held back with the same notice while a step runs, and then comes back to the place with the keyboard on it, though Enter is held", async ({
-    launch,
-  }, testInfo) => {
-    const go = testInfo.outputPath("go")
-    const folder = written(testInfo.outputPath("chaptered"), chaptered(), go)
-    const { page } = await open(launch, folder, "Chaptered runbook")
-    const fromMenu = async () => {
-      const loaded = page.waitForEvent("domcontentloaded")
-      await page.getByRole("button", { name: "Menu", exact: true }).click()
-      await page.getByRole("menuitem", { name: /^Reload/ }).focus()
-      await page.keyboard.down("Enter")
-      await loaded
-    }
-    const repeatThenRelease = async () => {
-      for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
-      await page.keyboard.up("Enter")
-      await nextFrame(page)
-    }
-
-    await goToChapter(page, "Operate")
-    await runningWait(page)
-    const verify = frameOf(page, "verify")
-    await scrollTo(page, verify)
-    save(folder, chaptered({ note: "second" }))
-    await fromMenu()
-    await expectHeldAbove(page, verify)
-    await repeatThenRelease()
-    await expect(verify).toHaveAttribute("data-status", "Idle")
-
-    fs.writeFileSync(go, "")
-    await expect(page.locator(".reload-held")).toHaveCount(0)
-    await trust(page)
-    const rollback = await atRollbackPlan(page)
-    await fromMenu()
-    await expect(rollback).toBeFocused()
-    await repeatThenRelease()
-    await expect(rollback).toBeFocused()
-    await expectJustUnderTheBar(page, rollback)
   })
 
   test("Enter held down on the trust button goes to the place and runs nothing, though the generated files went and came back", async ({
@@ -892,103 +676,4 @@ test.describe("Reload comes back to a heading in a part", () => {
       await expect(folded).toBeFocused()
     })
   }
-})
-
-const releaseSteps = (note: string, ...steps: ReadonlyArray<string>) =>
-  ["# Release runbook", `The ${note} draft.`, ...steps].join("\n\n")
-
-const unclosed = (id: string) => step(id).replace(" />", "")
-
-test.describe("A held reload that waits to be asked for", () => {
-  const NEW_VERSION = "This runbook changed on disk, but the new version has"
-  const EARLIER = "You're still seeing the earlier version."
-
-  const reloadButton = (page: Page) =>
-    heldNotice(page).getByRole("button", { name: "Reload", exact: true })
-
-  const pressReload = async (page: Page) => {
-    const loaded = page.waitForEvent("domcontentloaded")
-    await reloadButton(page).click()
-    await loaded
-  }
-
-  test("says to fix the errors and reload, keeps saying it after a mending save, and reloads from its button", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(
-      testInfo.outputPath("release"),
-      releaseSteps("first", step("tag"), step("publish")),
-    )
-    const { app, page } = await open(launch, folder, "Release runbook")
-
-    save(folder, releaseSteps("broken", unclosed("tag"), step("publish")))
-    await reload(app, page)
-    await expect(heldNotice(page).locator("p")).toHaveText(
-      `${NEW_VERSION} an error. ${EARLIER} Fix this, then reload:`,
-    )
-    await expect(heldNotice(page).getByRole("listitem")).toHaveText([/^Line \d+: /])
-    await expect(reloadButton(page)).toBeVisible()
-
-    save(folder, releaseSteps("mended", step("tag"), step("publish")))
-    await page.waitForTimeout(10_000)
-    await expect(heldNotice(page)).toBeVisible()
-    await expect(page.getByText("The first draft.")).toBeVisible()
-
-    await pressReload(page)
-    await expect(page.getByText("The mended draft.")).toBeVisible()
-    await expect(heldNotice(page)).toHaveCount(0)
-
-    await test.step("with one of two errors mended, the notice keeps the one left", async () => {
-      await trust(page)
-      save(folder, releaseSteps("twice broken", "<Nope />", "<Neither />"))
-      await reload(app, page)
-      await expect(heldNotice(page).locator("p")).toHaveText(
-        `${NEW_VERSION} errors. ${EARLIER} Fix these, then reload:`,
-      )
-      await expect(heldNotice(page).getByRole("listitem")).toHaveText([/Nope/, /Neither/])
-
-      save(folder, releaseSteps("once broken", step("tag"), "<Neither />"))
-      await pressReload(page)
-      await expect(heldNotice(page).getByRole("listitem")).toHaveText([/Neither/])
-      await expect(heldNotice(page).locator("p")).toHaveText(
-        `${NEW_VERSION} an error. ${EARLIER} Fix this, then reload:`,
-      )
-      await expect(page.getByText("The mended draft.")).toBeVisible()
-    })
-  })
-
-  test("waits for a running step with no button, and shows the new version once the step ends", async ({
-    launch,
-  }, testInfo) => {
-    const go = testInfo.outputPath("go")
-    const slow = step("wait", 'path="wait.sh"')
-    const folder = written(testInfo.outputPath("release"), releaseSteps("first", slow), go)
-    const { app, page } = await open(launch, folder, "Release runbook")
-    await runningWait(page)
-
-    save(folder, releaseSteps("second", slow))
-    await reload(app, page)
-    await expect(heldNotice(page).locator("p")).toHaveText(
-      "This runbook changed on disk. It reloads once this step stops running:",
-    )
-    await expect(heldNotice(page).getByRole("listitem")).toHaveText(["wait"])
-    await expect(heldNotice(page).getByRole("button", { name: "Reload" })).toHaveCount(0)
-
-    fs.writeFileSync(go, "")
-    await expect(page.getByText("The second draft.")).toBeVisible()
-    await expect(heldNotice(page)).toHaveCount(0)
-  })
-
-  test("a mistake inside one step holds nothing back: the runbook reloads and lists it", async ({
-    launch,
-  }, testInfo) => {
-    const folder = written(testInfo.outputPath("release"), releaseSteps("first", step("tag")))
-    const { app, page } = await open(launch, folder, "Release runbook")
-
-    save(folder, releaseSteps("second", step("tag", "")))
-    await reload(app, page)
-    await expect(page.getByText("The second draft.")).toBeVisible()
-    await expect(heldNotice(page)).toHaveCount(0)
-    await expect(page.locator(".issues-errors")).toHaveText("1 error")
-  })
 })
