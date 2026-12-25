@@ -775,6 +775,24 @@ describe("detecting a credential", () => {
     )
   })
 
+  it("tells an action on a sign-in with a configuration error that it is misconfigured", async () => {
+    await withCloud('<CloudLogin id="cloud" detect="later" />', { cloud: cloud() }, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.status("cloud")).toEqual({ _tag: "Misconfigured" })
+        for (const action of [
+          { _tag: "SignIn", method: "sso", fields: {} },
+          { _tag: "SignOut" },
+          { _tag: "CheckAgain" },
+        ] as const)
+          expect(yield* rb.act("cloud", action)).toEqual({
+            _tag: "NotAllowed",
+            state: "Misconfigured",
+          })
+      }),
+    )
+    expect(callsOf("cloud")).toEqual([])
+  })
+
   it("falls through to manual auth when nothing is found", async () => {
     await withCloud('<CloudLogin id="cloud" method="sso" />', { cloud: cloud() }, (rb) =>
       Effect.gen(function* () {
@@ -2828,6 +2846,25 @@ describe("confirming a found login", () => {
     )
     expect(movesOf("cloud")).toEqual(["Detecting", "Found", "Confirming", "Ready"])
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
+  })
+
+  it("is blocked by a changed form it reads, though a login was found", async () => {
+    await withCloud(
+      runbookOf(
+        '<Form id="config">\n```yaml\n- name: role\n  type: string\n  default: ops\n```\n</Form>',
+        '<CloudLogin id="cloud" title="As {{ .inputs.role }}" inputsId="config" />',
+      ),
+      { cloud: cloud({ detect: () => found(who("111")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.set("config", { role: "dev" })
+          expect(yield* rb.status("cloud")).toEqual({
+            _tag: "Blocked",
+            by: [{ _tag: "Unsubmitted", block: blockId("config") }],
+          })
+        }),
+    )
   })
 
   it("takes only Cancel while confirming, and the check goes on", async () => {
