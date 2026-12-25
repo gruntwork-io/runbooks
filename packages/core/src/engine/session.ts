@@ -30,7 +30,6 @@ import type {
   BlockId,
   BlockOutputs,
   Choice,
-  CredentialRequest,
   FormOutputDecls,
   GitCredentialRef,
   LookupBadRequest,
@@ -102,17 +101,10 @@ import {
   type Outcome,
 } from "@runbooks/blocks-core/status"
 import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
-import { CredentialAction, holdsRun, machineLogin, targetText } from "../credential/lifecycle.ts"
-import {
-  holdContaining,
-  holdDifferences,
-  type HeldRequest,
-  maskRequest,
-  revealRequest,
-} from "../credential/heldRequest.ts"
+import { CredentialAction, holdsRun, targetText } from "../credential/lifecycle.ts"
+import { type HeldRequest, maskRequest, revealRequest } from "../credential/heldRequest.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { ShownState } from "../credential/shownState.ts"
-import type { IdentityKind } from "../credential/provider.ts"
 import { type ConfigError, ConfigWarning, MAX_ERRORS, type Span } from "../document/configError.ts"
 import { type FoundError, FoundErrors } from "../document/foundErrors.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
@@ -133,14 +125,12 @@ import { type FileFact, type RunbookFolderRead, sameCopy } from "../document/fil
 import {
   type FillSources,
   fill,
-  fillEncodedProps,
   fillJson,
   fillMarkdown,
   fillProps,
   isJsonObject,
   jsonHoldsReference,
   type FilledMarkdown,
-  type FilledProps,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
@@ -148,7 +138,6 @@ import { type PatternScope, withPatternScope } from "../domain/boilerplate/goReg
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { refusedName } from "../document/writtenNames.ts"
-import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
 import { tickedItemsIn, tickedTree } from "../document/ticks.ts"
 import { nearest } from "../document/nearest.ts"
@@ -157,7 +146,6 @@ import { noListOf } from "../document/suggestParents.ts"
 import { blockName } from "../document/graph.ts"
 import {
   namedFileLocation,
-  onlyShows,
   pointSpan,
   isShownShared,
   runbookHash,
@@ -315,12 +303,12 @@ import {
   type ProviderNetwork,
   type SourceRun,
 } from "./credentials.ts"
-import { type RoleRead, roleIdOf } from "./roleIds.ts"
 import { statusOf as credentialStatus } from "./credentialMachine.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
 import { makeFormReads } from "./sessionReads/forms.ts"
 import { makePass, NONE_SUPPOSED } from "./sessionReads/pass.ts"
+import { makeSignInReads } from "./sessionReads/signIns.ts"
 import { makeSuggestions } from "./suggestions.ts"
 import {
   type BaseEnvironment,
@@ -406,8 +394,6 @@ const cutNote = (cut: number): string =>
   ` … [Runbooks cut the rest of this line: ${cut} characters]`
 
 const CUT_LINE_KEEPS = LIMITS.maxLogLineLength - cutNote(Number.MAX_SAFE_INTEGER).length
-
-const templateAt = (text: string): number => Math.max(templateExpressionAt(text), 0) + 1
 
 /** At least this many, or `LIMITS.maxValues` for each field the forms hold, if more. */
 const VALUE_RENDERS_KEPT = 1_024
@@ -937,61 +923,6 @@ export const runbookFolderOf = (
   files: read?._tag === "Read" ? Option.some(read.files) : Option.none(),
   placeOf: (file) => placeIn(path, nodePath.resolve(path, file)),
 })
-
-const withEnvPrefix = (
-  request: CredentialRequest,
-  prefix: EnvPrefix | undefined,
-): CredentialRequest =>
-  prefix === undefined
-    ? request
-    : {
-        ...request,
-        detect: [
-          { kind: "env", prefix: Option.some(prefix) },
-          ...request.detect.filter(
-            (source) => !(source.kind === "env" && Option.getOrUndefined(source.prefix) === prefix),
-          ),
-        ],
-      }
-
-const notedReads = (sources: FillSources, found: Set<string>): FillSources => ({
-  input: (path, decides) => {
-    const value = sources.input(path, decides)
-    if (Redacted.isRedacted(value)) found.add(templateText(Redacted.value(value)))
-    return value
-  },
-  output: (block, key, decides) => {
-    const value = sources.output(block, key, decides)
-    if (Redacted.isRedacted(value)) found.add(Redacted.value(value))
-    return value
-  },
-})
-
-const waitsMessage = (reference: Reference): string =>
-  reference._tag === "Output"
-    ? `waits for the outputs of block ${reference.block}, which has not given them yet.`
-    : `waits for the field ${reference.path[0] ?? ""}, which is not done: it is still rendering, waits for an output, or has an error.`
-
-/** What a credential block's props are with each one that read a sensitive value shown masked, or undefined where a prop is no plain string. They are not decoded again, so a credential block's `request` must take any text in a string prop, `<redacted>` among it. */
-const maskedPropsOf = (
-  node: ConfiguredNode,
-  props: unknown,
-  sensitive: ReadonlyArray<string>,
-  sources: FillSources,
-): unknown => {
-  const shown = fillEncodedProps(node.block.props, node.props, sources, [], "show")
-  if (Result.isFailure(shown)) return undefined
-  const { entries } = shown.success
-  if (!Predicate.isObject(props) || !Predicate.isObject(entries)) return undefined
-  const masked: { [prop: string]: unknown } = { ...props }
-  for (const prop of sensitive) {
-    const used = props[prop]
-    const text = entries[prop]
-    if (typeof used !== "string" || typeof text !== "string") return undefined
-    masked[prop] = text
-  }
-  return masked
-}
 
 const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
   Option.match(at.repository, { onNone: () => ({}), onSome: (ref) => ({ REPO_FILES: ref.path }) })
@@ -3746,38 +3677,6 @@ const openSession = Effect.fnUntraced(function* (
     return Arr.dedupeWith(listed, sameBlocker)
   }
 
-  const rolesOfCredential = (
-    credential: ConfiguredCredential,
-    sources: FillSources = fillSourcesOf(credential.node, signInFormAt),
-  ): ReadonlyArray<RoleRead> => {
-    const { reach } = credential.block
-    if (reach === undefined) return []
-    return reach.roles(credential.node.props).map((role) => ({
-      role,
-      id: roleIdOf(role, sources, reach.idProblem),
-    }))
-  }
-
-  const rolesNeededBy = (
-    slot: Slot,
-  ): ReadonlyArray<{
-    readonly signIn: ConfiguredCredential
-    readonly wanted: ReadonlyArray<string>
-  }> => {
-    const node = configuredAs(slot.node, "task")
-    if (node === undefined) return []
-    return (node.shared.envFrom ?? []).flatMap(({ id: block, needs }) => {
-      const target = runbook().slots.find((candidate) => candidate.id === block)
-      const signIn = target === undefined ? undefined : runbook().credentialSlotAt.get(target.index)
-      return signIn === undefined || needs === undefined ? [] : [{ signIn, wanted: needs.names }]
-    })
-  }
-
-  const ignoresTargetsOf = (state: {
-    readonly identity: { readonly kind: IdentityKind }
-  }): boolean =>
-    options.machineLoginTargets === "ignore" && machineLogin(state.identity.kind) !== undefined
-
   const targetBlockersOf = (slot: Slot): ReadonlyArray<Blocker> =>
     rolesNeededBy(slot).flatMap(({ signIn, wanted }) => unreachedIn(slot, signIn, wanted))
 
@@ -4939,82 +4838,6 @@ const openSession = Effect.fnUntraced(function* (
     })
     movedPlaces.clear()
     return changes
-  }
-
-  const credentialPropsOf = (
-    { node }: ConfiguredCredential,
-    sources: FillSources,
-  ): Result.Result<FilledProps<unknown>, PropError> => {
-    const filled = fillProps(node.block.props, node.props, sources, [], "use")
-    if (Result.isFailure(filled)) {
-      const { prop, message } = filled.failure
-      return Result.fail(new PropError({ prop, message: `is refused once filled: ${message}` }))
-    }
-    const read = ({ prop }: { readonly prop: string }) => !onlyShows(node.block, prop)
-    const unread = filled.success.missing.filter(read)
-    const missing = unread.find(({ waits }) => waits === undefined) ?? unread[0]
-    if (missing !== undefined)
-      return Result.fail(
-        new PropError({
-          prop: missing.prop,
-          message:
-            missing.waits === undefined
-              ? `reads ${missing.written}, which has no value.`
-              : waitsMessage(missing.waits),
-        }),
-      )
-    const [templated] = filled.success.templated.filter(read)
-    if (templated === undefined) return Result.succeed(filled.success)
-    const where = filled.success.sensitive?.includes(templated.prop)
-      ? ""
-      : ` at character ${templateAt(templated.text)}`
-    return Result.fail(
-      new PropError({
-        prop: templated.prop,
-        message: `is refused once filled: it still holds {{ }}${where}, which nothing fills in.`,
-      }),
-    )
-  }
-
-  const credentialRequestOf = (slot: Slot): Result.Result<HeldRequest, PropError> => {
-    const credential = runbook().credentialSlotAt.get(slot.index)
-    if (credential === undefined) throw bugInRunbooksError(`${slot.id} is not a credential block`)
-    const { node } = credential
-    const read = new Set<string>()
-    const sources = notedReads(fillSourcesOf(node, signInFormAt), read)
-    return Result.map(credentialPropsOf(credential, sources), (filled) => {
-      const requestFrom = (props: unknown) =>
-        withEnvPrefix(node.block.request(props), options.envPrefixes.get(slot.id))
-      const use = requestFrom(filled.value)
-      if (filled.sensitive === undefined) return use
-      const shown = maskedPropsOf(node, filled.value, filled.sensitive, sources)
-      return (
-        (shown === undefined ? undefined : holdDifferences(use, requestFrom(shown))) ??
-        holdContaining(use, Array.from(read))
-      )
-    })
-  }
-
-  const credentialSecretsOf = (block: BlockId): ReadonlyArray<string> => {
-    const target = runbook().slots.find((candidate) => candidate.id === block)
-    const credential =
-      target === undefined ? undefined : runbook().credentialSlotAt.get(target.index)
-    if (credential === undefined) return []
-    const { node } = credential
-    const read = new Set<string>()
-    const sources = notedReads(fillSourcesOf(node, signInFormAt), read)
-    fillProps(node.block.props, node.props, sources, [], "use")
-    for (const { id: role } of rolesOfCredential(credential, sources))
-      if (role._tag === "Known" && Redacted.isRedacted(role.id)) read.add(Redacted.value(role.id))
-    return Array.from(read)
-  }
-
-  const credentialInstructionOf = (slot: Slot): Instruction | undefined => {
-    const credential = runbook().credentialSlotAt.get(slot.index)
-    if (credential === undefined) return undefined
-    const { block, props } = credential.node
-    const filled = fillProps(block.props, props, fillSourcesOf(credential.node, signInFormAt))
-    return block.instruction(Result.isSuccess(filled) ? filled.success.value : props)
   }
 
   const readsFor = (slot: Slot): TaskReads => {
@@ -6267,6 +6090,14 @@ const openSession = Effect.fnUntraced(function* (
     earlierRunOf: (slot) => earlierRunOf(slot),
     declaresSensitive: (slot, key) => declaresSensitive(slot, key),
   })
+  const {
+    rolesOfCredential,
+    rolesNeededBy,
+    ignoresTargetsOf,
+    credentialRequestOf,
+    credentialSecretsOf,
+    credentialInstructionOf,
+  } = makeSignInReads({ options, runbook, signInFormAt, fillSourcesOf })
 
   const saving = yield* makeSaving({
     rows: ROWS,
