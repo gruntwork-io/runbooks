@@ -2334,8 +2334,10 @@ const openSession = Effect.fnUntraced(function* (
   const tally = yield* SessionWork
   let instructionModeNow = false
   const instructionMode = () => instructionModeNow
-  let editedPolicy: EditedFiles = "template"
-  let autoAccepting = false
+  let editedPolicyNow: EditedFiles = "template"
+  const editedPolicy = () => editedPolicyNow
+  let autoAcceptingNow = false
+  const autoAccepting = () => autoAcceptingNow
   const policyAndAccepting = Effect.zip(options.editedFiles, options.autoAccept)
   const opening = yield* readBlocks(
     options.runbook.document,
@@ -3016,7 +3018,7 @@ const openSession = Effect.fnUntraced(function* (
     const written = wroteAt(index)?.written
     const blockRecord = recordAt(index)
     const had = keepsOf(index, render.output)
-    const now = keptBy(render.read, had, editedPolicy, adding)
+    const now = keptBy(render.read, had, editedPolicy(), adding)
     if (writtenIn(written, render.output) === undefined) {
       if (now.size === 0) blockRecord.keptElsewhere.delete(render.output)
       else blockRecord.keptElsewhere.set(render.output, now)
@@ -3048,10 +3050,10 @@ const openSession = Effect.fnUntraced(function* (
       blockRecord.readsChanged = withoutPerson(blockRecord.readsChanged)
       return
     }
-    const left = leftBy(render.read, keeping, editedPolicy)
+    const left = leftBy(render.read, keeping, editedPolicy())
     if (writesBeyond(render.read, left)) return
     const slot = runbook().slotAt.get(index)
-    if (autoAccepting && slot !== undefined && autoAcceptable(slot)) {
+    if (autoAccepting() && slot !== undefined && autoAcceptable(slot)) {
       blockRecord.held = heldLeft(render.read, left, keeping)
       if (byPerson) blockRecord.wroteNothing = true
     }
@@ -3923,8 +3925,8 @@ const openSession = Effect.fnUntraced(function* (
     Effect.clockWith((clock) =>
       Effect.zipWith(options.instructionMode, policyAndAccepting, (on, [policy, accepting]) => {
         instructionModeNow = on
-        editedPolicy = policy
-        autoAccepting = accepting
+        editedPolicyNow = policy
+        autoAcceptingNow = accepting
         const events: EngineEvent[] = []
         const emit = (event: EngineEvent) => {
           movedBy(event)
