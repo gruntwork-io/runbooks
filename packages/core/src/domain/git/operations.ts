@@ -96,7 +96,7 @@ export const couldNotStart = (
     Effect.map((there) =>
       there
         ? `Runbooks could not start ${command}. Install Git and try again.`
-        : `The folder ${folder} is gone, so Runbooks could not start git in it. Clone the repository there again, then try again.`,
+        : `The repository's folder is gone. Clone the repository again, then try again. The folder was ${folder}.`,
     ),
   )
 

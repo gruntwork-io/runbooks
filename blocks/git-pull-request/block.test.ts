@@ -3027,7 +3027,7 @@ describe("GitPullRequest's run", () => {
 
   it("says the repository's folder is gone where git can't start in it, and to install Git only where it is there", async () => {
     const cannotStart = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
-    const gone = `The folder ${REPO} is gone, so Runbooks could not start git in it. Clone the repository there again, then try again.`
+    const gone = `The repository's folder is gone. Clone the repository again, then try again. The folder was ${REPO}.`
     const install = "Runbooks could not start git. Install Git and try again."
     const lead = `Runbooks could not read the origin of the repository at ${REPO}, so nothing was committed.`
     const values = { values: { branchName: "add-vpc" } }

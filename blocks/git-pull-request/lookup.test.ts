@@ -189,6 +189,7 @@ const withLookups = <A>(
   options: {
     readonly appTrust?: SystemTrustShape
     readonly world?: World
+    readonly workingFolders?: string
   } = {},
 ): Promise<A> => {
   const { appTrust, world } = options
@@ -319,7 +320,7 @@ const withLookups = <A>(
       GitHubPullRequest: gitHubPullRequest,
     },
     appVersion: "0.31.0",
-    workingFolders: "/work",
+    workingFolders: options.workingFolders ?? "/work",
     stateFolders: "/state",
     processEnvironment: {},
   }).pipe(
@@ -809,12 +810,31 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
                 expect(message).toBe("Runbooks could not start git. Install Git and try again.")
               else
                 expect(message).toMatch(
-                  /^The folder \S+\/infra is gone, so Runbooks could not start git in it\. /,
+                  /^The repository's folder is gone\. .* The folder was \S+\/infra\.$/,
                 )
             }
           }),
         { world: { status: [], ahead: () => Effect.succeed(0), originUnread, folderThere } },
       )
+  })
+
+  it("keeps what to do about a folder that is gone where its path is long enough to be cut", async () => {
+    const originUnread = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
+    const workingFolders = `/${"deep/".repeat(60)}work`
+    await withLookups(
+      never,
+      ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          const failed = yield* Effect.flip(ask("pr-gh", LABELS))
+          const message = failed instanceof LookupFailed ? failed.message : ""
+          expect(message).toStartWith(
+            "The repository's folder is gone. Clone the repository again, then try again. The folder was /deep/",
+          )
+          expect(message).toEndWith("…")
+        }),
+      { world: { status: [], ahead: () => Effect.succeed(0), originUnread }, workingFolders },
+    )
   })
 
   it("is refused to an agent, which sends no request to a forge", async () => {
