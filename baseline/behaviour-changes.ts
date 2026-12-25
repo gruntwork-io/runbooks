@@ -489,7 +489,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "It looks at that host alone and offers what it finds there to confirm with Use this login; nothing found leaves the form on the host picked. Switch host's form looks at none",
     unpinned:
-      "No baseline fixture can pick a host, and the old e2e spec that picks one (electron/e2e/vcs-auth.spec.ts:391's restart) checks only its recent badge, which recentHosts drops. packages/core/src/engine/credentials.test.ts, packages/app-renderer/src/authView.test.tsx and e2e/git-auth.spec.ts test the new behaviour.",
+      "No baseline fixture can pick a host, and the old e2e spec that picks one (electron/e2e/vcs-auth.spec.ts:391's restart) checks only its recent badge, which recentHosts drops. packages/core/src/engine/credentials.test.ts and packages/app-renderer/src/authView.test.tsx test the new behaviour, and e2e/git-auth.spec.ts a host picked where nothing is found.",
   },
   sensitiveFileNames: {
     before:

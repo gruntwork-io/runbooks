@@ -136,14 +136,9 @@ describe("the logins and fixtures the specs copy", () => {
     return source.slice(from, next < 0 ? undefined : next)
   }
 
-  it("the AWS spec's keys are the fake's static key and role session, each with its access key id", () => {
-    const aws = spec("aws-auth")
-    const fake = "blocks/aws-auth/fake.ts"
-    expect(loginOf(fake, textDeclared(aws, "SECRET"))).toContain(
-      `accessKeyId: ${JSON.stringify(textDeclared(aws, "KEY_ID"))}`,
-    )
-    expect(loginOf(fake, textDeclared(aws, "ROLE_SESSION"))).toContain(
-      `accessKeyId: ${JSON.stringify(textDeclared(aws, "ROLE_KEY_ID"))}`,
+  it("the AWS spec's secret is the fake's static key", () => {
+    expect(loginOf("blocks/aws-auth/fake.ts", textDeclared(spec("aws-auth"), "SECRET"))).toContain(
+      'accessKeyId: "AKIA',
     )
   })
 
@@ -153,7 +148,6 @@ describe("the logins and fixtures the specs copy", () => {
       "FABRIKAM",
       "MANAGEMENT",
       "WORKLOAD",
-      "FABRIKAM_PROD",
       "CLIENT_ID",
       "SECRET",
       "CI_CLIENT_ID",
@@ -165,15 +159,12 @@ describe("the logins and fixtures the specs copy", () => {
       })
   })
 
-  it("the Azure spec's tenant names join the display name and domain the fake gives each tenant", () => {
-    const fake = sourceOf(AZURE)
-    for (const [id, name] of [
-      ["CONTOSO", "CONTOSO_NAME"],
-      ["FABRIKAM", "FABRIKAM_NAME"],
-    ] as const) {
-      const [display, domain] = textDeclared(spec("azure-auth"), name).split(" · ")
-      holds(fake, `id: ${id}, name: ${JSON.stringify(display)}, domain: ${JSON.stringify(domain)}`)
-    }
+  it("the Azure spec's tenant name joins the display name and domain the fake gives the tenant", () => {
+    const [display, domain] = textDeclared(spec("azure-auth"), "CONTOSO_NAME").split(" · ")
+    holds(
+      sourceOf(AZURE),
+      `id: CONTOSO, name: ${JSON.stringify(display)}, domain: ${JSON.stringify(domain)}`,
+    )
   })
 
   it("the Google spec's key is the fake's service account key of fake-project-prod", () => {

@@ -164,12 +164,13 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "git-auth": {
     spec: "git-auth.spec.ts",
-    opens: ["detect", "misconfigured", "other-instance", "values"],
+    opens: ["detect", "misconfigured", "other-instance"],
     how: "in the app's dev mode, where a person signs the blocks in, and other-instance outside it, at GitHub's stand-in",
     unopened: {
       methods: NOT_OPENED_YET,
       prefixed: NOT_OPENED_YET,
       "provider-from-input": NOT_OPENED_YET,
+      values: SIGN_INS,
     },
   },
   "git-clone": {
