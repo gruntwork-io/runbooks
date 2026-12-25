@@ -10,6 +10,7 @@ import { fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -17,6 +18,7 @@ const { act, cleanup, fireEvent, render, screen } = await import("@testing-libra
 const { variantViewKey, views } = await import("@runbooks/blocks/viewMap")
 const { FollowingContext, followingOf } = await import("../following.ts")
 const { RunbookMarkdown: Markdown } = await import("../runbookMarkdown.tsx")
+quickTimers()
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -225,6 +227,7 @@ describe("an embedded page written inside a step", () => {
       }),
     )
     await rest()
+    await act(() => Bun.sleep(100))
     expect(step.sent()).toEqual([{ zone: "b" }])
   })
 })

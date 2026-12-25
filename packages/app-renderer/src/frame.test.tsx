@@ -38,6 +38,7 @@ import { installClipboard, installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -48,6 +49,7 @@ const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { TrustAsked } = await import("./trustPrompt.tsx")
 const { act: inReact, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+quickTimers()
 
 const ANNOUNCED_AFTER_MILLIS = 150
 const REST_MILLIS = 400
@@ -594,9 +596,9 @@ describe("a block's id", () => {
     )
   const CHECK_GIT = placed({ id: "check_git", idAsWritten: "check-git", title: "Check Git" })
   const badge = () => screen.getByRole("button", { name: "Copy block ID" })
-  const rest = () =>
+  const rest = (millis = REST_MILLIS) =>
     new Promise<void>((resolve) => {
-      setTimeout(resolve, REST_MILLIS)
+      setTimeout(resolve, millis)
     })
 
   it("shows a small ID at the block's top right, which names the id as written, and no step mark or tag", () => {
@@ -624,7 +626,7 @@ describe("a block's id", () => {
     await rest()
     expect(badge().textContent).toBe("ID")
     await user.hover(badge())
-    await rest()
+    await rest(REST_MILLIS - 50)
     expect(badge().textContent).toBe("IDcheck-git")
     expect(badge().querySelector(".lucide-copy")).not.toBeNull()
     await user.unhover(badge())
@@ -645,7 +647,8 @@ describe("a block's id", () => {
     shown(CHECK_GIT)
     await user.click(badge())
     expect(written).toEqual(["check-git"])
-    const copied = await screen.findByRole("button", { name: "Copied block ID" })
+    await inReact(() => Bun.sleep(1_900))
+    const copied = screen.getByRole("button", { name: "Copied block ID" })
     expect(copied.textContent).toBe("IDcheck-git")
     expect(copied.querySelector(".lucide-check")).not.toBeNull()
   })

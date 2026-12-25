@@ -6,15 +6,16 @@ import { fixturePlan, recordedSummaries, type PlanDirFile } from "../test-utils/
 import type { ReactNode } from "react"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom } from "../testDom.ts"
+import { quickTimers, realTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, fireEvent, render, screen, waitFor, within } =
-  await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { ViewPlan } = await import("./viewPlan.tsx")
 const { classesOf, nameOf, textOf } = await import("../test-utils/domText.ts")
 const { pathCopying } = await import("../system/pathCopying.ts")
+quickTimers()
 
 const wrapper = ({ children }: { readonly children: ReactNode }) => (
   <PathCopyingContext value={pathCopying("linux")}>{children}</PathCopyingContext>
@@ -157,6 +158,7 @@ const queryDetail = (name: string) => screen.queryByRole("region", { name })
 
 /** Clicks by fireEvent: user-event waits on a real setTimeout(0), which the fake clock would hold. */
 async function sayingAfterCopy(ms: number) {
+  realTimers()
   jest.useFakeTimers()
   try {
     render(<ViewPlan {...propsOf(stack())} />, { wrapper })
@@ -3201,7 +3203,10 @@ describe("ViewPlan", () => {
         "Copied terraform_data.managed_identity",
       )
       expect(classesOf(copy.querySelector("svg"))).toContain("text-success")
-      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), { timeout: 3000 })
+      await act(() => Bun.sleep(1_400))
+      expect(screen.queryByRole("tooltip")).not.toBeNull()
+      await act(() => Bun.sleep(200))
+      expect(screen.queryByRole("tooltip")).toBeNull()
       expect(classesOf(copy.querySelector("svg"))).not.toContain("text-success")
     })
 

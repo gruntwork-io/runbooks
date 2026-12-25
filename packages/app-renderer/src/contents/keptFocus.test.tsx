@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import type { EngineClient } from "@runbooks/core/protocol"
 import { installDom } from "../testDom.ts"
 import type { ContentsRow } from "./rows.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -10,6 +11,7 @@ const { userEvent } = await import("@testing-library/user-event")
 const { makeWindowCommands, WindowCommandsContext } = await import("../palette/windowCommands.ts")
 const { ContentsPanel } = await import("./contentsPanel.tsx")
 const { ignoreRepeatedClicks } = await import("@runbooks/ui/repeated-clicks")
+quickTimers()
 afterEach(cleanup)
 
 const step = (index: number, name: string): ContentsRow => ({

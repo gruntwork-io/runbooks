@@ -32,6 +32,7 @@ import {
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { runOnQuickClock } from "@runbooks/core/test-utils/quickClock"
 import { memorySessionDatabase } from "@runbooks/core/test-utils/TestSessionDatabase"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -212,7 +213,7 @@ const withSession = <A>(
 ): Promise<A> => {
   const fs = options.fs ?? fileSystemOf(runbook)
   const { shape, calls } = renderer()
-  return Effect.runPromise(
+  return runOnQuickClock(
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person")

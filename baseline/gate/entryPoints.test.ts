@@ -588,11 +588,7 @@ describe("bun baseline/gate/fakes.ts", () => {
     TEST_WITHIN,
   )
 
-  const PROOFS_READ = [
-    "resources/plugins.lock",
-    "blocks/aws-auth/testdata/detect/runbook.mdx",
-    "blocks/command/testdata/close/scripts/stuck.sh",
-  ]
+  const PROOFS_READ = ["resources/plugins.lock", "blocks/aws-auth/testdata/detect/runbook.mdx"]
 
   it(
     "exits 1 for an entry that imports the fake provider past no guard, naming the entry and the fake, with no other fault",

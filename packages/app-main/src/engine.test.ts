@@ -26,9 +26,11 @@ import { type EngineClient, LIMITS, type SessionId, type WatchMode } from "@runb
 import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { Platform } from "@runbooks/core/plugin/transport"
+import { onNotingClock } from "@runbooks/core/test-utils/notingClock"
 import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { asCredential, asForm, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
+import { PREVIEW_DEADLINE_MILLIS } from "@runbooks/platform-node/layers/NodePreviewParser"
 import { appEngine, fakeCredentialsOn } from "./engine.ts"
 import { appTrash } from "./sessions/trash.ts"
 import { cliActions } from "./system/cliInstallDialogs.ts"
@@ -38,14 +40,6 @@ const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testd
 const TRAP_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/trap")
 const CLOSE_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/close")
 const STUCK = ["one", "two", "three"].map((id) => Schema.decodeSync(BlockId)(id))
-const TRAP_MS =
-  Number(
-    /cleanup\(\) \{\s+sleep (\d+)/.exec(
-      readFileSync(path.join(CLOSE_FIXTURE, "scripts/stuck.sh"), "utf8"),
-    )?.[1],
-  ) * 1000
-const CLOSE_WITHIN_MS = 4000
-const ENGINE_CLOSE_WITHIN_MS = 3500
 
 let folder: string
 beforeEach(() => {
@@ -71,6 +65,13 @@ const runStuck = (client: EngineClient, blocks: ReadonlyArray<BlockId>) =>
     return session
   })
 
+/** The environment in which each of `scripts` scripts, once stopped, waits for the others to be. */
+const stoppedTogether = (scripts: number) => {
+  const stopping = path.join(folder, "stopping")
+  mkdirSync(stopping)
+  return { CLOSE_RUNS_FOR: "300", CLOSE_STOPPING: stopping, CLOSE_SCRIPTS: String(scripts) }
+}
+
 const stoppedIn = (session: string) =>
   readdirSync(path.join(userData(), "v1", "sessions", "dirs", session)).filter((file) =>
     file.startsWith("stopped-"),
@@ -94,23 +95,22 @@ const missingWasm = () => path.join(folder, "no-boilerplate", "wasm")
 const pluginBin = () => path.join(folder, "plugin-bin")
 const PLUGINS_MISSING = "Reinstall the test app's plugins."
 
-const withClient = <A>(
+const inEngine = <A>(
   use: (client: EngineClient) => Effect.Effect<A, unknown>,
-  options: ClientOptions = {},
-): Promise<A> => {
+  options: Omit<ClientOptions, "startsAt"> = {},
+): Effect.Effect<A, unknown> => {
   const {
     env = {},
     watch = "off",
     packaged = true,
     cipherKey = 1,
-    startsAt,
     trash,
     remoteRunbooks,
     cliInstaller,
     pathPicker,
     vendoredWasm = false,
   } = options
-  const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
+  return Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
       appEngine({
         systemTrust: unchangedSystemTrust,
@@ -141,6 +141,13 @@ const withClient = <A>(
       }),
     ),
   )
+}
+
+const withClient = <A>(
+  use: (client: EngineClient) => Effect.Effect<A, unknown>,
+  { startsAt, ...options }: ClientOptions = {},
+): Promise<A> => {
+  const program = inEngine(use, options)
   return Effect.runPromise(
     startsAt === undefined
       ? program
@@ -636,28 +643,33 @@ describe("the app's engine", () => {
   // `]` x 65,536 took 15 s to read on the engine's thread under Node 24 and 19 s under Bun, stalling it.
   it("reads a person's preview off its own thread: it answers another command meanwhile, and refuses a text that takes seconds to read within a few", async () => {
     const text = "]".repeat(LIMITS.maxPreviewMarkdownChars)
-    const { outcome, answeredAfter, previewedAfter } = await withClient((client) =>
-      Effect.gen(function* () {
-        const started = performance.now()
-        const preview = yield* Effect.forkChild(
-          client.PreviewMarkdown({ text }).pipe(
-            Effect.as("drawn"),
-            Effect.catchTag("MarkdownNotPreviewed", ({ reason }) => Effect.succeed(reason)),
-          ),
-        )
-        yield* Effect.sleep("300 millis")
-        yield* client.GetSettings()
-        const answered = performance.now() - started
-        return {
-          outcome: yield* Fiber.join(preview),
-          answeredAfter: answered,
-          previewedAfter: performance.now() - started,
-        }
-      }),
+    const { busyMillis, meanwhile, refused } = await Effect.runPromise(
+      onNotingClock(({ clock, waitBegins }) =>
+        inEngine((client) =>
+          Effect.gen(function* () {
+            const asked = process.threadCpuUsage()
+            const preview = yield* Effect.forkChild(Effect.flip(client.PreviewMarkdown({ text })))
+            yield* waitBegins(PREVIEW_DEADLINE_MILLIS)
+            yield* client.GetSettings()
+            const { user, system } = process.threadCpuUsage(asked)
+            const previewed = preview.pollUnsafe()
+            yield* clock.adjust(PREVIEW_DEADLINE_MILLIS)
+            return {
+              busyMillis: (user + system) / 1_000,
+              meanwhile: previewed,
+              refused: yield* Fiber.join(preview),
+            }
+          }),
+        ),
+      ),
     )
-    expect(outcome).toBe("tooSlow")
-    expect(answeredAfter).toBeLessThan(1_000)
-    expect(previewedAfter).toBeLessThan(5_000)
+    expect(busyMillis).toBeLessThan(1_000)
+    expect(meanwhile).toBeUndefined()
+    expect(refused).toMatchObject({
+      _tag: "MarkdownNotPreviewed",
+      reason: "tooSlow",
+      message: expect.stringContaining("took over 2 seconds"),
+    })
   }, 60_000)
 
   it("keeps its settings in settings.json, in the user data folder", async () => {
@@ -866,44 +878,26 @@ describe("the app's engine", () => {
       expect(existsSync(path.dirname(file))).toBe(false)
   })
 
-  it("bounds a close between one trap and the traps stopped in turn", () => {
-    expect(TRAP_MS).toBeLessThan(ENGINE_CLOSE_WITHIN_MS)
-    expect(2 * TRAP_MS).toBeGreaterThan(ENGINE_CLOSE_WITHIN_MS)
-    expect(TRAP_MS).toBeLessThan(CLOSE_WITHIN_MS)
-    expect(STUCK.length * TRAP_MS).toBeGreaterThan(CLOSE_WITHIN_MS)
-  })
-
   it("stops a closing session's running scripts at once, each with its grace", async () => {
     const closed = await withClient(
       (client) =>
-        Effect.gen(function* () {
-          const session = yield* runStuck(client, STUCK)
-          const began = Date.now()
-          yield* client.CloseSession({ session })
-          return { session, took: Date.now() - began }
-        }),
-      { env: { CLOSE_RUNS_FOR: "300" } },
+        Effect.tap(runStuck(client, STUCK), (session) => client.CloseSession({ session })),
+      { env: stoppedTogether(3) },
     )
-    expect(stoppedIn(closed.session)).toHaveLength(3)
-    expect(closed.took).toBeLessThan(CLOSE_WITHIN_MS)
+    expect(stoppedIn(closed)).toHaveLength(3)
   }, 30_000)
 
   it("stops every session's running scripts at once when the engine closes", async () => {
-    let began = 0
     const sessions = await withClient(
       (client) =>
         Effect.gen(function* () {
-          const opened = [
+          return [
             yield* runStuck(client, STUCK.slice(0, 1)),
             yield* runStuck(client, STUCK.slice(0, 1)),
           ]
-          began = Date.now()
-          return opened
         }),
-      { env: { CLOSE_RUNS_FOR: "300" } },
+      { env: stoppedTogether(2) },
     )
-    const took = Date.now() - began
     for (const session of sessions) expect(stoppedIn(session)).toHaveLength(1)
-    expect(took).toBeLessThan(ENGINE_CLOSE_WITHIN_MS)
   }, 30_000)
 })

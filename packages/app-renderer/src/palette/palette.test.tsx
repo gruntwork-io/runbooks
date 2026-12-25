@@ -34,6 +34,7 @@ import type {
 } from "./commands.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 import { makeNotKeptStore } from "../hidden.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 // jsdom's platform is not macOS, so the shortcut is Ctrl+K.
 const uninstall = installDom()
@@ -54,6 +55,7 @@ const { customCaCommands, makeDialogOpener } = await import("../system/customCaD
 const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { pageSources } = await import("../pageSources.ts")
 const { makeRunLogStore } = await import("../logs/runLog.ts")
+quickTimers()
 afterEach(cleanup)
 
 const VIEW = { settings: SETTINGS, file: "/home/settings.json", problems: [] }
@@ -419,6 +421,7 @@ describe("the palette's commands with no runbook open", () => {
 
     await user.keyboard("{Control>}k{/Control}")
     await user.keyboard("instruction{Enter}")
+    await act(() => Bun.sleep(100))
     await waitFor(() =>
       expect(changes(main)).toEqual([
         { changes: { theme: "light" } },
@@ -445,6 +448,7 @@ describe("the palette's commands with no runbook open", () => {
 
     await user.keyboard("{Control>}k{/Control}")
     await user.keyboard("ask me{Enter}")
+    await act(() => Bun.sleep(100))
     await waitFor(() =>
       expect(changes(main)).toEqual([
         { changes: { autoAccept: false } },

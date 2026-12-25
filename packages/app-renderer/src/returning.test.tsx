@@ -18,6 +18,7 @@ import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -31,6 +32,7 @@ const { onJumped, onSaid, tellJumped, tellWaiting } = await import("./jumps.ts")
 const { find, findInPage } = await import("./find/commands.ts")
 const { landOnTrust } = await import("./step.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
+quickTimers()
 type Place = NonNullable<ReturnType<typeof takePlace>>
 
 type TreeNode = DocumentView["tree"]

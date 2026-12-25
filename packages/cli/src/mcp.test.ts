@@ -94,23 +94,26 @@ let folder: ReturnType<typeof tempFolder>
 let runbook: string
 let home: string
 
-beforeEach(() => {
-  folder = tempFolder()
-  const root = realpathSync(folder.path)
-  runbook = path.join(root, "headless")
-  home = path.join(root, "home")
-  cpSync(FIXTURE, runbook, { recursive: true })
-  mkdirSync(home)
-})
+/** For a describe whose tests run one at a time, and so can share `folder`. */
+const eachInItsFolder = () => {
+  beforeEach(() => {
+    folder = tempFolder()
+    const root = realpathSync(folder.path)
+    runbook = path.join(root, "headless")
+    home = path.join(root, "home")
+    cpSync(FIXTURE, runbook, { recursive: true })
+    mkdirSync(home)
+  })
 
-afterEach(() => {
-  folder.remove()
-})
+  afterEach(() => {
+    folder.remove()
+  })
+}
 
-const ENV = () => ({
+const ENV = (at = home) => ({
   PATH: process.env["PATH"] ?? "",
-  HOME: home,
-  TMPDIR: home,
+  HOME: at,
+  TMPDIR: at,
   BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   RUNBOOKS_FAKE_CREDENTIALS: "1",
 })
@@ -127,6 +130,8 @@ const mcpWith = (argv: ReadonlyArray<string>, input: string) =>
   })
 
 describe("runbooks mcp, headless", () => {
+  eachInItsFolder()
+
   it("runs on a fixture with the sensitive default it names", () => {
     expect(readFileSync(path.join(FIXTURE, "runbook.mdx"), "utf8")).toContain(SECRET_DEFAULT)
   })
@@ -503,79 +508,6 @@ sleep 30
       expect(existsSync(path.join(home, made, "working", session, "made"))).toBe(true)
     }, 60_000)
 
-  for (const first of ["stdin", "SIGHUP"] as const)
-    it(`lets a script's processes clean up when its terminal closes, which closes stdin and sends SIGHUP, ${first} first`, async () => {
-      const pidsFile = path.join(folder.path, "pids")
-      const cleaned = path.join(folder.path, "cleaned")
-      cpSync(STOP_FIXTURE, path.join(folder.path, "stop"), { recursive: true })
-      const child = spawn(process.execPath, [MAIN, "mcp", "stop"], {
-        env: { ...ENV(), SLEEPS_PIDS_FILE: pidsFile, SLEEPS_CLEANED_FILE: cleaned },
-        cwd: folder.path,
-      })
-      const exited = new Promise<number | null>((resolve) => {
-        child.on("close", resolve)
-      })
-      let stdout = ""
-      let stderr = ""
-      child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()))
-      child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
-      const until = async <A>(what: string, found: () => A | undefined): Promise<A> => {
-        for (const by = Date.now() + 30_000; Date.now() < by; await Bun.sleep(10)) {
-          const value = found()
-          if (value !== undefined) return value
-        }
-        throw new Error(`Gave up after 30 s waiting for ${what}. stderr: ${stderr}`)
-      }
-      const send = (message: object) =>
-        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
-      const ask = async (id: number, method: string, params: object) => {
-        send({ id, method, params })
-        return until(`${method}'s answer`, () => {
-          const answers = stdout
-            .split("\n")
-            .slice(0, -1)
-            .map((line) => JSON.parse(line))
-          return answers.find((answer) => answer.id === id)?.result
-        })
-      }
-      const pids = () =>
-        existsSync(pidsFile)
-          ? readFileSync(pidsFile, "utf8").split("\n").filter(Boolean).map(Number)
-          : []
-      const alive = (pid: number) => {
-        const stat = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
-        return /^[^Z\s]/u.test(stat.stdout)
-      }
-      try {
-        await ask(1, "initialize", {
-          protocolVersion: "2025-11-25",
-          capabilities: {},
-          clientInfo: { name: "test", version: "0" },
-        })
-        send({ method: "notifications/initialized" })
-        const listed = await ask(2, "tools/call", { name: "list_sessions", arguments: {} })
-        const { session } = listed.structuredContent.result[0]
-        await ask(3, "tools/call", { name: "run_block", arguments: { session, block: "sleeps" } })
-        const [script] = await until("the script", () => (pids().length === 4 ? pids() : undefined))
-
-        const closes = [() => child.stdin.end(), () => child.kill("SIGHUP")]
-        if (first === "SIGHUP") closes.reverse()
-        closes[0]!()
-        await until("the script to end", () => (alive(script!) ? undefined : true))
-        closes[1]!()
-        child.kill("SIGHUP")
-        expect(await exited).toBe(EXIT.success)
-        expect(stderr).not.toContain("Stopped at once")
-        expect(readFileSync(cleaned, "utf8")).toBe("cleaned\n")
-        expect(pids().filter(alive)).toEqual([])
-      } finally {
-        for (const pid of [...pids(), ...(child.exitCode === null ? [child.pid!] : [])])
-          try {
-            process.kill(pid, "SIGKILL")
-          } catch {}
-      }
-    }, 60_000)
-
   for (const [script, env] of [
     ["ends at the stop", {}],
     ["ignores the stop", { SLEEPS_IGNORE_STOP: "1" }],
@@ -659,7 +591,88 @@ sleep 30
     }, 60_000)
 })
 
+describe.concurrent("runbooks mcp, whose terminal closes while a script runs", () => {
+  for (const first of ["stdin", "SIGHUP"] as const)
+    it(`lets a script's processes clean up when its terminal closes, which closes stdin and sends SIGHUP, ${first} first`, async () => {
+      const own = tempFolder()
+      const pidsFile = path.join(own.path, "pids")
+      const cleaned = path.join(own.path, "cleaned")
+      const ownHome = path.join(own.path, "home")
+      mkdirSync(ownHome)
+      cpSync(STOP_FIXTURE, path.join(own.path, "stop"), { recursive: true })
+      const child = spawn(process.execPath, [MAIN, "mcp", "stop"], {
+        env: { ...ENV(ownHome), SLEEPS_PIDS_FILE: pidsFile, SLEEPS_CLEANED_FILE: cleaned },
+        cwd: own.path,
+      })
+      const exited = new Promise<number | null>((resolve) => {
+        child.on("close", resolve)
+      })
+      let stdout = ""
+      let stderr = ""
+      child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()))
+      child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
+      const until = async <A>(what: string, found: () => A | undefined): Promise<A> => {
+        for (const by = Date.now() + 30_000; Date.now() < by; await Bun.sleep(10)) {
+          const value = found()
+          if (value !== undefined) return value
+        }
+        throw new Error(`Gave up after 30 s waiting for ${what}. stderr: ${stderr}`)
+      }
+      const send = (message: object) =>
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
+      const ask = async (id: number, method: string, params: object) => {
+        send({ id, method, params })
+        return until(`${method}'s answer`, () => {
+          const answers = stdout
+            .split("\n")
+            .slice(0, -1)
+            .map((line) => JSON.parse(line))
+          return answers.find((answer) => answer.id === id)?.result
+        })
+      }
+      const pids = () =>
+        existsSync(pidsFile)
+          ? readFileSync(pidsFile, "utf8").split("\n").filter(Boolean).map(Number)
+          : []
+      const alive = (pid: number) => {
+        const stat = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
+        return /^[^Z\s]/u.test(stat.stdout)
+      }
+      try {
+        await ask(1, "initialize", {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "test", version: "0" },
+        })
+        send({ method: "notifications/initialized" })
+        const listed = await ask(2, "tools/call", { name: "list_sessions", arguments: {} })
+        const { session } = listed.structuredContent.result[0]
+        await ask(3, "tools/call", { name: "run_block", arguments: { session, block: "sleeps" } })
+        const [script] = await until("the script", () => (pids().length === 4 ? pids() : undefined))
+
+        const closes = [() => child.stdin.end(), () => child.kill("SIGHUP")]
+        if (first === "SIGHUP") closes.reverse()
+        closes[0]!()
+        await until("the script to end", () => (alive(script!) ? undefined : true))
+        closes[1]!()
+        child.kill("SIGHUP")
+        expect(await exited).toBe(EXIT.success)
+        expect(stderr).not.toContain("Stopped at once")
+        expect(readFileSync(cleaned, "utf8")).toBe("cleaned\n")
+        expect(pids().filter(alive)).toEqual([])
+      } finally {
+        for (const pid of [...pids(), ...(child.exitCode === null ? [child.pid!] : [])])
+          try {
+            process.kill(pid, "SIGKILL")
+          } catch {}
+        own.remove()
+      }
+    }, 60_000)
+})
+
 describe("runbooks mcp, GitAuth", () => {
+  eachInItsFolder()
+
   const detected = async (env: Record<string, string>) => {
     const proxy = await refusingProxy()
     cpSync(GIT_FIXTURE, path.join(folder.path, "git"), { recursive: true })
@@ -713,6 +726,8 @@ describe("runbooks mcp, GitAuth", () => {
 })
 
 describe("runbooks mcp, AzureAuth", () => {
+  eachInItsFolder()
+
   type Ask = (name: string, args: Record<string, unknown>) => Promise<any>
 
   const signedInAt = async (
@@ -793,6 +808,8 @@ describe("runbooks mcp, AzureAuth", () => {
 })
 
 describe("runbooks mcp, a block's view data", () => {
+  eachInItsFolder()
+
   type Call = (
     name: string,
     args: Record<string, unknown>,
@@ -992,6 +1009,8 @@ describe("runbooks mcp, a block's view data", () => {
 })
 
 describe("runbooks mcp, open_session", () => {
+  eachInItsFolder()
+
   const COMMAND_FIXTURE = path.resolve(
     import.meta.dirname,
     "../../../blocks/command/testdata/messages",
@@ -1093,6 +1112,8 @@ describe("runbooks mcp, open_session", () => {
 })
 
 describe("runbooks mcp --app", () => {
+  eachInItsFolder()
+
   const agentOf = async (args: ReadonlyArray<string>, env: Record<string, string> = {}) => {
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -1162,6 +1183,8 @@ describe("runbooks mcp --app", () => {
 })
 
 describe("runbooks mcp, refused", () => {
+  eachInItsFolder()
+
   it("refuses runbooks with --app: the app's sessions are the person's", async () => {
     const ran = await runCliForTest(["mcp", "--app", runbook], { registry, cwd: folder.path })
     expect(ran.stderr).toContain(

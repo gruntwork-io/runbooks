@@ -1,6 +1,13 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
-import { BlockView, DocumentView, SessionId, SessionView, ShownView } from "@runbooks/core/protocol"
+import {
+  BlockView,
+  DocumentView,
+  INVISIBLE_CHARACTER,
+  SessionId,
+  SessionView,
+  ShownView,
+} from "@runbooks/core/protocol"
 import { type Following, FollowingContext, OpeningContext } from "../following.ts"
 import { type Live, makeLiveStore, type Opened } from "../live.ts"
 import { type Opening, type OpeningState, SETTLED } from "../opening.ts"
@@ -15,6 +22,7 @@ import { makeTrustingStore } from "../trust.ts"
 import type { SessionRequests } from "./requests.ts"
 import { installDom } from "../testDom.ts"
 import { makeNotKeptStore } from "../hidden.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -22,6 +30,7 @@ const { OpenedNotice } = await import("./notices.tsx")
 const { makeSessionRequests } = await import("./requests.ts")
 const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+quickTimers()
 afterEach(() => {
   cleanup()
   window.sessionStorage.clear()
@@ -462,6 +471,17 @@ describe("the notice of how the session opened", () => {
         "Resumed at your next step. Last used 3 hours ago. 1 of 4 steps done. Next: Deploy it.",
       ),
     )
+  })
+
+  it("names the next step with its hidden characters shown, to a screen reader too", async () => {
+    await noticeOf(
+      { opened: resumed(), blocks: viewsOf(viewOf("greet")) },
+      { at: NEXT, steps: [["greet"], ["deploy", "Deploy\u200Bit"]] },
+    )
+    const said = "Last used 3 hours ago. 1 of 2 steps done. Next: Deploy[U+200B]it."
+    expect(paragraph()).toBe(said)
+    await waitFor(() => expect(spoken()).toBe(`Resumed at your next step. ${said}`))
+    expect(document.body.innerHTML).not.toMatch(INVISIBLE_CHARACTER)
   })
 
   it("says the work that couldn't be saved before the next step", async () => {

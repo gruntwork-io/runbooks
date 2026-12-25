@@ -4,10 +4,12 @@ import { BlockView, DocumentView, SessionView, TrustState } from "@runbooks/core
 import { type Live, makeLiveStore, type Opened } from "./live.ts"
 import type { Place } from "./place.ts"
 import { installDom } from "./testDom.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { makeOpening, movesOn } = await import("./opening.ts")
+quickTimers()
 
 const HASH = `sha256:${"0".repeat(64)}`
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
@@ -242,7 +244,7 @@ describe("where a runbook opens", () => {
     const from = performance.now()
     const { live, at, hidden } = opening()
     while (hidden()) await Bun.sleep(5)
-    expect(performance.now() - from).toBeGreaterThan(490)
+    expect(performance.now() - from).toBeWithin(500, 510)
     expect(at()).toEqual({ _tag: "Unknown" })
     live.set(viewed())
     expect(at()).toEqual(NEXT)

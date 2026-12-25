@@ -5,6 +5,7 @@ import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { eventually } from "../test-utils/eventually.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { runOnQuickClock } from "../test-utils/quickClock.ts"
 import {
   type MemorySessionDatabase,
   makeHold,
@@ -75,7 +76,7 @@ const withFolders = <A, E>(
           )
     },
   }
-  return Effect.runPromise(
+  return runOnQuickClock(
     program(fs, reads).pipe(
       Effect.provide(
         Engine.layer({

@@ -7,6 +7,7 @@ import { installClipboard, installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { agentAccessOf } from "./control.ts"
 import type { Action } from "../palette/commands.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -20,6 +21,7 @@ const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { makeDialogOpener } = await import("../system/customCaDialog.tsx")
 const { findTextRanges } = await import("../find/matches.ts")
 const { systemCommands } = await import("../system/commands.ts")
+quickTimers()
 
 type Access = Partial<Pick<typeof SETTINGS, "agentAccess" | "confirmAgentRuns">>
 
@@ -92,6 +94,7 @@ describe("the AI Agent Access dialog", () => {
     expect(indicator()).toBeNull()
 
     await userEvent.setup().click(enabled())
+    await act(() => Bun.sleep(100))
     expect(changesAsked(main)).toEqual([{ changes: { agentAccess: true } }])
     await waitFor(() => expect(enabled().disabled).toBe(true))
     expect(confirming().disabled).toBe(true)
@@ -111,6 +114,7 @@ describe("the AI Agent Access dialog", () => {
     await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
     act(() => control.open())
     await userEvent.setup().click(confirming())
+    await act(() => Bun.sleep(100))
     expect(changesAsked(main)).toEqual([{ changes: { confirmAgentRuns: false } }])
     await waitFor(() => expect(confirming().checked).toBe(false))
     expect(enabled().checked).toBe(true)
@@ -314,6 +318,7 @@ describe("the AI Agent Access dialog", () => {
     const user = userEvent.setup()
     for (let i = 0; i < 4; i++) {
       await user.click(enabled())
+      await act(() => Bun.sleep(100))
       await waitFor(() => expect(enabled().disabled).toBe(false))
       expect(enabled().checked).toBe(false)
       said.push(within(dialog()).getByText(/as it was|doesn't change it/).textContent ?? "")

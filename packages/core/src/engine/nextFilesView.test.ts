@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import {
   BlockId,
   CredentialError,
@@ -13,6 +14,8 @@ import { FileReadError, FileWriteError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { blockOfStateDir, testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { eventually } from "../test-utils/eventually.ts"
+import { onQuickClock } from "../test-utils/quickClock.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   makeHold,
@@ -327,6 +330,7 @@ const withEngine = <A, E>(
     readonly boilerplate?: Parameters<typeof makeTestBoilerplate>[0]
     readonly providers?: Parameters<typeof testCredentialProviders>[0]
     readonly cipher?: TestCipherOptions
+    readonly testClock?: boolean
   } = {},
 ): Promise<A> =>
   Effect.runPromise(
@@ -347,6 +351,7 @@ const withEngine = <A, E>(
       Effect.provide(testSessionStore({ database: machine.database, cipher: stubs.cipher ?? {} })),
       Effect.provide(Layer.succeed(FileSystem, machine.files)),
       Effect.provideService(Caller, { origin: "person" }),
+      stubs.testClock === true ? Effect.provide(TestClock.layer()) : onQuickClock,
     ),
   )
 
@@ -602,6 +607,35 @@ describe("a task's next files", () => {
         ),
       )
     })
+  })
+
+  it("render again 250 ms after their last render started, at the soonest", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* settle
+        yield* TestClock.adjust(250)
+        yield* settle
+        const before = rendersInto.length
+        const renders = () => rendersInto.length - before
+        yield* rb.set({ main: "two" })
+        yield* settle
+        const atOnce = renders()
+        yield* rb.set({ main: "three" })
+        yield* settle
+        yield* TestClock.adjust(249)
+        yield* settle
+        const justBefore = renders()
+        yield* TestClock.adjust(1)
+        yield* settle
+        expect([atOnce, justBefore, renders()]).toEqual([1, 1, 2])
+      }),
+      {},
+      undefined,
+      { testClock: true },
+    )
   })
 
   it("list a file the run before wrote that the render no longer gives as removed, and Update removes it", async () => {

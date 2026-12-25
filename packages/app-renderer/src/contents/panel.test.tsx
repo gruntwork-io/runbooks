@@ -5,6 +5,7 @@ import { makeEngineClient } from "../engine.ts"
 import { fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -18,6 +19,7 @@ const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { onMac } = await import("../palette/shortcut.ts")
 const { find: findCommand } = await import("../find/commands.ts")
 const { tellJumped } = await import("../jumps.ts")
+quickTimers()
 
 // Radix keeps a closing menu on the page until its animation ends, which jsdom never runs.
 const computed = getComputedStyle

@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import {
+  Clock,
   DateTime,
   Deferred,
   Effect,
@@ -45,6 +46,7 @@ import {
 import { eventually } from "../test-utils/eventually.ts"
 import { settle } from "../test-utils/settle.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { runOnQuickClock } from "../test-utils/quickClock.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import * as markdownModule from "../document/markdown.ts"
 import { MAX_BLOCK_MARKDOWN_CHARS } from "../document/markdown.ts"
@@ -301,7 +303,7 @@ const withEngine = <A, E>(
   fileSystem: Layer.Layer<FileSystem> = makeTestFileSystem({ [RUNBOOK]: runbook }),
   agentOpens?: "apart" | "shared",
 ): Promise<A> =>
-  Effect.runPromise(
+  runOnQuickClock(
     program.pipe(
       Effect.provide(
         Engine.layer({
@@ -1654,7 +1656,6 @@ describe("Engine", () => {
         { _tag: "Output", key: "undeclared", value: "x" },
         { _tag: "Warning", message: "careful" },
       )
-    const before = Date.now()
     await withEngine(
       '<Run id="a" command="noisy" />',
       { noisy },
@@ -1662,9 +1663,10 @@ describe("Engine", () => {
         const rb = yield* commandsFor(yield* open)
         const recording = yield* rb.record
         yield* rb.trust
+        const before = yield* Clock.currentTimeMillis
         yield* rb.run("a")
         yield* rb.wait("a")
-        const after = Date.now()
+        const after = yield* Clock.currentTimeMillis
         const lines = (yield* rb.task("a")).log?.lines ?? []
         const stamped = (line: LogLine) => DateTime.toEpochMillis(line.at)
         expect(lines).toHaveLength(3)
@@ -2339,7 +2341,7 @@ describe("Engine exclusive runs", () => {
     )
   })
 
-  // SessionWork can't count each status's read of the running tasks, so the clock compares the fastest reset of two lengths: 8 to 10 times as slow where a reset costs the runbook's length, 36 and more where it costs the square.
+  // SessionWork can't count each status's read of the running tasks, so the clock compares the fastest reset of two lengths: 7 to 11 times as slow where a reset costs the runbook's length, over 20 where it costs the square.
   it("resets a task of a runbook eight times as long in about eight times the time, not sixty-four", async () => {
     const fastestReset = (length: number) => {
       const ids = Array.from({ length }, (_, k) => `r${k}`)
@@ -2349,7 +2351,7 @@ describe("Engine exclusive runs", () => {
         Effect.gen(function* () {
           const rb = yield* commandsFor(yield* open)
           yield* rb.trust
-          const reset = ids.slice(0, 60)
+          const reset = ids.slice(0, 20)
           for (const id of reset) {
             yield* rb.run(id)
             yield* rb.wait(id)
@@ -4359,7 +4361,7 @@ describe("Engine values", () => {
       `{{ .outputs.f${i - 1}.v${i - 1}_0 }}{{ .outputs.f${i - 1}.v${i - 1}_1 }}`,
   } as const
 
-  const chain = (depth: number, by: keyof typeof LINKS) =>
+  const chain = (depth: number, by: keyof typeof LINKS, first = (j: number) => `x${j}`) =>
     Array.from({ length: depth }, (_, i) =>
       withFields(
         i === 0 || by === "outputs"
@@ -4368,7 +4370,7 @@ describe("Engine values", () => {
         [0, 1].flatMap((j) => [
           `- name: v${i}_${j}`,
           "  type: string",
-          `  default: "${i === 0 ? `x${j}` : LINKS[by](i)}"`,
+          `  default: "${i === 0 ? first(j) : LINKS[by](i)}"`,
         ]),
       ),
     ).join("\n\n")
@@ -4413,20 +4415,21 @@ describe("Engine values", () => {
   })
 
   it("refuses a default that would come to more than a form's values may hold, across forms too", async () => {
+    const sixteenth = (j: number) => `${j}`.repeat(LIMITS.maxValuesChars / 16)
     await withEngine(
-      chain(24, "fields"),
+      chain(8, "fields", sixteenth),
       {},
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        const [most] = (yield* rb.fields("f19")) ?? []
-        expect(most?.resolvedValue).toEqual(shown("x0x1".repeat(2 ** 18)))
-        const [over] = (yield* rb.fields("f20")) ?? []
+        const [most] = (yield* rb.fields("f4")) ?? []
+        expect(most?.resolvedValue).toEqual(shown(`${sixteenth(0)}${sixteenth(1)}`.repeat(8)))
+        const [over] = (yield* rb.fields("f5")) ?? []
         expect(over?.error).toBe(
           `The default would come to more than ${LIMITS.maxValuesChars} characters, the most a form's values may hold.`,
         )
         expect(over?.resolvedValue).toBeUndefined()
-        for (const i of [21, 22, 23]) {
+        for (const i of [6, 7]) {
           const [past] = (yield* rb.fields(`f${i}`)) ?? []
           expect(past?.error).toBe(`The default reads "v${i - 1}_0", which has an error.`)
           expect(past?.resolvedValue).toBeUndefined()
@@ -6935,12 +6938,14 @@ describe("a run's lines", () => {
         const rb = yield* commandsFor(view)
         yield* rb.trust
         yield* rb.run("slow")
+        const started = yield* Clock.currentTimeMillis
         const after = (yield* rb.view).sequence
         const page = yield* engine.readEvents({
           session: view.session,
           ...(after === undefined ? {} : { after }),
           timeoutMillis: 5_000,
         })
+        expect((yield* Clock.currentTimeMillis) - started).toBeLessThan(500)
         expect((yield* rb.task("slow")).log?.total).toBe(1)
         expect(
           page.events.map(({ event }) =>
@@ -7169,17 +7174,23 @@ describe("a session's events, bounded", () => {
   })
 
   it(`keeps the last LIMITS.keptEvents (${LIMITS.keptEvents}): a reader from the start gets the oldest kept`, async () => {
+    const touches: Script = () =>
+      Stream.range(1, 2 * LIMITS.keptEvents).pipe(
+        Stream.map(() => ({ _tag: "File", path: "/out/a.txt", change: "modified" }) as const),
+        Stream.rechunk(1),
+      )
     await withEngine(
-      CONFIG,
-      {},
+      '<Run id="a" command="touches" />',
+      { touches },
       Effect.gen(function* () {
         const engine = yield* Engine
         const view = yield* open
         const rb = yield* commandsFor(view)
-        let count = 0
-        while (((yield* rb.view).sequence ?? 0) + 1 <= LIMITS.keptEvents)
-          yield* rb.set("config", { count: ++count })
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* rb.wait("a")
         const logged = ((yield* rb.view).sequence ?? 0) + 1
+        expect(logged).toBeGreaterThan(2 * LIMITS.keptEvents)
         const page = yield* engine.readEvents({ session: view.session, limit: 1 })
         expect(page.events.map(({ sequence }) => sequence)).toEqual([logged - LIMITS.keptEvents])
       }),

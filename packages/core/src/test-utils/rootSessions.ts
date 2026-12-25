@@ -14,6 +14,7 @@ import { type ApprovalId, Caller, type SessionId, type SettingsChange } from "..
 import { SettingsStore } from "../engine/settings.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import type { GitClientShape } from "../services/GitClient.ts"
+import { runOnQuickClock } from "./quickClock.ts"
 import { testCredentialProviders } from "./TestCredentialProviders.ts"
 import { testSettingsStore } from "./TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
@@ -220,11 +221,13 @@ export const withRootsSession = <A, E>(
     readonly cloning?: Effect.Effect<void>
     readonly settings?: SettingsChange
     readonly blocks?: Registry
+    readonly quickClock?: boolean
   },
   use: UseRootsSession<A, E>,
 ): Promise<A> => {
   const seen: Seen = new Map()
-  return Effect.runPromise(
+  const run = setup.quickClock === true ? runOnQuickClock : Effect.runPromise
+  return run(
     Effect.gen(function* () {
       const engine = yield* Engine
       const opened = yield* engine.openSession({ path: setup.file })

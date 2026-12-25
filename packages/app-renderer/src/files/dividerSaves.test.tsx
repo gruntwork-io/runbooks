@@ -8,11 +8,13 @@ import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS as DEFAULTS } from "../test-utils/settings.ts"
 import { DRAG_THRESHOLD, KEY_STEP, MIN_RUNBOOK_WIDTH, PANEL_ROOM } from "./width.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { FilesSplit } = await import("./filesPanel.tsx")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+quickTimers()
 
 const SEEDS = Array.from({ length: 200 }, (_, n) => n + 1)
 const FEWEST_STEPS = 6

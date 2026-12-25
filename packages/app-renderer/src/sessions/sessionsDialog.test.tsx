@@ -11,6 +11,7 @@ import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 import { secondClickArrives } from "../test-utils/secondClick.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -21,6 +22,7 @@ const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { flushSync } = await import("react-dom")
+quickTimers()
 
 const id = Schema.decodeSync(SessionId)
 const SHOWN = id("0199a5c2-7e3b-7c4d-9a1f-000000000001")
@@ -169,6 +171,7 @@ describe("the Sessions dialog", () => {
     const { main, open } = await sessionsOf()
     expect(screen.queryByRole("dialog")).toBeNull()
     await open()
+    await act(() => Bun.sleep(100))
     expect(asked(main, "ListSavedSessions")).toHaveLength(1)
     const groups = within(dialog()).getAllByRole("group")
     expect(groups.map(headingsOf)).toEqual([
@@ -592,6 +595,7 @@ describe("the Sessions dialog", () => {
     await user.click(within(dialog()).getByRole("button", { name: "Delete" }))
     await waitFor(() => expect(within(dialog()).queryByText("swift-heron")).toBeNull())
     expect(within(dialog()).queryByRole("alert")).toBeNull()
+    await act(() => Bun.sleep(100))
     expect(asked(main, "DeleteSavedSession")).toEqual([
       { session: OLDER },
       { session: OTHER },
@@ -688,6 +692,7 @@ describe("the Sessions dialog", () => {
     await user.click(screen.getByTestId("sessions-backdrop"))
     expect(screen.queryByRole("dialog")).toBeNull()
     expect(screen.queryByTestId("sessions-backdrop")).toBeNull()
+    await act(() => Bun.sleep(100))
     expect(asked(main, "ListSavedSessions")).toHaveLength(3)
   })
 
@@ -1054,6 +1059,7 @@ describe("the keyboard in the Sessions dialog", () => {
       act(() => requests.switchSession())
       await within(dialog()).findByText("calm-cedar")
       await confirm("calm-cedar")
+      await act(() => Bun.sleep(100))
       expect(asked(main, "DeleteSavedSession")).toHaveLength(2)
     },
   )

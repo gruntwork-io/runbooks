@@ -1,9 +1,11 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { installDom } from "./testDom.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { bringIntoView, dropLanding, placeAtOnce, resumeLanding } = await import("./scrolling.ts")
+quickTimers()
 
 const press = (key: string) => window.dispatchEvent(new window.KeyboardEvent("keydown", { key }))
 

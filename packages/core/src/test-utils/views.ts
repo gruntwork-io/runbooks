@@ -71,6 +71,7 @@ export interface ViewSession {
 
 const MOST_LOOKS = 500
 const LOOK_WAIT_MILLIS = 50
+const LOOK_EVERY_MILLIS = 1
 
 /** The view once `done` holds, or as it is after 500 looks; a look returns as soon as the block changes or stops. */
 export const viewWhen = <V extends BlockView>(
@@ -88,5 +89,7 @@ export const viewWhen = <V extends BlockView>(
         block: Schema.decodeSync(BlockId)(block),
         timeoutMillis: LOOK_WAIT_MILLIS,
       })
+      // Without this sleep, 500 looks at a block at rest pass on a TestClock in no time.
+      yield* Effect.sleep(LOOK_EVERY_MILLIS)
     }
   })

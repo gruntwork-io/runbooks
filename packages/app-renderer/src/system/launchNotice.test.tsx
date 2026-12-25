@@ -1,10 +1,11 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import { StrictMode } from "react"
-import type { LaunchNotice } from "@runbooks/core/protocol"
+import { INVISIBLE_CHARACTER, type LaunchNotice } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
 import { installClipboard, installDom } from "../testDom.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -16,6 +17,7 @@ const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { pageSources } = await import("../pageSources.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { makeDialogOpener } = await import("./customCaDialog.tsx")
+quickTimers()
 
 type NotOpened = Extract<LaunchNotice, { _tag: "NotOpened" }>
 
@@ -255,14 +257,44 @@ describe("the dialog for a runbook that can't be opened", () => {
     expect(button(await dialog(), "Copied")).toBeDefined()
   })
 
-  it("marks each character a reader doesn't see", async () => {
-    await launched(
-      invalid([error(1, "a\u202Eb")], 1, { name: "n\u202Eame", from: "/w/p\u202Eath" }),
-    )
-    const { textContent } = await dialog()
-    expect(textContent).not.toContain("\u202E")
-    expect(textContent).toContain("n[U+202E]ame")
-    expect(textContent).toContain("a[U+202E]b")
+  const NAMED = { name: "n\u202Eame", from: "/w/p\u202Eath" }
+  const MESSAGE = "a\u202Eb"
+  const because = (reason: NotOpened["reason"]) => notOpened({ ...NAMED, reason })
+
+  it.each<[string, LaunchNotice, ReadonlyArray<string>]>([
+    [
+      "errors",
+      invalid([error(1, MESSAGE, "/w/f\u202Eile")], 1, NAMED),
+      ["Can't open n[U+202E]ame", "/w/f[U+202E]ile, line 1a[U+202E]b", "/w/p[U+202E]ath"],
+    ],
+    ["nothing there", because({ _tag: "Missing" }), ["Nothing is at /w/p[U+202E]ath."]],
+    [
+      "a file it can't read",
+      because({ _tag: "Unreadable", message: MESSAGE }),
+      ["Runbooks can't read /w/p[U+202E]ath: a[U+202E]b"],
+    ],
+    [
+      "a folder it can't tell",
+      because({ _tag: "UnknownFolder" }),
+      ["Runbooks can't tell which folder /w/p[U+202E]ath is in."],
+    ],
+    [
+      "saved sessions it can't read",
+      because({ _tag: "SessionsUnreadable", message: MESSAGE }),
+      ["Runbooks can't read your saved sessions: a[U+202E]b"],
+    ],
+    ["a URL", because({ _tag: "Remote", message: MESSAGE }), ["a[U+202E]b"]],
+    ["a failure", because({ _tag: "Failed", message: MESSAGE }), ["Details: a[U+202E]b"]],
+    [
+      "the first of several opened",
+      { _tag: "OpenedFirst", files: 2, runbook: NAMED.from },
+      ["It opened /w/p[U+202E]ath."],
+    ],
+  ])("marks each character a reader doesn't see: %s", async (_, notice, said) => {
+    await launched(notice)
+    const shown = await dialog()
+    for (const each of said) expect(shown.textContent).toContain(each)
+    expect(document.body.innerHTML).not.toMatch(INVISIBLE_CHARACTER)
   })
 
   it("has only Try again off while it tries, and tries once for a held Enter", async () => {

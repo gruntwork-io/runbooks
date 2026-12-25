@@ -5,6 +5,7 @@ import { BlockId, type BlockView, FieldView } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
 import { installDom, scrolledTo } from "./testDom.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -23,6 +24,7 @@ const { PagesContext } = await import("./blockLink.tsx")
 const { FormView } = await import("./formView.tsx")
 const { FollowingContext } = await import("./following.ts")
 const { makeLiveStore } = await import("./live.ts")
+quickTimers()
 afterEach(cleanup)
 
 const LOGIN = Schema.decodeSync(BlockId)("login")

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Latch, Layer, Logger, Option, Schema, Stream } from "effect"
+import { Clock, Effect, Fiber, Latch, Layer, Logger, Option, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, defineDisplay } from "@runbooks/blocks-core/contract"
 import type { Registry } from "@runbooks/blocks-core/registry"
@@ -13,6 +13,7 @@ import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { eventually } from "../test-utils/eventually.ts"
 import { jsonAround } from "../test-utils/jsonAround.ts"
+import { onQuickClock } from "../test-utils/quickClock.ts"
 import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -118,7 +119,7 @@ const withViewData = <A, E>(
       ),
       Effect.provide(Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }))),
       Effect.provideService(Caller, { origin: "person" }),
-      testClock ? Effect.provide(TestClock.layer()) : (effect) => effect,
+      testClock ? Effect.provide(TestClock.layer()) : onQuickClock,
     ),
   )
 }
@@ -381,15 +382,13 @@ describe("a block's view data", () => {
           }
           expect(yield* rb.viewDataOnce(1, isRendered("h"))).toEqual(rendered("snippet.txt", "h"))
           for (let i = 1; i < started.length; i++)
-            expect(started[i]! - started[i - 1]!).toBeGreaterThanOrEqual(
-              LIMITS.viewDataEveryMillis - 1,
-            )
+            expect(started[i]! - started[i - 1]!).toBeGreaterThanOrEqual(LIMITS.viewDataEveryMillis)
           expect(calls.length).toBeLessThanOrEqual(4)
           expect(calls.at(-1)?.variables["region"]).toBe("h")
         }),
       (template, variables) =>
-        Effect.sync(() => {
-          if (template !== "") started.push(Date.now())
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          if (template !== "") started.push(now)
           return fakeRender(template, variables)
         }),
     )

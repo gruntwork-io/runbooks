@@ -53,6 +53,7 @@ const withSession = <A, E>(
       ...(options.cloning === undefined ? {} : { cloning: options.cloning }),
       ...(options.blocks === undefined ? {} : { blocks: options.blocks }),
       settings: { agentAccess: true, confirmAgentRuns: options.confirmAgentRuns ?? false },
+      quickClock: true,
     },
     (rb) => use(rb, fs),
   )

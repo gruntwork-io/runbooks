@@ -408,7 +408,7 @@ describe("readPlanDir's memory", () => {
 
 describe("readPlanDir's bounds on what the files hold together", () => {
   const RESOURCES = 500
-  const FILES = 400
+  const FILES = 8
   const dense = JSON.stringify({
     format_version: "1.2",
     resource_changes: Array.from({ length: RESOURCES }, (_, i) => ({
@@ -429,12 +429,12 @@ describe("readPlanDir's bounds on what the files hold together", () => {
     ])?.units[0],
   ).length
 
-  it("reads a file whose unit is within the size held, and files whose units come to more", () => {
+  it("reads a file whose unit is within the size held, and files whose units come to more than twice it", () => {
     expect(unitChars).toBeLessThan(HELD_PLAN_CHARS)
-    expect(FILES * unitChars).toBeGreaterThan(HELD_PLAN_CHARS)
+    expect(FILES * unitChars).toBeGreaterThan(2 * HELD_PLAN_CHARS)
   })
 
-  it("holds at most 4 MiB of the units of 400 files of dense plans, with every unit counted", async () => {
+  it("holds at most 4 MiB of the units of eight files of dense plans, with every unit counted", async () => {
     const files = Array.from(
       { length: FILES },
       (_, i) => [`u${String(i).padStart(4, "0")}/tfplan.json`, dense.length] as const,
@@ -445,15 +445,13 @@ describe("readPlanDir's bounds on what the files hold together", () => {
       readFileUpTo: () => Effect.succeed({ text: dense, truncated: false }),
     }
     const summary = await readSome(fs)
-    const attributes = summary.units
-      .flatMap((u) => u.resources)
-      .reduce((sum, r) => sum + r.attributes.length, 0)
-    expect(attributes).toBeLessThan(100_000)
+    const keptWhole = summary.units.filter((u) => u.resources.some((r) => r.attributes.length > 0))
+    expect(keptWhole.map((u) => u.name)).toEqual(["u0000", "u0001"])
     expect(JSON.stringify(summary).length).toBeLessThanOrEqual(HELD_PLAN_CHARS)
     expect(summary.units.length + (summary.omittedUnits ?? 0)).toBe(FILES)
     expect(summary.totals.add).toBe(FILES * RESOURCES)
     expect(summary.units.every((u) => u.counts.add === RESOURCES)).toBe(true)
-  }, 120_000)
+  })
 })
 
 describe("readPlanDir's bounds on what a file holds", () => {

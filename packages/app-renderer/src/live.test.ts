@@ -14,6 +14,8 @@ import { dies, type FakeMain, fails, fakeMain, streamBuffer } from "./fakeMain.t
 import { EVENTS_AHEAD, follow, type Live } from "./live.ts"
 import { makeSettingsStore, type SettingsStore } from "./settings.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
+quickTimers()
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const HASH = `sha256:${"0".repeat(64)}`

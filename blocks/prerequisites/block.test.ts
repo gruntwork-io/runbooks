@@ -32,6 +32,7 @@ import {
   testCredentialProviders,
 } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { runOnQuickClock } from "@runbooks/core/test-utils/quickClock"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -222,7 +223,7 @@ const withSession = <A>(
   database: MemorySessionDatabase = memorySessionDatabase(),
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
-  return Effect.runPromise(
+  return runOnQuickClock(
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person")

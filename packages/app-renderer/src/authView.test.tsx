@@ -13,6 +13,7 @@ import {
 } from "@runbooks/core/protocol"
 import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { installDom } from "./testDom.ts"
+import { quickTimers, realTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -27,6 +28,7 @@ const {
 } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { AuthView } = await import("./authView.tsx")
+quickTimers()
 afterEach(cleanup)
 
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
@@ -4123,7 +4125,10 @@ describe("a sign-in that moves on while the person types in another block", () =
 
 describe("the auth view while the login signs out", () => {
   const realImmediate = globalThis.setImmediate
-  beforeEach(() => jest.useFakeTimers())
+  beforeEach(() => {
+    realTimers()
+    jest.useFakeTimers()
+  })
   afterEach(() => {
     cleanup()
     jest.useRealTimers()

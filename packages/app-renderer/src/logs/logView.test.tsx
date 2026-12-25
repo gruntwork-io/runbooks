@@ -15,6 +15,7 @@ import { installClipboard, installDom } from "../testDom.ts"
 import { LOG_ACTIVE_HIGHLIGHT, LOG_MATCH_HIGHLIGHT } from "./highlights.ts"
 import type { LogViewHandle } from "./logView.tsx"
 import { makeRunLogStore } from "./runLog.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -24,6 +25,7 @@ const { LogView } = await import("./logView.tsx")
 const { createRef } = await import("react")
 const { find: findCommand, onFindCommand } = await import("../find/commands.ts")
 const { RunLogContext } = await import("./runLog.ts")
+quickTimers()
 afterEach(cleanup)
 
 /** Stand-ins for the CSS Custom Highlight API, which jsdom lacks. */

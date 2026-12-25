@@ -36,6 +36,8 @@ import {
 } from "@runbooks/core/domain/git/gitCliClient"
 import { GitCliClientLive } from "./GitCliClient.ts"
 import { NodeFileSystemLive } from "./NodeFileSystem.ts"
+import { ProcessEnvironmentLive } from "./ProcessEnvironment.ts"
+import { settle } from "@runbooks/core/test-utils/settle"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem, withTestGit } from "@runbooks/core/test-utils/TestFileSystem"
@@ -2429,10 +2431,34 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     fs.truncateSync(file, bytes)
   }
 
+  /** The real file system, which counts the measures of a folder it began and ended. */
+  let measures = { begun: 0, ended: 0 }
+  const measuredFiles = Layer.effect(
+    FileSystem,
+    Effect.map(FileSystem, (files) => ({
+      ...files,
+      folderUse: (...asked: Parameters<typeof files.folderUse>) =>
+        Effect.gen(function* () {
+          measures.begun++
+          const use = yield* files.folderUse(...asked)
+          measures.ended++
+          return use
+        }),
+    })),
+  ).pipe(Layer.provide(NodeFileSystemLive))
+
+  const passesAMeasure = Effect.gen(function* () {
+    const nth = measures.ended + 1
+    yield* TestClock.adjust(CLONE_SIZE_POLL_MS)
+    yield* waitFor(() => measures.ended === nth)
+    yield* settle
+  })
+
   const whileCloning = <A, E>(
     then: (clone: Fiber.Fiber<void, unknown>, git: ControlledProcess) => Effect.Effect<A, E, never>,
     clock: "test" | "live",
   ) => {
+    measures = { begun: 0, ended: 0 }
     const spawner = makeControlledSpawner({ answersGitVersion: true })
     return Effect.runPromise(
       Effect.gen(function* () {
@@ -2450,7 +2476,11 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
         expect(spawner.processes[2]!.args[0]).toBe("clone")
         return yield* then(clone, spawner.processes[2]!)
       }).pipe(
-        Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+        Effect.provide(
+          gitCliClient.pipe(
+            Layer.provide(Layer.mergeAll(measuredFiles, ProcessEnvironmentLive, spawner.layer)),
+          ),
+        ),
         clock === "test" ? Effect.provide(TestClock.layer()) : (effect) => effect,
       ),
     )
@@ -2486,19 +2516,17 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
         Effect.gen(function* () {
           fill(".git/objects/pack/pack", CLONE_MAX_BYTES - 10)
           fill("file", 10)
-          yield* Effect.sleep(CLONE_SIZE_POLL_MS * 2.5)
+          yield* passesAMeasure
+          yield* passesAMeasure
           const before = clone.pollUnsafe()
           fill("file", 11)
-          const started = Date.now()
+          yield* passesAMeasure
           const error = yield* Effect.flip(Fiber.join(clone))
-          return { before, error, killed: cloning.killed(), within: Date.now() - started }
+          return { before, error, killed: cloning.killed(), measures: measures.ended }
         }),
-      "live",
+      "test",
     )
-    expect(outcome.before).toBeUndefined()
-    expect(outcome.error).toEqual(TOO_LARGE)
-    expect(outcome.killed).toBe(true)
-    expect(outcome.within).toBeLessThan(CLONE_SIZE_POLL_MS * 2)
+    expect(outcome).toEqual({ before: undefined, error: TOO_LARGE, killed: true, measures: 3 })
   }, 20_000)
 
   it(`measures each ${CLONE_SIZE_POLL_MS} ms: one over the bound from the start stops at the first, and not before`, async () => {
@@ -2506,26 +2534,16 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
       (clone, cloning) =>
         Effect.gen(function* () {
           fill(".git/objects/pack/pack", CLONE_MAX_BYTES + 1)
-          const endsWithin = (ms: number) =>
-            Effect.promise(async () => {
-              const deadline = Date.now() + ms
-              while (clone.pollUnsafe() === undefined && Date.now() < deadline)
-                await new Promise<void>((resolve) => {
-                  setTimeout(resolve, 20)
-                })
-              return clone.pollUnsafe() !== undefined
-            })
           yield* TestClock.adjust(CLONE_SIZE_POLL_MS - 1)
-          const before = yield* endsWithin(500)
+          yield* settle
+          const before = measures.begun
           yield* TestClock.adjust(1)
-          const error = (yield* endsWithin(5_000))
-            ? yield* Effect.flip(Fiber.join(clone))
-            : "still running"
-          return { before, error, killed: cloning.killed() }
+          const error = yield* Effect.flip(Fiber.join(clone))
+          return { before, error, killed: cloning.killed(), measures: measures.ended }
         }),
       "test",
     )
-    expect(outcome).toEqual({ before: false, error: TOO_LARGE, killed: true })
+    expect(outcome).toEqual({ before: 0, error: TOO_LARGE, killed: true, measures: 1 })
   }, 20_000)
 
   it(`stops a clone whose folder holds more than ${CLONE_MAX_FILES} entries, each of them empty`, async () => {

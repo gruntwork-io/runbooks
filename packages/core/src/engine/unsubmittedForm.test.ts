@@ -13,6 +13,7 @@ import { FileSystem } from "../services/FileSystem.ts"
 import { eventually } from "../test-utils/eventually.ts"
 import { heldRenders } from "../test-utils/heldRenders.ts"
 import { reachLoginBlock } from "../test-utils/probeBlocks.ts"
+import { onQuickClock } from "../test-utils/quickClock.ts"
 import { settle } from "../test-utils/settle.ts"
 import {
   type ProviderCall,
@@ -240,6 +241,7 @@ const run = <A, E>(
         Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook.join("\n\n") }, ["/rb"])),
       ),
       Effect.provideService(Caller, { origin: "person" }),
+      onQuickClock,
     ),
   )
 

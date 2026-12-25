@@ -96,7 +96,8 @@
     "runbooks/shell-quote-outside-owner": "error",
     "runbooks/import-outside-package-reads": "error",
     "runbooks/object-guard-outside-predicate": "error",
-    "runbooks/class-choice-names-every-class": "error"
+    "runbooks/class-choice-names-every-class": "error",
+    "runbooks/no-real-wait-in-unit-tests": "error"
   },
   "overrides": [
     {

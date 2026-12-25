@@ -163,7 +163,14 @@ jobs:
         env:
           JOB_INDEX: ${{ strategy.job-index }}
           JOB_TOTAL: ${{ strategy.job-total }}
-        run: just test-unit --shard="$((JOB_INDEX + 1))/$JOB_TOTAL"
+        run: just test-unit --shard="$((JOB_INDEX + 1))/$JOB_TOTAL" --timings="$RUNNER_TEMP/unit-times.json" --update-timings
+
+      - name: Ten slowest test files
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          jq -r '.files | to_entries | sort_by(-.value)[:10][] | "- \(.value / 100 | round / 10) s \(.key)"' \
+            "$RUNNER_TEMP/unit-times.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
   test-build:
     name: Build Verification

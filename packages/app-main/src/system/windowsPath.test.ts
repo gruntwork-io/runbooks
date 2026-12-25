@@ -1,12 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, jest, setDefaultTimeout } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
+import { untilInRealTime } from "../test-utils/untilInRealTime.ts"
 import { editWindowsPath, PathNotEdited } from "./windowsPath.ts"
 
 setDefaultTimeout(60_000)
+
+const TIME_LIMIT_MS = 30_000
 
 const SCRIPT = path.join(import.meta.dirname, "cli-launcher", "windows-path.ps1")
 
@@ -53,6 +56,7 @@ describe.skipIf(process.platform === "win32")("editWindowsPath with a stand-in P
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-stand-in-powershell-"))
   })
   afterEach(() => {
+    jest.useRealTimers()
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 
@@ -127,14 +131,18 @@ printf '%s|' "$@" > "$OUT/args"`,
     "stops %s at the time limit",
     async (_, first) => {
       const env = standIn(`${first}\necho $$ > "$OUT/pid"\nexec sleep 60`)
-
-      expect(await failureFrom(editWindowsPath("add", "C:\\a", env, "Environment", 2_000))).toEqual(
-        {
-          reason: "PowerShell didn't finish within 2 seconds, so Runbooks stopped it",
-          pathUnchanged: false,
-        },
+      const pidFile = path.join(tmp, "pid")
+      jest.useFakeTimers()
+      const failure = failureFrom(editWindowsPath("add", "C:\\a", env))
+      await untilInRealTime(
+        () => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8").endsWith("\n"),
       )
-      const pid = Number(fs.readFileSync(path.join(tmp, "pid"), "utf8"))
+      jest.advanceTimersByTime(TIME_LIMIT_MS)
+      expect(await failure).toEqual({
+        reason: "PowerShell didn't finish within 30 seconds, so Runbooks stopped it",
+        pathUnchanged: false,
+      })
+      const pid = Number(fs.readFileSync(pidFile, "utf8"))
       expect(() => process.kill(pid, 0)).toThrow("ESRCH")
     },
     20_000,

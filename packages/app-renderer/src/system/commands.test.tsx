@@ -22,9 +22,6 @@ const scopes: Scope.Closeable[] = []
 afterEach(async () => {
   cleanup()
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
-  await new Promise((resolve) => {
-    setTimeout(resolve, 10)
-  })
 })
 
 const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])

@@ -27,6 +27,7 @@ import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { secondClickArrives } from "../test-utils/secondClick.ts"
+import { quickTimers, realTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -45,6 +46,7 @@ const { keepHeight } = await import("../keptHeight.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+quickTimers()
 
 const MAX_CHARS = 8192
 const MAX_LINE = 1000
@@ -482,6 +484,7 @@ describe("the Files panel", () => {
       }),
     )
     await screen.findByText("3 files generated")
+    await act(() => Bun.sleep(100))
     expect(reads()).toBe(2)
     expect(split.dataset.files).toBe("hidden")
   })
@@ -694,6 +697,7 @@ describe("the Files panel's repository", () => {
       .map((item) => `${item.getAttribute("aria-label")}@${item.getAttribute("aria-level")}`)
 
   it("lists the repository's files on All files first, folders closed and listed as opened, what git ignores dimmed, and shows the file picked", async () => {
+    realTimers()
     const { main } = await shown({
       repositories: [INFRA],
       changes: changed([]),
@@ -1214,6 +1218,7 @@ describe("the Files panel as the generated folder is read again", () => {
   })
 
   it("changes nothing it shows for an answer that says the same", async () => {
+    realTimers()
     const { split, live, reads } = await shown({
       generated: { folder: FOLDER, files: TEMPLATE },
     })
@@ -1392,6 +1397,7 @@ describe("the generated files' review marks", () => {
     await act(async () => {})
     await userEvent.click(screen.getByRole("treeitem", { name: "static.txt" }))
     await userEvent.click(screen.getByRole("treeitem", { name: "app.yaml" }))
+    await act(() => Bun.sleep(100))
     expect(reviews()).toEqual([[{ path: "README.md", hash: hashOf("d") }]])
 
     const card = screen.getByTestId("code-file-config/app.yaml")
@@ -1803,6 +1809,7 @@ describe("the divider beside the Files panel", () => {
     expect(shownWidth()).toBe("741px")
     await userEvent.dblClick(divider)
     expect(shownWidth()).toBeNull()
+    await act(() => Bun.sleep(100))
     expect(await sent(changes, 2)).toEqual([{ runbookWidth: 741 }, { runbookWidth: null }])
   })
 
@@ -2030,6 +2037,7 @@ describe("the divider's saves", () => {
 })
 
 describe("a card's syntax colours", () => {
+  beforeEach(realTimers)
   const HCL = [
     "# The VPC module, pinned",
     "terraform {",
@@ -2402,6 +2410,7 @@ describe("a card's syntax colours", () => {
 })
 
 describe("colouring a card off the window's thread", () => {
+  beforeEach(realTimers)
   const CARD_TIME = CARD_TIME_MS
   const ANSWERS_IN = 100
   const linesOf = (line: string, size: number) =>

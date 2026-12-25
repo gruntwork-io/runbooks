@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Latch, Layer, Option, Schema, Stream } from "effect"
+import { Clock, Deferred, Effect, Fiber, Latch, Layer, Option, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { RenderError } from "../errors/index.ts"
@@ -7,6 +7,7 @@ import { MAX_LIST_ITEMS } from "../document/markdownWork.ts"
 import type { RenderBounds, RenderedText } from "../services/WasmRuntime.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { eventually } from "../test-utils/eventually.ts"
+import { onQuickClock } from "../test-utils/quickClock.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -124,6 +125,7 @@ const withRenderer = <A, E>(
         Effect.provide(renderer),
         Effect.provide(Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }))),
         Effect.provideService(Caller, { origin: "person" }),
+        onQuickClock,
       )
     }),
   )
@@ -391,7 +393,7 @@ describe("a form's renders", () => {
       { answer: timed(0), runbook },
     )
     expect(asked).toEqual({ first: 5 * LIMITS.maxValues, after: 5 * LIMITS.maxValues })
-  })
+  }, 20_000)
 
   it("put out the least recently read first: one read all along stays", async () => {
     const labels = await withRenderer(
@@ -417,7 +419,7 @@ describe("a form's renders", () => {
       { answer: timed(0) },
     )
     expect(labels).toBe(1)
-  })
+  }, 20_000)
 
   it("that wait for one another end before SetValues answers", async () => {
     const runbook = [
@@ -1056,19 +1058,17 @@ const OTHER = Schema.decodeSync(BlockId)("other")
 
 const endsWithin = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   Effect.gen(function* () {
-    const started = Date.now()
+    const started = yield* Clock.currentTimeMillis
     for (let tries = 0; tries < (2 * LIMITS.maxRenderWaitMillis) / 20; tries++) {
-      if (fiber.pollUnsafe() !== undefined) return Date.now() - started
+      if (fiber.pollUnsafe() !== undefined) return (yield* Clock.currentTimeMillis) - started
       yield* Effect.sleep("20 millis")
     }
     return undefined
   })
 
-/** Whether `millis` is the wait's bound, give or take a second's lag. */
+/** Whether `millis` is the wait's bound, give or take the 20 ms between two looks. */
 const atTheBound = (millis: number | undefined) =>
-  millis !== undefined &&
-  millis >= LIMITS.maxRenderWaitMillis - 50 &&
-  millis < LIMITS.maxRenderWaitMillis + 1_000
+  millis !== undefined && Math.abs(millis - LIMITS.maxRenderWaitMillis) <= 20
 
 describe("a call's wait for renders", () => {
   it("is for the fields it enters: a person's SetValues answers while an agent's render of another field runs, in the form or another", async () => {
@@ -1193,7 +1193,7 @@ describe("a call's wait for renders", () => {
       rendering: ["Person"],
       after: { _tag: "Shown", value: "R(late 0)" },
     })
-  }, 20_000)
+  })
 
   it("of a run is for the forms it reads, and ends after LIMITS.maxRenderWaitMillis", async () => {
     const release = Latch.makeUnsafe(false)
@@ -1242,7 +1242,7 @@ describe("a call's wait for renders", () => {
         },
       ],
     })
-  }, 20_000)
+  })
 
   it("of a run ends after LIMITS.maxRenderWaitMillis, however many renders of another field of its form end meanwhile", async () => {
     const release = Latch.makeUnsafe(false)
@@ -1293,7 +1293,7 @@ describe("a call's wait for renders", () => {
       { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n") },
     )
     expect(seen).toEqual({ atTheBound: true, manyRenders: true })
-  }, 20_000)
+  })
 
   it("of a run holds no lock: a person's SetValues of another form answers while the run waits", async () => {
     const release = Latch.makeUnsafe(false)
@@ -1336,7 +1336,7 @@ describe("a call's wait for renders", () => {
       { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n") },
     )
     expect(seen).toEqual({ person: true, runWaits: true })
-  }, 20_000)
+  })
 
   const agentRunAcross = (change: SettingsChange) => {
     const release = Latch.makeUnsafe(false)
@@ -1386,14 +1386,14 @@ describe("a call's wait for renders", () => {
       waited: true,
       ran: { _tag: "Failure", failure: { _tag: "Forbidden", reason: "agentAccessOff" } },
     })
-  }, 20_000)
+  })
 
   it("of a run reads confirmAgentRuns again once it ends: turned on during it, an agent's run asks for approval", async () => {
     expect(await agentRunAcross({ confirmAgentRuns: true })).toMatchObject({
       waited: true,
       ran: { _tag: "Success", success: { _tag: "AwaitingApproval" } },
     })
-  }, 20_000)
+  })
 
   it("of a run that the session closes during is UnknownSession, and starts nothing", async () => {
     const release = Latch.makeUnsafe(false)
@@ -1430,7 +1430,7 @@ describe("a call's wait for renders", () => {
       waited: true,
       ran: { _tag: "Failure", failure: { _tag: "UnknownSession" } },
     })
-  }, 20_000)
+  })
 
   it("of a run comes after what refuses an agent whatever the session holds: agent access off, and a choice only the person gives", async () => {
     const refusedWhileRendering = (
@@ -1489,5 +1489,5 @@ describe("a call's wait for renders", () => {
       whileRendering: true,
       refused: { _tag: "Forbidden", reason: "personOnlyChoice" },
     })
-  }, 20_000)
+  })
 })

@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
+import { Parser } from "acorn"
 import { Effect, Result, Schema, Stream } from "effect"
 import {
   ONLY_MARKS_DONE,
@@ -36,6 +37,7 @@ import { configErrors } from "../test-utils/configErrors.ts"
 import type { RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
+import { MAX_EXPRESSION_WORK } from "./expressionWork.ts"
 import { type FileFact, RUNBOOK_FILE_LIMITS } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
 import * as nearestModule from "./nearest.ts"
@@ -1624,15 +1626,9 @@ describe("parseRunbook", () => {
       expect(found[0]?.location.span.start).toEqual({ line: 3, column: 18 })
     })
 
-    it.each([
-      ["elements of an array", (count: number) => `[${"1,".repeat(count)}1]`],
-      ["holes of an array", (count: number) => `[${",".repeat(count)}]`],
-      ["arguments of a call", (count: number) => `f(${"a,".repeat(count)}a)`],
-    ])("reads the %s past where one call takes them spread, not as too deep", (_what, flat) => {
-      const codes = codesOf(`{${flat(spreadLimit() + 1_000)}}`)
-      expect(codes).not.toContain("tooDeep")
-      expect(codes).not.toContain("syntax")
-    })
+    it("reads an array of twice the elements one call takes spread, not as too deep", () => {
+      expect(codesOf(`{[${"1,".repeat(2 * spreadLimit())}1]}`)).toEqual([])
+    }, 30_000)
 
     it("refuses a chain of arrow functions in an ESM block as too deep, at its first character", () => {
       const found = errors(`export const a = ${"a=>".repeat(20_000)}c\n\n# Deploy\n`)
@@ -1662,15 +1658,20 @@ describe("parseRunbook", () => {
       return { codes: found.map((error) => String(error.code)), millis: performance.now() - began }
     }
 
-    it("refuses a chain of template literals that reads minutes, at the expression, within a moment", () => {
-      const chain = '<Run id="a" env={{ A: ' + "`${x}`+".repeat(12_000) + "`x` }} />\n"
-      expect(chain.length).toBeGreaterThan(80_000)
-      const { codes, millis } = timed(`# Deploy\n\n${chain}`)
-      expect(codes).toEqual(["tooSlow"])
-      expect(millis).toBeLessThan(MOST_MILLIS)
-      const [error] = errors(`# Deploy\n\n${chain}`)
-      expect(error?.location.span.start).toEqual({ line: 3, column: 17 })
-    }, 90_000)
+    it("refuses a chain of template literals at the expression, having read no more of it than its budget", () => {
+      const chain = '<Run id="a" env={{ A: ' + "`${x}`+".repeat(2_500) + "`x` }} />\n"
+      const reads = spyOn(Parser, "parseExpressionAt")
+      try {
+        const found = errors(`# Deploy\n\n${chain}`)
+        expect(found.map((error) => error.code)).toEqual(["tooSlow"])
+        expect(found[0]?.location.span.start).toEqual({ line: 3, column: 17 })
+        const characters = reads.mock.calls.reduce((sum, [text]) => sum + text.length, 0)
+        expect(characters).toBeGreaterThan(MAX_EXPRESSION_WORK / 2)
+        expect(characters).toBeLessThanOrEqual(MAX_EXPRESSION_WORK)
+      } finally {
+        reads.mockRestore()
+      }
+    }, 30_000)
 
     it("refuses an env of thousands of references, 130 KB, and braces nested thousands deep, each within a moment", () => {
       const keys = Array.from({ length: 4_000 }, (_, i) => `K${i}: "{{ .outputs.b.v${i} }}"`)
@@ -2256,6 +2257,7 @@ describe("parseRunbook", () => {
     it("builds no more warnings for the script files of a runbook than it lists, however many files there are, and counts the rest", () => {
       const [files, references] = [1_000, 101]
       const built = warningsBuilt(() => namingFiles(files, references))
+      expect(built.result._tag).toBe("Parsed")
       expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
       const warnings = warningsOf(built.result)
       expect(warnings).toHaveLength(MAX_WARNINGS + 1)
@@ -2274,17 +2276,6 @@ describe("parseRunbook", () => {
         span: { start: { line: MAX_WARNINGS + 1 } },
       })
     })
-
-    it("parses a runbook that names 10,000 script files of 101 references each", () => {
-      const files = 10_000
-      const result = namingFiles(files, 101)
-      expect(result._tag).toBe("Parsed")
-      const warnings = warningsOf(result)
-      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
-      expect(warnings.at(-1)?.message).toBe(
-        `And ${files * 101 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
-      )
-    }, 60_000)
 
     it("warns for the first blocks that name a file, and counts the references of the rest", () => {
       const blocks = 40

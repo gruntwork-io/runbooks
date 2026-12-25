@@ -44,6 +44,7 @@ const RULES = [
   "import-outside-package-reads",
   "object-guard-outside-predicate",
   "class-choice-names-every-class",
+  "no-real-wait-in-unit-tests",
 ]
 
 interface Finding {
@@ -1665,6 +1666,16 @@ describe("class-choice-names-every-class", () => {
         (_, i) => `class-choice-names-every-class packages/app-renderer/src/a.tsx:${i + 1}`,
       ),
     )
+  })
+})
+
+describe("no-real-wait-in-unit-tests", () => {
+  it("reports a unit test's timed wait, and not a loop that looks for a state", () => {
+    const code = ["await Bun.sleep(5)", "while (!done()) await Bun.sleep(5)"].join("\n")
+    const found = lint({ "packages/cli/src/a.test.ts": code }).filter(
+      (f) => f.rule === "no-real-wait-in-unit-tests",
+    )
+    expect(brief(found)).toEqual(["no-real-wait-in-unit-tests packages/cli/src/a.test.ts:1"])
   })
 })
 

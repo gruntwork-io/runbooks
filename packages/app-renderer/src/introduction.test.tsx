@@ -15,6 +15,7 @@ import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -32,6 +33,7 @@ const { FindBar } = await import("./find/findBar.tsx")
 const { find } = await import("./find/commands.ts")
 const { landOnRow } = await import("./step.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
+quickTimers()
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {

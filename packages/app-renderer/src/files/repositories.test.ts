@@ -5,6 +5,8 @@ import { makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeRepositoriesStore, readRepositories } from "./repositories.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
+quickTimers()
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const repository = Schema.decodeUnknownSync(Repository)

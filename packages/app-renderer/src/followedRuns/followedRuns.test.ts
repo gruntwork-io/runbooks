@@ -35,8 +35,10 @@ import {
 import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const { RunbookMarkdown } = await import("../runbookMarkdown.tsx")
+quickTimers()
 
 const CHANGED =
   "It didn't run: a value it uses changed while it was waiting. Check the values, then try again."

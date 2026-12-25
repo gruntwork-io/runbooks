@@ -5,6 +5,8 @@ import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
 import { type Following, followingOf } from "./following.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
+quickTimers()
 
 const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed")
 const blockId = Schema.decodeSync(BlockId)

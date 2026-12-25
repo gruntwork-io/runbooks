@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { useState } from "react"
 import { installDom } from "../testDom.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -8,6 +9,7 @@ const { FIND_BAR_WAITS, FindBar } = await import("./findBar.tsx")
 const { bindFindShortcuts, find, findInPage, onFindCommand, takeFindCommands } =
   await import("./commands.ts")
 const { FIND_ACTIVE_HIGHLIGHT, FIND_MATCH_HIGHLIGHT } = await import("./matches.ts")
+quickTimers()
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 afterEach(async () => {
@@ -197,9 +199,11 @@ describe("the find bar", () => {
 
     const p = document.createElement("p")
     p.textContent = "alpha three"
+    const from = performance.now()
     document.body.prepend(p)
     try {
       await waitFor(() => expect(status()).toBe("3 of 3"))
+      expect(performance.now() - from).toBeLessThan(300)
       expect([...registry.get(FIND_ACTIVE_HIGHLIGHT)!]).toEqual([
         [...registry.get(FIND_MATCH_HIGHLIGHT)!][2]!,
       ])

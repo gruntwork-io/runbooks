@@ -9,12 +9,14 @@ import { fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { FollowingContext, followingOf } = await import("../following.ts")
 const { RunbookMarkdown: Markdown } = await import("../runbookMarkdown.tsx")
+quickTimers()
 
 const REST_MILLIS = 400
 

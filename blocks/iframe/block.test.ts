@@ -9,6 +9,7 @@ import type { BlockView, DocumentView, SessionView, WatchMode } from "@runbooks/
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { runOnQuickClock } from "@runbooks/core/test-utils/quickClock"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -39,7 +40,7 @@ const served = <A, E>(
   fs: ReturnType<typeof testFileSystem>,
   program: Effect.Effect<A, E, Served>,
 ) =>
-  Effect.runPromise(
+  runOnQuickClock(
     Effect.scoped(
       program.pipe(
         Effect.provide(

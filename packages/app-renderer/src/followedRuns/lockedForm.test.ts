@@ -22,6 +22,8 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { followingOf, formLocked } from "../following.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
+import { quickTimers } from "../test-utils/quickTimers.ts"
+quickTimers()
 
 const RUNBOOK = "/rb/runbook.mdx"
 const id = Schema.decodeSync(BlockId)

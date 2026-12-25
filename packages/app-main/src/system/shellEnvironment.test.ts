@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Effect, Fiber, Option, Stream } from "effect"
 import type { LoginPathState } from "@runbooks/core/protocol"
+import { untilInRealTime } from "../test-utils/untilInRealTime.ts"
 import {
   appendPathEntries,
   isTerminalLaunch,
@@ -93,6 +94,7 @@ beforeEach(() => {
   startedFile = nodePath.join(tmpDir, "started")
 })
 afterEach(() => {
+  jest.useRealTimers()
   const [shellPid, childPid] = stuckPids()
   for (const target of [shellPid === undefined ? undefined : -shellPid, childPid])
     if (target !== undefined)
@@ -110,7 +112,7 @@ const hangsOpen = (): string[] => [
   `sleep ${HANG_S} &`,
   `echo "$$ $!" > '${pidsFile}'`,
 ]
-const stuck = (): string[] => [...hangsOpen(), `sleep ${HANG_S}`]
+const stuck = (): string[] => [...hangsOpen(), `exec sleep ${HANG_S}`]
 
 function stuckPids(): number[] {
   const file = [pidsFile, startedFile].find((one) => one !== "" && fs.existsSync(one))
@@ -140,6 +142,22 @@ async function stoppedAtBound<T>(
     }
   }
 }
+
+/** What `read` of a shell that hangs gives as its limit passes, on a clock that stands still until then. */
+async function stoppedAtItsLimit<T>(read: () => Promise<T>): Promise<T> {
+  jest.useFakeTimers()
+  let ended = false
+  const result = read().finally(() => (ended = true))
+  await untilInRealTime(() => stuckPids().length === 2)
+  jest.advanceTimersByTime(READ_PATH_TIMEOUT_MS - 1)
+  let looks = 0
+  await untilInRealTime(() => ++looks === 20)
+  expect([ended, stuckGroupGone()]).toEqual([false, false])
+  jest.advanceTimersByTime(1)
+  await untilInRealTime(() => ended && stuckGroupGone())
+  return result
+}
+
 function gone(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -163,6 +181,7 @@ const BOUND_MS = 2_500
  */
 const MARGIN_MS = 1_000
 const TIMER_SLACK_MS = 50
+const READ_PATH_TIMEOUT_MS = 10_000
 const CAP_MARGIN_MS = 2_000
 const LAST_BOUND_MS = BOUND_MS * 4
 const UNTIL_MS = 10_000
@@ -340,17 +359,13 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
     expect(Date.now() - start).toBeLessThan(4000)
   })
 
-  it(
-    "rejects at its bound, and kills a login shell that ignores SIGTERM and what its profile started",
-    async () => {
-      const shell = fakeShell(stuck())
-      const { result: error, bound } = await stoppedAtBound((timeoutMs) =>
-        rejection(readLoginShellPath({ platform: "linux", env: { SHELL: shell }, timeoutMs })),
-      )
-      expect(error.message).toBe(`${shell} didn't finish within ${bound / 1000} seconds.`)
-    },
-    STOPPED_TEST_MS,
-  )
+  it("rejects at its bound, and kills a login shell that ignores SIGTERM and what its profile started", async () => {
+    const shell = fakeShell(stuck())
+    const error = await stoppedAtItsLimit(() =>
+      rejection(readLoginShellPath({ platform: "linux", env: { SHELL: shell } })),
+    )
+    expect(error.message).toBe(`${shell} didn't finish within 10 seconds.`)
+  }, 20_000)
 
   it("rejects once the shell prints more than its cap, saying what the cap is, and kills it", async () => {
     const shell = fakeShell(loudThenWaits())
@@ -663,29 +678,18 @@ describe("the live PATH", () => {
 describe.skipIf(process.platform === "win32")(
   "the live PATH, with a login shell that hangs",
   () => {
-    it(
-      "stops a read the shell doesn't finish within its time limit, keeps PATH, and tells the check why",
-      async () => {
-        const shell = fakeShell(stuck())
-        const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", SHELL: shell }
-        const { result: notRead, bound } = await stoppedAtBound((timeoutMs) =>
-          Effect.runPromise(
-            makeLivePath({
-              platform: "linux",
-              env,
-              log: () => {},
-              read: (host) => readLoginShellPath({ ...host, timeoutMs }),
-            }).freshPath,
-          ),
-        )
-        expect(Option.map(notRead, ({ message }) => message)).toEqual(
-          Option.some(
-            `Runbooks couldn't read PATH again from your login shell: ${shell} didn't finish within ${bound / 1000} seconds.`,
-          ),
-        )
-        expect(env.PATH).toBe("/usr/bin:/bin")
-      },
-      STOPPED_TEST_MS,
-    )
+    it("stops a read the shell doesn't finish within its time limit, keeps PATH, and tells the check why", async () => {
+      const shell = fakeShell(stuck())
+      const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", SHELL: shell }
+      const notRead = await stoppedAtItsLimit(() =>
+        Effect.runPromise(makeLivePath({ platform: "linux", env, log: () => {} }).freshPath),
+      )
+      expect(Option.map(notRead, ({ message }) => message)).toEqual(
+        Option.some(
+          `Runbooks couldn't read PATH again from your login shell: ${shell} didn't finish within 10 seconds.`,
+        ),
+      )
+      expect(env.PATH).toBe("/usr/bin:/bin")
+    }, 20_000)
   },
 )

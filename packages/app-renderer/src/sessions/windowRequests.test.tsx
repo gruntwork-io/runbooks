@@ -18,10 +18,6 @@ const scopes: Scope.Closeable[] = []
 afterEach(async () => {
   cleanup()
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
-  // React's scheduler runs what the last commit left on a later turn: let it, before the file's last test ends.
-  await new Promise((resolve) => {
-    setTimeout(resolve, 10)
-  })
 })
 
 const welcomeMain = () =>

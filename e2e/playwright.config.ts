@@ -1,6 +1,8 @@
 import path from "node:path"
 import { defineConfig } from "@playwright/test"
+import { forgetGitVariables } from "../scripts/forget-git-variables.ts"
 
+forgetGitVariables()
 process.loadEnvFile(path.join(import.meta.dirname, "..", ".env.test"))
 
 export default defineConfig({
