@@ -287,7 +287,15 @@ import {
   versioned,
   type Versioned,
 } from "./nextRun.ts"
-import { type Held, hold, outputsView, reveal, shownValue } from "./held.ts"
+import {
+  type Held,
+  hold,
+  outputsView,
+  reveal,
+  sameOutput,
+  sameOutputs,
+  shownValue,
+} from "./held.ts"
 import { type LinkLookup, type ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
@@ -1636,17 +1644,6 @@ function runnableOf(written: BlockNode): Option.Option<Runnable> {
     runsCommands: block.effects.includes("process"),
   })
 }
-
-const sameOutput = (a: Held<string> | undefined, b: Held<string> | undefined): boolean =>
-  a === undefined || b === undefined
-    ? a === b
-    : a.sensitive === b.sensitive && reveal(a) === reveal(b)
-
-const sameOutputs = (
-  a: ReadonlyMap<string, Held<string>>,
-  b: ReadonlyMap<string, Held<string>>,
-): boolean =>
-  a.size === b.size && Array.from(a).every(([key, output]) => sameOutput(output, b.get(key)))
 
 const sourceChanged = (had: ReadSource, now: ReadSource): boolean => {
   if (had === now) return false
