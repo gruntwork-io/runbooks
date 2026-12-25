@@ -15,9 +15,9 @@
     "linkcheck:external": "linkinator ./dist --recurse"
   },
   "dependencies": {
-    "@astrojs/starlight": "0.43.2",
+    "@astrojs/starlight": "0.43.3",
     "@vercel/analytics": "2.0.1",
-    "astro": "7.5.0",
+    "astro": "7.5.2",
     "sharp": "0.35.6"
   },
   "devDependencies": {
