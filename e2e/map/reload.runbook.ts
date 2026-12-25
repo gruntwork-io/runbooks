@@ -6,7 +6,7 @@ const filler = (about: string, lines: number) =>
 const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
   [`<Chapter title="${title}">`, ...parts, "</Chapter>"].join("\n\n")
 
-const echoing = (id: string, props = "") =>
+export const echoing = (id: string, props = "") =>
   `<Command id="${id}" title="The ${id} step"${props} command='echo ${id} >> "$HOME/ran.txt"' />`
 
 const FIELD = [

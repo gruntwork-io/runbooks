@@ -1,4 +1,5 @@
 import type { Entry } from "./entry.ts"
+import { LEGS } from "./reload.legs.ts"
 import { draft, press, script, TO_PLAN, TO_ROLLBACK_PLAN, typed } from "./reload.runbook.ts"
 
 export interface ReloadLook {
@@ -304,5 +305,6 @@ export const reload: Entry<ReloadLook> = {
         },
       ],
     },
+    ...LEGS,
   ],
 }
