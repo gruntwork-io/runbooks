@@ -279,15 +279,10 @@ import {
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
-import { makeBlockerReads } from "./sessionReads/blockers.ts"
-import { makeConditionsRead } from "./sessionReads/conditions.ts"
-import { makeFormReads } from "./sessionReads/forms.ts"
-import { makeInputReads } from "./sessionReads/inputs.ts"
-import { makeOutputReads, outputsOfRun } from "./sessionReads/outputs.ts"
-import { makePass, NONE_SUPPOSED } from "./sessionReads/pass.ts"
-import { makeRunReads, NO_FILES } from "./sessionReads/runReads.ts"
-import { makeSignInReads } from "./sessionReads/signIns.ts"
-import { makeStatusReads } from "./sessionReads/status.ts"
+import { makeReads } from "./sessionReads.ts"
+import { outputsOfRun } from "./sessionReads/outputs.ts"
+import { NONE_SUPPOSED } from "./sessionReads/pass.ts"
+import { NO_FILES } from "./sessionReads/runReads.ts"
 import { makeSuggestions } from "./suggestions.ts"
 import {
   type BaseEnvironment,
@@ -5184,178 +5179,34 @@ const openSession = Effect.fnUntraced(function* (
     },
   })
 
-  const {
-    formHeld,
-    worldRead,
-    readsAPress,
-    deciding,
-    reading,
-    inOnePass,
-    readingAs,
-    inOneRead,
-    outputsMoved,
-  } = makePass({ records })
-  const {
-    formNowAt,
-    submitStateOf,
-    readFormAt,
-    signInFormAt,
-    formReaderOf,
-    submittedOrLive,
-    readsLive,
-    valueSourcesOf,
-    formSourcesOf,
-    formValuesOf,
-    fillSourcesOf,
-  } = makeFormReads({
+  const sessionReads = makeReads({
     options,
     tally,
     runbook,
-    instructionMode,
-    renderOfValue,
-    formHeld,
-    worldRead,
-    reading,
-    inOneRead,
-    outputsAsRead: (slot, formAt) => outputsAsRead(slot, formAt),
-    earlierRunOf: (slot) => earlierRunOf(slot),
-    declaresSensitive: (slot, key) => declaresSensitive(slot, key),
-  })
-  const {
-    rolesOfCredential,
-    rolesNeededBy,
-    ignoresTargetsOf,
-    credentialRequestOf,
-    credentialSecretsOf,
-    credentialInstructionOf,
-  } = makeSignInReads({ options, runbook, signInFormAt, fillSourcesOf })
-  const {
-    outputsPublished,
-    outputsAsRead,
-    outputRead,
-    enteredOf,
-    referenceReaderOf,
-    declaredOutputsOf,
-    declaresSensitive,
-    derivedOutputs,
-    readsAsSubmitted,
-    earlierRunOf,
-    keptAt,
-  } = makeOutputReads({
-    tally,
-    runbook,
     records,
     runAt,
-    credentials,
-    instructionMode,
-    worldRead,
-    inOnePass,
-    formNowAt,
-    readFormAt,
-    formSourcesOf,
-    credentialRequestOf,
-    statusOf: (slot) => statusOf(slot),
-    notReady: (slot) => notReady(slot),
-  })
-  const { runStatusOf, mayHide, conditionOf, conditionMetAt, hiddenAt, hiddenByAt } =
-    makeConditionsRead({ runbook, runAt, readFormAt, outputsAsRead })
-  const {
-    outputKeysHeld,
-    heldByInputs,
-    emptyInputsOf,
-    waitingInputsIn,
-    emptyInputsIn,
-    renderingRead,
-    stillRendering,
-    unsubmittedReadBy,
-    unsubmittedFor,
-    unsubmittedHolding,
-    reviewFor,
-  } = makeInputReads({
-    tally,
-    runbook,
-    credentials,
-    instructionMode,
-    liveWaits,
-    inOnePass,
-    formNowAt,
-    readFormAt,
-    signInFormAt,
-    formReaderOf,
-    submittedOrLive,
-    formSourcesOf,
-    rolesOfCredential,
-    rolesNeededBy,
-    outputsPublished,
-    enteredOf,
-    referenceReaderOf,
-    conditionOf,
-    hiddenAt,
-  })
-  const { blockersOf, usersRunning } = makeBlockerReads({
-    tally,
-    runbook,
-    records,
     credentials,
     trusted,
-    worldRead,
-    inOnePass,
-    formNowAt,
-    signInFormAt,
-    formReaderOf,
-    formSourcesOf,
-    rolesOfCredential,
-    rolesNeededBy,
-    ignoresTargetsOf,
-    enteredOf,
-    keptAt,
-    outputKeysHeld,
-    heldByInputs,
-    emptyInputsOf,
-    waitingInputsIn,
-    emptyInputsIn,
-    renderingRead,
-    isDone: (index) => isDone(index),
+    instructionMode,
+    liveWaits,
+    renderOfValue,
   })
-  const { isDone, waitsOf, notReady, statusOf, lifecycleStatusOf } = makeStatusReads({
-    tally,
-    runbook,
-    credentials,
-    worldRead,
-    deciding,
-    inOnePass,
-    formNowAt,
-    submitStateOf,
-    formSourcesOf,
-    credentialRequestOf,
-    runStatusOf,
-    stillRendering,
-    unsubmittedReadBy,
-    unsubmittedHolding,
-    blockersOf,
-  })
-  const {
-    repositoryRunOf,
-    repositoryFor,
-    readsFor,
-    walkReads,
-    readsOf,
-    upstreamOf,
-    formsReadThrough,
-    sensitiveNameRefusal,
-  } = makeRunReads({
-    runbook,
-    runAt,
-    credentials,
-    readFormAt,
-    valueSourcesOf,
-    formValuesOf,
-    outputsPublished,
-    enteredOf,
-    referenceReaderOf,
-    declaredOutputsOf,
-    conditionOf,
-  })
+  const { inOnePass, readingAs, readsAPress, outputsMoved } = sessionReads
+  const { formNowAt, submitStateOf, readFormAt, signInFormAt, readsLive, valueSourcesOf } =
+    sessionReads
+  const { formSourcesOf, fillSourcesOf, rolesOfCredential, rolesNeededBy, ignoresTargetsOf } =
+    sessionReads
+  const { credentialRequestOf, credentialSecretsOf, credentialInstructionOf } = sessionReads
+  const { outputsPublished, outputsAsRead, outputRead, referenceReaderOf, derivedOutputs } =
+    sessionReads
+  const { readsAsSubmitted, earlierRunOf, keptAt } = sessionReads
+  const { mayHide, conditionMetAt, hiddenAt, hiddenByAt } = sessionReads
+  const { emptyInputsIn, renderingRead, stillRendering, unsubmittedReadBy, unsubmittedFor } =
+    sessionReads
+  const { unsubmittedHolding, reviewFor, blockersOf, usersRunning } = sessionReads
+  const { waitsOf, notReady, statusOf, lifecycleStatusOf } = sessionReads
+  const { repositoryRunOf, repositoryFor, readsFor, walkReads, readsOf, upstreamOf } = sessionReads
+  const { formsReadThrough, sensitiveNameRefusal } = sessionReads
 
   const saving = yield* makeSaving({
     rows: ROWS,
