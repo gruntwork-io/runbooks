@@ -4,7 +4,7 @@ import type { GitEnvironment } from "../../services/GitClient.ts"
 import { MAX_WHOLE_LINE_CHARS, type OutputLine } from "../../services/ProcessSpawner.ts"
 import { namedWord, shellQuote } from "../exec/blockEnv.ts"
 import { absoluteEntry, isPathName, pathDelimiter } from "./pathEntries.ts"
-import { withRepoGuards } from "./url.ts"
+import { withGitConfig, withRepoGuards, withVariables } from "./url.ts"
 
 export const MINIMUM_GIT_VERSION = "2.38"
 
@@ -43,11 +43,10 @@ const withSshOptions = (command: string) => {
   }
 }
 
-/** `git rev-parse --local-env-vars`, less GIT_CONFIG_COUNT, whose entries the guards follow, and with GIT_NAMESPACE and GIT_REFERENCE_BACKEND. */
-const REPOSITORY_VARIABLES = [
+/** What names the repository git works on: `git rev-parse --local-env-vars`, less the config a person can hand on (GIT_CONFIG_COUNT and GIT_CONFIG_PARAMETERS), and with GIT_NAMESPACE, GIT_REFERENCE_BACKEND and a pre-receive hook's GIT_QUARANTINE_PATH. */
+export const REPOSITORY_VARIABLES: ReadonlySet<string> = new Set([
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_CONFIG",
-  "GIT_CONFIG_PARAMETERS",
   "GIT_OBJECT_DIRECTORY",
   "GIT_DIR",
   "GIT_WORK_TREE",
@@ -61,7 +60,8 @@ const REPOSITORY_VARIABLES = [
   "GIT_COMMON_DIR",
   "GIT_NAMESPACE",
   "GIT_REFERENCE_BACKEND",
-] as const
+  "GIT_QUARANTINE_PATH",
+])
 
 const withAbsolutePath = (env: Record<string, string | undefined>, platform: NodeJS.Platform) => {
   const names = Object.keys(env).filter((key) => isPathName(key, platform))
@@ -94,6 +94,8 @@ export const gitSpawnEnv = (
     GIT_PROXY_COMMAND: "",
   }
   for (const name of REPOSITORY_VARIABLES) delete env[name]
+  // Its config would come after the guards. GIT_CONFIG_COUNT's comes before them.
+  delete env.GIT_CONFIG_PARAMETERS
   // git runs its own programs from GIT_EXEC_PATH: a value the parent set may not match the git whose version was checked.
   delete env.GIT_EXEC_PATH
   withAbsolutePath(env, platform)
@@ -123,6 +125,8 @@ export interface ScopedConfigEntry {
   readonly value: string
 }
 
+export const NOT_UTF8 = String.fromCodePoint(0xfffd)
+
 export const REPO_SCOPES: ReadonlySet<string> = new Set(["local", "worktree"])
 
 export const parseConfigList = (text: string): ScopedConfigEntry[] => {
@@ -147,21 +151,42 @@ export const userValue = (
 ): string | undefined =>
   entries.filter((entry) => entry.key === key && !REPO_SCOPES.has(entry.scope)).at(-1)?.value
 
+export const addressFrom = (entries: ReadonlyArray<ScopedConfigEntry>, url: string): string => {
+  let replaced = ""
+  let base = ""
+  for (const { key, scope, value } of entries) {
+    const by = /^url\.(.*)\.insteadof$/s.exec(key)?.[1]
+    if (by === undefined || REPO_SCOPES.has(scope)) continue
+    if (value.length > replaced.length && url.startsWith(value)) [replaced, base] = [value, by]
+  }
+  return `${base}${url.slice(replaced.length)}`
+}
+
 const NO_HOOKS = "/dev/null"
 
 /** Each new git config key whose value is a command Runbooks' gits would run must be added here. */
 const COMMAND_KEYS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/^filter\..+\.(?:clean|smudge|process)$/, ""],
+  [/^filter\..*\.(?:clean|smudge|process)$/s, ""],
   [/^gpg\.(?:openpgp\.)?program$/, "gpg"],
   [/^gpg\.x509\.program$/, "gpgsm"],
   [/^gpg\.ssh\.program$/, "ssh-keygen"],
   [/^gpg\.ssh\.defaultkeycommand$/, ""],
   // A fetch from a repository with alternates runs it; `true` lists no refs.
   [/^core\.alternaterefscommand$/, "true"],
+  [/^alias\./, ""],
+  [/^credential\.(?:.*\.)?protectprotocol$/s, "true"],
+  // On Windows git keeps the variables it lists, these overrides among them, from each program it starts.
+  [/^core\.unsetenvvars$/, "PERL5LIB"],
+  // git-lfs, which the user's own filter starts, reads the whole of a key in any case.
+  [
+    /^lfs\.(?:extension\..*\.(?:clean|smudge)|customtransfer\..*\.(?:path|args)|(?:.*\.)?standalonetransferagent)$/is,
+    "",
+  ],
 ]
 
-const FILTER_COMMAND = /^filter\.(.+)\.(?:clean|smudge|process)$/
-const CREDENTIAL_HELPER = /^credential\.(?:.+\.)?helper$/
+const FILTER_COMMAND = /^filter\.(.*)\.(?:clean|smudge|process)$/s
+const CREDENTIAL_HELPER = /^credential\.(?:.*\.)?helper$/s
+const HOOK = /^hook\.(.*)\.(?:command|event)$/s
 
 export const repoCommandOverrides = (
   entries: ReadonlyArray<ScopedConfigEntry>,
@@ -187,6 +212,17 @@ export const repoCommandOverrides = (
     )
     if (!usersOwn) overrides.push([`filter.${filter}.required`, "true"])
   }
+  for (const hook of new Set([...repoKeys].flatMap((key) => HOOK.exec(key)?.[1] ?? []))) {
+    // An empty event takes the hook off every event named before it.
+    overrides.push([`hook.${hook}.event`, ""])
+    const command = userValue(entries, `hook.${hook}.command`)
+    if (command === undefined) continue
+    overrides.push([`hook.${hook}.command`, command])
+    for (const { key, scope, value } of entries)
+      if (key === `hook.${hook}.event` && !REPO_SCOPES.has(scope)) overrides.push([key, value])
+  }
+  // git runs every gc.recentObjectsHook it reads, so no later value takes one back.
+  if (repoKeys.has("gc.recentobjectshook")) overrides.push(["maintenance.auto", "false"])
   if (repoKeys.has("core.sshcommand")) {
     const standIn = gitSsh ? shellQuote(gitSsh) : "ssh"
     overrides.push(["core.sshCommand", userValue(entries, "core.sshcommand") ?? standIn])
@@ -201,6 +237,102 @@ export const repoCommandOverrides = (
   return overrides
 }
 
+/** The http.* names that lead no request elsewhere and add nothing to what git trusts, whatever their value. A name a later git adds steers until it is listed. */
+const HARMLESS_HTTP: ReadonlySet<string> = new Set([
+  "keepalivecount",
+  "keepaliveidle",
+  "keepaliveinterval",
+  "lowspeedlimit",
+  "lowspeedtime",
+  "maxrequests",
+  "maxretries",
+  "maxretrytime",
+  "minsessions",
+  "noepsv",
+  "postbuffer",
+  "retryafter",
+  "retrystatuscodes",
+  "useragent",
+  "version",
+])
+
+const steersHttp = (name: string, value: string): boolean => {
+  if (/[\r\n]/.test(value)) return true
+  if (name === "extraheader") return !/^(?:authorization:.*)?$/i.test(value)
+  return name === "proxy" ? value !== "" : !HARMLESS_HTTP.has(name)
+}
+
+const requestSetting = ({ key, value }: ScopedConfigEntry): ReadonlyArray<string> => {
+  const [, section, within, name = ""] = /^(http|remote)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? []
+  if (section === "http" && steersHttp(name, value))
+    return [within === undefined ? key : `http.<url>.${name}`]
+  if (section === "remote" && name.startsWith("proxy") && value !== "")
+    return [`remote.<name>.${name}`]
+  return []
+}
+
+export const requestSettings = (
+  entries: ReadonlyArray<ScopedConfigEntry>,
+): ReadonlyArray<string> => [
+  ...new Set(entries.filter(({ scope }) => REPO_SCOPES.has(scope)).flatMap(requestSetting)),
+]
+
+const tokenGuard = (name: string, value: string): string | undefined => {
+  switch (name) {
+    case "proactiveauth":
+      return "none"
+    case "emptyauth":
+      return "false"
+    case "followredirects":
+      return /^(?:false|no|off|0)$/i.test(value) ? undefined : "initial"
+    case "extraheader":
+      return /^authorization:/i.test(value) ? "" : undefined
+    default:
+      return undefined
+  }
+}
+
+/** What would take a token further, or go in its place. A setting for a longer address wins over one for a shorter, so each is held at its own. */
+export const tokenGuards = (
+  entries: ReadonlyArray<ScopedConfigEntry>,
+): ReadonlyArray<readonly [key: string, value: string]> =>
+  entries.flatMap(({ key, value }) => {
+    const held = tokenGuard(/^http\.(?:.*\.)?([^.]+)$/s.exec(key)?.[1] ?? "", value)
+    return held === undefined ? [] : [[key, held] as const]
+  })
+
+const LAZY_FETCH = /^(?:extensions\.partialclone|remote\..*\.(?:promisor|partialclonefilter))$/s
+const UPLOAD_PACK = /^remote\..*\.uploadpack$/s
+
+/** A partial clone fetches what it lacks while git reads it, and its config may name the program that answers, here or on an ssh host. git takes the first one it reads, so no later value takes that back. */
+export const withTransportsHeld = (
+  env: GitEnvironment,
+  entries: ReadonlyArray<ScopedConfigEntry>,
+): GitEnvironment => {
+  const names = (pattern: RegExp) =>
+    entries.some(({ key, scope }) => REPO_SCOPES.has(scope) && pattern.test(key))
+  const partial = names(LAZY_FETCH)
+  const held = [
+    ...(partial ? ["file"] : []),
+    ...(partial && names(UPLOAD_PACK) ? ["ssh"] : []),
+    ...(requestSettings(entries).length > 0 ? ["http", "https", "ftp", "ftps"] : []),
+  ]
+  if (held.length === 0) return env
+  const { GIT_ALLOW_PROTOCOL: allowed } = env
+  return withGitConfig(
+    // git reads no protocol.<name>.allow where it is set.
+    allowed === undefined
+      ? env
+      : withVariables(env, {
+          GIT_ALLOW_PROTOCOL: allowed
+            .split(":")
+            .filter((name) => !held.includes(name))
+            .join(":"),
+        }),
+    held.map((name) => [`protocol.${name}.allow`, "never"] as const),
+  )
+}
+
 export const CONFIG_READ_TIMEOUT_MS = 5_000
 
 export const MAX_GITLINKS = 1_000
@@ -210,6 +342,8 @@ export const MAX_GITLINK_DEPTH = 8
 export const GITLINK_CONCURRENCY = 16
 
 export const LIST_CONFIG = ["config", "--list", "--show-scope", "-z"]
+
+export const LIST_CUT_NAMES = ["config", "--name-only", "--get-regexp", "\r"]
 
 export const LIST_INDEX = ["ls-files", "--stage", "--", ":/"]
 

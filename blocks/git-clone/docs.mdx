@@ -135,9 +135,9 @@ In a runbook with no GitAuth, GitHubAuth or GitLabAuth block, your own `GITHUB_T
 />
 ```
 
-The token is sent as an HTTP header that lasts as long as each git command: it isn't in the URL, on git's command line, or in the clone's `.git/config`, and git doesn't fall back to the user's own credential helper. It goes to GitHub as `x-access-token` and to GitLab as `oauth2`, by the provider it is for, whatever the host's name.
+git gets the token as its answer when the host asks for a login, for as long as each git command runs: it isn't in the URL, on git's command line, or in the clone's `.git/config`, and git doesn't fall back to a login of the user's own, in a credential helper or a `.netrc`. It goes to GitHub as `x-access-token` and to GitLab as `oauth2`, by the provider it is for, whatever the host's name.
 
-No token goes over plain HTTP, to another host, or with an SSH URL: an SSH clone uses the user's SSH keys and `~/.ssh/config`.
+No token goes over plain HTTP, to another host, even one the repository's host redirects to, or with an SSH URL: an SSH clone uses the user's SSH keys and `~/.ssh/config`.
 
 No log line or message shows the token the clone sends. Where git's words echo it, such as a host's `remote:` lines, it shows as `[REDACTED]`, as an `Authorization` header's credentials, the value of a `token=` parameter, the password in a URL's `user:password@` and a GitHub or GitLab token known by its prefix, such as a GitHub token's `ghp_`, do. So does one an invisible character splits, such as a U+200B.
 
@@ -249,7 +249,7 @@ The block always gives `clone_path`, `repo_owner` and `repo_name`, each empty wh
 | Output | Value |
 |--------|-------|
 | `clone_path` | The repository's folder, an absolute path. |
-| `repo_owner` | The owner, group or namespace in the URL, such as `acme` or `group/sub`. For a local checkout, from its `origin` remote, or its first remote when it has no `origin`. Empty when there is no remote, or the URL names no owner. |
+| `repo_owner` | The owner, group or namespace in the URL, such as `acme` or `group/sub`. For a local checkout, from its `origin` remote, or its first remote when it has no `origin`. Empty when there is no remote, when git hands its URL to a helper program, or when the URL names no owner. |
 | `repo_name` | The repository's name, such as `infra`, read the same way. |
 | `org_id` | GitHub's numeric ID of the repository's owner, an organization or a user, such as `12345678`. It doesn't change when the owner is renamed. Absent when the block couldn't ask GitHub. |
 | `repo_id` | GitHub's numeric ID of the repository, such as `87654321`. It doesn't change when the repository is renamed or transferred. Absent when `org_id` is. |

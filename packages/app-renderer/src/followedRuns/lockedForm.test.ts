@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Arbitrary, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import * as registry from "@runbooks/blocks"
 import * as fakes from "@runbooks/blocks/fakes"
@@ -10,6 +10,7 @@ import { RunbookReloads, serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { approvalOf, type EngineClient, type SessionId, statusOf } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { holds, oneOf } from "@runbooks/core/test-utils/holds"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import {
   makeTestBoilerplate,
@@ -34,6 +35,7 @@ const PAGES: { readonly signIn: string; readonly clone: { readonly plain: string
 )
 
 const ACTIONS = [
+  "wait",
   "press",
   "press",
   "press",
@@ -64,7 +66,7 @@ const ENDS: ReadonlySet<Action> = new Set([
   "open again",
 ])
 
-/** Rare in a random order, so every other one starts with it. */
+/** Rare in a random order, so about half of them start with it. */
 const APPROVED_IN_A_CHECK: ReadonlyArray<Action> = ["agent runs", "hold the check", "approve"]
 
 let gate: Deferred.Deferred<void> | undefined
@@ -126,19 +128,10 @@ const signIn = (client: EngineClient, session: SessionId) =>
     throw new Error("the fake login was never ready")
   })
 
-const seeded = (seed: number) => {
-  let state = seed
-  return (below: number) => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648
-    return Math.floor((state / 2_147_483_648) * below)
-  }
-}
-
-const play = (seed: number, steps: number, confirmAgentRuns: boolean) => {
+const play = (actions: ReadonlyArray<Action>, confirmAgentRuns: boolean) => {
   gate = undefined
   exits.length = 0
   ending = undefined
-  const next = seeded(seed)
   const files = testFileSystem({ [RUNBOOK]: `${PAGES.signIn}\n\n${PAGES.clone.plain}` }, [
     "/rb",
     "/work",
@@ -163,6 +156,7 @@ const play = (seed: number, steps: number, confirmAgentRuns: boolean) => {
       return { window, stop: window.start() }
     })
     let { window, stop } = yield* open
+    yield* Effect.addFinalizer(() => Effect.sync(() => stop()))
     let presses: Array<Fiber.Fiber<unknown>> = []
     const isLocked = () => formLocked(window, { id: GEN })
     const did: Action[] = []
@@ -204,6 +198,8 @@ const play = (seed: number, steps: number, confirmAgentRuns: boolean) => {
       })
     const perform = (action: Action): Effect.Effect<unknown> => {
       switch (action) {
+        case "wait":
+          return Effect.void
         case "press":
           return pressing(window.act(GEN, { _tag: "RunBlock" }))
         case "agent runs":
@@ -265,11 +261,8 @@ const play = (seed: number, steps: number, confirmAgentRuns: boolean) => {
       )
     })
     yield* settle
-    const start = seed % 2 === 0 ? APPROVED_IN_A_CHECK : []
-    const wrong: string[] = []
     let lockedTimes = 0
-    for (let step = 0; step < steps; step++) {
-      const action = start[step] ?? ACTIONS[next(ACTIONS.length)]!
+    for (const action of actions) {
       const before = isLocked()
       did.push(action)
       yield* perform(action)
@@ -278,21 +271,24 @@ const play = (seed: number, steps: number, confirmAgentRuns: boolean) => {
       const expected = yield* inTheEngine
       const now = isLocked()
       if (now) lockedTimes++
-      if (now !== expected)
-        wrong.push(`seed ${seed}: ${now ? "locked" : "open"} after ${did.join(", ")}`)
-      else if (before && now && !ENDS.has(action) && seen.includes(false))
-        wrong.push(`seed ${seed}: open for a moment after ${did.join(", ")}`)
-      if (wrong.length > 0) break
+      const after = `after ${did.join(", ")}`
+      expect([after, now ? "locked" : "open"]).toEqual([after, expected ? "locked" : "open"])
+      if (before && now && !ENDS.has(action))
+        expect([after, seen.includes(false) ? "open for a moment" : "locked"]).toEqual([
+          after,
+          "locked",
+        ])
     }
     yield* letCheck
     yield* settle
     yield* exit(0)
     yield* window.act(GEN, { _tag: "CancelBlock" })
     yield* settle
-    if (isLocked()) wrong.push(`seed ${seed}: left locked after ${did.join(", ")}`)
-    if (window.pressed.get().size > 0) wrong.push(`seed ${seed}: a press is left`)
-    stop()
-    return { wrong, lockedTimes }
+    expect({ locked: isLocked(), pressed: window.pressed.get().size }).toEqual({
+      locked: false,
+      pressed: 0,
+    })
+    return lockedTimes
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -315,18 +311,27 @@ const play = (seed: number, steps: number, confirmAgentRuns: boolean) => {
   )
 }
 
-const GAMES = 6
-const STEPS = 30
+const actions = (count: number) =>
+  Arbitrary.array(oneOf(ACTIONS), { minLength: count, maxLength: count })
+
+const orders = Arbitrary.map(
+  Arbitrary.all([oneOf([[], APPROVED_IN_A_CHECK]), actions(30)]),
+  ([first, rest]) => [...first, ...rest.slice(first.length)],
+)
 
 describe("a step's own form, over any order of what a person, an agent and a run do", () => {
   for (const confirmAgentRuns of [true, false])
-    it(`is locked exactly while its run is asked for or runs, agent runs ${confirmAgentRuns ? "waiting for approval" : "starting at once"}`, async () => {
-      let lockedTimes = 0
-      for (let seed = 1; seed <= GAMES; seed++) {
-        const played = await Effect.runPromise(play(seed, STEPS, confirmAgentRuns))
-        expect(played.wrong).toEqual([])
-        lockedTimes += played.lockedTimes
-      }
-      expect(lockedTimes).toBeGreaterThan(GAMES * 3)
-    }, 60_000)
+    it(
+      `is locked exactly while its run is asked for or runs, agent runs ${confirmAgentRuns ? "waiting for approval" : "starting at once"}`,
+      () =>
+        holds(
+          orders,
+          { runs: 6, size: 30, shrinkMillis: 20_000, least: { "locked a while": 5 } },
+          (order) =>
+            Effect.runPromise(play(order, confirmAgentRuns)).then((lockedTimes) =>
+              lockedTimes > 3 ? "locked a while" : undefined,
+            ),
+        ),
+      60_000,
+    )
 })

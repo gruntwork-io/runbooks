@@ -666,6 +666,25 @@ describe("parseRemoteSource", () => {
       expect(result.failure.message).not.toContain(SSH_KEY)
     })
 
+    it.each([
+      "git@github.com:x@[evil.example]:o/r.git",
+      "git::git@github.com:x@[evil.example]:o/r.git//modules?ref=main",
+      "ssh://git@github.com/x@[evil.example]/o/r.git",
+      "ssh://git@github.com/x%40%5Bevil.example%5D/o/r.git",
+      "ssh://%5Bevil.example%5D@github.com/o/r.git",
+      "ssh://git%40evil.example%2F@github.com/o/r.git",
+    ])("rejects %s, which holds a second host", (input) => {
+      expect(parseError(input)).toContain("can't tell which host")
+    })
+
+    it.each([
+      "ssh://git@github.com%40evil.example/o/r.git",
+      "git::ssh://git@evil.example%2f.github.com/o/r.git//modules",
+      "ssh://git@ｇithub.com/o/r.git",
+    ])("rejects %s, where it can't tell which host git would reach", (input) => {
+      expect(parseError(input)).toContain("can't tell which host")
+    })
+
     it("rejects a git transport other than https, http or ssh", () => {
       expect(parseError("git::file:///srv/repo.git//x")).toContain("unsupported git transport")
     })

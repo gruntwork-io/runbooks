@@ -1,15 +1,24 @@
+import { parseGitRemoteUrl } from "./remote-url.ts"
+
 const isHttpUrl = (parsed: URL): boolean =>
   parsed.protocol === "https:" || parsed.protocol === "http:"
 
 export const gitCredentialUsername = (provider?: "github" | "gitlab"): string =>
   provider === "gitlab" ? "oauth2" : "x-access-token"
 
-export function stripUrlCredentials(url: string): string {
+/** What a URL parser refuses, such as an address whose password holds a `/`: all before the last `@` may be its user and password, and `[REDACTED]/@` in their place is refused too. */
+const UNREADABLE_ADDRESS = /^([a-z][a-z0-9+.-]*:[/\\]+)([^]*@)?([^?#]*)[^]*$/i
+
+function withoutCredentials(url: string): string {
   let parsed: URL
   try {
     parsed = new URL(url)
   } catch {
-    return url
+    return url.replace(
+      UNREADABLE_ADDRESS,
+      (_, scheme: string, user: string | undefined, rest: string) =>
+        `${scheme}${user === undefined ? "" : "[REDACTED]/@"}${rest}`,
+    )
   }
   const user = isHttpUrl(parsed) ? "" : parsed.username
   if (parsed.username === user && !parsed.password && !parsed.search && !parsed.hash) return url
@@ -18,6 +27,15 @@ export function stripUrlCredentials(url: string): string {
   parsed.search = ""
   parsed.hash = ""
   return parsed.toString()
+}
+
+/** git reads what is taken out, so what is left is shown only when it reads as the same host and path. */
+export function stripUrlCredentials(url: string): string {
+  const shown = withoutCredentials(url)
+  const read = parseGitRemoteUrl(shown)
+  if (read === undefined) return shown
+  const written = parseGitRemoteUrl(url)
+  return written?.host === read.host && written.path === read.path ? shown : "[REDACTED]"
 }
 
 export function isHttpRemoteUrl(url: string): boolean {
@@ -80,7 +98,6 @@ const gitConfigCount = (env: Variables): number => {
   return Number.isInteger(count) && count > 0 ? count : 0
 }
 
-/** git reads GIT_CONFIG_<n> (2.31+) up to GIT_CONFIG_COUNT; a single-valued key takes the last. */
 function addGitConfig<E extends Variables>(
   env: E,
   entries: ReadonlyArray<readonly [key: string, value: string]>,
@@ -126,29 +143,61 @@ export function withGitConfig<E extends Variables, K extends string>(
   return endsInRepoGuards(env) ? withRepoGuards(added) : added
 }
 
+const GIVE_LOGIN = `printf 'username=%s\\npassword=%s\\n' "$RUNBOOKS_GIT_USERNAME" "$RUNBOOKS_GIT_TOKEN"`
+
+const TOKEN_HELPER = `!f() { ${GIVE_LOGIN}; }; f`
+
+/** For a host with a `_` in its name: git writes it `%5F` as it looks for the host's helpers, which none can be set for. */
+const COMPARING_HELPER = `!f() { while IFS= read -r line; do case "$line" in protocol=*) scheme="\${line#*=}" ;; host=*) host="\${line#*=}" ;; esac; done; if [ "$scheme://$host" = "$RUNBOOKS_GIT_ORIGIN" ]; then ${GIVE_LOGIN}; fi; }; f`
+
+const withoutLogin = (reached: string): string => {
+  const address = new URL(reached)
+  address.username = ""
+  address.password = ""
+  return address.href
+}
+
 export function withGitHttpAuth<E extends Variables>(
   env: E,
   url: string,
   token: string | undefined,
   username = "x-access-token",
+  addresses: ReadonlyArray<readonly [given: string, reached: string]> = [[url, url]],
+  guards: ReadonlyArray<readonly [key: string, value: string]> = [],
+  netrc = false,
 ): E & Variables {
-  if (!token) return env
-  let origin: string
-  try {
-    const parsed = new URL(url)
-    if (!isHttpUrl(parsed)) return env
-    origin = parsed.origin
-  } catch {
-    return env
-  }
-
-  // btoa only takes Latin-1, so encode to UTF-8 bytes first.
-  const basic = btoa(String.fromCharCode(...new TextEncoder().encode(`${username}:${token}`)))
-  const entries: Array<[string, string]> = [
-    ["credential.helper", ""],
-    [`http.${origin}/.extraHeader`, ""],
-    [`http.${origin}/.extraHeader`, `Authorization: Basic ${basic}`],
-  ]
-
-  return withGitConfig(env, entries)
+  if (!token || !isHttpRemoteUrl(url)) return env
+  const { origin, hostname } = new URL(url)
+  const helper: readonly [string, string] = hostname.includes("_")
+    ? ["credential.helper", COMPARING_HELPER]
+    : [`credential.${origin}.helper`, TOKEN_HELPER]
+  return withGitConfig(
+    withVariables(env, {
+      RUNBOOKS_GIT_USERNAME: username,
+      RUNBOOKS_GIT_TOKEN: token,
+      RUNBOOKS_GIT_ORIGIN: origin,
+    }),
+    [
+      ["credential.helper", ""],
+      helper,
+      [`http.${origin}/.extraHeader`, ""],
+      [`http.${origin}/.proactiveAuth`, "none"],
+      ...guards.map(
+        ([key, value]) => [key, netrc && /\.emptyauth$/i.test(key) ? "true" : value] as const,
+      ),
+      // Before git asks a helper, curl sends a `.netrc`'s login, but not where git gives it an empty one.
+      ...(netrc ? [[`http.${origin}/.emptyAuth`, "true"] as const] : []),
+      ...addresses
+        .filter(([, reached]) => sameHttpOrigin(reached, url))
+        .flatMap(([given, reached]) => {
+          const at = withoutLogin(reached)
+          return [
+            [`http.${at}.proactiveAuth`, "none"] as const,
+            ...(netrc ? [[`http.${at}.emptyAuth`, "true"] as const] : []),
+            [`url.${at}.insteadOf`, given] as const,
+            [`url.${at}.pushInsteadOf`, given] as const,
+          ]
+        }),
+    ],
+  )
 }

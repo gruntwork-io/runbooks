@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { ended, type GitFailure, gitFailureOf, lastLineOf } from "./failure.ts"
+import { ended, type GitFailure, gitFailureOf, lastLineOf, withFetchHint } from "./failure.ts"
 
 const ACCESS_RIGHTS = [
   "fatal: Could not read from remote repository.",
@@ -393,4 +393,15 @@ describe("ended", () => {
     expect(ended("fatal: no")).toBe(": fatal: no.")
     for (const end of [".", "!", "?", "…"]) expect(ended(`no${end}`)).toBe(`: no${end}`)
   })
+})
+
+describe("withFetchHint", () => {
+  it.each(["https", "HTTPS"])(
+    "says how to fetch it all where git names the transport %s",
+    (name) => {
+      expect(withFetchHint(`fatal: transport '${name}' not allowed`)).toContain(
+        `fetch nothing over ${name} here`,
+      )
+    },
+  )
 })

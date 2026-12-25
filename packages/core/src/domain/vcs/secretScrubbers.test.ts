@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test"
-import { Redacted } from "effect"
+import { Arbitrary, Redacted } from "effect"
 import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import { redactSourceCredentials } from "../../remote-source.ts"
 import { redactedUrl } from "../boilerplate/redactedUrl.ts"
 import { stripUrlCredentials } from "../git/url.ts"
+import { anyOf, between, holds, textOf } from "../../test-utils/holds.ts"
 import {
   type Exemption,
   firstLeak,
@@ -19,7 +20,7 @@ import {
 } from "../../test-utils/secretLeaks.ts"
 import { shrinkOnly } from "../../test-utils/shrinkOnly.ts"
 import { quoted } from "./forge-failure.ts"
-import { redactSecrets } from "./redact.ts"
+import { MIN_SECRET_LENGTH, redactor, redactSecrets } from "./redact.ts"
 
 const CHECKED = [
   "redactSecrets",
@@ -138,6 +139,69 @@ describe("redactSecrets with a mark", () => {
     expect(marked(" us ", [" us "])).toBe(` ${MARK} `)
     expect(marked("say us", ["", " ", "\n"])).toBe("say us")
   })
+})
+
+describe("a text made of values, their parts and what splits them", () => {
+  const value = anyOf(
+    Arbitrary.map(
+      Arbitrary.all([textOf(["a", "b", "1", "-"], 4, 1), between(2, 4)]),
+      ([part, times]) => part.repeat(times).padEnd(MIN_SECRET_LENGTH, part),
+    ),
+    textOf(["a", "b", "A", "1", "-", "]", "."], 12, MIN_SECRET_LENGTH),
+  )
+  const scenes = Arbitrary.flatMap(
+    Arbitrary.array(value, { minLength: 1, maxLength: 2 }),
+    (values) => {
+      const [first = ""] = values
+      const pieces = [first.slice(0, 3), first.slice(3), first.toUpperCase()]
+      const parts = ["x", ...values, ...values, ...pieces, " ", "\u200b"]
+      return Arbitrary.map(textOf(parts, 8, 1), (text) => ({ values, text }))
+    },
+  )
+
+  const without = (text: string, values: ReadonlyArray<string>) => {
+    const hidden = Array.from({ length: text.length }, () => false)
+    let overlap = false
+    for (const each of new Set(values))
+      for (let at = text.indexOf(each); at >= 0; at = text.indexOf(each, at + 1)) {
+        overlap ||= hidden.slice(at, at + each.length).includes(true)
+        hidden.fill(true, at, at + each.length)
+      }
+    const kind = overlap ? "overlapping" : hidden.includes(true) ? "apart" : undefined
+    return {
+      left: text
+        .split("")
+        .filter((_, at) => !hidden[at])
+        .join(""),
+      kind,
+    } as const
+  }
+  const tries = { runs: 2_000, size: 30, least: { overlapping: 300, apart: 500 } }
+
+  it("loses each character of every occurrence to a redactor, whatever its case and what splits it, and no other", () =>
+    holds(scenes, tries, ({ values, text }) => {
+      const plain = text.replaceAll("\u200b", "").toLowerCase()
+      const { left, kind } = without(
+        plain,
+        values.map((each) => each.toLowerCase()),
+      )
+      const redact = redactor(values, { mark: "", valuesOnly: true })
+      expect(redact(text).replaceAll("\u200b", "").toLowerCase()).toBe(left)
+      return kind
+    }))
+
+  it("loses each character of every occurrence to withoutSensitiveValues, and no other", () =>
+    holds(scenes, tries, ({ values, text }) => {
+      const { left, kind } = without(text, values)
+      const names = values.map((_, at) => `v${at}`)
+      const shown = withoutSensitiveValues(text, {
+        values: new Map(values.map((each, at) => [`v${at}`, Redacted.make(each)])),
+        outputs: new Map(),
+        sensitive: { values: new Set(names), outputs: new Map() },
+      })
+      expect(shown.replaceAll(MARK, "")).toBe(left)
+      return kind
+    }))
 })
 
 describe("the leak check", () => {

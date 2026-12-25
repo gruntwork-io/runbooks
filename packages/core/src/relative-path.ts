@@ -10,15 +10,18 @@ export const isAbsoluteAnywhere = (written: string): boolean =>
 
 export const hasUpPart = (written: string): boolean => pathParts(written).some(goesUp)
 
-export const staysInside = (written: string): boolean => {
-  if (isAbsoluteAnywhere(written)) return false
+const goesAbove = (parts: ReadonlyArray<string>): boolean => {
   let depth = 0
-  for (const part of pathParts(written)) {
+  return parts.some((part) => {
     if (goesUp(part)) depth -= 1
     else if (part !== "" && part !== ".") depth += 1
-    if (depth < 0) return false
-  }
-  return true
+    return depth < 0
+  })
+}
+
+export const staysInside = (written: string): boolean => {
+  const [onWindows, elsewhere] = [pathParts(written), written.split("/")]
+  return !isAbsoluteAnywhere(written) && !goesAbove(onWindows) && !goesAbove(elsewhere)
 }
 
 export const labelInside = (root: string, path: string): string | undefined => {

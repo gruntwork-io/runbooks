@@ -5,6 +5,7 @@ import {
   Effect,
   Layer,
   Option,
+  Predicate,
   Ref,
   type Scope,
   Semaphore,
@@ -51,6 +52,7 @@ import { Environment, type EnvironmentShape } from "../../services/Environment.t
 import { FileSystem, type FileSystemShape, temporaryFolder } from "../../services/FileSystem.ts"
 import { GitError, type OutputTooLarge, SpawnError } from "../../errors/index.ts"
 import {
+  isHttpRemoteUrl,
   sameHttpOrigin,
   stripUrlCredentials,
   withGitConfig,
@@ -61,6 +63,7 @@ import {
   CONFIG_READ_TIMEOUT_MS,
   GITLINK_CONCURRENCY,
   LIST_CONFIG,
+  LIST_CUT_NAMES,
   LIST_INDEX,
   MAX_GITLINK_DEPTH,
   MAX_GITLINKS,
@@ -70,16 +73,21 @@ import {
   QUOTED_PATHS,
   REPO_SCOPES,
   type ScopedConfigEntry,
+  addressFrom,
   gitSpawnEnv,
   gitlinksIn,
+  NOT_UTF8,
   parseConfigList,
   pastMaxGitlinks,
   repoCommandOverrides,
+  requestSettings,
   stopped,
   stoppedReading,
+  tokenGuards,
   userValue,
+  withTransportsHeld,
 } from "./env.ts"
-import { ended, lastLineOf } from "./failure.ts"
+import { ended, lastLineOf, withFetchHint } from "./failure.ts"
 import { namedWord } from "../exec/blockEnv.ts"
 import { quoted } from "../vcs/forge-failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
@@ -96,6 +104,8 @@ interface GitSpawnerShape {
 }
 
 class GitSpawner extends Context.Service<GitSpawner, GitSpawnerShape>()("GitSpawner") {}
+
+const wholeOrigin = (lines: ReadonlyArray<string>): string => stripUrlCredentials(lines.join("\n"))
 
 const spawnsGit = (spawner: ProcessSpawnerShape, program: string): GitSpawnerShape => ({
   spawn: (args, options) => spawner.spawn(program, [...args], options),
@@ -141,25 +151,63 @@ const readGit = (
   cwd: string,
 ) => withGit(gitSpawnEnv(inherited, platform), args, command, cwd, collected)
 
+const heldEnv = (
+  entries: ReadonlyArray<ScopedConfigEntry>,
+  inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+): Effect.Effect<GitEnvironment, GitError> => {
+  const overrides = repoCommandOverrides(entries, inherited.GIT_SSH)
+  const misread = overrides.find(([key]) => key.includes(NOT_UTF8))?.[0]
+  return misread === undefined
+    ? Effect.succeed(
+        withGitConfig(
+          gitSpawnEnv(inherited, platform, userValue(entries, "core.sshcommand")),
+          overrides,
+        ),
+      )
+    : Effect.fail(
+        stopped(
+          "git config --list",
+          `The git config of this checkout, or of a submodule in it, sets ${namedWord(misread, NAMED_PATH_CHARS)}, a name that isn't UTF-8 text. ${NOT_HELD}`,
+        ),
+      )
+}
+
 const listGitlinks = (
   inherited: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
   folder: string,
+  entries: ReadonlyArray<ScopedConfigEntry>,
 ) =>
-  withGit(
-    withGitConfig(gitSpawnEnv(inherited, platform), QUOTED_PATHS),
-    LIST_INDEX,
-    "git ls-files",
-    folder,
-    (proc) =>
-      Effect.gen(function* () {
-        const { stdout, stderr } = yield* drainOutput(gitlinksIn(proc.output, folder))
-        const exitCode = yield* proc.exitCode
-        return exitCode === 0
-          ? stdout
-          : yield* new GitError({ command: "git ls-files", stderr: stderr.join("\n"), exitCode })
-      }).pipe(Effect.timeout(CONFIG_READ_TIMEOUT_MS)),
-  )
+  Effect.gen(function* () {
+    if (
+      entries.some(({ key, scope }) => key === "core.worktree" && REPO_SCOPES.has(scope)) &&
+      !(yield* insideWorkTree(inherited, platform, folder))
+    )
+      return yield* stoppedReading(
+        `The git config of ${namedWord(folder, NAMED_PATH_CHARS)} keeps its files in another folder (core.worktree). Runbooks can't look there for commands a submodule's config names, so it runs no git there. Delete the core.worktree line from that git config (the checkout's .git/config, or for a submodule its config under .git/modules), or open the folder it names if that has a .git of its own.`,
+      )
+    // git fetches a tree that a sparse index names and a partial clone lacks.
+    const env = withTransportsHeld(yield* heldEnv(entries, inherited, platform), entries)
+    return yield* withGit(
+      withGitConfig(env, QUOTED_PATHS),
+      LIST_INDEX,
+      "git ls-files",
+      folder,
+      (proc) =>
+        Effect.gen(function* () {
+          const { stdout, stderr } = yield* drainOutput(gitlinksIn(proc.output, folder))
+          const exitCode = yield* proc.exitCode
+          return exitCode === 0
+            ? stdout
+            : yield* new GitError({
+                command: "git ls-files",
+                stderr: withFetchHint(stderr.join("\n")),
+                exitCode,
+              })
+        }).pipe(Effect.timeout(CONFIG_READ_TIMEOUT_MS)),
+    )
+  })
 
 const gitStdout = (
   inherited: Readonly<Record<string, string | undefined>>,
@@ -174,12 +222,30 @@ const gitStdout = (
       : Effect.fail(new GitError({ command, stderr, exitCode })),
   )
 
+const NOT_HELD =
+  "Runbooks can't hold back a command under that name, so it runs no git there. Rename or remove it."
+
 const readConfig = (
   inherited: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
   cwd: string,
 ) =>
-  Effect.map(gitStdout(inherited, platform, LIST_CONFIG, "git config --list", cwd), parseConfigList)
+  Effect.gen(function* () {
+    const command = "git config --list"
+    const entries = parseConfigList(
+      yield* gitStdout(inherited, platform, LIST_CONFIG, command, cwd),
+    )
+    // A process's output is read in lines, and a carriage return ends one: it would cut a name in two.
+    if (entries.some(({ scope, value }) => REPO_SCOPES.has(scope) && value.includes("\n"))) {
+      const found = yield* readGit(inherited, platform, LIST_CUT_NAMES, command, cwd)
+      if (found.exitCode !== 1)
+        return yield* stopped(
+          command,
+          `The git config of ${namedWord(cwd, NAMED_PATH_CHARS)} sets ${namedWord(found.stdout.replaceAll("\n", "\r"), NAMED_PATH_CHARS)}, a name that holds a carriage return. ${NOT_HELD}`,
+        )
+    }
+    return entries
+  })
 
 const insideWorkTree = (
   inherited: Readonly<Record<string, string | undefined>>,
@@ -228,21 +294,24 @@ const readGitlink = (
         `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${namedWord(folder, NAMED_PATH_CHARS)} is deeper.`,
       )
     const config = yield* readConfig(inherited, platform, folder)
-    return { folder, config, gitlinks: yield* listGitlinks(inherited, platform, folder) }
+    return { folder, config, gitlinks: yield* listGitlinks(inherited, platform, folder, config) }
   })
 
 const readSubmoduleConfig = (
   inherited: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
   cwd: string,
+  own: ReadonlyArray<ScopedConfigEntry>,
 ) =>
   Effect.gen(function* () {
-    const top = yield* listGitlinks(inherited, platform, cwd).pipe(
+    const top = yield* listGitlinks(inherited, platform, cwd, own).pipe(
       Effect.catchTag("GitError", (error) =>
-        insideWorkTree(inherited, platform, cwd).pipe(
-          Effect.mapError(() => error),
-          Effect.flatMap((inside) => (inside ? Effect.fail(error) : Effect.succeed([]))),
-        ),
+        error.stoppedByRunbooks === true
+          ? Effect.fail(error)
+          : insideWorkTree(inherited, platform, cwd).pipe(
+              Effect.mapError(() => error),
+              Effect.flatMap((inside) => (inside ? Effect.fail(error) : Effect.succeed([]))),
+            ),
       ),
     )
     const entries: ScopedConfigEntry[] = []
@@ -266,31 +335,76 @@ const readSubmoduleConfig = (
     return entries
   })
 
-const sshCommandIn = (
+const noToken = (error: GitError | SpawnError) => {
+  if (error._tag === "GitError" && error.command !== "git config --list") return error
+  const cant = "Runbooks gave git no token: it can't read your git config"
+  return stopped(
+    "git config --list",
+    error._tag === "GitError"
+      ? `${cant}. ${error.stderr}`
+      : Predicate.isTagged(error.cause, "FileWriteError")
+        ? `${cant}, as it can't make a temporary folder.`
+        : "Runbooks could not start git to read your git config. Install Git and try again.",
+  )
+}
+
+const forToken = <R>(
+  read: Effect.Effect<ReadonlyArray<ScopedConfigEntry>, GitError | SpawnError, R>,
+  token: string | undefined,
+) =>
+  read.pipe(
+    Effect.catch((error) =>
+      token === undefined
+        ? Effect.succeed<ReadonlyArray<ScopedConfigEntry>>([])
+        : Effect.fail(noToken(error)),
+    ),
+  )
+
+/** Whether git's curl may find a `.netrc`. It looks in HOME, which git for Windows sets where it is missing, and from curl 8.16 first in the file NETRC names. */
+export const mayHaveNetrc = (
+  exists: (file: string) => Effect.Effect<boolean>,
+  env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+): Effect.Effect<boolean> => {
+  const { HOME, HOMEDRIVE = "", HOMEPATH = "", USERPROFILE, NETRC } = env
+  const windows = platform === "win32"
+  const unset = windows ? [`${HOMEDRIVE}${HOMEPATH}`, USERPROFILE] : []
+  const homes = (HOME ? [HOME] : unset).flatMap((home) => (home ? [home] : []))
+  const relative = [...homes, ...(NETRC ? [NETRC] : [])].some((at) => !path.isAbsolute(at))
+  if (homes.length === 0 || relative) return Effect.succeed(true)
+  const names = windows ? [".netrc", "_netrc"] : [".netrc"]
+  const files = [
+    ...(NETRC ? [NETRC] : []),
+    ...homes.flatMap((home) => names.map((name) => path.join(home, name))),
+  ]
+  return Effect.map(Effect.forEach(files, exists), (found) => found.includes(true))
+}
+
+interface HeldConfig {
+  readonly env: GitEnvironment
+  readonly entries: ReadonlyArray<ScopedConfigEntry>
+  readonly submodules: ReadonlyArray<ScopedConfigEntry>
+}
+
+const heldConfigIn = (
+  cwd: string,
   inherited: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
-  cwd: string,
-) =>
-  readConfig(inherited, platform, cwd).pipe(
-    Effect.map((entries) => userValue(entries, "core.sshcommand")),
-    Effect.orElseSucceed(() => undefined),
-  )
+): Effect.Effect<HeldConfig, GitError | SpawnError, GitSpawner | FileSystem> =>
+  Effect.gen(function* () {
+    const entries = yield* readConfig(inherited, platform, cwd)
+    const submodules = yield* readSubmoduleConfig(inherited, platform, cwd, entries)
+    const env = yield* heldEnv([...entries, ...submodules], inherited, platform)
+    return { env, entries, submodules }
+  })
 
 const envIn = (
   cwd: string,
   inherited: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
-): Effect.Effect<GitEnvironment, GitError | SpawnError, GitSpawner | FileSystem> =>
-  Effect.map(
-    Effect.all([
-      readConfig(inherited, platform, cwd),
-      readSubmoduleConfig(inherited, platform, cwd),
-    ]),
-    ([entries, submodules]) =>
-      withGitConfig(
-        gitSpawnEnv(inherited, platform, userValue(entries, "core.sshcommand")),
-        repoCommandOverrides([...entries, ...submodules], inherited.GIT_SSH),
-      ),
+) =>
+  Effect.map(heldConfigIn(cwd, inherited, platform), ({ env, entries, submodules }) =>
+    withTransportsHeld(env, [...entries, ...submodules]),
   )
 
 interface Deps {
@@ -299,14 +413,24 @@ interface Deps {
   readonly environment: EnvironmentShape
 }
 
-function repoEnv(deps: Deps, cwd: string) {
+function inRepo<A>(
+  deps: Deps,
+  cwd: string,
+  read: (
+    cwd: string,
+    inherited: Readonly<Record<string, string | undefined>>,
+    platform: NodeJS.Platform,
+  ) => Effect.Effect<A, GitError | SpawnError, GitSpawner | FileSystem>,
+) {
   return Effect.flatMap(deps.environment.getAll(), (inherited) =>
-    envIn(cwd, inherited, deps.environment.platform).pipe(
+    read(cwd, inherited, deps.environment.platform).pipe(
       Effect.provideService(GitSpawner, deps.git),
       Effect.provideService(FileSystem, deps.files),
     ),
   )
 }
+
+const repoEnv = (deps: Deps, cwd: string) => inRepo(deps, cwd, envIn)
 
 /** git splits GIT_CEILING_DIRECTORIES at `:` with no escape: a parent holding one isn't bound. */
 const withNoRepositoryAbove = (
@@ -325,6 +449,23 @@ const emptyFolder = (deps: Deps) =>
     )
     return { folder, inherited: withNoRepositoryAbove(yield* deps.environment.getAll(), folder) }
   })
+
+const configFrom = (
+  deps: Deps,
+  inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  cwd: string,
+) =>
+  readConfig(inherited, platform, cwd).pipe(
+    Effect.catch(() =>
+      Effect.scoped(
+        Effect.flatMap(emptyFolder(deps), ({ folder }) =>
+          readConfig(withNoRepositoryAbove(inherited, folder), platform, folder),
+        ),
+      ),
+    ),
+    Effect.provideService(GitSpawner, deps.git),
+  )
 
 interface GitLimits {
   readonly deadlineMs: number | undefined
@@ -368,11 +509,11 @@ function gitOutput(
     const code = yield* proc.exitCode
 
     if (code !== 0) {
+      const said =
+        stderr.join("\n") || (limits.stdout === undefined ? stdout : quoteLines(stdout)).join("\n")
       return yield* new GitError({
         command: `git ${args.join(" ")}`,
-        stderr:
-          stderr.join("\n") ||
-          (limits.stdout === undefined ? stdout : quoteLines(stdout)).join("\n"),
+        stderr: limits === REMOTE ? said : withFetchHint(said),
         exitCode: code,
       })
     }
@@ -581,6 +722,42 @@ const watchSize = (deps: Deps, dest: string): Effect.Effect<never, GitError> =>
 const stoppedListing = (why: string) =>
   new GitError({ command: "git ls-remote", stderr: why, exitCode: 1, stoppedByRunbooks: true })
 
+const steeredText = (settings: ReadonlyArray<string>) => {
+  const written = new Set(
+    settings.map((key) => {
+      const section = key.slice(0, key.indexOf("."))
+      return `${key.slice(key.lastIndexOf(".") + 1)} under [${section}]`
+    }),
+  )
+  return `Runbooks stopped the push: the checkout's own git config sets ${[...written].join(", ")}, which can lead your login to another server. Look in the checkout's .git/config and in each file it includes. If you set it, move it to your own git config (git config --global), then try again. If you didn't, delete it there.`
+}
+
+const withToken = (
+  deps: Deps,
+  env: GitEnvironment,
+  entries: ReadonlyArray<ScopedConfigEntry>,
+  url: string,
+  auth: RemoteAuth | undefined,
+  addresses: ReadonlyArray<readonly [string, string]> = [[url, addressFrom(entries, url)]],
+) =>
+  Effect.map(mayHaveNetrc(deps.files.exists, env, deps.environment.platform), (netrc) =>
+    withGitHttpAuth(env, url, auth?.token, auth?.username, addresses, tokenGuards(entries), netrc),
+  )
+
+const pushAddresses = (
+  entries: ReadonlyArray<ScopedConfigEntry>,
+  remote: string,
+  reached: ReadonlyArray<string>,
+): ReadonlyArray<readonly [string, string]> => {
+  const valuesOf = (name: string) =>
+    entries.flatMap(({ key, value }) =>
+      key === `remote.${remote}.${name}` && value !== "" ? [value] : [],
+    )
+  const pushUrls = valuesOf("pushurl")
+  const given = pushUrls.length > 0 ? pushUrls : valuesOf("url")
+  return given.length === reached.length ? given.map((url, i) => [url, reached[i] ?? url]) : []
+}
+
 const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
 
 function makeGitClient(deps: Deps): GitClientShape {
@@ -588,11 +765,11 @@ function makeGitClient(deps: Deps): GitClientShape {
   return {
     cloneSimple: (url: string, dest: string, options?: CloneOptions) =>
       Effect.gen(function* () {
-        const sshEnv = yield* repoEnv(
-          deps,
-          path.dirname(path.resolve(options?.repoPath ?? "", dest)),
-        )
-        const env = withGitHttpAuth(sshEnv, url, options?.token, options?.username)
+        const into = path.resolve(options?.repoPath ?? "", dest)
+        // git clones a folder of the address's name before the address.
+        const from = path.dirname(into)
+        const { env: held, entries } = yield* inRepo(deps, from, heldConfigIn)
+        const env = yield* withToken(deps, held, entries, url, options)
         const ref = options?.ref
         // git clone --branch takes only a branch or tag name: a commit is checked out after.
         const commit = ref !== undefined && COMMIT_SHA.test(ref) ? ref : undefined
@@ -600,8 +777,8 @@ function makeGitClient(deps: Deps): GitClientShape {
         const cloneArgs = ["clone", "--progress"]
         if (commit) cloneArgs.push("--no-checkout")
         if (ref && !commit) cloneArgs.push("--branch", ref)
-        cloneArgs.push("--", url, dest)
-        yield* runGit(deps, cloneArgs, options?.repoPath ?? ".", undefined, env, REMOTE)
+        cloneArgs.push("--", url, into)
+        yield* runGit(deps, cloneArgs, from, undefined, env, REMOTE)
 
         let rev = "HEAD"
         if (commit) {
@@ -640,15 +817,13 @@ function makeGitClient(deps: Deps): GitClientShape {
 
     environment: (inherited, options = {}) =>
       Effect.gen(function* () {
-        const sshCommand =
-          options.sshCommandFrom === undefined
-            ? undefined
-            : yield* sshCommandIn(inherited, platform, options.sshCommandFrom).pipe(
-                Effect.provideService(GitSpawner, deps.git),
-              )
-        const env = gitSpawnEnv(inherited, platform, sshCommand)
-        const { auth } = options
-        return auth === undefined ? env : withGitHttpAuth(env, auth.url, auth.token, auth.username)
+        const { auth, sshCommandFrom } = options
+        const entries =
+          sshCommandFrom === undefined
+            ? []
+            : yield* forToken(configFrom(deps, inherited, platform, sshCommandFrom), auth?.token)
+        const env = gitSpawnEnv(inherited, platform, userValue(entries, "core.sshcommand"))
+        return auth === undefined ? env : yield* withToken(deps, env, entries, auth.url, auth)
       }),
 
     environmentIn: (checkout, inherited) =>
@@ -657,19 +832,20 @@ function makeGitClient(deps: Deps): GitClientShape {
         Effect.provideService(FileSystem, deps.files),
       ),
 
-    start: (args, env) => deps.git.spawn(args, { env }),
+    start: (args, env, cwd) => deps.git.spawn(args, { env, ...(cwd === undefined ? {} : { cwd }) }),
 
     listRemoteRefs: (url: string, auth?: RemoteAuth) =>
       Effect.gen(function* () {
         const { folder, inherited } = yield* emptyFolder(deps)
-        const sshCommand = yield* sshCommandIn(inherited, platform, folder).pipe(
+        const entries = yield* forToken(readConfig(inherited, platform, folder), auth?.token).pipe(
           Effect.provideService(GitSpawner, deps.git),
         )
-        const env = withGitHttpAuth(
-          gitSpawnEnv(inherited, platform, sshCommand),
+        const env = yield* withToken(
+          deps,
+          gitSpawnEnv(inherited, platform, userValue(entries, "core.sshcommand")),
+          entries,
           url,
-          auth?.token,
-          auth?.username,
+          auth,
         )
         const { code, stdout, stderr } = yield* Effect.scoped(
           Effect.gen(function* () {
@@ -729,18 +905,34 @@ function makeGitClient(deps: Deps): GitClientShape {
         if (options?.setUpstream) {
           args.push("-u")
         }
-        args.push("--", remote, branch)
-        const env = yield* repoEnv(deps, repoPath)
+        args.push("--", remote, `refs/heads/${branch}:refs/heads/${branch}`)
+        const { env: held, entries } = yield* inRepo(deps, repoPath, heldConfigIn)
+        const steering = requestSettings(entries)
+        const env = withTransportsHeld(held, entries)
 
         const auth = options?.auth
-        if (auth !== undefined && auth.token !== "") {
+        if (steering.length > 0 || (auth !== undefined && auth.token !== "")) {
           const pushUrls = (yield* runGit(
             deps,
             ["remote", "get-url", "--push", "--all", remote],
             repoPath,
           )).filter((url) => url !== "")
-          if (pushUrls.length > 0 && pushUrls.every((url) => sameHttpOrigin(url, auth.url))) {
-            const authEnv = withGitHttpAuth(env, auth.url, auth.token, auth.username)
+          if (steering.length > 0 && pushUrls.some(isHttpRemoteUrl))
+            return yield* stopped("git push", steeredText(steering))
+          if (
+            auth !== undefined &&
+            auth.token !== "" &&
+            pushUrls.length > 0 &&
+            pushUrls.every((url) => sameHttpOrigin(url, auth.url))
+          ) {
+            const authEnv = yield* withToken(
+              deps,
+              env,
+              entries,
+              auth.url,
+              auth,
+              pushAddresses(entries, remote, pushUrls),
+            )
             yield* runGit(deps, args, repoPath, undefined, authEnv, REMOTE)
             return
           }
@@ -777,7 +969,7 @@ function makeGitClient(deps: Deps): GitClientShape {
     getRemoteUrl: (repoPath: string) =>
       Effect.gen(function* () {
         const lines = yield* runGit(deps, ["remote", "get-url", "origin"], repoPath)
-        return stripUrlCredentials(lines[0] ?? "")
+        return wholeOrigin(lines)
       }),
 
     getInfo: (repoPath: string) =>
@@ -803,7 +995,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         }
 
         const remoteUrl = yield* runGit(deps, ["remote", "get-url", "origin"], repoPath).pipe(
-          Effect.map((lines) => lines[0] && stripUrlCredentials(lines[0])),
+          Effect.map(wholeOrigin),
           Effect.orElseSucceed(() => undefined),
         )
 
@@ -932,7 +1124,6 @@ function makeGitClient(deps: Deps): GitClientShape {
               ? Effect.fail(stoppedChecking("it answered with more than it was asked"))
               : Effect.succeed(piece)
           })
-          // git check-ignore exits 1 when no path is ignored.
           const { stdout } = yield* drainOutput(bounded)
           return new Set(nulFields(stdout))
         }).pipe(

@@ -551,7 +551,7 @@ function defaultOf(
   }
   report(
     at,
-    `the default of the field "${shown}" must be text, a number, true or false, or a list or map of them, nested at most ${MAX_VALUE_DEPTH} levels deep`,
+    `the default of the field "${shown}" must be text, a finite number, true or false, or a list or map of them, nested at most ${MAX_VALUE_DEPTH} levels deep`,
   )
   return {}
 }

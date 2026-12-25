@@ -876,7 +876,8 @@ function constantEnd(text: string, start: number, taken?: Uint8Array): number {
 
 function holdsOf(code: string, names: ValueNames): ActionHolds {
   if (code.startsWith("/*")) return { _tag: "Comment" }
-  if (/^`[^`]*`$/.test(code)) return { _tag: "Constant", text: code.slice(1, -1) }
+  if (/^`[^`]*`$/.test(code))
+    return { _tag: "Constant", text: code.slice(1, -1).replaceAll("\r", "") }
   if (code.startsWith('"') && code.endsWith('"')) {
     try {
       const constant: unknown = JSON.parse(code)

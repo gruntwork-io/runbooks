@@ -30,6 +30,7 @@ export const UNIT_TESTS = [
   "blocks/index.test.ts",
   "blocks/views.test.ts",
   "blocks/trustGate.test.ts",
+  "blocks/anyRunbook.test.ts",
   "blocks/approvedRun.test.ts",
   "blocks/credentialEnvironment.test.ts",
   "blocks/credentialOutputs.test.ts",
@@ -46,6 +47,7 @@ export const UNIT_TESTS = [
 export const LEFT_OUT = {
   readNoToy: [
     "scripts/apt-tries.test.ts",
+    "scripts/author-text/gitAddressLink.test.ts",
     "scripts/bun-install.test.ts",
     "scripts/oxlint-plugin.test.ts",
     "scripts/plugins/lock.test.ts",

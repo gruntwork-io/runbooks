@@ -1,5 +1,10 @@
 import { FolderGit2, GitBranch, GitCommitHorizontal, Tag } from "lucide-react"
-import { markedOneLine, type Repository, type RepositoryInfo } from "@runbooks/core/protocol"
+import {
+  gitRemoteWebHost,
+  markedOneLine,
+  type Repository,
+  type RepositoryInfo,
+} from "@runbooks/core/protocol"
 import { ScriptText } from "../scriptText.tsx"
 import type { InfoRead } from "./repositories.ts"
 
@@ -30,6 +35,10 @@ export const repositoryName = (
   remoteUrl: string | undefined,
 ): { readonly label: string; readonly href?: string } => {
   if (remoteUrl === undefined) return { label: lastPart(folder) }
+  // A blank or control character of the path changes no host, but what stands after one may name one.
+  const gitHost = URL.parse(
+    `https://${gitRemoteWebHost(remoteUrl.replace(/[\s\p{Cc}]/gu, "_")) ?? ""}`,
+  )?.hostname
   const named = (
     web: string | undefined,
     path: string,
@@ -37,7 +46,8 @@ export const repositoryName = (
   ) => {
     const part = repositoryPart(path)
     if (part === "") return { label: lastPart(folder) }
-    const href = web === undefined ? undefined : linkTo(part)
+    const webHost = web === undefined ? undefined : URL.parse(web)?.hostname
+    const href = webHost === undefined || webHost !== gitHost ? undefined : linkTo(part)
     return href === undefined ? { label: part } : { label: part, href }
   }
   const scp = SCP.exec(remoteUrl)

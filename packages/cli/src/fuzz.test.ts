@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
 import path from "node:path"
-import { Effect, Random, Result } from "effect"
+import { Arbitrary, Effect, Random, Result } from "effect"
+import { between, holds, oneOf } from "@runbooks/core/test-utils/holds"
 import { fuzzValue } from "./fuzz.ts"
 import { type FuzzConfig, FUZZ_LIMITS } from "./testFile.ts"
 
@@ -381,6 +382,39 @@ describe("list and map", () => {
     const own = draw({ type: "map", count: 1, schema: ["__proto__"] }) as Record<string, object>
     const [entry] = Object.values(own)
     expect(Object.keys(entry ?? {})).toEqual(["__proto__"])
+  })
+
+  it("draw each count and each length in their bounds, and no other", () => {
+    const configs = Arbitrary.map(
+      Arbitrary.all({
+        type: oneOf(["list", "map"]),
+        minLength: between(0, 6),
+        lengths: between(0, 4),
+        minCount: between(1, 3),
+        counts: between(0, 3),
+      }),
+      ({ type, minLength, lengths, minCount, counts }) => ({
+        type,
+        minLength,
+        maxLength: minLength + lengths,
+        minCount,
+        maxCount: minCount + counts,
+      }),
+    )
+    return holds(configs, { runs: 60, least: { "some of each": 20 } }, (config) => {
+      const drawnLengths = new Set<number>()
+      const drawnCounts = new Set<number>()
+      for (const seed of MANY.slice(0, 150)) {
+        const values = Object.values(items(config, seed) as object)
+        drawnCounts.add(values.length)
+        for (const value of values) drawnLengths.add(String(value).length)
+      }
+      expect({ lengths: drawnLengths, counts: drawnCounts }).toEqual({
+        lengths: whole(config.minLength, config.maxLength),
+        counts: whole(config.minCount, config.maxCount),
+      })
+      return drawnLengths.size > 1 && drawnCounts.size > 1 ? "some of each" : undefined
+    })
   })
 
   it("fit one environment variable at the largest their capped settings draw, as text", () => {

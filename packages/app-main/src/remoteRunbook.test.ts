@@ -711,7 +711,8 @@ describe("resolveRemoteRunbook (real git)", () => {
     spawns.some(
       (s) =>
         s.args[0] === subcommand &&
-        Object.values(s.env ?? {}).some((value) => value === AUTH_HEADER),
+        s.env?.RUNBOOKS_GIT_USERNAME === "x-access-token" &&
+        s.env.RUNBOOKS_GIT_TOKEN === TOKEN,
     )
   const tokenInAnyArg = () => spawns.some((s) => s.args.some((arg) => arg.includes(TOKEN)))
 
@@ -810,6 +811,31 @@ describe("resolveRemoteRunbook (real git)", () => {
     expect(sentToken("clone")).toBe(true)
     expect(tokenInAnyArg()).toBe(false)
   }, 30_000)
+
+  it("asks the host for an address, never cloning a folder of its name where Runbooks was started", async () => {
+    const started = nodePath.join(root, "started")
+    const planted = nodePath.join(started, "git@git.example.com:org", "repo.git")
+    nodeFs.mkdirSync(nodePath.dirname(planted), { recursive: true })
+    git(root, "clone", "--bare", nodePath.join(root, "remotes", "org", "repo.git"), planted)
+    const before = process.cwd()
+    process.chdir(started)
+    try {
+      const error = await openError("git@git.example.com:org/repo.git//runbooks/vpc")
+      expect(error._tag).toBe("RemoteSourceError")
+    } finally {
+      process.chdir(before)
+    }
+  }, 30_000)
+
+  it.each([
+    "ssh://git@github.com%40evil.example/org/repo.git//runbooks/vpc",
+    "ssh://git@evil.example%2f.github.com/org/repo.git//runbooks/vpc",
+  ])("runs no git for %s, where it can't tell which host git would reach", async (source) => {
+    const error = await openError(source)
+
+    expect(error.message).toContain("can't tell which host")
+    expect(spawns).toEqual([])
+  })
 
   it.each([
     ["go-getter subdirectory", "git::https://git.example.com/org/repo.git//runbooks/vpc?ref=main"],

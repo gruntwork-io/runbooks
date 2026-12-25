@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { Arbitrary } from "effect"
 import { RE2JS } from "re2js"
+import { anyOf, holds, oneOf, textOf } from "../../test-utils/holds.ts"
 import { programBound } from "./programBound.ts"
 
 const compiled = (pattern: string): number => RE2JS.compile(pattern).programSize()
@@ -48,6 +50,12 @@ const PATTERNS = [
   "\\Aab\\z",
   "\\b\\w+\\b",
   "(?m)^b$",
+  "a(?i){1000}",
+  "\\b+(?i){10}",
+  "a(?i)(?s){10}",
+  "(){0,40}",
+  "(|a){0,40}",
+  "|\\d{,2}|",
 ]
 
 describe("programBound", () => {
@@ -61,59 +69,91 @@ describe("programBound", () => {
     }
   })
 
-  it("is never fewer than RE2 compiles, for patterns made of its parts in many arrangements", () => {
-    const parts = [
-      "a",
-      "b",
-      ".",
-      "\\d",
-      "\\pL",
-      "[a-c]",
-      "[^x]",
-      "(?:a|b)",
-      "(a|bc)",
-      "(?i:x)",
-      "\\Qq.\\E",
-      "^",
-      "$",
-    ]
-    const repeats = ["", "*", "+", "?", "*?", "{2}", "{0,3}", "{2,}", "{1,10}", "{0,40}", "{20}"]
-    let seed = 20_261_205
-    const next = (upTo: number) => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
-      return seed % upTo
-    }
-    const made = Array.from({ length: 400 }, () => {
-      const write = (depth: number): string => {
-        const count = 1 + next(4)
-        return Array.from({ length: count }, () => {
-          const wrapped = depth < 2 && next(4) === 0
-          const part = wrapped
-            ? `(${write(depth + 1)}|${write(depth + 1)})`
-            : parts[next(parts.length)]!
-          return part + repeats[next(repeats.length)]!
-        }).join("")
-      }
-      return write(0)
-    })
-    let compared = 0
-    for (const pattern of made) {
+  describe("is never fewer than RE2 compiles", () => {
+    const enough = (pattern: string) => {
+      const bound = programBound(pattern)
+      if (bound > 100_000) return undefined
       let size: number
       try {
         size = compiled(pattern)
       } catch {
-        continue
+        return undefined
       }
-      compared++
-      expect({ pattern, enough: programBound(pattern) >= size }).toEqual({ pattern, enough: true })
+      expect(bound).toBeGreaterThanOrEqual(size)
+      return "compiled"
     }
-    expect(compared).toBeGreaterThan(200)
+
+    it("for patterns made of its parts, repeated and nested", () => {
+      const parts = [
+        "a",
+        ".",
+        "\\d",
+        "\\pL",
+        "[a-c]",
+        "[^x]",
+        "(?:a|b)",
+        "(a|bc)",
+        "(?i:x)",
+        "(?i)",
+        "(?s)",
+        "|",
+        "\\Qq.\\E",
+        "^",
+        "$",
+        "\\b",
+      ]
+      const repeats = ["", "*", "+", "?", "*?", "{2}", "{0,3}", "{2,}", "{1,10}", "{0,40}", "{20}"]
+      const made = (depth: number): Arbitrary.Arbitrary<string> => {
+        const part = oneOf(parts)
+        const group = () => Arbitrary.map(made(depth - 1), (inside) => `(${inside})`)
+        const pieces = Arbitrary.all([
+          depth === 0 ? part : anyOf(part, part, part, group()),
+          oneOf(repeats),
+        ])
+        return Arbitrary.map(Arbitrary.array(pieces, { maxLength: 4 }), (all) =>
+          all.map(([piece, repeat]) => piece + repeat).join(""),
+        )
+      }
+      return holds(made(2), { runs: 4_000, size: 40, least: { compiled: 3_000 } }, enough)
+    })
+
+    it("for texts made of the signs a pattern is written with", () => {
+      const signs = [
+        ..."ab.()[]{}|*+?^$,-1".split(""),
+        "(?:",
+        "(?i)",
+        "(?i:",
+        "(?P<n>",
+        "{2}",
+        "{0,3}",
+        "{3,}",
+        "{,2}",
+        "{0}",
+        "{1000}",
+        "[^",
+        "[[:alpha:]]",
+        "\\d",
+        "\\pN",
+        "\\p{Greek}",
+        "\\x41",
+        "\\Q",
+        "\\E",
+        "\\C",
+        "\u017f",
+      ]
+      return holds(textOf(signs, 9), { runs: 4_000, size: 40, least: { compiled: 800 } }, enough)
+    })
   })
 
   it("multiplies the repeats of a pattern as they nest, as RE2's size does", () => {
     expect(programBound("x{1000}")).toBeGreaterThan(1000)
     expect(programBound("(?:x{100}){10}")).toBeGreaterThan(1000)
     expect(programBound("(a|b){0,1000}".repeat(315))).toBeGreaterThan(1_260_002)
+  })
+
+  it("multiplies what stands before a group of flags by the repeat after it, however long the group", () => {
+    for (const flags of ["i", "i".repeat(60)])
+      expect(programBound(`(?:${"a".repeat(900)})(?${flags}){1000}`)).toBeGreaterThan(900_000)
   })
 
   it("reads the text in a time in proportion to its length, whatever the repeats say", () => {

@@ -1,4 +1,5 @@
 import { describe, it, expect } from "bun:test"
+import { posix, win32 } from "node:path"
 import {
   RELATIVE_NO_UP_PATTERN,
   hasUpPart,
@@ -6,6 +7,7 @@ import {
   isAbsoluteAnywhere,
   staysInside,
 } from "./relative-path.ts"
+import { anyOf, holds, textOf } from "./test-utils/holds.ts"
 
 describe("hasUpPart", () => {
   it("finds a `..` part anywhere, by either separator", () => {
@@ -57,30 +59,36 @@ describe("staysInside", () => {
       "../x/../x",
       "./..",
       ".//..",
+      "a\\a/../..",
     ])
       expect([p, staysInside(p)]).toEqual([p, false])
   })
 })
 
-describe("RELATIVE_NO_UP_PATTERN", () => {
-  it("matches exactly the paths neither absolute anywhere nor with a part that goes up", () => {
+describe("a path made of any parts", () => {
+  const paths = anyOf(
+    textOf(["a", "/", "\\", "..", ".", " ", "C:", "...", ". .", "b "], 8),
+    textOf(["a/", "a\\", "../", "..", "./"], 6),
+  )
+  const tries = { runs: 5_000, size: 20 }
+
+  it("resolves under the folder it is read from where it stays inside, by POSIX and by Windows", () =>
+    holds(paths, { ...tries, least: { "stays inside past a ..": 150 } }, (path) => {
+      if (!staysInside(path)) return undefined
+      const at = (system: typeof posix, root: string) =>
+        expect(system.resolve(root, path) + system.sep).toStartWith(root + system.sep)
+      at(posix, "/up/root")
+      at(win32, "C:\\up\\root")
+      return hasUpPart(path) ? "stays inside past a .." : undefined
+    }))
+
+  it("is matched by RELATIVE_NO_UP_PATTERN where it is relative and no part goes up", () => {
     const pattern = new RegExp(RELATIVE_NO_UP_PATTERN)
-    const refused = [
-      "/x",
-      "\\x",
-      "C:\\x",
-      "C:x",
-      "../x",
-      "..\\x",
-      "a/../../x",
-      "a\\..\\..\\x",
-      "a/..",
-      "envs/../envs",
-    ]
-    const upOnWindows = [".. /x", "a\\.. \\b", "a/.. ", "...", "a/.../b"]
-    const taken = ["a/b", "a\\b", ".", "v1..2/x", "a../b", "", "a b/c", "foo/C:"]
-    for (const p of [...refused, ...upOnWindows, ...taken])
-      expect([p, pattern.test(p)]).toEqual([p, !isAbsoluteAnywhere(p) && !hasUpPart(p)])
+    return holds(paths, { ...tries, least: { matched: 1_000, refused: 1_000 } }, (path) => {
+      const matched = pattern.test(path)
+      expect(matched).toBe(!isAbsoluteAnywhere(path) && !hasUpPart(path))
+      return matched ? "matched" : "refused"
+    })
   })
 })
 

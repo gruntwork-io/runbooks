@@ -1,3 +1,5 @@
+import { INVISIBLE_CHARACTER } from "../../document/invisible.ts"
+
 export interface GitRemoteUrl {
   readonly scpLike: boolean
   readonly scheme: string
@@ -15,9 +17,34 @@ export interface GitRemoteOwnerRepo {
 
 const UNSAFE_CHAR = /[\s\p{Cc}\\]/u
 
-const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
+/** Whether git may connect to another host than a URL parser reads: the parser maps some characters to others, and git decodes an escape where the parser doesn't. */
+const readsAnother = (written: string, read: string): boolean => {
+  if (written.includes("%")) return true
+  if (/^[\x21-\x7e]*$/.test(written)) return false
+  const names = read.split(".")
+  const labels = written.split(".")
+  return (
+    labels.length !== names.length ||
+    labels.some(
+      (label, i) =>
+        /[^\x21-\x7e]/.test(label) &&
+        (!names[i]?.startsWith("xn--") ||
+          label !== label.normalize("NFKC") ||
+          INVISIBLE_CHARACTER.test(label)),
+    )
+  )
+}
 
-const REMOTE_HELPER = /^[a-z][a-z0-9+.-]*::/i
+const URL_SCHEME = /^[a-z0-9][a-z0-9+.-]*:\/\//i
+
+const REMOTE_HELPER = /^[a-z0-9][a-z0-9+.-]*::/i
+
+/** git matches its schemes by case, and hands any other to a helper program. */
+const READ_BY_GIT = /^(?:file|git|ssh|git\+ssh|ssh\+git):/
+const READ_BY_CURL = /^(?:https?|ftps?):/i
+
+/** git takes a web scheme with fewer than two slashes for the name of an ssh host. */
+const SHORT_WEB_ADDRESS = /^https?:(?!\/\/)/i
 
 const NAME = "[^@/:\\[\\]]+"
 
@@ -26,6 +53,9 @@ const SCP_LIKE = new RegExp(
 )
 
 const BRACKETED_HOST_PORT = new RegExp(`^(${NAME}):(\\d{1,5})$`)
+
+export const hidesHost = (user: string, path: string): boolean =>
+  /%(?:2f|5b)/i.test(user) || /(?:@|%40)(?:\[|%5b)/i.test(path)
 
 const withPort = (hostname: string, port: string | undefined): string =>
   port ? `${hostname}:${port}` : hostname
@@ -45,6 +75,7 @@ function parseScpLike(raw: string): GitRemoteUrl | undefined {
   const [, outerUser, innerUser, bracketed, plain, matchedPath] = match
   const path = matchedPath!
   if (outerUser !== undefined && innerUser !== undefined) return undefined
+  if (hidesHost("", path)) return undefined
   const user = outerUser ?? innerUser
   if (user?.startsWith("-")) return undefined
 
@@ -68,7 +99,7 @@ function parseScpLike(raw: string): GitRemoteUrl | undefined {
       return undefined
     }
   }
-  if (hostname.startsWith("-")) return undefined
+  if (hostname.startsWith("-") || hostname !== hostname.normalize("NFKC")) return undefined
   hostname = hostname.toLowerCase()
 
   return {
@@ -89,8 +120,18 @@ function parseUrlForm(raw: string): GitRemoteUrl | undefined {
   } catch {
     return undefined
   }
+  if (!READ_BY_GIT.test(raw) && !READ_BY_CURL.test(raw)) return undefined
   const hostname = url.hostname.toLowerCase()
   if (hostname.startsWith("-") || url.username.startsWith("-")) return undefined
+  const isWeb = /^https?:$/.test(url.protocol)
+  // git ends an ssh address's authority at `/` only.
+  const authority = (isWeb ? /^[^:]*:\/+([^/?#]*)/ : /^[^:]*:\/+([^/]*)/).exec(raw)?.[1] ?? ""
+  const written = authority.slice(authority.lastIndexOf("@") + 1).replace(/:\d*$/, "")
+  if (readsAnother(written, hostname)) return undefined
+  if (!isWeb && /[?#]/.test(authority)) return undefined
+  // As written: the parser drops a segment before `..`, which git reads.
+  const afterAuthority = raw.replace(/^[^/]*\/\/[^/?#]*/, "")
+  if (!isWeb && hidesHost(url.username + url.password, afterAuthority)) return undefined
   const port = url.port || undefined
   return {
     scpLike: false,
@@ -106,22 +147,20 @@ function parseUrlForm(raw: string): GitRemoteUrl | undefined {
 export function parseGitRemoteUrl(raw: string): GitRemoteUrl | undefined {
   if (!raw || raw.startsWith("-") || UNSAFE_CHAR.test(raw)) return undefined
   if (URL_SCHEME.test(raw)) return parseUrlForm(raw)
-  if (REMOTE_HELPER.test(raw) || /^[a-z]:\//i.test(raw)) return undefined
+  if (REMOTE_HELPER.test(raw) || SHORT_WEB_ADDRESS.test(raw) || /^[a-z]:\//i.test(raw))
+    return undefined
   return parseScpLike(raw)
 }
 
 export function gitRemoteWebHost(raw: string): string | undefined {
+  const remote = parseGitRemoteUrl(raw.replace(/^(https?:\/\/+[^/?#]+)[^]*$/i, "$1/"))
+  if (!remote?.hostname) return undefined
+  if (remote.scheme === "https" || remote.scheme === "http") return remote.host
   try {
-    const url = new URL(raw)
-    if (url.protocol === "https:" || url.protocol === "http:") return url.host || undefined
-  } catch {
-    // Not a WHATWG URL, such as an scp-like remote.
-  }
-  const hostname = parseGitRemoteUrl(raw)?.hostname
-  if (!hostname) return undefined
-  try {
-    const web = new URL(`https://${hostname}/`)
-    return web.href === `https://${web.host}/` ? web.host : undefined
+    const web = new URL(`https://${remote.hostname}/`)
+    return web.href === `https://${web.host}/` && !readsAnother(remote.hostname, web.hostname)
+      ? web.host
+      : undefined
   } catch {
     return undefined
   }

@@ -29,7 +29,7 @@ export function parseOptionsReference(expression: string): OptionsReference | un
 
 function optionItem(raw: unknown, scalars = false): OptionItem | undefined {
   if (typeof raw === "string") return { value: raw, label: raw }
-  if (scalars && (typeof raw === "number" || typeof raw === "boolean")) {
+  if (scalars && (Number.isFinite(raw) || typeof raw === "boolean")) {
     return { value: String(raw), label: String(raw) }
   }
   if (Predicate.isObject(raw)) {

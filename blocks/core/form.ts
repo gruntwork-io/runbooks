@@ -132,7 +132,7 @@ function nestsTooDeep(value: unknown): boolean {
 
 const Shape: Schema.Codec<FieldValue> = Schema.Union([
   Schema.String,
-  Schema.Number,
+  Schema.Finite,
   Schema.Boolean,
   Schema.Array(Schema.suspend((): Schema.Codec<FieldValue> => Shape)),
   Schema.Record(

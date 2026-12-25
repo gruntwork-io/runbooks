@@ -234,8 +234,12 @@ test.describe("GitClone in the window", () => {
 
   test("runs existing-folder: a clone into its folder already there asks first; Cancel leaves the folder, Use existing keeps its marker file and gives the outputs, and Delete & Clone clones fresh", async ({
     launch,
+    userDataDir,
   }) => {
-    const { page } = await launch({ args: [testdata("existing-folder")] })
+    const { page } = await launch({
+      args: [testdata("existing-folder")],
+      env: { GIT_DIR: path.join(userDataDir, "theirs.git") },
+    })
     await expectCleanRunbook(page)
     const origin = page.locator("#runbook-block-origin")
     const clone = page.locator("#runbook-block-clone")

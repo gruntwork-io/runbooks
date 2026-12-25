@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { type ChildProcess, spawn, spawnSync } from "node:child_process"
 import {
+  appendFileSync,
   chmodSync,
   cpSync,
   existsSync,
@@ -21,6 +22,11 @@ import { tempFolder } from "./test-utils/runCliForTest.ts"
 
 const MAIN = path.join(import.meta.dirname, "main.ts")
 const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/end-to-end")
+
+const GIT_DIR_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/command/testdata/git-dir",
+)
 
 const PROGRAMS_FIXTURE = path.resolve(import.meta.dirname, "../../../e2e/runbooks/windows-programs")
 
@@ -72,6 +78,34 @@ describe("runbooks test", () => {
     expect(ran.stdout).toContain("Results: 0 passed, 1 failed, 0 skipped")
     expect(ran.status).toBe(1)
   })
+
+  it("gives a script no repository named to what started it, such as a git hook, but one the test file or an earlier block names", () => {
+    const runbook = path.join(folder.path, "git-dir")
+    cpSync(GIT_DIR_FIXTURE, runbook, { recursive: true })
+    appendFileSync(
+      path.join(runbook, "runbook_test.yml"),
+      `
+  - name: the test file names one
+    env: { GIT_DIR: /test/.git }
+    steps:
+      - block: started
+        assertions:
+          - { type: output_equals, block: started, output: git_dir, value: /test/.git }
+`,
+    )
+    const ran = spawnSync(process.execPath, [MAIN, "test", runbook], {
+      env: {
+        PATH: process.env["PATH"],
+        HOME: folder.path,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+        GIT_DIR: "/hook/.git",
+      },
+      encoding: "utf8",
+      timeout: 60_000,
+    })
+    expect(ran.stdout).toContain("Results: 2 passed, 0 failed, 0 skipped")
+    expect(ran.status).toBe(0)
+  }, 90_000)
 
   it("gives a script no NoDefaultCurrentDirectoryInExePath from the environment made for Windows", () => {
     cpSync(PROGRAMS_FIXTURE, folder.path, { recursive: true })

@@ -7,6 +7,8 @@ interface Frame {
   readonly capturing: boolean
 }
 
+const sizeOf = ({ done, run }: Frame): number => done + Math.max(run, 1)
+
 const frame = (capturing: boolean): Frame => ({ done: 0, run: 0, last: 0, capturing })
 
 const REPEAT = /^\{(\d+)(?:(,)(\d*))?\}/
@@ -29,7 +31,7 @@ function groupStart(pattern: string, from: number): { next: number; capturing: b
   if (pattern[from + 1] !== "?") return { next: from + 1, capturing: true }
   const named = /^\(\?P?<[^>]*>/.exec(pattern.slice(from, from + 130))
   if (named !== null) return { next: from + named[0].length, capturing: true }
-  const flags = /^\(\?[a-zA-Z-]*([:)])/.exec(pattern.slice(from, from + 40))
+  const flags = /^\(\?[a-zA-Z-]*([:)])/.exec(pattern.slice(from))
   if (flags?.[1] === ")") return "flags"
   if (flags?.[1] === ":") return { next: from + flags[0].length, capturing: false }
   return { next: from + 2, capturing: false }
@@ -44,7 +46,7 @@ export function programBound(pattern: string): number {
   }
   const close = () => {
     const group = frames.pop()!
-    atom(group.done + group.run + (group.capturing ? 2 : 0))
+    atom(sizeOf(group) + (group.capturing ? 2 : 0))
   }
   let at = 0
   while (at < pattern.length) {
@@ -74,7 +76,6 @@ export function programBound(pattern: string): number {
       const start = groupStart(pattern, at)
       if (start === "flags") {
         at = pattern.indexOf(")", at) + 1
-        top().last = 0
       } else {
         frames.push(frame(start.capturing))
         at = start.next
@@ -84,7 +85,7 @@ export function programBound(pattern: string): number {
       else atom(1)
       at++
     } else if (char === "|") {
-      top().done += top().run + 1
+      top().done = sizeOf(top()) + 1
       top().run = 0
       top().last = 0
       at++
@@ -115,5 +116,5 @@ export function programBound(pattern: string): number {
     }
   }
   while (frames.length > 1) close()
-  return top().done + top().run + 3
+  return sizeOf(top()) + 3
 }

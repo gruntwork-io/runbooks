@@ -788,7 +788,7 @@ function asType(field: Field, text: string): FieldValue {
     case "enum":
       return text
     case "int":
-      return /^-?\d+$/.test(text) ? Number(text) : text
+      return /^-?\d+$/.test(text) && Number.isFinite(Number(text)) ? Number(text) : text
     case "float": {
       const number = text.trim() === "" ? Number.NaN : Number(text)
       return Number.isFinite(number) ? number : text

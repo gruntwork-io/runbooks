@@ -9,6 +9,7 @@
   "words": [
     "AADSTS",
     "APIKEY",
+    "customtransfer",
     "direnv",
     "astro",
     "autolinks",
@@ -50,8 +51,10 @@
     "MSYS",
     "myapp",
     "Nehalem",
+    "netrc",
     "nohup",
     "northamerica",
+    "NTLM",
     "numstat",
     "oauthtoken",
     "OIDCREQUESTURI",

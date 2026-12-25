@@ -30,7 +30,9 @@ export function lineSplitter(
       onLine(pieces(rest.slice(start, found.index)), false)
       start = found.index + found[0].length
     }
-    rest = pieces(rest.slice(start))
+    const left = rest.slice(start)
+    const held = left.endsWith("\r") ? "\r" : ""
+    rest = pieces(left.slice(0, left.length - held.length)) + held
     if (ended && rest !== "") {
       onLine(rest, false)
       rest = ""

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { LIMITS, markedInvisible } from "@runbooks/core/protocol"
+import { holds, textOf } from "@runbooks/core/test-utils/holds"
 import { shownText, stripAnsi, stripNonColorAnsi } from "./ansi.ts"
 
 const ESC = "\u001b"
@@ -18,7 +19,7 @@ const referenceNonColor = (text: string) =>
 
 function referenceShown(text: string): string {
   const cleaned = referenceNonColor(text)
-  if (!cleaned.includes(`${ESC}[`)) return cleaned.replace(REFERENCE_ANSI, "")
+  if (!cleaned.includes(`${ESC}[`)) return markedInvisible(cleaned.replace(REFERENCE_ANSI, ""))
   let erased = cleaned
   for (let before = ""; before !== erased;) {
     before = erased
@@ -30,23 +31,17 @@ function referenceShown(text: string): string {
       /^([^\r\n]*)\r+([^\r\n]+)/gm,
       (_, base: string, insert: string) => insert + base.slice(insert.length),
     )
-  const [first = "", ...chunks] = returned.split(`${ESC}[`)
-  return (
-    first +
-    chunks.map((chunk) => chunk.replace(/^[!\x3c-\x3f]*[\d;]*[\x20-\x2c]*[\x40-\x7e]/, "")).join("")
-  )
+  return returned
+    .split(new RegExp(String.raw`${ESC}\[([0-9;?]*[a-zA-Z])`))
+    .map((part, at) =>
+      at % 2 === 0
+        ? part.split(ESC).map(markedInvisible).join("[U+001B]")
+        : part.replace(/^\?*[\d;]*[a-zA-Z]$/, ""),
+    )
+    .join("")
 }
 
-function strings(alphabet: ReadonlyArray<string>, count: number, length: number): string[] {
-  let seed = 7
-  const next = () => {
-    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
-    return seed
-  }
-  return Array.from({ length: count }, () =>
-    Array.from({ length: next() % length }, () => alphabet[next() % alphabet.length]).join(""),
-  )
-}
+const SHORT_TEXTS = { runs: 10_000, size: 20, least: { changed: 1_200 } }
 
 describe("stripAnsi", () => {
   it("takes out colour codes and other escape sequences", () => {
@@ -105,8 +100,11 @@ describe("stripAnsi, against a reference regex", () => {
   })
 
   it("takes out what the reference regex takes out, from text made of the characters sequences are made of", () => {
-    const alphabet = [ESC, ESC, BEL, "[", "]", "(", "B", "m", "3", ";", "\\", "\n", "a"]
-    for (const text of strings(alphabet, 20_000, 16)) agrees(text)
+    const alphabet = ["a", ESC, ESC, BEL, "[", "]", "(", "B", "m", "3", ";", "\\", "\n"]
+    return holds(textOf(alphabet, 16), SHORT_TEXTS, (text) => {
+      agrees(text)
+      return stripAnsi(text) === text ? undefined : "changed"
+    })
   })
 })
 
@@ -177,7 +175,7 @@ const PIECES: ReadonlyArray<string> = [
 const SEED = 7919
 
 describe("stripAnsi, against a reference regex, on generated text", () => {
-  const textOf = (next: () => number, size: number) => {
+  const written = (next: () => number, size: number) => {
     let text = ""
     while (text.length < size) text += PIECES[next() % PIECES.length] ?? ""
     return text
@@ -186,9 +184,9 @@ describe("stripAnsi, against a reference regex, on generated text", () => {
   it(`agrees on 200,000 short texts, 128 of 10 to 40 KB and one of 1 MB, from seed ${SEED}`, () => {
     const next = numbers(SEED)
     const texts = [
-      ...Array.from({ length: 200_000 }, () => textOf(next, next() % 64)),
-      ...Array.from({ length: 128 }, () => textOf(next, 10_240 + (next() % 30_720))),
-      textOf(next, 1_048_576),
+      ...Array.from({ length: 200_000 }, () => written(next, next() % 64)),
+      ...Array.from({ length: 128 }, () => written(next, 10_240 + (next() % 30_720))),
+      written(next, 1_048_576),
     ]
     expect(texts.filter((text) => text.length > 10_240)).toHaveLength(129)
     expect(texts.at(-1)?.length).toBeGreaterThanOrEqual(1_048_576)
@@ -210,9 +208,12 @@ describe("stripNonColorAnsi", () => {
   })
 
   it("takes out what a reference for character set designations and OSC sequences takes out, from random text", () => {
-    const alphabet = [ESC, ESC, BEL, "[", "]", "(", "+", "B", "m", "\\", "\n", "a"]
-    for (const text of strings(alphabet, 20_000, 16))
-      expect([text, stripNonColorAnsi(text)]).toEqual([text, referenceNonColor(text)])
+    const alphabet = ["a", ESC, ESC, BEL, "[", "]", "(", "+", "B", "m", "\\", "\n"]
+    return holds(textOf(alphabet, 16), SHORT_TEXTS, (text) => {
+      const stripped = stripNonColorAnsi(text)
+      expect(stripped).toBe(referenceNonColor(text))
+      return stripped === text ? undefined : "changed"
+    })
   })
 })
 
@@ -227,26 +228,17 @@ describe("shownText", () => {
     expect(shownText(`ok${ESC}M next`)).toBe("ok next")
   })
 
+  it("marks the escape of a sequence that never ends", () => {
+    expect(shownText(`ok${ESC}[`)).toBe("ok[U+001B][")
+    expect(shownText(`${ESC}[32mok${ESC}[3;`)).toBe("ok[U+001B][3;")
+  })
+
   it("is what a reference shows, each character a reader doesn't see in it written as its code point, from random text made of the characters lines are made of", () => {
-    const alphabet = [
-      ESC,
-      ESC,
-      BEL,
-      "[",
-      "]",
-      "(",
-      "B",
-      "m",
-      "3",
-      ";",
-      "?",
-      "\b",
-      "\r",
-      "\n",
-      "a",
-      " ",
-    ]
-    for (const text of strings(alphabet, 20_000, 16))
-      expect([text, shownText(text)]).toEqual([text, markedInvisible(referenceShown(text))])
+    const alphabet = ["a", " ", ESC, ESC, BEL, ..."[](Bm3;?".split(""), "\b", "\r", "\n"]
+    return holds(textOf(alphabet, 16), SHORT_TEXTS, (text) => {
+      const shown = shownText(text)
+      expect(shown).toBe(referenceShown(text))
+      return shown === text ? undefined : "changed"
+    })
   })
 })

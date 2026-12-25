@@ -243,7 +243,7 @@ git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 
-Under load a test that starts a shell can hit its 5 s limit; run a failing file alone before you call it real.
+Under load a test that starts a shell can hit its 30 s limit; run a failing file alone before you call it real.
 
 What the other gates check, so a failure there is read right:
 

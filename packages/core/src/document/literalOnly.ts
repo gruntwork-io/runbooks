@@ -11,7 +11,7 @@ export interface Refusal {
 }
 
 const LITERALS_HINT =
-  "Only literal values are allowed: strings, numbers, booleans, null, template strings without ${...}, and arrays or objects of those."
+  "Only literal values are allowed: strings, finite numbers, booleans, null, template strings without ${...}, and arrays or objects of those."
 
 export function refusals(tree: MdxNode): ReadonlyArray<Refusal> {
   const found: Refusal[] = []
@@ -161,13 +161,14 @@ function isLiteralProgram(program: Program | null | undefined): boolean {
 
 function isLiteralValue(node: EstreeNode | null): boolean {
   if (!node) return false
-  if (node.type === "Literal") return true
+  if (node.type === "Literal") return node.value !== Infinity
   if (node.type === "TemplateLiteral") return node.expressions.length === 0
   if (node.type === "UnaryExpression") {
     return (
       (node.operator === "-" || node.operator === "+") &&
       node.argument.type === "Literal" &&
-      typeof node.argument.value === "number"
+      typeof node.argument.value === "number" &&
+      isLiteralValue(node.argument)
     )
   }
   if (node.type === "ArrayExpression") return node.elements.every(isLiteralValue)

@@ -28,7 +28,7 @@ import {
   RetryAfterMillis,
 } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import type { StatusEntry } from "@runbooks/core/services/GitClient"
+import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type {
@@ -38,6 +38,7 @@ import type {
   PullRequestResult,
   PullRequestState,
 } from "@runbooks/core/services/ForgeClient"
+import { stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { propsOf } from "@runbooks/core/test-utils/blockNode"
 import { runWritingEnv } from "@runbooks/core/test-utils/envSessions"
@@ -53,6 +54,7 @@ import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import {
+  gitClientOver,
   makeTestBoilerplate,
   makeTestGitClient,
   makeTestGitHubClient,
@@ -925,6 +927,24 @@ const run = async (
   }
 }
 
+/** The origin as the real git client reads it from a git that prints `origin`. */
+const originAsRead = (origin: string) => {
+  const git = makeRecordingSpawner(
+    (_, args) => ({
+      lines: args.includes("get-url")
+        ? origin.split("\n").map((line) => ({ source: "stdout" as const, line }))
+        : [],
+      exitCode: 0,
+    }),
+    { answersGitVersion: true },
+  )
+  return Effect.runPromise(
+    Effect.flatMap(GitClient, (client) => client.getRemoteUrl("/infra")).pipe(
+      Effect.provide(gitClientOver(git.layer)),
+    ),
+  )
+}
+
 const github = (): Repo => ({
   remote: "https://github.com/acme/infra.git",
   current: "main",
@@ -1685,6 +1705,81 @@ describe("GitPullRequest's run", () => {
     expect(none.failure).toContain("This block has no GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN")
     const all = [both, neither, nowhere, none]
     expect(all.flatMap((r) => [...r.pushes, ...r.opened])).toEqual([])
+  })
+
+  it.each([
+    "ssh://git:pw@github.com/x@[evil.example]/../acme/infra.git",
+    "ssh://git@github.com/acme/infra.git?@[evil.example]",
+    "ssh://github.com/?@[evil.example]",
+  ])("pushes nothing to %j, an origin that hides its second host", async (origin) => {
+    const result = await run({}, { repo: { ...github(), remote: await originAsRead(origin) } })
+    expect([...result.pushes, ...result.opened]).toEqual([])
+    expect(result.failure).toContain("couldn't tell which host this repository's origin is on")
+  })
+
+  it.each([
+    ["a second line", "github", "ssh://git@github.com/acme/infra.git\n@[evil.example]/y"],
+    ["a line break", "github", "git@github.com:acme/infra.git\n@[evil.example]:x"],
+    ["a second host on a short address", "github", "github.com:acme/infra.git#@[evil.example]:x"],
+    ["an escape in the user", "github", "ssh://evil.example:%2f@github.com/acme/infra.git"],
+    ["a backslash", "github", "https://github.com\\x@evil.example/../acme/infra.git?a"],
+    ["a backslash", "gitlab", "https://gitlab.com\\x@evil.example/acme/infra.git"],
+    ["one slash", "github", "https:/github.com/acme/infra.git?a"],
+    ["one slash", "gitlab", "https:/gitlab.com/acme/infra.git"],
+    ["a full-width letter", "github", "git@ｇithub.com:acme/infra.git"],
+    ["an escape in the host", "github", "ssh://git@github.com%40evil.example/acme/infra.git"],
+    ["a scheme git hands to a program", "gitlab", "s3://gitlab.com/acme/infra.git"],
+  ])("pushes nothing to an origin with %s, for %s: %j", async (_, provider, origin) => {
+    const credential = { provider, host: `${provider}.com`, token: GITHUB }
+    const result = await run(
+      {},
+      { repo: { ...github(), remote: await originAsRead(origin) } },
+      { credential },
+    )
+    expect([...result.pushes, ...result.opened]).toEqual([])
+    expect(result.failure).toContain("couldn't tell which host this repository's origin is on")
+  })
+
+  it.each([
+    "https://me:hunter2hunter2/word@github.com/acme/infra.git",
+    "ssh://[evil.example]/@github.com/acme/infra.git",
+  ])("pushes nothing to %s, an origin the URL parser refuses and git reads", async (origin) => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), remote: stripUrlCredentials(origin) },
+        push: () =>
+          Effect.fail(
+            new GitError({
+              command: "git push",
+              stderr: `fatal: unable to access '${origin}'`,
+              exitCode: 128,
+            }),
+          ),
+      },
+    )
+    expect(result.failure).toContain("couldn't tell which host this repository's origin is on")
+    expect([...result.pushes, ...result.opened]).toEqual([])
+    expect(JSON.stringify([result.events, result.failure])).not.toContain("hunter2")
+  })
+
+  it("never shows the password of origin's address where ssh quotes it", async () => {
+    const result = await run(
+      {},
+      {
+        repo: github(),
+        push: () =>
+          Effect.fail(
+            new GitError({
+              command: "git push",
+              stderr: "git:hunter2hunter2@github.com: Permission denied (publickey).",
+              exitCode: 128,
+            }),
+          ),
+      },
+    )
+    expect(result.failure).toContain("Permission denied")
+    expect(JSON.stringify([result.events, result.failure])).not.toContain("hunter2")
   })
 
   it("sends the token only to the host it is for, and only when that is origin's host", async () => {

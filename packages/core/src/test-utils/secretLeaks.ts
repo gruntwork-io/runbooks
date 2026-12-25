@@ -18,6 +18,9 @@ export const RUN_LENGTH = 8
 const PLAIN_TOKEN = "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ"
 const SYMBOL_TOKEN = "Kx7/q+Zp=W9mR3tY2vLb8NcD4hQ"
 
+/** Twelve characters that repeat after three, so two occurrences can share nine. */
+const REPEATING_TOKEN = "Kx7".repeat(4)
+
 const SPLIT_AFTER = 13
 
 const splitBy = (token: string, separator: string): string =>
@@ -61,6 +64,12 @@ const base64 = btoa(SYMBOL_TOKEN)
 
 const HIDDEN: ReadonlyArray<Hidden> = [
   inSentence("whole", "written whole", PLAIN_TOKEN, PLAIN_TOKEN),
+  inSentence(
+    "overlapping",
+    "written again from inside itself",
+    REPEATING_TOKEN,
+    `${REPEATING_TOKEN}${REPEATING_TOKEN.slice(0, 9)}`,
+  ),
   inSentence(
     "crlf",
     "split by a carriage return and a line feed",
@@ -275,6 +284,12 @@ const STRIPPED_URL_SHAPES: ReadonlyArray<Hidden> = [
     "a password that holds an @, in an http URL's userinfo",
     AT_TOKEN,
     `https://user:${AT_TOKEN}@example.com/o/r.git`,
+  ),
+  asGiven(
+    "slashInPassword",
+    "a password that holds a /, in an http URL's userinfo",
+    PLAIN_TOKEN,
+    `https://user:${splitBy(PLAIN_TOKEN, "/")}@example.com/o/r.git`,
   ),
   asGiven(
     "query",

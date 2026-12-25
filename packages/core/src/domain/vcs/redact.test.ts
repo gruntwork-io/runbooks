@@ -48,6 +48,33 @@ describe("redactSecrets — shape regexes", () => {
     )
   })
 
+  it.each([
+    [
+      "git:hunter2hunter2@github.com: Permission denied (publickey).",
+      "[REDACTED]@github.com: Permission denied (publickey).",
+    ],
+    [
+      "fatal: unable to look up me:hunter2hunter2@git.example.com (port 9418) (unknown host)",
+      "fatal: unable to look up [REDACTED]@git.example.com (port 9418) (unknown host)",
+    ],
+    [
+      "me@corp.example:hunter2hunter2@127.0.0.1: Permission denied (publickey).",
+      "[REDACTED]@127.0.0.1: Permission denied (publickey).",
+    ],
+    [
+      ":hunter2hunter2@127.0.0.1: Permission denied (publickey).",
+      "[REDACTED]@127.0.0.1: Permission denied (publickey).",
+    ],
+  ])("redacts the password of a login that no scheme precedes: %s", (text, redacted) => {
+    expect(redactSecrets(text)).toBe(redacted)
+  })
+
+  it.each([
+    "error: could not open 'C:/Users/me/node_modules/@scope/pkg/index.js': Permission denied",
+  ])("leaves a path as it is: %s", (text) => {
+    expect(redactSecrets(text)).toBe(text)
+  })
+
   it("leaves non-secret text untouched", () => {
     const text =
       "authentication required for github.com/org/repo: set GITHUB_TOKEN, or run 'gh auth login'"
@@ -391,6 +418,11 @@ describe("redactSecrets: a value that is not found as it is written", () => {
     const padded = "  abcdefgh  "
     expect(redactSecrets("x abcdefgh y", [padded])).toBe("x [REDACTED] y")
     expect(redactSecrets("x  abcdefgh  y", [padded])).toBe("x[REDACTED]y")
+  })
+
+  it("masks each copy of a value that starts and ends in half of a surrogate pair, where the copies overlap", () => {
+    const value = "\ude00\ud83d".repeat(6)
+    expect(redactSecrets("\u{1F600}".repeat(8), [value])).toBe("\ud83d[REDACTED]\ude00")
   })
 
   it("masks a value of astral characters whatever its case", () => {

@@ -65,6 +65,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - Only `packages/app-renderer/src/live.ts` imports `@runbooks/ui/celebrate`, so the confetti bursts once a session, and only `packages/ui/` imports `canvas-confetti` (`celebrate-outside-owner`).
 - No unused file, export or dependency (knip); a new program goes in `entry` in `knip.json`, marked `!`.
 - No invisible character written literally: use an escape (`scripts/source/invisible-characters.test.ts`).
+- A property, a rule tried on made inputs, is written with `holds` (`packages/core/src/test-utils/holds.ts`), which tries the same inputs in each run, gives the smallest that fails and asks for at least so many of each kind. `PROPERTY_SEED` and `PROPERTY_RUNS` make others by hand, and what they find becomes an example beside the property.
 - A runbook's fixtures are LF in every checkout (`scripts/source/fixture-line-endings.test.ts`).
 - No file comes back to electron, src, cli, web or test at the repository's root (`scripts/source/old-tree-gone.test.ts`).
 - No test is left focused with `only` (`no-focused-tests`, Playwright's `forbidOnly`).

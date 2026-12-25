@@ -1,6 +1,8 @@
 import { describe, it, expect } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { Arbitrary } from "effect"
+import { anyOf, holds, oneOf } from "../../test-utils/holds.ts"
 import {
   hasChanges,
   mergeFileSummaries,
@@ -1210,4 +1212,96 @@ describe("summarizeFile on JSON that is no plan and no run report", () => {
   ])("is neither for %s", (_, json) => {
     expect(summarizeFile({ relativePath: "report.json", content: { json } })._tag).toBe("Neither")
   })
+})
+
+describe("a plan's summary, with other secrets in the same places", () => {
+  interface Held {
+    readonly value: unknown
+    readonly mask: unknown
+  }
+  const SECRETS = ["SECRET-1", "SECRET-2", "SECRET-3"]
+  const leaf = anyOf<Held>(
+    oneOf(
+      [null, "a", "", 1, true, "x".repeat(400), {}, []].map((value) => ({ value, mask: false })),
+    ),
+    oneOf(SECRETS.map((value) => ({ value, mask: true }))),
+    oneOf(SECRETS.map((secret) => ({ value: `in ${secret} text`, mask: false }))),
+  )
+  const mapOf = (item: Arbitrary.Arbitrary<Held>, whole: Arbitrary.Arbitrary<boolean>) =>
+    Arbitrary.map(
+      Arbitrary.all([
+        Arbitrary.array(Arbitrary.all([oneOf(["p", "q", "a.b", "0"]), item]), { maxLength: 3 }),
+        whole,
+      ]),
+      ([entries, masked]): Held => ({
+        value: Object.fromEntries(entries.map(([key, { value }]) => [key, value])),
+        mask: masked || Object.fromEntries(entries.map(([key, { mask }]) => [key, mask])),
+      }),
+    )
+  const listOf = (item: Arbitrary.Arbitrary<Held>) =>
+    Arbitrary.map(
+      Arbitrary.all([Arbitrary.array(item, { maxLength: 3 }), oneOf([false, false, true])]),
+      ([items, masked]): Held => ({
+        value: items.map(({ value }) => value),
+        mask: masked || items.map(({ mask }) => mask),
+      }),
+    )
+  const nested = (item: Arbitrary.Arbitrary<Held>) =>
+    anyOf(leaf, mapOf(item, oneOf([false, false, true])), listOf(item))
+  const side = mapOf(nested(nested(leaf)), oneOf([false]))
+  const plans = Arbitrary.map(
+    Arbitrary.array(
+      Arbitrary.all({
+        actions: oneOf([
+          ["update"],
+          ["create"],
+          ["delete"],
+          ["delete", "create"],
+          ["create", "delete"],
+          ["no-op"],
+          ["read"],
+          ["forget"],
+        ]),
+        before: side,
+        after: side,
+        replacePaths: oneOf([[], [["p"]], [["q", "p"]]]),
+      }),
+      { minLength: 1, maxLength: 2 },
+    ),
+    (changes) =>
+      plan(
+        changes.map(({ actions, before, after, replacePaths }, at) =>
+          change(`r.${at}`, {
+            actions,
+            before: actions.join() === "create" ? null : before.value,
+            after: actions.join() === "delete" ? null : after.value,
+            before_sensitive: before.mask,
+            after_sensitive: after.mask,
+            replace_paths: replacePaths,
+          }),
+        ),
+        {
+          variables: Object.fromEntries(SECRETS.map((value, at) => [`v${at}`, { value }])),
+          configuration: {
+            root_module: {
+              variables: Object.fromEntries(
+                SECRETS.map((_, at) => [`v${at}`, { sensitive: true }]),
+              ),
+            },
+          },
+        },
+      ),
+  )
+
+  it("is the same, so it says nothing of one", () =>
+    holds(plans, { runs: 2_000, size: 20, least: { "hides one": 800 } }, (made) => {
+      const others: typeof made = JSON.parse(
+        JSON.stringify(made).replaceAll(/SECRET-(\d)/g, "another, longer secret of $1"),
+      )
+      const summary = summarizePlan("u", made)
+      expect(summarizePlan("u", others)).toEqual(summary)
+      return summary.resources.some(({ attributes }) => attributes.some((each) => each.sensitive))
+        ? "hides one"
+        : undefined
+    }))
 })

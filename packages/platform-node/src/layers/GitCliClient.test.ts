@@ -164,6 +164,7 @@ const FILE_SANDBOX_KEYS = [
   "GIT_CONFIG_GLOBAL",
   "GIT_CONFIG_SYSTEM",
   "GIT_CONFIG_NOSYSTEM",
+  "NETRC",
 ] as const
 const fileEnv: Record<string, string | undefined> = {}
 let fileHome = ""
@@ -172,6 +173,7 @@ beforeAll(() => {
   for (const key of FILE_SANDBOX_KEYS) fileEnv[key] = process.env[key]
   fileHome = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-githome-"))
   process.env.HOME = fileHome
+  delete process.env.NETRC
   process.env.GIT_CONFIG_GLOBAL = "/dev/null"
   process.env.GIT_CONFIG_SYSTEM = "/dev/null"
   process.env.GIT_CONFIG_NOSYSTEM = "1"
@@ -2933,14 +2935,8 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
   const tokenInAnyArg = () => spawns.some((s) => s.args.some((a) => a.includes(TOKEN)))
 
-  const authConfig = (env: Readonly<Record<string, string | undefined>> | undefined) =>
-    Array.from(
-      { length: Number(env?.GIT_CONFIG_COUNT ?? 0) },
-      (_, i): readonly [string, string] => [
-        env?.[`GIT_CONFIG_KEY_${i}`] ?? "",
-        env?.[`GIT_CONFIG_VALUE_${i}`] ?? "",
-      ],
-    ).filter(([key]) => /^http\..*\.extraheader$/i.test(key))
+  const heldToken = (push: GitSpawn | undefined) =>
+    push === undefined || JSON.stringify(push).includes(TOKEN)
 
   it("clones with the token without writing it into the checkout's origin URL", async () => {
     const dest = path.join(root, "clone-full")
@@ -2982,7 +2978,7 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     expect(fs.readFileSync(path.join(dest, ".git", "config"), "utf8")).not.toContain(TOKEN)
     expect(spawns.some((s) => s.args[0] === "fetch" && s.args.includes(prCommit))).toBe(true)
     expect(tokenInAnyArg()).toBe(false)
-    expect(server.seenAuthorization.every((h) => h === basic("oauth2", TOKEN))).toBe(true)
+    expect([...new Set(server.seenAuthorization)]).toEqual([undefined, basic("oauth2", TOKEN)])
   }, 30_000)
 
   it("pushes with the given username and never rewrites the remote URL", async () => {
@@ -3060,8 +3056,8 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     )
 
     expect(server.seenAuthorization).not.toContain(basic("oauth2", TOKEN))
-    const push = spawns.find((s) => s.args[0] === "push")
-    expect(authConfig(push?.env)).toEqual([])
+    const push = spawns.find((s) => s.args.includes("push"))
+    expect(heldToken(push)).toBe(false)
   }, 30_000)
 
   it("does not send the token where the repository's insteadOf rewrites the URL it was chosen for", async () => {
@@ -3092,8 +3088,8 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     expect(
       server.seenAuthorization.some((seen) => seen?.includes(btoa(`x-access-token:${TOKEN}`))),
     ).toBe(false)
-    const push = spawns.find((s) => s.args[0] === "push")
-    expect(authConfig(push?.env)).toEqual([])
+    const push = spawns.find((s) => s.args.includes("push"))
+    expect(heldToken(push)).toBe(false)
   }, 30_000)
 
   it("does not send the token when one of the push's URLs is on another origin", async () => {
@@ -3123,8 +3119,8 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     )
 
     expect(server.seenAuthorization).not.toContain(basic("oauth2", TOKEN))
-    const push = spawns.find((s) => s.args[0] === "push")
-    expect(authConfig(push?.env)).toEqual([])
+    const push = spawns.find((s) => s.args.includes("push"))
+    expect(heldToken(push)).toBe(false)
   }, 30_000)
 
   it("reaches the user's credential helper when a clone has no token, the control for a rejected token never reaching it", async () => {
@@ -3166,9 +3162,77 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
     expect(spawns.some((s) => s.args.includes("set-url"))).toBe(false)
     expect(tokenInAnyArg()).toBe(false)
-    const push = spawns.find((s) => s.args[0] === "push")
-    expect(authConfig(push?.env)).toEqual([])
+    const push = spawns.find((s) => s.args.includes("push"))
+    expect(heldToken(push)).toBe(false)
     expect(gitOut(work, "remote", "get-url", "origin").trim()).toBe(sshUrl)
+  }, 30_000)
+
+  it.each([
+    ["a bare query", "ssh://github.com/?@[evil.example]", "[REDACTED]"],
+    ["a password", "ssh://git:pw@github.com/x@[evil.example]/../acme/infra.git", "[REDACTED]"],
+    ["a query", "ssh://git@github.com/x@[evil.example]/../acme/infra.git?x", "[REDACTED]"],
+    ["a fragment", "ssh://git@github.com/x@[evil.example]/../acme/infra.git#x", "[REDACTED]"],
+    ["its own query", "ssh://git@github.com/acme/infra.git?x@[evil.example]/y", "[REDACTED]"],
+    ["a short address's query", "github.com:acme/infra.git?@[evil.example]:y", "[REDACTED]"],
+    [
+      "a password the URL parser refuses",
+      `https://me:${TOKEN}/word@github.com/acme/infra.git`,
+      "https://[REDACTED]/@github.com/acme/infra.git",
+    ],
+    [
+      "a second line, which stays one Runbooks refuses",
+      "ssh://git@github.com/acme/infra.git\n@[evil.example]/y",
+      "ssh://git@github.com/acme/infra.git\n@[evil.example]/y",
+    ],
+    [
+      "a query on the first of two lines",
+      "ssh://git@github.com/acme/infra.git?x\n@[evil.example]/y",
+      "[REDACTED]",
+    ],
+    [
+      "a password on the first of two lines",
+      `ssh://git:${TOKEN}@github.com/acme/infra.git\n@[evil.example]/y`,
+      "ssh://git@github.com/acme/infra.git@[evil.example]/y",
+    ],
+  ])(
+    "gives no readable origin where git reads more than it shows: %s",
+    async (_, origin, shown) => {
+      const work = fs.mkdtempSync(path.join(root, "hidden-"))
+      git(root, "clone", path.join(root, "server", "repo.git"), work)
+      git(work, "remote", "set-url", "origin", origin)
+
+      const [info, remoteUrl] = await Effect.runPromise(
+        Effect.flatMap(GitClient, (g) => Effect.all([g.getInfo(work), g.getRemoteUrl(work)])).pipe(
+          Effect.provide(layer),
+        ),
+      )
+
+      expect([info.remoteUrl, remoteUrl]).toEqual([shown, shown])
+    },
+    30_000,
+  )
+
+  it("gives an origin with a password and a query without either", async () => {
+    const work = fs.mkdtempSync(path.join(root, "query-"))
+    git(root, "clone", path.join(root, "server", "repo.git"), work)
+    git(
+      work,
+      "remote",
+      "set-url",
+      "origin",
+      `https://x-access-token:${TOKEN}@github.com/acme/infra.git?x`,
+    )
+
+    const [info, remoteUrl] = await Effect.runPromise(
+      Effect.flatMap(GitClient, (g) => Effect.all([g.getInfo(work), g.getRemoteUrl(work)])).pipe(
+        Effect.provide(layer),
+      ),
+    )
+
+    expect([info.remoteUrl, remoteUrl]).toEqual([
+      "https://github.com/acme/infra.git",
+      "https://github.com/acme/infra.git",
+    ])
   }, 30_000)
 
   it("strips a token embedded in the origin URL from getInfo and getRemoteUrl", async () => {

@@ -141,6 +141,7 @@ export { didYouMean } from "../document/configError.ts"
 export { codePointName } from "../document/invisible.ts"
 
 export { markedOneLine } from "../document/invisible.ts"
+export { gitRemoteWebHost } from "../domain/git/remote-url.ts"
 
 export { markedOneLineWithin } from "../document/invisible.ts"
 export { fileIn, place } from "../document/place.ts"

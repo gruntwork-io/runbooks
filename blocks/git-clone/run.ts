@@ -18,6 +18,7 @@ import {
 } from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { labelInside } from "@runbooks/core/relative-path"
+import { redactSourceCredentials } from "@runbooks/core/remote-source"
 import { GIT_VERSION_CHECK } from "@runbooks/core/domain/git/env"
 import { type AccessRefusal, accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
 import { ended, type GitFailure, gitFailureOf, lastLineOf } from "@runbooks/core/domain/git/failure"
@@ -140,13 +141,14 @@ const gitStep = (
   unsecret: (text: string) => string,
   hint: (failure: GitFailure) => string = () => "",
   refusal: (failure: GitFailure) => AccessRefusal | undefined = () => undefined,
+  cwd?: string,
 ): Stream.Stream<Event, TaskFailed, GitClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const git = yield* GitClient
       const recent = yield* Ref.make<ReadonlyArray<string>>([])
       const running = yield* git
-        .start(args, env)
+        .start(args, env, cwd)
         .pipe(
           Effect.mapError((error) =>
             error._tag === "GitError"
@@ -636,7 +638,7 @@ const clone = (
       const shown = stripUrlCredentials(url)
       if (!isCloneUrl(url))
         return yield* failed(
-          `${shown ? `"${shown}"` : "The Git URL"} isn't a git URL Runbooks clones: use https://host/owner/repo or git@host:owner/repo.git.`,
+          `${shown ? `"${redactSourceCredentials(shown)}"` : "The Git URL"} isn't a git URL Runbooks clones: use https://host/owner/repo or git@host:owner/repo.git.`,
         )
       const ref = textOf(input.values, FIELD.ref)
       if (ref.startsWith("-"))
@@ -694,18 +696,20 @@ const clone = (
 
       const inherited = gitVariables(input.env)
       const unsecret = (text: string) => redactSecrets(text, auth === undefined ? [] : [auth.token])
-      const env = yield* (yield* GitClient).environment(
-        inherited,
-        adopted === undefined
-          ? {
-              sshCommandFrom: input.roots.working,
-              auth: {
-                url,
-                ...(auth === undefined ? {} : { token: auth.token, username: auth.username }),
-              },
-            }
-          : {},
-      )
+      const env = yield* (yield* GitClient)
+        .environment(
+          inherited,
+          adopted === undefined
+            ? {
+                sshCommandFrom: input.roots.working,
+                auth: {
+                  url,
+                  ...(auth === undefined ? {} : { token: auth.token, username: auth.username }),
+                },
+              }
+            : {},
+        )
+        .pipe(Effect.mapError((error) => failed(unsecret(error.stderr))))
       const settled = yield* Ref.make(false)
       yield* madeAnew(folder, input.roots.working)
       yield* removeUnlessSettled(folder, input.roots.working, settled)
@@ -750,6 +754,8 @@ const clone = (
                         hostKeyHint(url)(failure) + signInHint(url, input.gitCredential)(failure)
                     : lackingHint,
                   refusalOf(auth, "clone"),
+                  // git clones a folder of the address's name before the address, and this one is empty.
+                  adopted === undefined ? folder : undefined,
                 ),
           { concurrency: 1 },
         ),
@@ -904,7 +910,6 @@ const promisorConfig = (folder: string, env: GitEnvironment) =>
           failed(`Runbooks could not ask git about the config of ${namedPath(folder)}.`),
         ),
         Effect.flatMap(({ exitCode, stdout, stderr }) => {
-          // git config exits 1 when no key matches.
           if (exitCode === 1) return Effect.succeed([])
           if (exitCode !== 0) {
             const said = quoted(lastLineOf({ stderr: stderr.join("\n") }), undefined)
@@ -1050,7 +1055,7 @@ const checkout = (
         notTop: "Set Local Checkout to the checkout's top folder.",
       })
       const origin = yield* gitQuery(["-C", folder, "remote", "get-url", "origin"], env).pipe(
-        Effect.map(({ exitCode, stdout }) => (exitCode === 0 ? stdout[0] : undefined)),
+        Effect.map(({ exitCode, stdout }) => (exitCode === 0 ? stdout.join("\n") : undefined)),
         Effect.orElseSucceed(() => undefined),
       )
       const remote =
@@ -1060,7 +1065,7 @@ const checkout = (
           const first = names.stdout.find((l) => l !== "")
           if (first === undefined) return undefined
           const got = yield* gitQuery(["-C", folder, "remote", "get-url", "--", first], env)
-          return got.exitCode === 0 ? got.stdout[0] : undefined
+          return got.exitCode === 0 ? got.stdout.join("\n") : undefined
         }).pipe(Effect.orElseSucceed(() => undefined)))
       const files = yield* trackedFiles(folder, env)
       const branch = yield* branchCheckedOut(folder, env)
@@ -1170,7 +1175,10 @@ const asGitUrl = (to: string): string | undefined => {
 
 /** Not `git remote get-url`: it gives a URL as `insteadOf` rewrites it, maybe to a local path. */
 const storedRemotes = (folder: string, env: GitEnvironment) =>
-  gitQuery(["-C", folder, "config", "--local", "--get-regexp", "^remote\\..*\\.url$"], env).pipe(
+  gitQuery(
+    ["-C", folder, "config", "--local", "-z", "--get-regexp", "^remote\\..*\\.url$"],
+    env,
+  ).pipe(
     Effect.mapError(() =>
       failed(`Runbooks could not ask git about the remotes of ${namedPath(folder)}.`),
     ),
@@ -1181,14 +1189,21 @@ const storedRemotes = (folder: string, env: GitEnvironment) =>
         return Effect.fail(
           failed(`git could not read the remotes of ${namedPath(folder)} (exit ${exitCode}).`),
         )
-      // `remote.<name>.url <url>`: a name may hold dots.
       return Effect.succeed(
-        stdout.flatMap((line) => {
-          const at = line.indexOf(" ")
-          return at < 0
-            ? []
-            : [{ name: line.slice("remote.".length, at - ".url".length), url: line.slice(at + 1) }]
-        }),
+        stdout
+          .join("\n")
+          .split("\0")
+          .flatMap((entry) => {
+            const at = entry.indexOf("\n")
+            return at < 0
+              ? []
+              : [
+                  {
+                    name: entry.slice("remote.".length, at - ".url".length),
+                    url: entry.slice(at + 1),
+                  },
+                ]
+          }),
       )
     }),
   )

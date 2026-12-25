@@ -3,7 +3,9 @@ import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
+import { Arbitrary } from "effect"
 import { markedOneLine } from "../../document/invisible.ts"
+import { anyOf, holds, textOf } from "../../test-utils/holds.ts"
 import { PASTE_SHELLS } from "../../test-utils/pasteShells.ts"
 import {
   ENGLAND,
@@ -66,7 +68,7 @@ describe("a word of a command a person pastes", () => {
     shell,
     installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
   }))
-  const inEachShell = (name: string, test: (shell: string) => void) => {
+  const inEachShell = (name: string, test: (shell: string) => void | Promise<void>) => {
     for (const { shell, installed } of SHELLS)
       it.skipIf(!installed)(`${name}, in ${shell}${installed ? "" : " (not installed here)"}`, () =>
         test(shell),
@@ -77,7 +79,7 @@ describe("a word of a command a person pastes", () => {
   ).filter((c) => !/[A-Za-z0-9]/.test(c))
   const BARE = new Set("_@%+=:,./-")
 
-  const run = (shell: string, words: ReadonlyArray<string>) => {
+  const run = (shell: string, words: ReadonlyArray<string>, first = "") => {
     const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "shell-word-"))
     try {
       const bin = nodePath.join(home, ".bin")
@@ -86,7 +88,7 @@ describe("a word of a command a person pastes", () => {
         mode: 0o755,
       })
       nodeFs.writeFileSync(nodePath.join(home, "a-glob-target"), "")
-      const proc = spawnSync(shell, ["-c", `args ${words.join(" ")}`], {
+      const proc = spawnSync(shell, ["-c", `${first}\nargs ${words.join(" ")}`], {
         cwd: home,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -191,6 +193,54 @@ describe("a word of a command a person pastes", () => {
       left: [],
     })
   })
+
+  inEachShell(
+    "takes any characters as they are, as a word, as a path but for its leading ~/, and by an export",
+    (shell) => {
+      const word = textOf(
+        [
+          ...Array.from("a ~=*?!#;&|<>^%,+-:@{}[]()$`'\"\\\n"),
+          "~/",
+          "=ls",
+          "$(touch x)",
+          "`touch x`",
+          "${HOME}",
+          "$'\\n'",
+          "<(ls)",
+          "[a]*",
+          "{a,b}",
+          "é",
+          "😀",
+        ],
+        6,
+      )
+      const nearlyBare = textOf(["=ls", "~", "~/", "a", "-", "=", "%", "+"], 3)
+      const words = Arbitrary.array(anyOf(word, nearlyBare), { minLength: 1, maxLength: 60 })
+      return holds(words, { runs: 12, size: 90, least: {} }, (made) => {
+        const env = Object.fromEntries(made.map((each, at) => [`V${at}`, each]))
+        const written = [
+          ...made.map((each) => shellWord(safe(each))),
+          ...made.map((each) => shellPath(safe(each))),
+          ...Object.keys(env).map((name) => `"$${name}"`),
+        ]
+        const first = `args() { printf '%s\\0' "$@"; }\n${exportLines(env)}`
+        const { args, status, left, home } = run(shell, written, first)
+        const expected = [
+          ...made,
+          ...made.map((each) => each.replace(/^~\//, () => `${home}/`)),
+          ...made,
+        ]
+        const wrong = expected.findIndex((each, at) => args[at] !== each)
+        expect({ status, left, wrote: written[wrong], read: args[wrong] }).toEqual({
+          status: 0,
+          left: [],
+          wrote: undefined,
+          read: undefined,
+        })
+        return undefined
+      })
+    },
+  )
 
   it("refuses a control, format or default-ignorable character, and a line break but where it is text", () => {
     for (const c of [

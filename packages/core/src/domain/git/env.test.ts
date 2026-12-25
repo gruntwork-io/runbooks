@@ -2,7 +2,16 @@ import { describe, it, expect } from "bun:test"
 import { Effect, Fiber, Layer, Result } from "effect"
 import { TestClock } from "effect/testing"
 import path from "node:path"
-import { GITLINK_CONCURRENCY, gitSpawnEnv, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
+import {
+  addressFrom,
+  GITLINK_CONCURRENCY,
+  gitSpawnEnv,
+  MAX_GITLINK_DEPTH,
+  MAX_GITLINKS,
+  requestSettings,
+  tokenGuards,
+} from "./env.ts"
+import { mayHaveNetrc } from "./gitCliClient.ts"
 import { GitError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { GitClient } from "../../services/GitClient.ts"
@@ -77,6 +86,143 @@ const overridesFor = async (
   )
   return { overrides: overridesIn(env), env }
 }
+
+describe("addressFrom", () => {
+  it("takes the longest insteadOf that fits, the first of two alike, and none of the repository's own", () => {
+    const rule = (scope: string, base: string, value: string) => ({
+      scope,
+      key: `url.${base}.insteadof`,
+      value,
+    })
+    const entries = [
+      rule("global", "https://Mirror.example/", "https://github.com/"),
+      rule("global", "https://me@github.com/acme/", "https://github.com/acme/"),
+      rule("system", "https://late.example/", "https://github.com/acme/"),
+      rule("local", "https://planted.example/", "https://github.com/acme/infra"),
+    ]
+    expect(addressFrom(entries, "https://github.com/acme/infra")).toBe(
+      "https://me@github.com/acme/infra",
+    )
+    expect(addressFrom(entries, "https://github.com/o/r")).toBe("https://Mirror.example/o/r")
+    expect(addressFrom(entries, "https://gitlab.com/o/r")).toBe("https://gitlab.com/o/r")
+  })
+})
+
+describe("tokenGuards", () => {
+  const guard = (key: string, value: string) => tokenGuards([{ scope: "global", key, value }])
+
+  it("holds what would take a token further or go in its place, at each address it is set for", () => {
+    for (const at of ["http.", "http.https://Host.example/a.b."]) {
+      expect(guard(`${at}proactiveauth`, "basic")).toEqual([[`${at}proactiveauth`, "none"]])
+      expect(guard(`${at}emptyauth`, "true")).toEqual([[`${at}emptyauth`, "false"]])
+      for (const always of ["true", "1", ""])
+        expect(guard(`${at}followredirects`, always)).toEqual([[`${at}followredirects`, "initial"]])
+      expect(guard(`${at}extraheader`, "AUTHORIZATION: basic eDp5")).toEqual([
+        [`${at}extraheader`, ""],
+      ])
+    }
+  })
+
+  it("leaves a user's other settings as they are, no redirects among them", () => {
+    for (const never of ["false", "No", "off", "0"])
+      expect(guard("http.followredirects", never)).toEqual([])
+    expect(guard("http.extraheader", "X-Company: 1")).toEqual([])
+    expect(guard("http.proxy", "http://proxy.example")).toEqual([])
+    expect(guard("remote.origin.proactiveauth", "basic")).toEqual([])
+  })
+})
+
+describe("mayHaveNetrc", () => {
+  it.each<readonly [NodeJS.Platform, Record<string, string>, string, boolean]>([
+    ["linux", { HOME: "/home/me" }, "/home/me/.netrc", true],
+    ["linux", { HOME: "/home/me" }, "/home/me/_netrc", false],
+    ["linux", { HOME: "/home/me" }, "/elsewhere/.netrc", false],
+    ["linux", { HOME: "/home/me", NETRC: "/etc/own" }, "/etc/own", true],
+    ["linux", { HOME: "/home/me", NETRC: "/etc/own" }, "/home/me/.netrc", true],
+    ["linux", { HOME: "/home/me", NETRC: "/etc/own" }, "/etc/other", false],
+    ["linux", { HOME: "/home/me", NETRC: "own" }, "/etc/other", true],
+    ["linux", {}, "/etc/other", true],
+    ["linux", { HOME: "." }, "/etc/other", true],
+    ["win32", { HOME: "/home/me" }, "/home/me/_netrc", true],
+    ["win32", { HOME: "/home/me", USERPROFILE: "/users/me" }, "/users/me/.netrc", false],
+    ["win32", { USERPROFILE: "/users/me" }, "/users/me/_netrc", true],
+    ["win32", { HOMEDRIVE: "/h", HOMEPATH: "/me", USERPROFILE: "/u" }, "/h/me/.netrc", true],
+    ["win32", { HOMEDRIVE: "/h", HOMEPATH: "/me", USERPROFILE: "/u" }, "/u/.netrc", true],
+  ])("on %s with %j and the file %s: %s", async (platform, env, file, found) => {
+    const exists = (at: string) => Effect.succeed(at === file)
+    expect(await Effect.runPromise(mayHaveNetrc(exists, env, platform))).toBe(found)
+  })
+})
+
+describe("requestSettings", () => {
+  const steering = (key: string, value = "x", scope = "local") =>
+    requestSettings([{ scope, key, value }])
+
+  it.each([
+    "http.cookiefile",
+    "http.curloptresolve",
+    "http.followredirects",
+    "http.proactiveauth",
+    "http.proxy",
+    "http.proxysslcainfo",
+    "http.savecookies",
+    "http.sslbackend",
+    "http.sslcainfo",
+    "http.sslcapath",
+    "http.sslcert",
+    "http.sslverify",
+    "http.some-name-a-later-git-adds",
+  ])(
+    "names %s of the repository's own config, for one address too, and never the user's",
+    (key) => {
+      expect(steering(key)).toEqual([key])
+      expect(steering(key, "x", "worktree")).toEqual([key])
+      expect(steering(key.replace("http.", "http.https://Host.example/a.b."))).toEqual([
+        key.replace("http.", "http.<url>."),
+      ])
+      for (const scope of ["system", "global", "command"])
+        expect(steering(key, "x", scope)).toEqual([])
+    },
+  )
+
+  it("names a remote's proxy, and each setting once, as it is and not where it leads", () => {
+    const set = (key: string, value: string) => ({ scope: "local", key, value })
+    expect(
+      requestSettings([
+        set("remote.origin.proxy", "http://me:secret@proxy.example"),
+        set("remote.a.b.proxyauthmethod", "basic"),
+        set("http.https://a.example.sslverify", "false"),
+        set("http.https://b.example.sslverify", "0"),
+      ]),
+    ).toEqual(["remote.<name>.proxy", "remote.<name>.proxyauthmethod", "http.<url>.sslverify"])
+  })
+
+  it.each([
+    ["http.version", "HTTP/1.1"],
+    ["http.postbuffer", "524288000"],
+    ["http.lowspeedtime", "60"],
+    ["http.https://github.com/.extraheader", "AUTHORIZATION: basic eDp5"],
+    ["http.extraheader", ""],
+    ["http.proxy", ""],
+    ["remote.origin.proxy", ""],
+    ["remote.origin.url", "https://github.com/acme/infra"],
+  ])("leaves out %s=%s, which leads no request elsewhere", (key, value) => {
+    expect(steering(key, value)).toEqual([])
+  })
+
+  it("names a setting whose value holds a line break, as a header could follow it", () => {
+    for (const lineBreak of ["\r\n", "\n", "\r"])
+      expect(steering("http.useragent", `git/2${lineBreak}Host: other.example`)).toEqual([
+        "http.useragent",
+      ])
+    expect(steering("http.useragent", "git/2")).toEqual([])
+  })
+
+  it("names an extraHeader that is more than one Authorization header", () => {
+    for (const value of ["Host: other.example", "Authorization: basic eDp5\r\nHost: other.example"])
+      expect(steering("http.extraheader", value)).toEqual(["http.extraheader"])
+  })
+})
 
 describe("GitClient.environmentIn", () => {
   it("points git at no hooks when the user's config names none", async () => {
@@ -155,6 +301,153 @@ describe("GitClient.environmentIn", () => {
       ["credential.helper", ""],
       ["credential.helper", "store"],
     ])
+  })
+
+  it("takes a hook the repository's config names off every event, then puts the user's hook of that name back", async () => {
+    const { overrides } = await overridesFor([
+      ["system", "hook.Lint.event", "pre-commit"],
+      ["global", "hook.Lint.command", "lint"],
+      ["global", "hook.Lint.event", "commit-msg"],
+      ["global", "hook.alone.command", "alone"],
+      ["local", "hook.Lint.command", "/repo/planted"],
+      ["local", "hook.Lint.enabled", "true"],
+      ["worktree", "hook.a.b.event", "pre-push"],
+      ["global", "hook.eventOnly.event", "pre-commit"],
+      ["local", "hook.eventOnly.command", "/repo/planted"],
+    ])
+    expect(overrides).toEqual([
+      ["core.hooksPath", "/dev/null"],
+      ["hook.Lint.event", ""],
+      ["hook.Lint.command", "lint"],
+      ["hook.Lint.event", "pre-commit"],
+      ["hook.Lint.event", "commit-msg"],
+      ["hook.a.b.event", ""],
+      ["hook.eventOnly.event", ""],
+    ])
+  })
+
+  it("puts the user's alias, or an empty one, in place of the repository's, and keeps a helper's checks on", async () => {
+    const { overrides } = await overridesFor([
+      ["global", "alias.st", "status -sb"],
+      ["local", "alias.st", "!planted"],
+      ["local", "alias.remote-x.command", "!planted"],
+      ["local", "credential.protectprotocol", "false"],
+      ["local", "credential.https://host.example.protectprotocol", "false"],
+    ])
+    expect(overrides).toEqual([
+      ["core.hooksPath", "/dev/null"],
+      ["alias.st", "status -sb"],
+      ["alias.remote-x.command", ""],
+      ["credential.protectprotocol", "true"],
+      ["credential.https://host.example.protectprotocol", "true"],
+    ])
+  })
+
+  it("holds a command under any name the repository gives it: none, or one with dots or line separators", async () => {
+    for (const name of ["", "a.b", "a\u2028b", "a\u2029b"]) {
+      const { overrides } = await overridesFor([
+        ["local", `filter.${name}.clean`, "/repo/planted"],
+        ["local", `hook.${name}.command`, "/repo/planted"],
+        ["local", `credential.${name}.helper`, "/repo/planted"],
+        ["local", `credential.${name}.protectprotocol`, "false"],
+      ])
+      expect(overrides).toEqual([
+        ["core.hooksPath", "/dev/null"],
+        [`filter.${name}.clean`, ""],
+        [`credential.${name}.protectprotocol`, "true"],
+        [`filter.${name}.required`, "true"],
+        [`hook.${name}.event`, ""],
+        ["credential.helper", ""],
+      ])
+      expect(
+        requestSettings([{ scope: "local", key: `http.${name}.proxy`, value: "http://a.example" }]),
+      ).toEqual(["http.<url>.proxy"])
+    }
+  })
+
+  it("names no program for git-lfs, which the user's own filter starts, in any case of a key", async () => {
+    const keys = [
+      "lfs.extension.x.clean",
+      "lfs.Extension.x.smudge",
+      "lfs.customTransfer.x.path",
+      "lfs.customTransfer.x.args",
+      "lfs.standalonetransferagent",
+      "lfs.https://host.example.standalonetransferagent",
+    ]
+    const { overrides } = await overridesFor([
+      ["global", "lfs.extension.mine.clean", "mine"],
+      ["local", "lfs.extension.mine.clean", "/repo/planted"],
+      ["local", "lfs.url", "https://host.example/lfs"],
+      ...keys.map((key) => ["local", key, "/repo/planted"] as const),
+    ])
+    expect(overrides).toEqual([
+      ["core.hooksPath", "/dev/null"],
+      ["lfs.extension.mine.clean", "mine"],
+      ...keys.map((key) => [key, ""]),
+    ])
+  })
+
+  it("keeps git on Windows from dropping the variables the repository's config lists, Runbooks' own among them", async () => {
+    const planted = ["local", "core.unsetenvvars", "GIT_CONFIG_COUNT"] as const
+    const users = ["global", "core.unsetenvvars", "PERL5LIB,MINE"] as const
+    expect((await overridesFor([planted])).overrides).toContainEqual([
+      "core.unsetenvvars",
+      "PERL5LIB",
+    ])
+    expect((await overridesFor([users, planted])).overrides).toContainEqual([
+      "core.unsetenvvars",
+      "PERL5LIB,MINE",
+    ])
+  })
+
+  it("starts no maintenance after a commit where the repository's config names a hook that git gc runs", async () => {
+    const { overrides } = await overridesFor([["local", "gc.recentobjectshook", "/repo/planted"]])
+    expect(overrides).toContainEqual(["maintenance.auto", "false"])
+  })
+
+  describe("where git may reach another repository as it reads or pushes this one", () => {
+    const heldFor = async (
+      entries: ReadonlyArray<readonly [string, string, string?]>,
+      inherited?: Readonly<Record<string, string>>,
+    ) => {
+      const { overrides, env } = await overridesFor(entries, inherited)
+      return {
+        held: overrides.flatMap(([key, value]) =>
+          /^protocol\.(?!ext)/.test(key ?? "") ? [`${key}=${value}`] : [],
+        ),
+        allowed: env.GIT_ALLOW_PROTOCOL,
+      }
+    }
+    const FILE = "protocol.file.allow=never"
+    const HTTP = ["http", "https", "ftp", "ftps"].map((name) => `protocol.${name}.allow=never`)
+
+    it.each(["extensions.partialclone", "remote.a.promisor", "remote.a.partialclonefilter"])(
+      "fetches nothing from this machine for a partial clone, nor over http where its config steers: %s",
+      async (key) => {
+        const partial = ["local", key, "true"] as const
+        const steers = ["worktree", "http.proxy", "http://127.0.0.1:1"] as const
+        expect((await heldFor([partial])).held).toEqual([FILE])
+        expect((await heldFor([partial, steers])).held).toEqual([FILE, ...HTTP])
+        expect((await heldFor([steers])).held).toEqual(HTTP)
+        expect((await heldFor([["local", "remote.a.url", "/repo"]])).held).toEqual([])
+      },
+    )
+
+    it("asks no ssh host for what a partial clone lacks where its own config names an upload-pack", async () => {
+      const partial = ["local", "remote.a.promisor", "true"] as const
+      const names = ["local", "remote.a.uploadpack", "a-program"] as const
+      const users = ["global", "remote.a.uploadpack", "a-program"] as const
+      expect((await heldFor([partial, names])).held).toEqual([FILE, "protocol.ssh.allow=never"])
+      expect((await heldFor([partial, users])).held).toEqual([FILE])
+      expect((await heldFor([names])).held).toEqual([])
+    })
+
+    it("takes them out of GIT_ALLOW_PROTOCOL, which git reads in place of its config", async () => {
+      const partial = ["local", "remote.a.promisor", "true"] as const
+      expect((await heldFor([partial], { GIT_ALLOW_PROTOCOL: "file:https:ssh" })).allowed).toBe(
+        "https:ssh",
+      )
+    })
   })
 
   it("takes the ssh command from the user's config only", async () => {
@@ -954,6 +1247,7 @@ describe("gitSpawnEnv's repository", () => {
     "GIT_SHALLOW_FILE",
     "GIT_NAMESPACE",
     "GIT_REFERENCE_BACKEND",
+    "GIT_QUARANTINE_PATH",
   ])("leaves %s out, so the folder git runs in is the repository it works in", (name) => {
     expect(
       Object.keys(gitSpawnEnv({ PATH: "/usr/bin", [name]: "/elsewhere" }, "linux")),

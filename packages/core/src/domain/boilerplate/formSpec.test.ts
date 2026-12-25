@@ -449,6 +449,38 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
+  it.each([
+    ["float", ".inf"],
+    ["float", "-.Inf"],
+    ["int", ".nan"],
+    ["string", ".inf"],
+    ["float", "1e400"],
+    ["int", "9".repeat(400)],
+    ["list", "[1, .inf]"],
+    ["map", "{ a: { b: .nan } }"],
+  ])("finds the default of a %s that is no finite number: %s", (type, written) => {
+    expect(
+      read(`variables:\n  - { name: n, type: ${type}, default: ${written} }`).problems,
+    ).toEqual([
+      {
+        path: ["variables", 0, "default"],
+        message: `the default of the field "n" must be text, a finite number, true or false, or a list or map of them, nested at most ${MAX_VALUE_DEPTH} levels deep`,
+      },
+    ])
+  })
+
+  it("finds an option that is no finite number, which Boilerplate refuses too", () => {
+    expect(
+      read("variables:\n  - { name: n, type: enum, options: [a, .inf, .nan] }").problems,
+    ).toEqual(
+      [1, 2].map((at) => ({
+        path: ["variables", 0, "options", at],
+        message:
+          'each of the `options` of the field "n" must be text, or a map with a `value` and a `label`',
+      })),
+    )
+  })
+
   it("finds each malformed setting, at its path, naming the field", () => {
     const { problems } = read(MALFORMED)
     expect(problems).toEqual([
@@ -509,7 +541,7 @@ describe("a boilerplate config's form", () => {
       },
       {
         path: ["variables", 3, "default"],
-        message: `the default of the field "tags" must be text, a number, true or false, or a list or map of them, nested at most ${MAX_VALUE_DEPTH} levels deep`,
+        message: `the default of the field "tags" must be text, a finite number, true or false, or a list or map of them, nested at most ${MAX_VALUE_DEPTH} levels deep`,
       },
       {
         path: ["variables", 3, "x-options"],
