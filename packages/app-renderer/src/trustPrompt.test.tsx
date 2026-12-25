@@ -30,6 +30,7 @@ afterEach(cleanup)
 const RUNBOOK = "/work/demo/runbook.mdx"
 const UNTIL = "Trust this runbook until it changes, in all its sessions, new ones too."
 const HASH = `sha256:${"0".repeat(64)}`
+const OFF = ':disabled, [aria-disabled="true"], [inert]'
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 
 const session = Schema.decodeUnknownSync(SessionSummary)({
@@ -233,8 +234,8 @@ describe("the trust prompt", () => {
         }),
       ),
     )
-    const button = screen.getByRole("button", { name: "I trust this runbook" }) as HTMLButtonElement
-    expect(button.disabled).toBe(false)
+    const button = screen.getByRole("button", { name: "I trust this runbook" })
+    expect(button.closest(OFF) === null).toBe(true)
     await user.click(button)
     expect(asked).toBe(0)
     expect(globalThis.document.activeElement).toBe(button)
@@ -888,7 +889,7 @@ describe("Open runbook folder in the trust notice", () => {
     )
     return { asks, pageWith }
   }
-  const link = () => screen.getByRole<HTMLButtonElement>("button", { name: "Open runbook folder" })
+  const link = () => screen.getByRole("button", { name: "Open runbook folder" })
   const alerts = () => screen.queryAllByRole("alert")
 
   it("says why the folder did not open as an alert, and the link keeps the focus and is never disabled", async () => {
@@ -896,12 +897,12 @@ describe("Open runbook folder in the trust notice", () => {
     const { asks, pageWith } = stand()
     render(pageWith())
     await user.click(link())
-    expect(link().disabled).toBe(false)
+    expect(link().closest(OFF) === null).toBe(true)
     await asks[0]?.("Runbooks can't find it.")
     expect(alerts().map((alert) => alert.textContent)).toEqual(["Runbooks can't find it."])
     expect(alerts()[0]?.className).toBe("trust-failed")
     expect(globalThis.document.activeElement).toBe(link())
-    expect(link().disabled).toBe(false)
+    expect(link().closest(OFF) === null).toBe(true)
   })
 
   it("takes the text away at the next press, so that the same failure again is a new alert", async () => {

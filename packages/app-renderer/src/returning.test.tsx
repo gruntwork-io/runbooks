@@ -168,13 +168,18 @@ const observer = globalThis.ResizeObserver
 Reflect.set(globalThis, "ResizeObserver", Resizes)
 afterAll(() => void Reflect.set(globalThis, "ResizeObserver", observer))
 
+const flashes: string[] = []
 const prototype = window.Element.prototype
 const own = {
+  animate: prototype.animate,
   getBoundingClientRect: prototype.getBoundingClientRect,
   scrollIntoView: prototype.scrollIntoView,
   checkVisibility: prototype.checkVisibility,
 }
 Object.assign(prototype, {
+  animate(this: Element, [start]: ReadonlyArray<Keyframe>) {
+    flashes.push(`${this.id === "" ? "the notice" : this.id}: ${String(start?.["outline"])}`)
+  },
   getBoundingClientRect(this: Element) {
     if (this === pane) return DOMRect.fromRect({ y: SCROLLER, height: scrollable() })
     if (covered) return DOMRect.fromRect({})
@@ -268,6 +273,7 @@ afterEach(() => {
   close()
   window.sessionStorage.clear()
   layout()
+  flashes.length = 0
 })
 layout()
 
@@ -758,13 +764,24 @@ describe("a notice about the reload comes first", () => {
   const stays = (change: (next: Change) => void) => {
     expect(leave()).not.toEqual(place)
     const before = scrollTop
+    screen.getByRole("button", { name: "I trust this runbook" }).focus()
     change({ trust: trusted })
     expect(scrollTop).toBe(before)
+    expect(globalThis.document.activeElement === partIn(pane, "trust-after")).toBe(true)
   }
 
   it("drops the place once another chapter is gone to", async () => {
     const change = open({ place, live: { trust: untrusted } })
     await goTo("Two")
+    await userEvent.setup().click(screen.getByRole("button", { name: /Previous part/ }))
+    stays(change)
+  })
+
+  it("stays at the notice when trusted there, after a held reload that was back at its place already", () => {
+    const change = open({ place, live: { trust: trusted, reloadHeld: HELD } })
+    change({ reloadHeld: undefined, trust: untrusted })
+    returned()
+    scroll(0, "wheel", "scroll")
     stays(change)
   })
 
@@ -1248,6 +1265,10 @@ describe("after you trust", () => {
     expect(focused()).toBe("runbook-block-second")
     expect(landed).toEqual([["runbook-block-second", "Runbook trusted"]])
     expect(said).toEqual([])
+    expect(flashes).toEqual([
+      "the notice: 3px solid var(--color-warning)",
+      "runbook-block-second: 3px solid var(--color-info)",
+    ])
   })
 
   it("goes to the place a reload left, and says so, when no link was pressed", async () => {
@@ -1391,6 +1412,7 @@ describe("a started runbook", () => {
     expect(repeatOf("Enter")).toBe(false)
     await opened()
     expect(focused()).toBe("runbook-block-second")
+    expect(flashes).toEqual(["runbook-block-second: 3px solid var(--color-info)"])
     expect(scrollTop).not.toBe(0)
     expect(repeatOf("Enter")).toBe(true)
     pressTab()
@@ -1433,6 +1455,7 @@ describe("a started runbook", () => {
     expect(scrollTop).toBe(0)
     await trustIt(change)
     expect(focused()).toBe("runbook-block-second")
+    expect(flashes).toEqual(["runbook-block-second: 3px solid var(--color-info)"])
   })
 
   it("goes there once the states that trust changes are in", async () => {
