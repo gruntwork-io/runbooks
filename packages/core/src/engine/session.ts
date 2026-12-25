@@ -678,7 +678,7 @@ const reloadedRecord = (
     readsChanged: withoutPerson(kept?.readsChanged),
     held: NOTHING_KEPT,
     wroteNothing: kept?.wroteNothing ?? false,
-    keptElsewhere: kept?.keptElsewhere ?? new Map(),
+    keptElsewhere: kept?.keptElsewhere ?? new Map<string, Keeps>(),
     shownLogged: undefined,
     markdownFilled: new Map(),
     nextRun: undefined,
