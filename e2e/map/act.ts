@@ -1,0 +1,96 @@
+import fs from "node:fs"
+import path from "node:path"
+import type { Page } from "@playwright/test"
+import { clickMenuItem, dialogPicks, openFileEvent, sizeWindow } from "../fixtures.ts"
+import type { Do, Leg, On, Seen } from "./entry.ts"
+import type { World } from "./walk.ts"
+
+const located = (page: Page, { role, name, more, step }: On) =>
+  (step === undefined ? page : page.locator(`#runbook-block-${step}`)).getByRole(
+    role,
+    more === undefined ? { name, exact: true } : { name: new RegExp(`^${name}`, "u") },
+  )
+
+const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true })
+
+/** From where the heading is to just under the chapter bar. */
+const upTo = (page: Page, name: string): Promise<number> =>
+  heading(page, name).evaluate(
+    (it) =>
+      it.getBoundingClientRect().top -
+      (document.querySelector(".page-bar")?.getBoundingClientRect().bottom ?? 0) -
+      8,
+  )
+
+/** Runs in the page. The browser starts to scroll a frame after the wheel turns, and may take many. */
+async function atRest(pane: Element): Promise<void> {
+  const frame = () => new Promise(requestAnimationFrame)
+  await frame()
+  for (let was = NaN; was !== pane.scrollTop;) {
+    was = pane.scrollTop
+    await frame()
+    await frame()
+  }
+}
+
+async function actOnce(world: World, leg: Leg<Seen>, each: Do): Promise<void> {
+  const { app, page, folder, home } = world
+  switch (each.do) {
+    case "launch":
+      Object.assign(world, await world.launch(each.flags ?? []))
+      return
+    case "quit":
+      return app.close()
+    case "menu":
+      for (let at = 0; at < (each.times ?? 1); at++)
+        await clickMenuItem(app, [each.menu, each.item])
+      return
+    case "key":
+      return page.keyboard.press(each.keys)
+    case "hold":
+      for (let at = 0; at <= each.repeats; at++) await page.keyboard.down(each.keys)
+      return
+    case "release":
+      return page.keyboard.up(each.keys)
+    case "click":
+      return located(page, each.on).click()
+    case "focus":
+      return located(page, each.on).focus()
+    case "type":
+      return each.into === undefined
+        ? page.keyboard.type(each.text)
+        : located(page, each.into).pressSequentially(each.text)
+    case "scroll":
+      return heading(page, each.to).evaluate(async (it) => {
+        // The app puts a new chapter in its place twice, the second time a frame later.
+        await new Promise(requestAnimationFrame)
+        it.scrollIntoView({ block: "start", behavior: "instant" })
+      })
+    case "wheel":
+      await page.locator(".app-main").hover()
+      await page.mouse.wheel(0, "to" in each ? await upTo(page, each.to) : each.by)
+      return page.locator(".app-main").evaluate(atRest)
+    case "resize":
+      return sizeWindow(app, page, each.width, each.height)
+    case "save": {
+      const text = leg.texts[each.as]
+      if (text === undefined) throw new Error(`Leg ${leg.id} has no text "${each.as}".`)
+      const at = path.join(folder, each.file)
+      if (each.replacing === undefined) return fs.writeFileSync(at, text)
+      fs.writeFileSync(`${at}.new`, text)
+      return fs.renameSync(`${at}.new`, at)
+    }
+    case "move":
+      return fs.renameSync(path.join(folder, each.file), path.join(folder, each.to))
+    case "pick":
+      return dialogPicks(app, path.join(folder, each.file))
+    case "open":
+      return openFileEvent(app, path.join(folder, each.file))
+    case "end":
+      return fs.writeFileSync(path.join(home, "ended"), "")
+  }
+}
+
+export async function act(world: World, leg: Leg<Seen>, does: ReadonlyArray<Do>): Promise<void> {
+  for (const each of does) await actOnce(world, leg, each)
+}

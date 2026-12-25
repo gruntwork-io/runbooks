@@ -11,5 +11,5 @@
   // e2e/tsconfig.test.json checks e2e/'s unit tests, with Bun's types.
   // e2e/test-results is what a run wrote: it holds copies of testdata, such as
   // a template's .tsx, that are not this project's code.
-  "exclude": ["e2e/**/*.test.ts", "e2e/test-results"]
+  "exclude": ["e2e/**/*.test.ts", "e2e/map", "e2e/test-results"]
 }

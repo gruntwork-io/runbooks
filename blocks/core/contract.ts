@@ -388,7 +388,6 @@ export interface SensitiveReads {
   readonly outputs: ReadonlyMap<BlockId, ReadonlySet<string>>
 }
 
-/** The folder the runbook file is in. */
 export interface RunbookFolder {
   /** Its path, as the runbook was opened: a script run by hand reads the folder here. */
   readonly path: string

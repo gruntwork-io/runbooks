@@ -27,7 +27,6 @@ function holderOf(match: Range): Element | null {
   return node instanceof Element ? node : node.parentElement
 }
 
-/** The match, unless its text is gone from the page. */
 export function ifStillShown(match: Range | undefined): Range | undefined {
   if (match === undefined || match.collapsed) return undefined
   const holder = holderOf(match)

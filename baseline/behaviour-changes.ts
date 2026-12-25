@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
+import type { E2E_SPECS, STEP_0_E2E_SPECS } from "./baseline.ts"
 
 export const PATCH_DIR = path.resolve(import.meta.dir, "behaviour-changes")
 
@@ -79,10 +80,13 @@ export type BehaviourChange =
   | "nameLimit"
   | "iframeValuesAfterTrust"
 
+type OldSpec = (typeof E2E_SPECS)[number] | (typeof STEP_0_E2E_SPECS)[number]
+
 interface Change {
   readonly before: string
   readonly after: string
   readonly unpinned?: string
+  readonly oldSpecs?: ReadonlyArray<OldSpec>
   readonly removes?: ReadonlyArray<`${string}.${string}`>
 }
 
@@ -119,6 +123,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   generateButton: {
     before: "TemplateInline with generateFile writes on mount",
     after: "Writes after a click on Generate",
+    oldSpecs: ["electron/e2e/kitchen-sink.spec.ts", "electron/e2e/files-panel.spec.ts"],
   },
   generateFileFalse: {
     before: 'generateFile="false" writes the file',
@@ -139,6 +144,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   scriptTemplates: {
     before: "A script's {{ .inputs.X }} and {{ .outputs.B.K }} are filled in before it runs",
     after: "The script runs as written; a value reaches it only through the block's env",
+    oldSpecs: ["electron/e2e/concurrent-runs.spec.ts", "electron/e2e/sessions.spec.ts"],
   },
   metadataElements: {
     before: "A runbook's <style>, <link>, <meta> and <base> reach the window",
@@ -150,12 +156,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "With --watch --disable-live-file-reload, a reload shows an edited inline command but runs the one opened",
     after: "Runs the edited one; only script files keep their text until reloaded from their block",
+    oldSpecs: ["electron/e2e/watch-mode.spec.ts"],
   },
   agentTools: {
     before:
       "The ten MCP tools take a block_id and answer today's shapes, such as { started, needsReview }",
     after:
       "They keep their names, take the engine command's payload (session, block) and answer { result }, its success",
+    oldSpecs: ["electron/e2e/agent-access.spec.ts"],
   },
   agentStops: {
     before: "An agent's cancel_block presses any block's Stop button",
@@ -168,6 +176,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "An agent's run of a reader of an unsubmitted form answers needsReview, naming the form's fields",
     after: "It is Refused: Blocked, waiting for the form's values",
+    oldSpecs: ["electron/e2e/agent-access.spec.ts"],
   },
   stepWaitsForSubmit: {
     before:
@@ -185,45 +194,54 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A Template that generated renders again as an input changes, writing its files and removing the ones its earlier run wrote that it no longer gives",
     after:
       "Generate, then changes: once generated, with Auto-accept on, the default, a person's change writes at once as before (in a form never submitted, at its Submit), and an AI agent's change, or every change with Auto-accept off, waits in the Files panel's Pending tab until the person accepts it. A file the person edited follows For a file you changed: by default it is written over, as before, or it is kept, or held in Pending for a choice",
+    oldSpecs: ["electron/e2e/files-panel.spec.ts"],
   },
   localCheckout: {
     before: "GitClone's local checkout takes any folder, an absolute path included",
     after:
       "It is a folder in the session's working folder, named relative to it; a checkout at any other path is adopted, cloned with `git clone --no-local` into the session's working folder",
+    oldSpecs: ["electron/e2e/sessions.spec.ts", "electron/e2e/files-panel.spec.ts"],
   },
   caCertHarvest: {
     before: "Listing GitLab hosts trusts each CA file glab's config names in a host's ca_cert",
     after: "Only the custom CA setting adds a CA to trust",
+    oldSpecs: ["electron/e2e/vcs-auth.spec.ts"],
   },
   degradedSignIn: {
     before:
       "A token whose host's certificate chain isn't trusted (kind tls) signs in once gh or glab validates it, after a trust refresh and one retry: degraded auth. An expired or wrong-host certificate (server-cert) never did",
     after: "It stays unreachable, with the TLS error",
+    oldSpecs: ["electron/e2e/vcs-auth.spec.ts"],
   },
   recentHosts: {
     before:
       "GitAuth's host lists remember the GitHub and GitLab hosts signed in to before, across restarts, and reselect the host picked last (lastSelectedGitHubHost and lastSelectedGitLabHost, electron/main/recent-hosts.ts:9-12)",
     after: "Nothing remembers a host, or reselects the host picked last",
+    oldSpecs: ["electron/e2e/vcs-auth.spec.ts"],
   },
   submitStays: {
     before: "A submitted form hides Submit",
     after: "It shows Submit, with Undo Submit beside it",
+    oldSpecs: ["electron/e2e/sessions.spec.ts"],
   },
   themeInSettings: {
     before: "The theme is kept in the window's localStorage (runbooks-theme) and main's theme.json",
     after:
       "It is kept in settings.json with the other settings. The first start takes theme.json's, and nothing writes theme.json",
+    oldSpecs: ["electron/e2e/theme.spec.ts"],
   },
   pageStoragePerSession: {
     before: "A runbook's local pages keep one storage for the runbook, across its sessions",
     after:
       "Each session's local pages have storage of their own: a new session of the runbook (Start New Session, or the next launch after a finished run) starts them empty",
+    oldSpecs: ["electron/e2e/iframe.spec.ts"],
   },
   markedDonePerSession: {
     before:
       "A step marked done in instruction mode stays marked for the runbook, in localStorage, across its sessions and restarts",
     after:
       "The session holds the mark: a new session of the runbook (Start New Session, or the next launch after a finished run) starts with no step marked",
+    oldSpecs: ["web/e2e/instruction-mode.spec.ts"],
   },
   existingFolder: {
     before:
@@ -254,6 +272,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Clicking a chip that waits for a block's output puts a box in its place to type a value",
     after:
       "It goes to that block and focuses it; the pencil beside the chip puts the box in its place",
+    oldSpecs: ["web/e2e/template-defaults.spec.ts"],
   },
   cloneLimits: {
     before:
@@ -283,6 +302,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "The window's title is the session's name and the app's: <session> - Gruntwork Runbooks",
     after:
       "The runbook's name, as the title bar shows it, goes first, with the session's in brackets: <runbook> (<session>) - Gruntwork Runbooks",
+    oldSpecs: ["electron/e2e/sessions.spec.ts"],
   },
   leastWidth: {
     before: "The window can be made as narrow as 800 pixels",
@@ -386,6 +406,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A value typed in place of a chip that waits for a block's output shows as typed, in a text box",
     after:
       "It goes in a password box, which the window gets back empty, until the block has run; once it has, and the output isn't a secret, the value shows",
+    oldSpecs: ["web/e2e/script-env.spec.ts", "web/e2e/template-defaults.spec.ts"],
   },
   testsFailOnConfigErrors: {
     before:
@@ -453,12 +474,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A GitClone or pull request block with no gitAuthId, in a runbook with one git credential block, has no warning",
     after:
       "It has a configuration warning that names the block to write in gitAuthId, says what the block lacks without it, and says the block then waits for it to sign in",
+    oldSpecs: ["electron/e2e/kitchen-sink.spec.ts"],
   },
   cliInstallHint: {
     before:
       "Signed out with nothing found, GitAuth says to run 'gh auth login' when gh is installed, and to install the GitHub CLI (gh) when it isn't; on GitLab, glab and the GitLab CLI",
     after:
       "It says one hint either way: run 'gh auth login' (install the GitHub CLI first if you don't have it), with glab and the GitLab CLI on GitLab, and --hostname and the host it pins when that isn't the provider's public one",
+    oldSpecs: ["electron/e2e/vcs-auth.spec.ts"],
   },
   hostPickConfirms: {
     before:
@@ -579,6 +602,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A page from assets/ gets the values of the forms its Iframe's inputsId names as soon as a person loads it, before the runbook is trusted too",
     after:
       "It gets them once the runbook is trusted, one already loaded at that click, and in instruction mode with no trust, as before",
+    oldSpecs: ["electron/e2e/iframe-messaging.spec.ts"],
   },
 }
 

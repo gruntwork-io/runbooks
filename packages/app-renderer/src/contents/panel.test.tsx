@@ -245,19 +245,17 @@ async function opened(given: Given = {}) {
     main.asked.flatMap(({ tag, payload }) =>
       tag === "ChangeSettings" ? [(payload as { changes: unknown }).changes] : [],
     )
-  const readAgain = async (next: typeof document) => {
-    document = next
-    main.stream("Events", [
-      {
-        session,
-        sequence: 1,
-        at: "2026-12-23T12:00:00.000Z",
-        event: { _tag: "DocumentChanged", hash: HASH },
-      },
-    ])
+  let sequence = 0
+  const tell = async (event: object) => {
+    const at = "2026-12-23T12:00:00.000Z"
+    main.stream("Events", [{ session, sequence: sequence++, at, event }])
     await later()
   }
-  return { user, commands, main, changes, readAgain, unmount: rendered.unmount }
+  const readAgain = async (next: typeof document) => {
+    document = next
+    await tell({ _tag: "DocumentChanged", hash: HASH })
+  }
+  return { user, commands, main, changes, tell, readAgain, unmount: rendered.unmount }
 }
 
 const panel = () => screen.queryByRole("navigation", { name: "Contents" })
@@ -1057,6 +1055,22 @@ describe("the panel's rows", () => {
     await user.keyboard("{Tab}")
     expect(thePanel().contains(active())).toBe(false)
     expect(stops()).toEqual([marked()!.textContent])
+  })
+
+  it("comes after the header and before the notice above the page as Tab goes through the window", async () => {
+    width = 1440
+    const { user, tell } = await opened()
+    await tell({ _tag: "RunbookOnDiskChanged", runbookOnDisk: { _tag: "Changed", hash: HASH } })
+    const notice = within(screen.getByRole("region", { name: "Runbook changed" }))
+    act(() => screen.getByRole("button", { name: "Menu" }).focus())
+    await user.tab()
+    expect(active()).toBe(hide())
+    await user.tab()
+    expect(rows()).toContain(active())
+    await user.tab()
+    expect(active()).toBe(notice.getByRole("button", { name: "Reload" }))
+    await user.tab()
+    expect(active()).toBe(notice.getByRole("button", { name: "Dismiss" }))
   })
 
   it("goes to a row that is pressed, marks it, and stays", async () => {

@@ -343,7 +343,7 @@ export function caseIn(code: Code, name: string): Span | undefined {
   const title = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
   for (const callee of ["it", "test"])
     for (const { index } of code.text.matchAll(
-      new RegExp(`(?<![\\w$])${callee}\\(\\s*"${title}"`, "gu"),
+      new RegExp(`(?<![\\w$])${callee}\\(\\s*(["\`])${title}\\1`, "gu"),
     ))
       if (code.code.startsWith(`${callee}(`, index))
         return { start: index + 1, end: closing(code.code, index + callee.length) }
@@ -505,14 +505,9 @@ export const ASSERTION_HELPERS = ["expectCleanRunbook"] as const
 
 const LITERAL = "(?:true|false|null|undefined|NaN|[+-]?\\d[\\w.]*|\"[^\"]*\"|'[^']*'|`[^`]*`)"
 
-const ASSERTING_CALL = `(expect\\.poll|expect|${ASSERTION_HELPERS.join("|")})\\(\\s*(?!${LITERAL}\\s*[,)])`
+const ASSERTING_CALL = `(?:expect\\.poll|expect|${ASSERTION_HELPERS.join("|")})\\(\\s*(?!${LITERAL}\\s*[,)])`
 
 const ASSERTS = new RegExp(`(?<![\\w$.])${ASSERTING_CALL}`, "u")
-
-const ASSERTION = new RegExp(`^(?:await )?${ASSERTING_CALL}`, "u")
-
-export const assertionCallOf = (statement: string): string | undefined =>
-  ASSERTION.exec(statement)?.[1]
 
 function spanFaultOf(code: Code, span: Span): string | undefined {
   const unrun = unrunOf(code, span)

@@ -611,10 +611,6 @@ jobs:
         timeout-minutes: 10
         run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
 
-      - name: The e2e specs' map
-        if: ${{ !cancelled() }}
-        run: just gate-e2e-specs
-
       - name: The fakes
         if: ${{ !cancelled() }}
         run: just gate-fakes

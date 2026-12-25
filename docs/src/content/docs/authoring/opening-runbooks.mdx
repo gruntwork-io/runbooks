@@ -24,7 +24,7 @@ github.com/org/repo//runbooks/deploy-rds?ref=v1.0
 
 Double-clicking a `.mdx` file, or choosing Runbooks from its **Open With** menu in Finder, opens it too. The desktop app registers the `.mdx` file association on macOS and Windows. Runbooks starts on the file, or, if it is already running, opens it in its window as a second launch does (see [What it does](/commands/open/#what-it-does)).
 
-For remote sources, Runbooks clones the repository that holds the runbook and opens the runbook in the desktop app. The whole repository is cloned, so a runbook can use files outside its own directory.
+For remote sources, Runbooks clones the repository that holds the runbook and opens the runbook in the desktop app. The whole repository is cloned, but a runbook's blocks can name only the files in its own folder, and its scripts get a copy of that folder alone, as a local one's do.
 
 ## Trusting a runbook
 
@@ -53,7 +53,7 @@ Each of these stands in the notice once, however many blocks can do it, with the
 
 A sign-in block looks for a login once you trust the runbook, in the places its `detectCredentials` lists or, without it, its default ones, such as the environment, `gh`, `glab`, `az login` or Google's Application Default Credentials. What it does with a login it finds depends on the block:
 
-- **It uses it at once** when the block pins where it signs in: `<GitHubAuth>`, `<GitLabAuth>` and a `<GitAuth>` with a host or `hideProviderSelect`, an `<AwsAuth>` with both `ssoAccountId` and `ssoRoleName`, an `<AzureAuth>` with `tenantId` or `subscriptionId`, and a `<GoogleAuth>` with `project`.
+- **It uses it at once** when the block pins where it signs in: `<GitHubAuth>`, `<GitLabAuth>` and a `<GitAuth>` with a host or `hideProviderSelect`, an `<AwsAuth>` with both `ssoAccountId` and `ssoRoleName`, an `<AzureAuth>` with `tenantId` or `subscriptionId`, and a `<GoogleAuth>` with `project`. At a host you picked from the block's list, it asks first all the same.
 - **It shows it and waits for you to choose Use this login** otherwise. Until then, no block gets it.
 
 With `detectCredentials={false}`, or only another block's outputs in it, a sign-in block looks nowhere on this computer for a login to sign in with. Once you trust the runbook, it still reads what its form offers:

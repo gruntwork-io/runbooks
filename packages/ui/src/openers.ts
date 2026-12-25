@@ -51,7 +51,6 @@ export function openersOf(element: Element): ReadonlyArray<Element> {
   return [element]
 }
 
-/** The first of them that is still there, else the first of all. */
 export function openerLeft(openers: ReadonlyArray<Element>): HTMLElement | null {
   const left = openers.find((each) => onThePage(each) && !inClosing(each)) ?? openers[0]
   return left instanceof HTMLElement ? left : null

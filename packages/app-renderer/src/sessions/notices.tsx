@@ -87,7 +87,6 @@ function wordsOf(
   { resumed, previousFinished, finished }: Opened,
   now: number,
   progress: StepCount,
-  /** Whether the page is at the next step. */
   atNext: boolean,
   /** The title of the step it names as the next one. */
   next: string | undefined,
@@ -272,7 +271,6 @@ const withLost = (before: Seen, lost: ReadonlyArray<number>): Seen => ({
   running: [...before.running, ...lost],
 })
 
-/** A step that started, or a count that changed. */
 const movedOn = (before: Seen, now: Seen): boolean =>
   now.done !== before.done ||
   now.total !== before.total ||
@@ -302,7 +300,6 @@ function focusInView(column: Element, of: NoticeOf): void {
   lendFocus(inView ?? reached?.element ?? body)
 }
 
-/** Whether a notice is about how the session was opened, or about the runbook's file. */
 type NoticeOf = "opened" | "file"
 
 interface NoticeAction {

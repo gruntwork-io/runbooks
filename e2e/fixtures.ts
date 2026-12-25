@@ -51,6 +51,8 @@ export interface Launched {
 export interface LaunchOptions {
   readonly defaultUserData?: { readonly env: Readonly<Record<string, string>> }
   readonly env?: Readonly<Record<string, string>>
+  /** All the app gets but `env`, in place of what the test runs with. */
+  readonly environment?: Readonly<Record<string, string>>
   readonly args?: ReadonlyArray<string>
   readonly cwd?: string
   readonly settings?: Readonly<Record<string, unknown>>
@@ -127,7 +129,16 @@ export const test = base.extend<
     const open = new Set<ElectronApplication>()
     const logged: LoggedError[] = []
     await use(async (options = {}) => {
-      const { defaultUserData, env, args = [], cwd, settings, atLaunch, beforeStart } = options
+      const {
+        defaultUserData,
+        env,
+        environment,
+        args = [],
+        cwd,
+        settings,
+        atLaunch,
+        beforeStart,
+      } = options
       if (beforeStart !== undefined && packagedApp !== undefined)
         throw new Error("A packaged launch has no start gate, so it can't run `beforeStart`.")
       if (settings !== undefined) {
@@ -145,7 +156,7 @@ export const test = base.extend<
         ...(packagedApp === undefined
           ? { args: ["-r", START_GATE, MAIN, ...switches] }
           : { executablePath: packaged(packagedApp), args: switches }),
-        env: { ...definedEnvironment(), ...added },
+        env: { ...(environment ?? definedEnvironment()), ...added },
         ...(cwd !== undefined && { cwd }),
         chromiumSandbox: true,
       })

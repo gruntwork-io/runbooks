@@ -27,7 +27,7 @@ import {
   uncoveredCells,
   uncoveredMessage,
 } from "./coverage.ts"
-import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
+import { LEDGER, type LedgerEntry, OPENS_EVERY_BLOCK } from "./coverageLedger.ts"
 
 const byTag: Registry = registry
 const { found, unread } = await readFixtures(registry)
@@ -288,13 +288,13 @@ describe("the block coverage matrix's cells", () => {
     expect(cell("GitHubPullRequest", "reloadEdit")?.kind).toBe("class")
   })
 
-  it("credits DirPicker's trust to its block's test and to the window's, which finds no dropdown before the runbook is trusted", () => {
+  it("credits DirPicker's trust to the test that opens every block and to the window's, which finds no dropdown before the runbook is trusted", () => {
     const trust = cell("DirPicker", "trust")
     const files =
       trust?.kind === "covered"
         ? trust.by.map((by) => (by.kind === "test" ? by.file : by.kind))
         : []
-    expect(files).toEqual(["blocks/dir-picker/block.test.ts", "e2e/dir-picker.spec.ts"])
+    expect(files).toEqual([OPENS_EVERY_BLOCK, "e2e/dir-picker.spec.ts"])
   })
 
   it("takes a part in trust for a form, a task, a credential block and a display block that reads view data, and in none for one that reads none", () => {
@@ -552,6 +552,16 @@ describe("the ledger's check of each test it names", () => {
     const problems = problemsOf("Finish", "e2e/fixtures.ts", spec(e2eHolds))
     expect(problems).toHaveLength(1)
     expect(problems[0]).toContain("Playwright")
+  })
+
+  it("runs a spec only if it is in e2e/, is there, and the config of `just test-e2e-run` matches it", () => {
+    const recipe = /^test-e2e-run \*args:.*\n((?: {4}.*\n)+)/m.exec(
+      readFileSync(path.join(import.meta.dir, "../..", "justfile"), "utf8"),
+    )?.[1]
+    expect(recipe).toContain("playwright test --config e2e/playwright.config.ts")
+    expect(repoFiles.runs(SPEC)).toBe(true)
+    for (const file of ["e2e/fixtures.ts", "e2e/none.spec.ts", UNIT])
+      expect(repoFiles.runs(file), file).toBe(false)
   })
 })
 

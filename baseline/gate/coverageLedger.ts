@@ -29,6 +29,7 @@ const ENGINE = "packages/core/src/engine/engine.test.ts"
 const CREDENTIALS = "packages/core/src/engine/credentials.test.ts"
 const RELOAD = "packages/core/src/engine/reload.test.ts"
 const RESUME = "packages/core/src/engine/resume.test.ts"
+export const OPENS_EVERY_BLOCK = "blocks/trustGate.test.ts"
 
 export const LEDGER: ReadonlyArray<LedgerEntry> = [
   toy(["task", "form"])(
@@ -82,6 +83,12 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "brings a Ready login back Ready once trusted, its provider finding it in the values it gave",
   ),
 
+  of(["Check", "DirPicker", "Finish", "Prerequisites", "GitLabMergeRequest"])(
+    ["trust"],
+    OPENS_EVERY_BLOCK,
+    "are those the engine holds until trust, in ${fixture}",
+  ),
+
   of(["Command"])(
     ["reloadEdit"],
     "blocks/command/block.test.ts",
@@ -126,11 +133,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   ),
   of(["DirPicker"])(
     ["trust"],
-    "blocks/dir-picker/block.test.ts",
-    "names what its read does, for the trust prompt: it lists the folders under its root",
-  ),
-  of(["DirPicker"])(
-    ["trust"],
     "e2e/dir-picker.spec.ts",
     "root-dir: the dropdowns pick the Path, Submit gives PATH to the block that reads it, and Select takes PATH back",
   ),
@@ -151,17 +153,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "with outputs, keeps its values and Submit across a reload that changes only its title, and starts over when its page does",
   ),
 
-  of(["Check"])(
-    ["trust"],
-    "blocks/check/block.test.ts",
-    "moves the document's hash when it changes",
-  ),
-
-  of(["Finish"])(
-    ["trust"],
-    "blocks/finish/block.test.ts",
-    "moves the document's hash when it changes",
-  ),
   of(["Finish"])(
     ["resetRerun"],
     "blocks/finish/block.test.ts",
@@ -203,21 +194,11 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "blocks/prerequisites/block.test.ts",
     "looks on a PATH its env takes from a form it names in inputsId, waiting for it to have one",
   ),
-  of(["Prerequisites"])(
-    ["trust"],
-    "e2e/prerequisites.spec.ts",
-    "shows what each check runs before it is trusted: the trust prompt names it, and its view lists its tools and their version commands",
-  ),
 
   of(["Template"])(
     ["trust"],
     "blocks/template/block.test.ts",
     "renders nothing when the runbook opens, nor before it is trusted",
-  ),
-  of(["Template"])(
-    ["trust"],
-    "blocks/template/block.test.ts",
-    "is trusted with its dependencies' files: a change to one, opened again, is a new hash to trust",
   ),
   of(["Template"])(
     ["reloadEdit"],
@@ -263,13 +244,8 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   ),
   of(["GitClone"])(
     ["reloadEdit"],
-    "blocks/git-clone/block.test.ts",
-    "finds nothing gone while the folder is a checkout's top folder, as git finds it",
-  ),
-  of(["GitClone"])(
-    ["reloadEdit"],
-    "blocks/git-clone/block.test.ts",
-    "keeps a run that made no repository, and starts no git for it",
+    "e2e/sessions.spec.ts",
+    "keeps a selected repository on the next launch, and starts the block over once it is gone",
   ),
   of(["GitClone"])(
     ["formFeedsTask"],
@@ -299,7 +275,7 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "starts a rerun after a Cancel mid-run with a log of its own: none of the cancelled run's lines",
   ),
   of(["GitLabMergeRequest"])(
-    ["trust", "window"],
+    ["window"],
     "e2e/git-pull-request.spec.ts",
     "names GitLabMergeRequest's form and button for a merge request",
   ),

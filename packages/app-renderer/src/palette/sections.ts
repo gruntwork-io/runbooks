@@ -17,7 +17,6 @@ export interface Section {
   readonly within?: ReadonlyArray<number>
 }
 
-/** Where something stands in the runbook. */
 export interface Spot {
   readonly page?: number
   /** The blocks around it, from the outside in. */

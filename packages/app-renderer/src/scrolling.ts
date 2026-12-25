@@ -11,7 +11,6 @@ export function scrollParent(element: HTMLElement): HTMLElement | null {
   return null
 }
 
-/** Of the marks that are drawn, the lowest whose top is at or above the line. */
 export function lastReached<T extends { readonly element: Element }>(
   marks: Iterable<T>,
   line: number,

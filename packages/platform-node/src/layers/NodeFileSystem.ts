@@ -42,7 +42,6 @@ export const watchErrorOf = (err: unknown): FileWatchError | FileWatchLimitError
     ? new FileWatchLimitError({ cause: err })
     : new FileWatchError({ cause: err })
 
-/** Where `at` is below `root`, or undefined outside it. */
 const placeIn = (root: string, at: string): string | undefined => {
   const relative = path.relative(root, at)
   return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)

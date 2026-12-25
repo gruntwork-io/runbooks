@@ -62,6 +62,8 @@ A tick you make on a task-list item is saved with the [session](/commands/sessio
 [Link with title](https://example.com "Title text")
 ```
 
+A link opens only an `http`, `https` or `mailto` address, or a [place in the runbook](#links-inside-the-runbook). A link to another address, such as `./notes.md`, shows as plain text with the address.
+
 ### Links inside the runbook
 
 To link to another place in the runbook, write `#` and its name:

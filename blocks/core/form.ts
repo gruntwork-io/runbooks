@@ -296,7 +296,6 @@ const listOptions = (items: ListItems | undefined): Options | undefined => {
   }
 }
 
-/** What a field of a type holds while no one has given it a value. */
 export function emptyValueOf(type: FieldType): FieldValue {
   switch (type) {
     case "list":

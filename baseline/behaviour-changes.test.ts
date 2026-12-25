@@ -10,7 +10,6 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { version as RUNBOOKS_VERSION } from "../package.json" with { type: "json" }
 import { FIXTURES } from "./baseline.ts"
 import { CHANGES, filesIn, PATCH_DIR, PATCHES, patchFiles } from "./behaviour-changes.ts"
-import { E2E_COUNTERPARTS, itemsOf } from "./gate/e2eSpecs.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const work = mkdtempSync(path.join(tmpdir(), "behaviour-changes-"))
@@ -44,16 +43,14 @@ describe("the behaviour changes, against the tree", () => {
     expect(patchFiles()).toEqual(sorted(Object.keys(PATCHES)))
   })
 
-  it("pins each of the seventy-four changes with a patch or an old e2e spec the map names it for, or says why nothing relies on it", () => {
-    const pinned = new Set([
-      ...Object.values(PATCHES).flat(),
-      ...itemsOf(E2E_COUNTERPARTS).flatMap(({ item }) => ("change" in item ? [item.change] : [])),
-    ])
+  it("pins each of the seventy-four changes with a patch or the old e2e specs it broke, or says why nothing relies on it", () => {
+    const patched = new Set(Object.values(PATCHES).flat())
     expect(Object.keys(CHANGES)).toHaveLength(74)
     const neither = Object.entries(CHANGES)
       .filter(
         ([id, change]) =>
-          pinned.has(id as keyof typeof CHANGES) === (change.unpinned !== undefined),
+          (patched.has(id as keyof typeof CHANGES) || (change.oldSpecs ?? []).length > 0) ===
+          (change.unpinned !== undefined),
       )
       .map(([id]) => id)
     expect(neither).toEqual([])

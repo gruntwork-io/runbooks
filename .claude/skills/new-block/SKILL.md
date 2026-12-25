@@ -99,6 +99,7 @@ The toy-block gate (`baseline/gate/toyBlock.ts`, `just gate-toy-block-count`) pr
 Outside code, a block also changes:
 
 - `docs/src/content/docs/authoring/blocks.md`: its line in the hand-kept list of blocks, in its group, and in the Progress section. A block the user acts on is a step, and gets a row in the "Done when" table. A block with nothing in it for the user to do, such as a display block, isn't: it goes in the sentence under the table that lists the blocks that aren't steps. No check covers either.
+- `e2e/map/features.ts`: its tag and its docs page in the row of the feature it serves, or a row of its own. `bun test e2e/map/features.test.ts` names what no row has.
 - `.github/release-notes/unreleased.md`: an entry under `## ✨ New Features`, written with the block, as the file's comment says: a line under `### Also new`, or a `### ` section of its own with the smallest snippet that shows it, for a block an author will want shown. The release skill's Format section (`.claude/skills/release/SKILL.md`) gives the shape, and the entry links the docs page, `https://runbooks.gruntwork.io/authoring/blocks/<tag in lower case>/`.
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `messages`, or `cosmetic` props. Its own `title` and `description` need no line in `cosmetic`, and neither does a prop its `messages` names.
 - `docs/cspell.json`: new words its docs page uses.
@@ -232,14 +233,14 @@ Run each from the repository's root, on the committed tree. Each must show what 
 
 ```bash
 just check                        # exit 0: lint, fmt-check, knip and typecheck
-bun test --isolate blocks/<name> blocks/index.test.ts blocks/views.test.ts blocks/trustGate.test.ts scripts baseline packages/cli/src
+bun test --isolate blocks/<name> blocks/index.test.ts blocks/views.test.ts blocks/trustGate.test.ts scripts baseline packages/cli/src e2e/map/features.test.ts
                                   # "0 fail" and no "error" line: every test that loads the whole registry (about 6 minutes)
 just gate-coverage                # exit 0; the block's row has no **no**
 just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes|oneUserMembers\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|scripts/packages\.ts$|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|e2e/map/features\.ts$|blocks/(index|views|inProcess|fakes|oneUserMembers\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|scripts/packages\.ts$|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 
@@ -247,7 +248,6 @@ Under load a test that starts a shell can hit its 30 s limit; run a failing file
 
 What the other gates check, so a failure there is read right:
 
-- `just gate-e2e-specs` maps each e2e spec of 0.35 and earlier to the specs in `e2e/` that cover it. A new block adds nothing there; it fails only if the change breaks a test it credits.
 - `just gate-fixtures` (and `just test-runbooks`) runs the baseline's fixtures under `testdata/`, not the block's own. It fails only if the change breaks one of them. It signs in with the real logins on the machine, so it stops outside CI unless `RUNBOOKS_REAL_CREDENTIALS=1` is set; `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with fake sign-ins.
 - `just gate-toy-block` puts the toys in and runs the checks above over them: run it if the change touched `blocks/core/` or the engine.
 

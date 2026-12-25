@@ -78,10 +78,6 @@ test: test-unit test-e2e test-docs
 test-unit *args: _no-nested-node-modules _bun-install fetch-boilerplate
     mise x bun -- bun test --isolate --parallel=4 --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' "$@"
 
-# Map each e2e spec of 0.35 and earlier to the specs in e2e/ that cover it; exits 1 on a gap
-gate-e2e-specs: _bun-install
-    mise x bun -- bun baseline/gate/e2eSpecs.ts
-
 [doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them; only in CI or with RUNBOOKS_REAL_CREDENTIALS=1")]
 test-runbooks: gate-fixtures
 
@@ -196,6 +192,10 @@ test-e2e: build test-e2e-run
 [doc("Run the Playwright specs (e2e/) against the build in app-out/, without building first; arguments go to playwright test, such as --shard=1/3")]
 test-e2e-run *args: _bun-install fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts "$@"
+
+[doc("Print the walks (e2e/map/) as tables")]
+walks: _bun-install
+    mise x bun -- bun e2e/map/show.ts
 
 [doc("Package the app for this host into out/ as a folder, on macOS signed ad hoc and with a dmg")]
 package-local: _bun-install build fetch-boilerplate fetch-plugins compile-test-cli

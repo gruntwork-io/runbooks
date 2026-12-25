@@ -63,6 +63,9 @@ just test-e2e
 # On Linux with no display, each worker starts an X server of its own, which needs Xvfb, and openbox for `e2e/window-state.spec.ts`.
 just test-e2e-run
 
+# Print the walks: the steps of the specs in e2e/map/, as tables
+just walks
+
 # Docs: spellcheck, build, and link check
 just test-docs
 

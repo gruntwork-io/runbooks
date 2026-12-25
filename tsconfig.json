@@ -25,6 +25,7 @@
     { "path": "./packages/app-renderer/src/followedRuns" },
     { "path": "./tsconfig.e2e.json" },
     { "path": "./e2e/tsconfig.test.json" },
+    { "path": "./e2e/map" },
     { "path": "./.claude/skills/release" }
   ]
 }

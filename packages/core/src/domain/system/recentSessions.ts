@@ -13,7 +13,6 @@ export class RecentSessions extends Context.Service<
 
 const PATH_SEPARATOR = /[\\/]/
 
-/** The folder's name for a runbook.mdx, and the file's name for any other file. */
 export function runbookNameOf(file: string): string {
   const parts = file.split(PATH_SEPARATOR)
   const last = parts.at(-1) ?? ""

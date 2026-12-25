@@ -53,7 +53,7 @@ export const scriptProps = {
   timeoutMs: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThan(0)).annotate({
       description:
-        "How long the script may run, in milliseconds, before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead.",
+        "How long the script may run, in milliseconds, before it is stopped and the block fails. On macOS and Linux the processes it started are stopped with it, but for one in a process group of its own. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead.",
       default: DEFAULT_TIMEOUT_MS,
     }),
   ),

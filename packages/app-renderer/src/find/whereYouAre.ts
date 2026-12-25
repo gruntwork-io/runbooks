@@ -76,7 +76,6 @@ export function firstFrom(matches: ReadonlyArray<Match>, place: Place): number {
   return left[firstMatchInView(left.map((index) => matches[index]!.range))]!
 }
 
-/** The first match from the start of the chapter shown. */
 export function firstInChapter(matches: ReadonlyArray<Match>): number {
   if (matches.length === 0) return -1
   const section = shownSection()
