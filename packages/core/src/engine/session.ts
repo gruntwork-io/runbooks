@@ -5540,7 +5540,7 @@ const openSession = Effect.fnUntraced(function* (
           origin === "agent" && held.state === "submitted" && held.by !== "agent"
             ? held.by
             : (overtaken.find((other) => other.origin === "person")?.origin ?? origin)
-        form.submit = { state: "submitted", last: wait.values?.entries ?? form.now, by }
+        submitForm(slot.index, wait.values?.entries ?? form.now, by)
         for (const other of overtaken) {
           other.second = true
           if (other.submit !== undefined) other.submit.wentThrough = true
@@ -5559,6 +5559,11 @@ const openSession = Effect.fnUntraced(function* (
       case "person":
         return form
     }
+  }
+
+  const submitForm = (index: number, last: Form, by: Origin | undefined): void => {
+    const { form } = recordAt(index)
+    if (form !== undefined) form.submit = { state: "submitted", last, by }
   }
 
   const reset = (slot: Slot) =>
