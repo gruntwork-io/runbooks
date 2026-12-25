@@ -31,17 +31,10 @@ const runbook = (note = "first") =>
     `The ${note} draft.`,
     FIELD,
     chapter("Plan", filler("the plan", 20)),
-    chapter(
-      "Operate",
-      filler("operating", 14),
-      "## Rollback plan",
-      '<Command id="slow" title="The slow step" path="slow.sh" />',
-      filler("the rollback", 30),
-    ),
+    chapter("Operate", filler("operating", 14), "## Rollback plan", filler("the rollback", 30)),
   ].join("\n\n")
 
-const noticeOf = (page: Page, name: string) => page.getByRole("region", { name, exact: true })
-const changedIn = (page: Page) => noticeOf(page, "Runbook changed")
+const changedIn = (page: Page) => page.getByRole("region", { name: "Runbook changed", exact: true })
 const anyIn = (page: Page) => page.locator('[data-notice="file"]')
 const paneOf = (page: Page) => page.locator(".app-main")
 const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapters", exact: true })
@@ -53,14 +46,8 @@ function folderOf(testInfo: TestInfo): string {
   fs.mkdirSync(folder, { recursive: true })
   const real = fs.realpathSync(folder)
   fs.writeFileSync(path.join(real, "runbook.mdx"), runbook())
-  fs.writeFileSync(
-    path.join(real, "slow.sh"),
-    `#!/bin/bash\nfor _ in $(seq 600); do [ -f "${goOf(testInfo)}" ] && exit 0; sleep 0.1; done\nexit 1\n`,
-  )
   return real
 }
-
-const goOf = (testInfo: TestInfo) => testInfo.outputPath("go")
 
 const save = (folder: string, note: string) =>
   fs.writeFileSync(path.join(folder, "runbook.mdx"), runbook(note))

@@ -40,7 +40,7 @@ const chaptered = ({ note = "first", restore = step("restore"), field = false }:
   [
     "# Chaptered runbook",
     ...(field ? [FIELD] : []),
-    `The ${note} draft. See [the sign-off](#runbook-block-signoff).`,
+    `The ${note} draft.`,
     filler("the introduction", 6),
     chapter("Plan", filler("the plan", 20), step("outline")),
     chapter(
@@ -61,7 +61,6 @@ const chaptered = ({ note = "first", restore = step("restore"), field = false }:
       filler("watching", 8),
       step("verify"),
       filler("after the rollback", 16),
-      step("signoff"),
     ),
     chapter("Retire", filler("retiring", 24)),
   ].join("\n\n")
