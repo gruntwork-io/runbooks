@@ -358,6 +358,25 @@ describe("what a task's env conditions hold it for", () => {
       }),
     )
   })
+
+  it("lets a value entered for the output the taken arm reads lift the hold, where the other arm reads another output of that block", async () => {
+    const runbook = [
+      form('<Form id="cfg">', ["- name: flag", "  type: bool", "  default: true"]),
+      '<Mint id="one" keys={["k", "j"]} />',
+      `<Probe id="p" command="same" inputsId="cfg" ${envOf(
+        "{{ if .inputs.flag }}{{ .outputs.one.k }}{{ else }}{{ .outputs.one.j }}{{ end }}",
+      )} />`,
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect(yield* rb.status("p")).toEqual(waitingFor("one"))
+        yield* rb.enter("p", [["one", "k", "typed"]])
+        expect((yield* rb.status("p"))?._tag).toBe("Idle")
+      }),
+    )
+  })
 })
 
 describe("an env condition on an input", () => {
