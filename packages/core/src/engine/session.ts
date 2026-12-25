@@ -1834,6 +1834,21 @@ export interface RunbookRead {
   readonly missing?: true
 }
 
+type ReloadHold =
+  | {
+      readonly _tag: "Refused"
+      readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }>
+      readonly files: ReloadFilesFrom
+      readonly by: ReloadBy
+      readonly refusedHash: ContentHash | undefined
+    }
+  | {
+      readonly _tag: "Waiting"
+      readonly read: ParsedRunbook
+      readonly files: ReloadFilesFrom
+      readonly by: ReloadBy
+    }
+
 /** What a look found at the runbook's path. `There` has no text to compare. */
 export type RunbookSeen =
   | { readonly _tag: "Text"; readonly hash: ContentHash; readonly cut: boolean }
@@ -2223,21 +2238,7 @@ const openSession = Effect.fnUntraced(function* (
   let runbookSeen: RunbookSeen | undefined
   let runbookOnDiskShown: RunbookOnDisk | undefined
   const disk = new Map<RunbookPath, FileFact>()
-  let reloadHold:
-    | {
-        readonly _tag: "Refused"
-        readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }>
-        readonly files: ReloadFilesFrom
-        readonly by: ReloadBy
-        readonly refusedHash: ContentHash | undefined
-      }
-    | {
-        readonly _tag: "Waiting"
-        readonly read: ParsedRunbook
-        readonly files: ReloadFilesFrom
-        readonly by: ReloadBy
-      }
-    | undefined
+  let reloadHold: ReloadHold | undefined
   let rereadsAsked = 0
   let documentCount = 0
   const documentsTaken = () => documentCount
@@ -2971,6 +2972,12 @@ const openSession = Effect.fnUntraced(function* (
     ]
   }
 
+  const reloadHoldNow = () => reloadHold
+
+  const setReloadHold = (next: ReloadHold | undefined) => {
+    reloadHold = next
+  }
+
   const refusedAsMissing = () => lastReloadFoundNone && reloadHold?._tag === "Refused"
 
   const refusedFiles = (): ReadonlyArray<string> =>
@@ -3011,6 +3018,26 @@ const openSession = Effect.fnUntraced(function* (
     if (options.reloadsOnSave || reloadHold?._tag !== "Refused") return
     const putBack = isAsHeld(seen) && reloadHold.refusedHash !== runbook().document.hash.runbook
     if (refusedAsMissing() ? seen._tag !== "Gone" : putBack) reloadHold = undefined
+  }
+
+  const isGone = () => runbookSeen?._tag === "Gone"
+
+  const lastReadNow = () => lastRead
+
+  const noteRead = ({ text, missing }: RunbookRead) => {
+    lastRead = text
+    lastReloadFoundNone = missing === true
+    if (runbookSeen !== undefined && missing !== true)
+      see(
+        text === undefined
+          ? { _tag: "There" }
+          : { _tag: "Text", hash: runbookHash(text), cut: false },
+      )
+  }
+
+  const noteUnwatched = (message: string, of: "runbook" | "rest") => {
+    if (of === "runbook") runbookSeen = undefined
+    unwatched = { message }
   }
 
   const runbookOnDiskNow = (): RunbookOnDisk | undefined => {
@@ -4187,8 +4214,9 @@ const openSession = Effect.fnUntraced(function* (
     byNow: ReloadBy,
   ): Effect.Effect<RunbookReload> =>
     Effect.gen(function* () {
-      const files = reloadHold?.files === "read" ? "read" : filesNow
-      const by = reloadHold?.by === "reread" ? "reread" : byNow
+      const held = reloadHoldNow()
+      const files = held?.files === "read" ? "read" : filesNow
+      const by = held?.by === "reread" ? "reread" : byNow
       const next =
         read._tag !== "Parsed" || files === "read"
           ? read
@@ -4202,29 +4230,32 @@ const openSession = Effect.fnUntraced(function* (
               ),
               runbook().copy.read ?? read.runbookFolder,
             )
-      const refusedHash = lastRead === undefined ? undefined : runbookHash(lastRead)
-      reloadHold =
-        next._tag === "Parsed" ? undefined : { _tag: "Refused", why: next, files, by, refusedHash }
+      const text = lastReadNow()
+      const refusedHash = text === undefined ? undefined : runbookHash(text)
+      setReloadHold(
+        next._tag === "Parsed" ? undefined : { _tag: "Refused", why: next, files, by, refusedHash },
+      )
       if (next._tag !== "Parsed") {
         yield* update(() => undefined)
         return next
       }
       const taken = yield* takeDocument(next, by)
       if (taken._tag === "Running" && read._tag === "Parsed")
-        reloadHold = { _tag: "Waiting", read, files, by }
+        setReloadHold({ _tag: "Waiting", read, files, by })
       yield* update((emit) => refreshOnDisk(emit))
       return taken
     })
 
   const letThrough = Effect.suspend(() =>
-    reloadHold?._tag !== "Waiting" || runningIds().length > 0
+    reloadHoldNow()?._tag !== "Waiting" || runningIds().length > 0
       ? Effect.void
       : lock.withPermit(
-          Effect.suspend(() =>
-            closing() || reloadHold?._tag !== "Waiting"
+          Effect.suspend(() => {
+            const waiting = reloadHoldNow()
+            return closing() || waiting?._tag !== "Waiting"
               ? Effect.void
-              : Effect.asVoid(attempt(reloadHold.read, reloadHold.files, reloadHold.by)),
-          ),
+              : Effect.asVoid(attempt(waiting.read, waiting.files, waiting.by))
+          }),
         ),
   )
 
@@ -4649,18 +4680,12 @@ const openSession = Effect.fnUntraced(function* (
       }),
 
     fromDisk: {
-      lastRead: () => lastRead,
+      lastRead: lastReadNow,
 
       reload: (readDisk, files, by = "watcher") => {
-        const reloaded = readThenTake(readDisk, ({ text, parsed, missing }) => {
-          lastRead = text
-          lastReloadFoundNone = missing === true
-          if (runbookSeen !== undefined && missing !== true)
-            see(
-              text === undefined
-                ? { _tag: "There" }
-                : { _tag: "Text", hash: runbookHash(text), cut: false },
-            )
+        const reloaded = readThenTake(readDisk, (read) => {
+          noteRead(read)
+          const { parsed } = read
           if (parsed._tag === "Parsed")
             for (const [named, fact] of parsed.files)
               if (runbook().files.has(named)) disk.set(named, fact)
@@ -4687,12 +4712,12 @@ const openSession = Effect.fnUntraced(function* (
           read === undefined || runbook().copy.read === undefined
             ? Effect.void
             : Effect.gen(function* () {
-                const waiting = reloadHold
+                const waiting = reloadHoldNow()
                 if (waiting?._tag === "Waiting")
-                  reloadHold = {
+                  setReloadHold({
                     ...waiting,
                     read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
-                  }
+                  })
                 yield* takeDocument(
                   yield* parseHeld(runbook().source, new Map(runbook().files), read),
                   "watcher",
@@ -4703,7 +4728,7 @@ const openSession = Effect.fnUntraced(function* (
       runbookSeen: (look) =>
         readThenTake(look, (seen) => (seen === undefined ? Effect.void : update(() => see(seen)))),
 
-      isGone: () => runbookSeen?._tag === "Gone",
+      isGone,
 
       refusedAsMissing,
 
@@ -4716,8 +4741,7 @@ const openSession = Effect.fnUntraced(function* (
           Effect.andThen(
             notClosing,
             update((emit) => {
-              if (of === "runbook") runbookSeen = undefined
-              unwatched = { message }
+              noteUnwatched(message, of)
               emit({ _tag: "Unwatched", message })
             }),
           ),
