@@ -3887,6 +3887,33 @@ describe("a session's watcher", () => {
         })
       })
 
+      it("keeps the trust when Reload script takes a file while a Reload waits for its read", async () => {
+        const seen = await racing(
+          (_rb, watched) =>
+            Effect.gen(function* () {
+              const engine = yield* Engine
+              const rb = yield* opened("notice")
+              const target = { session: rb.view.session, block: blockId("deploy") }
+              yield* rb.trust
+              yield* tick(DEBOUNCE)
+              yield* tick(SETTLES_IN)
+              yield* saving(rb, SAVED_SCRIPT)
+              yield* tick(DEBOUNCE)
+              const hash = (yield* engine.getBlock(target)).filesOnDisk?.hash
+              if (hash === undefined) return yield* Effect.die(new Error("No file to load."))
+              const slow = holding(watched, "/rb/lib.sh")
+              const script = yield* Effect.forkChild(engine.reloadFiles({ ...target, hash }))
+              yield* Deferred.await(slow.taken)
+              const asked = yield* asking(rb)
+              yield* release(slow)
+              const answers = [(yield* Fiber.join(script))._tag, yield* answerOf(asked)]
+              return { answers, ...(yield* trustOf(rb)) }
+            }),
+          { runbook: runbookOf(WAITS, COPIES), files: { ...DEPLOY, "/rb/lib.sh": "v1\n" } },
+        )
+        expect(seen).toEqual({ answers: ["Reloaded", "Reloaded"], trusted: true, changed: true })
+      })
+
       it.each([
         ["before the watcher takes the save", "before", true],
         ["after the watcher takes the save", "after", false],

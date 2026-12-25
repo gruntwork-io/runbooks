@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Logger, Schema } from "effect"
+import { Deferred, Effect, Fiber, Layer, Logger, Option, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import type { DocumentHash } from "../document/document.ts"
@@ -100,6 +100,9 @@ const start = async <A, E>(
   )
   return { result, warnings }
 }
+
+const savedTrustIs = (on: Machine, hash: ContentHash) =>
+  on.database.sessions().some(({ trusted }) => Option.exists(trusted, (saved) => saved === hash))
 
 const open = Effect.gen(function* () {
   const result = yield* (yield* Engine).openSession({ path: RUNBOOK })
@@ -792,6 +795,86 @@ describe("trusting a runbook until it changes", () => {
     expect(result.back).toEqual(result.remembered)
     expect(result.back).toEqual({ trusted: true, hash: result.back.hash, remembered: true })
   })
+
+  it.each([
+    ["chosen", "View > Reload", "a new script", false, false],
+    ["chosen", "View > Reload", "the script it remembers", true, true],
+    ["chosen", "View > Reload", "a script it can't read", true, true],
+    ["chosen", "the watcher", "a new script", true, false],
+    ["chosen", "the watcher", "the script it remembers", true, false],
+    ["chosen", "the watcher", "a script it can't read", true, false],
+    ["chosen", "Reload script", "a new script", true, true],
+    ["chosen", "Reload script", "the script it remembers", true, true],
+    ["chosen", "Reload script", "a script it can't read", true, true],
+    ["kept by the watcher", "View > Reload", "a new script", false, false],
+    ["kept by the watcher", "View > Reload", "the script it remembers", true, true],
+    ["kept by the watcher", "View > Reload", "a script it can't read", true, false],
+    ["kept by the watcher", "the watcher", "a new script", true, false],
+    ["kept by the watcher", "the watcher", "the script it remembers", true, false],
+    ["kept by the watcher", "the watcher", "a script it can't read", true, false],
+    ["kept by the watcher", "Reload script", "a new script", true, false],
+    ["kept by the watcher", "Reload script", "the script it remembers", true, false],
+    ["kept by the watcher", "Reload script", "a script it can't read", true, false],
+    ["asked for", "View > Reload", "a new script", false, false],
+    ["asked for", "View > Reload", "the script it remembers", false, false],
+    ["asked for", "View > Reload", "a script it can't read", false, false],
+    ["asked for", "the watcher", "a new script", false, false],
+    ["asked for", "the watcher", "the script it remembers", false, false],
+    ["asked for", "the watcher", "a script it can't read", false, false],
+    ["asked for", "Reload script", "a new script", false, false],
+    ["asked for", "Reload script", "the script it remembers", false, false],
+    ["asked for", "Reload script", "a script it can't read", false, false],
+    ["chosen", "the watcher", "nothing new", true, true],
+    ["chosen", "Reload script after a refused View > Reload", "a new script", true, true],
+  ] as const)(
+    "goes by who reloads and what they find: trust %s, %s, %s: trusted %p, saved with the next script a person takes %p",
+    async (before, by, finds, trusted, saved) => {
+      const on = machine()
+      delete on.files["/rb/deploy.sh"]
+      const { result } = await start(
+        on,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const files = yield* FileSystem
+          const reloads = yield* RunbookReloads
+          const { session } = yield* open
+          const check = (text: string) => files.writeFile("/rb/check.sh", text)
+          const takeScript = (id: "check" | "deploy") =>
+            Effect.gen(function* () {
+              yield* reloads.filesChanged(session, [toPath(`${id}.sh`)])
+              const target = { session, block: blockId(id) }
+              const shown = (yield* engine.getBlock(target)).filesOnDisk
+              if (shown === undefined) throw new Error(`${id} shows no files on disk`)
+              return yield* engine.reloadFiles({ ...target, hash: shown.hash })
+            })
+          yield* trust(session, true)
+          yield* check("echo v2\n")
+          yield* reloads.reload(session, "read", before === "asked for" ? "reread" : "watcher")
+          if (before === "chosen") yield* trust(session)
+
+          if (by === "Reload script after a refused View > Reload") {
+            yield* files.writeFile(RUNBOOK, '<div title="unclosed"')
+            const refused = yield* reloads.reload(session, "read", "reread")
+            expect(refused._tag).toBe("Invalid")
+          }
+          if (finds === "the script it remembers") yield* check(FILES["/rb/check.sh"])
+          if (finds === "a new script") yield* check("echo v3\n")
+          if (finds === "a script it can't read")
+            yield* files.writeFile("/rb/deploy.sh", "x".repeat(1024 * 1024 + 1))
+          const reloaded = yield* by === "View > Reload" || by === "the watcher"
+            ? reloads.reload(session, "read", by === "the watcher" ? "watcher" : "reread")
+            : takeScript(finds === "a script it can't read" ? "deploy" : "check")
+          const after = yield* trustOf(session)
+          yield* check("echo v4\n")
+          yield* takeScript("check")
+          return { reloaded, after, next: yield* trustOf(session) }
+        }),
+      )
+      expect(result.reloaded._tag).toBe(finds === "nothing new" ? "Unchanged" : "Reloaded")
+      expect([result.after.trusted, result.next.trusted]).toEqual([trusted, trusted])
+      expect(savedTrustIs(on, result.next.hash)).toBe(saved)
+    },
+  )
 
   it("keeps trust through a watcher's reload of the change a person's View > Reload asks again for", async () => {
     const reloaded = (by: "watcher" | "reread") =>
