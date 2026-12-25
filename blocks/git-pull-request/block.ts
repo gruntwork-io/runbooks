@@ -1,3 +1,4 @@
+import { GIT_PROVIDER_FACTS } from "@runbooks/core/domain/git/providers"
 import { Effect, Schema } from "effect"
 import {
   type Alias,
@@ -178,10 +179,11 @@ export const instructionOf = (p: GitPullRequestProps): Instruction => {
     unescapeNewlines(p.prefilledPullRequestDescription ?? ""),
     true,
   )
+  const { createRequest } = GIT_PROVIDER_FACTS[p.provider ?? "github"]
   const command = [
-    p.provider === "gitlab" ? "glab mr create" : "gh pr create",
+    createRequest.command,
     `--title ${shellQuote(title ?? `<${noun.lower} title>`)}`,
-    `${p.provider === "gitlab" ? "--description" : "--body"} ${shellQuote(body ?? `<${noun.lower} description>`)}`,
+    `${createRequest.bodyFlag} ${shellQuote(body ?? `<${noun.lower} description>`)}`,
     ...(p.prefilledPullRequestLabels ?? [])
       .filter((label) => label.trim() !== "")
       .flatMap((label) => {

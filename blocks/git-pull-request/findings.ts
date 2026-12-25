@@ -1,8 +1,8 @@
 import { Schema } from "effect"
-import { PROVIDERS } from "./fields.ts"
+import { GIT_PROVIDERS } from "@runbooks/core/domain/git/providers"
 
 export const PullRequestFindings = Schema.Struct({
-  provider: Schema.Literals(PROVIDERS),
+  provider: Schema.Literals(GIT_PROVIDERS),
   number: Schema.Int,
   url: Schema.String,
   branch: Schema.String,

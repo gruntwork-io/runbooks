@@ -2,7 +2,7 @@ import { Effect, Layer, Option, Schema } from "effect"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { GitLabClientShape, GitLabProject } from "@runbooks/core/services/GitLabClient"
 import type { ForgeRef, TokenValidation } from "@runbooks/core/services/ForgeClient"
-import { GitLabApiError } from "@runbooks/core/errors"
+import { GitLabApiError, OpenRequestExists } from "@runbooks/core/errors"
 import {
   DEFAULT_GITLAB_BASE_URL,
   gitlabApiBase,
@@ -304,6 +304,11 @@ export const makeGitLabHttpClient = (
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           },
+        ).pipe(
+          Effect.catchIf(
+            (error) => error.status === 409,
+            (error) => Effect.fail(new OpenRequestExists({ refusal: error.message })),
+          ),
         )
         return { url: data.web_url, number: data.iid, branch: data.source_branch }
       }),

@@ -11,13 +11,13 @@ import { said, saidBlock } from "../domain/boilerplate/said.ts"
 export const restMessage = (rest: number): string =>
   `And ${rest} more ${rest === 1 ? "error" : "errors"} from here on, not listed one by one.`
 
-export interface FoundError {
+export interface FoundError<Read = void> {
   readonly code: ConfigErrorCode
-  readonly message: string | (() => string)
+  readonly message: string | ((read: Read) => string)
   readonly location: Location
   readonly expected?: string
   readonly received?: string
-  readonly suggestion?: string | (() => string | undefined)
+  readonly suggestion?: string | ((read: Read) => string | undefined)
   readonly index?: number
 }
 
@@ -26,10 +26,10 @@ export interface ListedErrors {
   readonly more?: { readonly error: ConfigError; readonly blocks: ReadonlySet<number> }
 }
 
-export class FoundErrors {
-  private readonly kept: FoundError[] = []
+export class FoundErrors<Read = void> {
+  private readonly kept: FoundError<Read>[] = []
   private unlisted = 0
-  private firstUnlisted: FoundError | undefined
+  private firstUnlisted: FoundError<Read> | undefined
   private readonly unlistedBlocks = new Set<number>()
   private readonly erroredBlocks = new Set<number>()
   private readonly room: number
@@ -40,7 +40,7 @@ export class FoundErrors {
     this.place = byPlace(runbook)
   }
 
-  add(found: FoundError): void {
+  add(found: FoundError<Read>): void {
     if (found.index !== undefined) this.erroredBlocks.add(found.index)
     let low = 0
     let high = this.kept.length
@@ -56,21 +56,21 @@ export class FoundErrors {
     if (displaced !== undefined) this.leaveOut(displaced)
   }
 
-  find(code: ConfigErrorCode): FoundError | undefined {
+  find(code: ConfigErrorCode): FoundError<Read> | undefined {
     return this.kept.find((found) => found.code === code)
-  }
-
-  hasErrorIn(index: number): boolean {
-    return this.erroredBlocks.has(index)
   }
 
   refuses(): boolean {
     return this.kept.some(({ code }) => refusesRunbook(code))
   }
 
-  list(): ListedErrors {
+  erroredSoFar(): ReadonlySet<number> {
+    return new Set(this.erroredBlocks)
+  }
+
+  list(read: Read): ListedErrors {
     const errors = this.kept.map((found) => ({
-      error: build(found),
+      error: build(found, read),
       ...(found.index === undefined ? {} : { index: found.index }),
     }))
     const first = this.firstUnlisted
@@ -88,14 +88,14 @@ export class FoundErrors {
     return { errors, more: { error, blocks } }
   }
 
-  private leaveOut(found: FoundError): void {
+  private leaveOut(found: FoundError<Read>): void {
     this.unlisted += 1
     if (found.index !== undefined) this.unlistedBlocks.add(found.index)
     if (this.firstUnlisted === undefined || this.ranksBefore(found, this.firstUnlisted))
       this.firstUnlisted = found
   }
 
-  private ranksBefore(a: FoundError, b: FoundError): boolean {
+  private ranksBefore(a: FoundError<Read>, b: FoundError<Read>): boolean {
     const refusing = Number(refusesRunbook(b.code)) - Number(refusesRunbook(a.code))
     return (refusing || this.place(a, b)) < 0
   }
@@ -114,17 +114,14 @@ export function cleanedError(
   })
 }
 
-function build({
-  index: _index,
-  message,
-  suggestion,
-  location,
-  ...found
-}: FoundError): ConfigError {
-  const fix = typeof suggestion === "function" ? suggestion() : suggestion
+function build<Read>(
+  { index: _index, message, suggestion, location, ...found }: FoundError<Read>,
+  read: Read,
+): ConfigError {
+  const fix = typeof suggestion === "function" ? suggestion(read) : suggestion
   return new ConfigError({
     ...found,
-    message: typeof message === "function" ? message() : message,
+    message: typeof message === "function" ? message(read) : message,
     location: quoted(location),
     ...(fix === undefined ? {} : { suggestion: fix }),
   })

@@ -137,6 +137,7 @@ export interface GitClientShape {
     repoPath: string,
     branch: string,
   ) => Effect.Effect<boolean, GitError | SpawnError>
+  readonly hasRef: (repoPath: string, ref: string) => Effect.Effect<boolean, GitError | SpawnError>
   readonly getInfo: (repoPath: string) => Effect.Effect<GitInfo, GitError | SpawnError>
   readonly diff: (
     repoPath: string,

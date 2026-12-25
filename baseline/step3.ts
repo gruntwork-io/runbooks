@@ -102,6 +102,8 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
       "empty-repository": "git-clone-empty-repository.spec.ts",
     },
     unopened: {
+      selected:
+        "packages/app-main/src/engine.test.ts runs it across two starts of the app's engine, changing its checkouts in between.",
       "credential-helper":
         "It checks what git sends a host the run's token is not for, which the window does not show: blocks/git-clone/cli.test.ts runs it with a home whose git config names a credential helper that answers with GITHUB_TOKEN, and a host on 127.0.0.1 that answers 401 and keeps each Authorization header. What it checks, that git gets no token variable, is the block's run (blocks/git-clone/run.ts), which the app runs too.",
     },

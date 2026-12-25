@@ -1,4 +1,5 @@
 import { withFullStop } from "../../cut-text.ts"
+import type { GitError, SpawnError } from "../../errors/index.ts"
 
 export type GitFailure =
   | { readonly kind: "stoppedByRunbooks" }
@@ -16,6 +17,14 @@ interface GitSaid {
   readonly stderr: string
   readonly stoppedByRunbooks?: true | undefined
 }
+
+export const isNoOrigin = (error: GitError | SpawnError): boolean =>
+  error._tag === "GitError" && error.exitCode === 2
+
+export const isNoCheckout = ({ stderr }: Pick<GitSaid, "stderr">): boolean =>
+  /^fatal: (?:not a git repository|this operation must be run in a work tree|cannot use bare repository )/im.test(
+    stderr,
+  )
 
 export const lastLineOf = ({ stderr }: Pick<GitSaid, "stderr">): string =>
   stderr

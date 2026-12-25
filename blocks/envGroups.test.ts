@@ -52,10 +52,9 @@ const signedIn = <A>(
   const login = script.logins[0]!
   const found = Object.fromEntries(
     [
-      ...[
-        ...fakeName(script, "token"),
-        ...(script.tokenVariable === undefined ? [] : [script.tokenVariable]),
-      ].map((name) => [name, login.token] as const),
+      ...fakeName(script, "token")
+        .slice(0, 1)
+        .map((name) => [name, login.token] as const),
       ...Object.entries(login.values ?? {}).flatMap(([part, value]) =>
         fakeName(script, part).map((name) => [name, value] as const),
       ),

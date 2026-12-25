@@ -1,8 +1,14 @@
+import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/providers"
 import { Effect, Option, Order } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
-import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
+import { isNoOrigin } from "@runbooks/core/domain/git/failure"
+import { couldNotStart } from "@runbooks/core/domain/git/operations"
+import type { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
 import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
+import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
+import { heldTokens } from "@runbooks/core/domain/git/token-host"
+import { forgeClientFor } from "@runbooks/core/domain/vcs/forgeClient"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { ForgeLabels, PullRequestState } from "@runbooks/core/services/ForgeClient"
 import { GitClient } from "@runbooks/core/services/GitClient"
@@ -20,7 +26,6 @@ import {
 } from "./asks.ts"
 import type { GitPullRequestProps } from "./block.ts"
 import { branchProblem } from "./branch.ts"
-import type { Provider } from "./fields.ts"
 import {
   boundCredential,
   type Credential,
@@ -28,7 +33,6 @@ import {
   type OriginRefused,
   ownerRepoOf,
   providerOf,
-  TOKEN_VARIABLES,
 } from "./origin.ts"
 
 type Services = GitClient | GitHubClient | GitLabClient | FileSystem
@@ -56,19 +60,33 @@ const noLabelsOf = (refused: OriginRefused): NoLabels => {
   }
 }
 
+const gitUnread = (folder: string) => (error: GitError | SpawnError) =>
+  Effect.flatMap(
+    error._tag === "SpawnError"
+      ? couldNotStart(error, folder)
+      : Effect.succeed(`${error.command} failed.`),
+    (why) => Effect.fail(new LookupFailed({ message: quoted(why, undefined) })),
+  )
+
 export interface Located {
   readonly folder: string
-  readonly provider: Provider
+  readonly provider: GitProvider
   readonly token: string
   readonly host: string
   readonly owner: string
   readonly repo: string
 }
 
-export const locateIn = (folder: string, provider: Provider, credential: Credential) =>
+export const locateIn = (folder: string, provider: GitProvider, credential: Credential) =>
   Effect.gen(function* () {
     const git = yield* GitClient
-    const remoteUrl = yield* git.getRemoteUrl(folder).pipe(Effect.mapError(() => none("noOrigin")))
+    const remoteUrl = yield* git
+      .getRemoteUrl(folder)
+      .pipe(
+        Effect.catch((error): Effect.Effect<never, NoLabels | LookupFailed, FileSystem> =>
+          isNoOrigin(error) ? Effect.fail(none("noOrigin")) : gitUnread(folder)(error),
+        ),
+      )
     const bound = yield* boundCredential(provider, credential, remoteUrl).pipe(
       Effect.mapError(noLabelsOf),
     )
@@ -97,40 +115,49 @@ const locate = (p: GitPullRequestProps, { gitCredential, repository }: LookupInp
     return yield* locateIn(repository.value.path, provider, credential)
   })
 
+type ScopeHints = Readonly<Record<GitProvider, { readonly scopeHint?: string }>>
+
+const LABELS_SCOPE_HINTS: ScopeHints = {
+  github: {},
+  gitlab: {
+    scopeHint: " Its labels are read from GitLab's API, so the token needs the read_api scope.",
+  },
+}
+
+const REQUEST_SCOPE_HINTS: ScopeHints = {
+  github: {},
+  gitlab: {
+    scopeHint: " A merge request is read from GitLab's API, so the token needs the read_api scope.",
+  },
+}
+
 const failureText = (
   error: GitHubApiError | GitLabApiError,
   { provider, host, token }: Located,
-  gitlabScopeHint: string,
+  scopeHints: ScopeHints,
 ): Effect.Effect<string> =>
   Effect.map(Effect.serviceOption(SystemTrust), (trust) =>
     lookupFailureText(error, {
-      at: `${TOKEN_VARIABLES[provider].name} at ${host}`,
+      at: `${GIT_PROVIDER_FACTS[provider].name} at ${host}`,
       secret: token,
       trust,
-      ...(provider === "gitlab" ? { scopeHint: gitlabScopeHint } : {}),
+      ...scopeHints[provider],
     }),
   )
 
 const forgeFailed =
-  (found: Located, gitlabScopeHint: string) => (error: GitHubApiError | GitLabApiError) =>
-    Effect.flatMap(failureText(error, found, gitlabScopeHint), (message) =>
+  (found: Located, scopeHints: ScopeHints) => (error: GitHubApiError | GitLabApiError) =>
+    Effect.flatMap(failureText(error, found, scopeHints), (message) =>
       Effect.fail(new LookupFailed({ message })),
     )
 
 const listed = (
   found: Located,
 ): Effect.Effect<ForgeLabels, LookupFailed, GitHubClient | GitLabClient> => {
-  const failed = forgeFailed(
-    found,
-    " Its labels are read from GitLab's API, so the token needs the read_api scope.",
-  )
-  return found.provider === "github"
-    ? Effect.flatMap(GitHubClient, (client) =>
-        client.listLabels(found.token, found.owner, found.repo, found.host),
-      ).pipe(Effect.catch(failed))
-    : Effect.flatMap(GitLabClient, (client) =>
-        client.listLabels(found.token, found.owner, found.repo, found.host),
-      ).pipe(Effect.catch(failed))
+  const failed = forgeFailed(found, LABELS_SCOPE_HINTS)
+  return Effect.flatMap(forgeClientFor(found.provider), (client) =>
+    client.listLabels(found.token, found.owner, found.repo, found.host),
+  ).pipe(Effect.catch(failed))
 }
 
 const byName = Order.combine(
@@ -149,7 +176,7 @@ const tidy = ({ names, truncated }: ForgeLabels) => {
 }
 
 const changes = (
-  { repository }: LookupInput,
+  { repository, gitCredential }: LookupInput,
   base: string | undefined,
 ): Effect.Effect<ChangesReply, LookupFailed, GitClient | FileSystem> => {
   if (Option.isNone(repository)) return Effect.succeed({ _tag: "NoRepository" })
@@ -163,7 +190,10 @@ const changes = (
     named !== undefined && branchProblem(named) === undefined ? named : undefined,
   ).pipe(
     Effect.map((summary): ChangesReply => ({ _tag: "Changes", ...summary })),
-    Effect.mapError((error) => new LookupFailed({ message: quoted(error.message, undefined) })),
+    Effect.mapError((error) => {
+      const held = heldTokens({ env: {}, gitCredential: Option.getOrUndefined(gitCredential) })
+      return new LookupFailed({ message: quoted(redactSecrets(error.message, held), undefined) })
+    }),
   )
 }
 
@@ -190,18 +220,11 @@ export const requestState = (
   found: Located,
   number: number,
 ): Effect.Effect<PullRequestState, LookupFailed, GitHubClient | GitLabClient> => {
-  const failed = forgeFailed(
-    found,
-    " A merge request is read from GitLab's API, so the token needs the read_api scope.",
-  )
+  const failed = forgeFailed(found, REQUEST_SCOPE_HINTS)
   const ref = { owner: found.owner, repo: found.repo, number }
-  return found.provider === "github"
-    ? Effect.flatMap(GitHubClient, (client) =>
-        client.pullRequestState(found.token, ref, found.host),
-      ).pipe(Effect.catch(failed))
-    : Effect.flatMap(GitLabClient, (client) =>
-        client.pullRequestState(found.token, ref, found.host),
-      ).pipe(Effect.catch(failed))
+  return Effect.flatMap(forgeClientFor(found.provider), (client) =>
+    client.pullRequestState(found.token, ref, found.host),
+  ).pipe(Effect.catch(failed))
 }
 
 const stateOf = (
@@ -219,14 +242,7 @@ const stateOf = (
     const [state, branchLocal] = yield* Effect.all(
       [
         Effect.option(requestState(found, number)),
-        git
-          .hasLocalBranch(found.folder, branch)
-          .pipe(
-            Effect.mapError(
-              () =>
-                new LookupFailed({ message: "Runbooks could not ask git about the repository." }),
-            ),
-          ),
+        git.hasLocalBranch(found.folder, branch).pipe(Effect.catch(gitUnread(found.folder))),
       ],
       { concurrency: 2 },
     )

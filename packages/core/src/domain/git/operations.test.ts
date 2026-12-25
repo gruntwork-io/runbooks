@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
-import { deleteBranch, createPullRequest, createMergeRequest } from "./operations.ts"
+import { deleteBranch, openRequest } from "./operations.ts"
 import { repositoryChangeSummary } from "../files/changes.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import {
@@ -8,6 +8,7 @@ import {
   GitError,
   GitHubApiError,
   GitLabApiError,
+  OpenRequestExists,
   PullRequestAlreadyOpen,
 } from "../../errors/index.ts"
 import type { PushAuth, PushOptions } from "../../services/GitClient.ts"
@@ -73,7 +74,7 @@ describe("deleteBranch", () => {
   })
 })
 
-describe("createMergeRequest", () => {
+describe("openRequest on GitLab", () => {
   const params = {
     owner: "group/subgroup",
     repo: "project",
@@ -93,6 +94,7 @@ describe("createMergeRequest", () => {
 
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
         createBranch: () => Effect.sync(() => void steps.push("createBranch")),
@@ -114,7 +116,7 @@ describe("createMergeRequest", () => {
     })
 
     const result = await Effect.runPromise(
-      createMergeRequest("tok", params).pipe(Effect.provide(layer)),
+      openRequest("gitlab", "tok", params).pipe(Effect.provide(layer)),
     )
 
     expect(steps).toEqual(["stageAll", "createBranch", "commit", "push"])
@@ -128,6 +130,7 @@ describe("createMergeRequest", () => {
 
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("https://gitlab.acme.com/group/subgroup/project.git"),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
         createBranch: () => Effect.void,
@@ -148,7 +151,7 @@ describe("createMergeRequest", () => {
       },
     })
 
-    await Effect.runPromise(createMergeRequest("tok", params).pipe(Effect.provide(layer)))
+    await Effect.runPromise(openRequest("gitlab", "tok", params).pipe(Effect.provide(layer)))
 
     expect(mrBaseUrl).toBe("https://gitlab.acme.com")
   })
@@ -162,6 +165,7 @@ describe("createMergeRequest", () => {
 
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed(remoteUrl),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
         createBranch: () => Effect.void,
@@ -178,21 +182,23 @@ describe("createMergeRequest", () => {
       },
     })
 
-    await Effect.runPromise(createMergeRequest("tok", params).pipe(Effect.provide(layer)))
+    await Effect.runPromise(openRequest("gitlab", "tok", params).pipe(Effect.provide(layer)))
 
     expect(mrBaseUrl).toBe(expected)
   })
 
+  const unnamed = /GitLab instance.*origin.*before creating a merge request/
   it.each([
-    ["can't be read", undefined],
-    ["is a local path", "/srv/git/group/subgroup/project.git"],
-    ["has an IPv6 zone id", "git@[fe80::1%eth0]:group/subgroup/project.git"],
-    ["names a host no URL can carry", "git@ho%st:group/subgroup/project.git"],
-  ])("refuses, without using the token, when the remote %s", async (_, remoteUrl) => {
+    ["can't be read", undefined, /could not read this repository's origin.*GitLab token nowhere/],
+    ["is a local path", "/srv/git/group/subgroup/project.git", unnamed],
+    ["has an IPv6 zone id", "git@[fe80::1%eth0]:group/subgroup/project.git", unnamed],
+    ["names a host no URL can carry", "git@ho%st:group/subgroup/project.git", unnamed],
+  ])("refuses, without using the token, when the remote %s", async (_, remoteUrl, said) => {
     const used: string[] = []
 
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         ...(remoteUrl === undefined ? {} : { getRemoteUrl: () => Effect.succeed(remoteUrl) }),
         status: () => Effect.succeed([]),
         createBranch: () => Effect.sync(() => void used.push("createBranch")),
@@ -219,15 +225,13 @@ describe("createMergeRequest", () => {
     })
 
     const result = await Effect.runPromise(
-      createMergeRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
+      openRequest("gitlab", "tok", params).pipe(Effect.result, Effect.provide(layer)),
     )
 
     expect(result._tag).toBe("Failure")
     if (result._tag === "Failure") {
       expect(result.failure).toBeInstanceOf(GitError)
-      expect((result.failure as GitError).stderr).toMatch(
-        /GitLab instance.*origin.*before creating a merge request/,
-      )
+      expect((result.failure as GitError).stderr).toMatch(said)
     }
     expect(used).toEqual([])
   })
@@ -236,6 +240,7 @@ describe("createMergeRequest", () => {
     const refused = new GitLabApiError({ status: 403, message: "403 Forbidden" })
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
         createBranch: () => Effect.void,
@@ -246,9 +251,8 @@ describe("createMergeRequest", () => {
       gitlab: {
         createPullRequest: () =>
           Effect.fail(
-            new GitLabApiError({
-              status: 409,
-              message: "Cannot Create: This merge request already exists",
+            new OpenRequestExists({
+              refusal: "Cannot Create: This merge request already exists",
             }),
           ),
         findOpenPullRequest: () => Effect.fail(refused),
@@ -256,7 +260,7 @@ describe("createMergeRequest", () => {
     })
 
     const failure = await Effect.runPromise(
-      createMergeRequest("tok", params).pipe(Effect.flip, Effect.provide(layer)),
+      openRequest("gitlab", "tok", params).pipe(Effect.flip, Effect.provide(layer)),
     )
 
     expect(failure).toEqual(
@@ -274,6 +278,7 @@ describe("createMergeRequest", () => {
     const layer = makeTestLayer({
       files: { "/repo/sub/.git": "gitdir: ..." },
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
         status: () =>
           Effect.sync(() => [
@@ -299,7 +304,7 @@ describe("createMergeRequest", () => {
     })
 
     const result = await Effect.runPromise(
-      createMergeRequest("tok", params, (line) => logs.push(line)).pipe(Effect.provide(layer)),
+      openRequest("gitlab", "tok", params, (line) => logs.push(line)).pipe(Effect.provide(layer)),
     )
 
     expect(stagedExcludes).toEqual(["sub"])
@@ -316,6 +321,7 @@ describe("createMergeRequest", () => {
         "/repo/tools/cli/.git": "gitdir: ...",
       },
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
         status: () =>
           Effect.sync(() => [
@@ -341,7 +347,7 @@ describe("createMergeRequest", () => {
       },
     })
     const summary = await Effect.runPromise(
-      createMergeRequest("tok", params, () => {}).pipe(
+      openRequest("gitlab", "tok", params, () => {}).pipe(
         Effect.andThen(repositoryChangeSummary("/repo", undefined)),
         Effect.provide(layer),
       ),
@@ -360,6 +366,7 @@ describe("a new branch with nothing new", () => {
         getCurrentBranch: () => Effect.succeed("runbook/1"),
         status: () => Effect.succeed([]),
         stageAll: () => Effect.sync(() => void steps.push("stageAll")),
+        hasRef: () => Effect.succeed(true),
         hasCommitsNotIn: () => Effect.succeed(true),
         hasCommitsNotOnRemote: () => Effect.succeed(false),
         createBranch: () => Effect.sync(() => void steps.push("createBranch")),
@@ -378,7 +385,7 @@ describe("a new branch with nothing new", () => {
     }
 
     const result = await Effect.runPromise(
-      createPullRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
+      openRequest("github", "tok", params).pipe(Effect.result, Effect.provide(layer)),
     )
 
     expect(result._tag).toBe("Failure")
@@ -399,6 +406,7 @@ describe("the commit's fallback author", () => {
   let displayName: string | undefined
   const layer = makeTestLayer({
     git: {
+      getCurrentBranch: () => Effect.succeed("main"),
       getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
       status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
       createBranch: () => Effect.void,
@@ -449,13 +457,13 @@ describe("the commit's fallback author", () => {
   const flows: ReadonlyArray<readonly [string, () => Promise<unknown>, string, string]> = [
     [
       "a pull request",
-      () => Effect.runPromise(createPullRequest("tok", request).pipe(Effect.provide(layer))),
+      () => Effect.runPromise(openRequest("github", "tok", request).pipe(Effect.provide(layer))),
       "github ghes.acme.com",
       "octocat",
     ],
     [
       "a merge request",
-      () => Effect.runPromise(createMergeRequest("tok", request).pipe(Effect.provide(layer))),
+      () => Effect.runPromise(openRequest("gitlab", "tok", request).pipe(Effect.provide(layer))),
       "gitlab https://gitlab.acme.com",
       "tanuki",
     ],
@@ -497,6 +505,7 @@ describe("the commit's fallback author, when the token's check fails", () => {
       })
     const layer = makeTestLayer({
       git: {
+        getCurrentBranch: () => Effect.succeed("main"),
         getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
         status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
         createBranch: () => Effect.sync(() => void used.push("branch")),
@@ -527,8 +536,8 @@ describe("the commit's fallback author, when the token's check fails", () => {
     }
     const effect: Effect.Effect<unknown, unknown, Layer.Success<typeof layer>> = flow ===
     "a pull request"
-      ? createPullRequest("tok", request)
-      : createMergeRequest("tok", request)
+      ? openRequest("github", "tok", request)
+      : openRequest("gitlab", "tok", request)
     const result = await Effect.runPromise(effect.pipe(Effect.result, Effect.provide(layer)))
     return { result, used }
   }
@@ -576,6 +585,7 @@ describe("push credential username, and the URL its token is for", () => {
   }
 
   const recordPush = (onPush: (options: PushOptions | undefined) => void) => ({
+    getCurrentBranch: () => Effect.succeed("main"),
     getRemoteUrl: () => Effect.succeed("git@gitlab.com:acme/infra.git"),
     status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
     createBranch: () => Effect.void,
@@ -585,7 +595,7 @@ describe("push credential username, and the URL its token is for", () => {
       Effect.sync(() => onPush(options)),
   })
 
-  it("createPullRequest pushes as `x-access-token`, its token for origin's URL", async () => {
+  it("openRequest on GitHub pushes as `x-access-token`, its token for origin's URL", async () => {
     let auth: PushAuth | undefined
     const layer = makeTestLayer({
       git: recordPush((options) => (auth = options?.auth)),
@@ -599,7 +609,7 @@ describe("push credential username, and the URL its token is for", () => {
       },
     })
 
-    await Effect.runPromise(createPullRequest("tok", prParams).pipe(Effect.provide(layer)))
+    await Effect.runPromise(openRequest("github", "tok", prParams).pipe(Effect.provide(layer)))
 
     expect(auth).toEqual({
       token: "tok",
@@ -608,7 +618,7 @@ describe("push credential username, and the URL its token is for", () => {
     })
   })
 
-  it("createMergeRequest pushes as `oauth2`, its token for origin's URL", async () => {
+  it("openRequest on GitLab pushes as `oauth2`, its token for origin's URL", async () => {
     let auth: PushAuth | undefined
     const layer = makeTestLayer({
       git: recordPush((options) => (auth = options?.auth)),
@@ -623,7 +633,7 @@ describe("push credential username, and the URL its token is for", () => {
     })
 
     await Effect.runPromise(
-      createMergeRequest("tok", {
+      openRequest("gitlab", "tok", {
         ...prParams,
         remoteUrl: "https://gitlab.com/acme/infra.git",
       }).pipe(Effect.provide(layer)),
@@ -634,5 +644,152 @@ describe("push credential username, and the URL its token is for", () => {
       username: "oauth2",
       url: "https://gitlab.com/acme/infra.git",
     })
+  })
+})
+
+describe("a git command that fails", () => {
+  const params = {
+    owner: "acme",
+    repo: "infra",
+    title: "Change",
+    baseBranch: "main",
+    headBranch: "runbook/2",
+    commitMessage: "Change",
+    repoPath: "/repo",
+    remoteUrl: "https://github.com/acme/infra.git",
+  }
+  const broke = (command: string) =>
+    new GitError({ command, stderr: "fatal: revision walk setup failed", exitCode: 128 })
+  const unchanged = {
+    getCurrentBranch: () => Effect.succeed("main"),
+    status: () => Effect.succeed([]),
+    stageAll: () => Effect.void,
+    hasRef: () => Effect.succeed(true),
+  }
+  const refusalOf = async (
+    layers: Parameters<typeof makeTestLayer>[0],
+    open: "pull" | "merge" = "pull",
+  ) => {
+    const layer = makeTestLayer(layers)
+    const failed =
+      open === "pull"
+        ? openRequest("github", "tok", params).pipe(Effect.flip, Effect.provide(layer))
+        : openRequest("gitlab", "tok", params).pipe(Effect.flip, Effect.provide(layer))
+    return (await Effect.runPromise(failed)) as GitError
+  }
+
+  it("is told with git's words where the commits not on the base can't be counted", async () => {
+    const failure = await refusalOf({
+      git: { ...unchanged, hasCommitsNotIn: () => Effect.fail(broke("git rev-list")) },
+    })
+    expect(failure.stderr).toContain("git rev-list failed:\nfatal: revision walk setup failed")
+    expect(failure.stderr).not.toContain("Nothing to commit")
+  })
+
+  it("is told with git's words where git can't say either whether the repository has a commit", async () => {
+    const failure = await refusalOf({
+      git: {
+        ...unchanged,
+        hasRef: (_folder, ref) =>
+          ref === "HEAD" ? Effect.fail(broke("git rev-parse")) : Effect.succeed(true),
+        hasCommitsNotIn: () => Effect.fail(broke("git rev-list")),
+      },
+    })
+    expect(failure.stderr).toContain("git rev-parse failed:\nfatal: revision walk setup failed")
+    expect(failure.stderr).not.toContain("Nothing to commit")
+  })
+
+  it("is not what a base branch that is nowhere is told as", async () => {
+    const failure = await refusalOf({
+      git: {
+        ...unchanged,
+        hasRef: () => Effect.succeed(false),
+        hasCommitsNotIn: () => Effect.fail(broke("git rev-list")),
+      },
+    })
+    expect(failure.stderr).toBe(
+      "Nothing to commit: no files changed. Runbooks found no branch main in this repository, neither origin's copy nor a local one, so it has no commits to compare with it. Check Base Branch.",
+    )
+  })
+
+  it("is not what a repository with no commit yet is told as", async () => {
+    const failure = await refusalOf({
+      git: {
+        ...unchanged,
+        hasRef: (_folder, ref) => Effect.succeed(ref !== "HEAD"),
+        hasCommitsNotIn: () => Effect.fail(broke("git rev-list")),
+      },
+    })
+    expect(failure.stderr).toBe(
+      "Nothing to commit: no files changed, and there are no commits that main doesn't already have.",
+    )
+  })
+
+  it("stages nothing where git can't say which folders are repositories of their own", async () => {
+    let asked = 0
+    const staged: string[] = []
+    const failure = await refusalOf({
+      git: {
+        ...unchanged,
+        status: () =>
+          asked++ === 0
+            ? Effect.fail(broke("git status"))
+            : Effect.succeed([
+                { path: "file.txt", status: "A" },
+                { path: "sub/", status: "??" },
+              ]),
+        stageAll: () => Effect.sync(() => void staged.push("stageAll")),
+        createBranch: () => Effect.void,
+        commit: () => Effect.void,
+        push: () => Effect.void,
+      },
+    })
+    expect(staged).toEqual([])
+    expect(failure.stderr).toContain("git status failed:\nfatal: revision walk setup failed")
+  })
+
+  it("stages nothing where git can't say which branch is checked out", async () => {
+    const staged: string[] = []
+    const failure = await refusalOf({
+      git: {
+        ...unchanged,
+        getCurrentBranch: () => Effect.fail(broke("git rev-parse")),
+        stageAll: () => Effect.sync(() => void staged.push("stageAll")),
+        hasCommitsNotIn: () => Effect.succeed(true),
+        hasCommitsNotOnRemote: () => Effect.succeed(false),
+      },
+    })
+    expect(failure.stderr).toContain("git rev-parse failed:\nfatal: revision walk setup failed")
+    expect(staged).toEqual([])
+  })
+
+  it("is not told as a missing origin where git can't read the origin", async () => {
+    const failure = await refusalOf(
+      { git: { getRemoteUrl: () => Effect.fail(broke("git remote get-url origin")) } },
+      "merge",
+    )
+    expect(failure.stderr).toContain(
+      "git remote get-url origin failed:\nfatal: revision walk setup failed",
+    )
+    expect(failure.stderr).not.toContain("no origin remote")
+  })
+
+  it("is told as a missing origin where git says there is no such remote", async () => {
+    const failure = await refusalOf(
+      {
+        git: {
+          getRemoteUrl: () =>
+            Effect.fail(
+              new GitError({
+                command: "git remote get-url origin",
+                stderr: "error: No such remote 'origin'",
+                exitCode: 2,
+              }),
+            ),
+        },
+      },
+      "merge",
+    )
+    expect(failure.stderr).toContain("This repository has no origin remote")
   })
 })

@@ -1,3 +1,4 @@
+import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/providers"
 import { Clock, Effect, Option, Queue, Redacted, Schema, Stream } from "effect"
 import {
   type BlockId,
@@ -10,16 +11,26 @@ import {
 import { withFullStop } from "@runbooks/core/cut-text"
 import { isSafeShellWord, namedWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
-import { ended, type GitFailure, gitFailureOf, lastLineOf } from "@runbooks/core/domain/git/failure"
+import {
+  ended,
+  type GitFailure,
+  gitFailureOf,
+  isNoOrigin,
+  lastLineOf,
+} from "@runbooks/core/domain/git/failure"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import {
-  createMergeRequest,
-  createPullRequest,
   deleteBranch,
   type CreatePullRequestParams,
-  type OpenedPullRequest,
+  couldNotStart,
+  gitUnreadIn,
+  openRequest,
 } from "@runbooks/core/domain/git/operations"
-import { type VariablesToken, variablesTokens } from "@runbooks/core/domain/git/token-host"
+import {
+  heldTokens,
+  type VariablesToken,
+  variablesTokens,
+} from "@runbooks/core/domain/git/token-host"
 import { isHttpRemoteUrl } from "@runbooks/core/domain/git/url"
 import {
   certificateFailureText,
@@ -53,31 +64,22 @@ import {
   ownerRepoOf,
   providerByOrigin,
   providerOf,
-  TOKEN_VARIABLES,
   tokenNames,
   variableTokenFor,
 } from "./origin.ts"
-import {
-  bodyOf,
-  fieldsFor,
-  formNoun,
-  isSet,
-  listOf,
-  MAX_BRANCH_CHARS,
-  NOUN,
-  type Provider,
-  textOf,
-} from "./fields.ts"
+import { bodyOf, fieldsFor, formNoun, isSet, listOf, MAX_BRANCH_CHARS, textOf } from "./fields.ts"
 
-const branchThere = (branch: string, current: string, noun: string): string => {
+const branchThere = (branch: string, current: string | undefined, noun: string): string => {
   const named = namedWord(branch, MAX_BRANCH_CHARS)
   const on =
-    current === "" || current === "HEAD"
-      ? "has no branch checked out"
-      : `is on ${namedWord(current, MAX_BRANCH_CHARS)}`
+    current === undefined
+      ? ""
+      : current === "" || current === "HEAD"
+        ? ", which has no branch checked out"
+        : `, which is on ${namedWord(current, MAX_BRANCH_CHARS)}`
   const command = isSafeShellWord(branch) ? ` (git switch ${shellWord(branch)})` : ""
   return (
-    `${named} is already a branch in the repository, which ${on}. ` +
+    `${named} is already a branch in the repository${on}. ` +
     `To add changes to the ${noun} open from ${named}, as Git Push does, check out ${named} in the repository${command}, then run this block again. ` +
     `To open a new ${noun}, set Replace Existing Branch to delete ${named} first, or choose another Branch Name.`
   )
@@ -137,7 +139,7 @@ const runProviderOf = (
   tokens: ReadonlyArray<VariablesToken>,
 ) => {
   const named = providerOf(p, input.gitCredential)
-  if (named !== undefined) return Effect.succeed<Provider | undefined>(named)
+  if (named !== undefined) return Effect.succeed<GitProvider | undefined>(named)
   const [one, two] = [...new Set(tokens.map((token) => token.provider))]
   if (one === undefined)
     return Effect.fail(
@@ -145,11 +147,11 @@ const runProviderOf = (
         `This block has no ${tokenNames("github", "gitlab")}. Name the block that signs in to GitHub or GitLab in \`envFrom\`, such as envFrom={["github"]}, or set provider="github" or provider="gitlab".`,
       ),
     )
-  return Effect.succeed<Provider | undefined>(two === undefined ? one : undefined)
+  return Effect.succeed<GitProvider | undefined>(two === undefined ? one : undefined)
 }
 
 const credentialOf = (
-  provider: Provider,
+  provider: GitProvider,
   input: PullRequestInput,
   tokens: ReadonlyArray<VariablesToken>,
   remoteUrl: string,
@@ -173,14 +175,14 @@ const credentialOf = (
   })
 
 const credentialFor = (
-  provider: Provider,
+  provider: GitProvider,
   input: PullRequestInput,
   tokens: ReadonlyArray<VariablesToken>,
   remoteUrl: string,
 ) =>
   Effect.gen(function* () {
-    const { name } = TOKEN_VARIABLES[provider]
-    const noun = NOUN[provider].lower
+    const { name } = GIT_PROVIDER_FACTS[provider]
+    const noun = GIT_PROVIDER_FACTS[provider].request.lower
     const credential = yield* credentialOf(provider, input, tokens, remoteUrl)
     if (credential === undefined)
       return yield* failed(
@@ -191,17 +193,17 @@ const credentialFor = (
     )
   })
 
-const REQUEST_PATH = { github: ["pull"], gitlab: ["-", "merge_requests"] } as const
-
 const isRequestOf = (url: string, at: Located): boolean => {
   const page = URL.parse(url)
   const host = URL.parse(`https://${at.host}`)
   if (page === null || host === null) return false
   if (page.hostname.toLowerCase() !== host.hostname.toLowerCase()) return false
   if (page.port !== "" && host.port !== "" && page.port !== host.port) return false
-  const repository = [...at.owner.split("/"), at.repo, ...REQUEST_PATH[at.provider]].map((part) =>
-    part.toLowerCase(),
-  )
+  const repository = [
+    ...at.owner.split("/"),
+    at.repo,
+    ...GIT_PROVIDER_FACTS[at.provider].requestPath,
+  ].map((part) => part.toLowerCase())
   const path = page.pathname
     .toLowerCase()
     .split("/")
@@ -229,14 +231,11 @@ const refuseEndedRequest = (
     const state = yield* Effect.option(requestState(at, number))
     if (Option.isNone(state) || state.value === "open") return
     emit({ _tag: "Findings", findings: { ...earlier.value, ended: state.value } })
-    const noun = NOUN[provider]
+    const noun = GIT_PROVIDER_FACTS[provider].request
     return yield* failed(
-      `${noun.abbrev} ${provider === "gitlab" ? "!" : "#"}${number}, from ${namedWord(branch, MAX_BRANCH_CHARS)}, was ${state.value === "merged" ? "merged" : "closed without being merged"}, so Git Push can't add to it. Nothing was pushed. Empty Branch Name, or enter another, and run again.`,
+      `${noun.abbrev} ${GIT_PROVIDER_FACTS[provider].sign}${number}, from ${namedWord(branch, MAX_BRANCH_CHARS)}, was ${state.value === "merged" ? "merged" : "closed without being merged"}, so Git Push can't add to it. Nothing was pushed. Empty Branch Name, or enter another, and run again.`,
     )
   })
-
-const queryFailed = (repo: string) => () =>
-  failed(`Runbooks could not ask git about the repository at ${repo}.`)
 
 const refuseLinksIntoGit = (repo: string, changes: ReadonlyArray<StatusEntry>) =>
   Effect.gen(function* () {
@@ -265,11 +264,11 @@ const refuseLinksIntoGit = (repo: string, changes: ReadonlyArray<StatusEntry>) =
 type OpenError = GitError | GitHubApiError | GitLabApiError | SpawnError | PullRequestAlreadyOpen
 
 /** Every provider's or git's words the run shows as a warning or an error come through here, but rate-limit and certificate failures, which forge-failure.ts quotes. */
-const reasonOf = (error: OpenError, secret: string): string => {
+const reasonOf = (error: OpenError, secret: string, held: ReadonlyArray<string> = []): string => {
   switch (error._tag) {
     case "GitError":
       return (
-        redactSecrets(error.stderr.trim(), [secret]) ||
+        redactSecrets(error.stderr.trim(), [secret, ...held]) ||
         `${error.command} failed (exit ${error.exitCode}).`
       )
     case "GitHubApiError":
@@ -282,8 +281,24 @@ const reasonOf = (error: OpenError, secret: string): string => {
   }
 }
 
+const reasonIn = (
+  folder: string,
+  error: OpenError,
+  secret: string,
+  held: ReadonlyArray<string>,
+): Effect.Effect<string, never, FileSystem> =>
+  error._tag === "SpawnError"
+    ? couldNotStart(error, folder)
+    : Effect.succeed(reasonOf(error, secret, held))
+
+const unreadIn =
+  (folder: string, lead: string, held: ReadonlyArray<string>) => (error: GitError | SpawnError) =>
+    Effect.flatMap(gitUnreadIn(folder, lead, held)(error), (message) =>
+      Effect.fail(failed(message)),
+    )
+
 interface ApiCall {
-  readonly provider: Provider
+  readonly provider: GitProvider
   readonly credential: Bound
   readonly branch: string
   readonly trust: Option.Option<SystemTrustShape>
@@ -293,7 +308,7 @@ interface ApiCall {
 
 const apiFailure = (error: ForgeApiError, call: ApiCall): TaskFailed | undefined => {
   const { credential, branch } = call
-  const { name } = TOKEN_VARIABLES[call.provider]
+  const { name } = GIT_PROVIDER_FACTS[call.provider]
   const token = credential.from
   const at = `${name} at ${credential.host}`
   const again = `run this block again with Branch Name ${branch}`
@@ -336,20 +351,20 @@ const apiFailure = (error: ForgeApiError, call: ApiCall): TaskFailed | undefined
 
 const notAdopted = (
   error: PullRequestAlreadyOpen,
-  provider: Provider,
+  provider: GitProvider,
   branch: string,
   base: string,
   repository: string,
   secret: string,
 ): string => {
-  const { lower } = NOUN[provider]
+  const { lower } = GIT_PROVIDER_FACTS[provider].request
   const { lookup } = error
   const failure = lookup._tag === "Failed" ? reasonOf(lookup.error, secret) : ""
   const why =
     lookup._tag === "NotFound"
       ? `Runbooks found no ${lower} open from ${branch} in ${repository} into ${base}, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name.`
       : `Runbooks could not look it up, so this block has no outputs: ${withFullStop(failure)} Run this block again with Branch Name ${branch} to look again.`
-  return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${TOKEN_VARIABLES[provider].name} said: ${reasonOf(error, secret)})`
+  return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${GIT_PROVIDER_FACTS[provider].name} said: ${reasonOf(error, secret)})`
 }
 
 const pullRequest = (
@@ -363,7 +378,7 @@ const pullRequest = (
     const repo = repository.path
     const tokens = variablesTokens(input.env, input.envSources)
     const decided = yield* runProviderOf(p, input, tokens)
-    const named = decided === undefined ? formNoun(p.provider) : NOUN[decided]
+    const named = decided === undefined ? formNoun(p.provider) : GIT_PROVIDER_FACTS[decided].request
     const names = fieldsFor(formNoun(p.provider).abbrev)
     const { values } = input
 
@@ -379,18 +394,27 @@ const pullRequest = (
       )
 
     const gitClient = yield* GitClient
+    const held = heldTokens(input)
     const remoteUrl = yield* gitClient
       .getRemoteUrl(repo)
       .pipe(
-        Effect.mapError(() =>
-          failed(
-            `The repository at ${repo} has no origin remote, so there is no ${named.lower} to open. Add an origin that points at the repository on your ${decided === undefined ? "GitHub or GitLab" : TOKEN_VARIABLES[decided].name} host.`,
-          ),
+        Effect.catch((error) =>
+          isNoOrigin(error)
+            ? Effect.fail(
+                failed(
+                  `The repository at ${repo} has no origin remote, so there is no ${named.lower} to open. Add an origin that points at the repository on your ${decided === undefined ? "GitHub or GitLab" : GIT_PROVIDER_FACTS[decided].name} host.`,
+                ),
+              )
+            : unreadIn(
+                repo,
+                `Runbooks could not read the origin of the repository at ${repo}, so nothing was committed.`,
+                held,
+              )(error),
         ),
       )
     const provider =
       decided ?? (yield* providerByOrigin(tokens, remoteUrl).pipe(Effect.mapError(refusalFailed)))
-    const noun = NOUN[provider]
+    const noun = GIT_PROVIDER_FACTS[provider].request
     const credential = yield* credentialFor(provider, input, tokens, remoteUrl)
     const ownerRepo = yield* ownerRepoOf(provider, remoteUrl, credential.host).pipe(
       Effect.mapError(refusalFailed),
@@ -423,20 +447,44 @@ const pullRequest = (
 
     const changes = yield* gitClient
       .status(repo)
-      .pipe(Effect.mapError((error) => failed(reasonOf(error, credential.token))))
+      .pipe(
+        Effect.catch((error) =>
+          Effect.flatMap(reasonIn(repo, error, credential.token, held), (reason) =>
+            Effect.fail(failed(reason)),
+          ),
+        ),
+      )
     yield* refuseLinksIntoGit(repo, changes)
 
     if (
       isSet(values, names.replaceExistingBranch) &&
-      (yield* gitClient.hasLocalBranch(repo, branch).pipe(Effect.mapError(queryFailed(repo))))
+      (yield* gitClient
+        .hasLocalBranch(repo, branch)
+        .pipe(
+          Effect.catch(
+            unreadIn(repo, `Runbooks could not ask git about the repository at ${repo}.`, held),
+          ),
+        ))
     ) {
-      const current = yield* gitClient.getCurrentBranch(repo).pipe(Effect.orElseSucceed(() => ""))
+      const current = yield* gitClient
+        .getCurrentBranch(repo)
+        .pipe(
+          Effect.catch(
+            unreadIn(
+              repo,
+              "Runbooks could not read which branch is checked out, so it deleted nothing and committed nothing.",
+              held,
+            ),
+          ),
+        )
       if (current !== branch) {
         say(`Deleting the local branch ${branch}…`)
         yield* deleteBranch(repo, branch).pipe(
-          Effect.mapError((error) =>
-            failed(
-              `Runbooks could not delete the local branch ${branch}: ${reasonOf(error, credential.token)}`,
+          Effect.catch((error) =>
+            Effect.flatMap(reasonIn(repo, error, credential.token, held), (reason) =>
+              Effect.fail(
+                failed(`Runbooks could not delete the local branch ${branch}: ${reason}`),
+              ),
             ),
           ),
         )
@@ -460,16 +508,9 @@ const pullRequest = (
       `Opening a ${noun.lower} on ${credential.host} for ${ownerRepo.owner}/${ownerRepo.repo}, from ${branch} into ${base}`,
     )
     const trust = yield* Effect.serviceOption(SystemTrust)
-    const unsecret = (text: string) => redactSecrets(text, [credential.token])
+    const unsecret = (text: string) => redactSecrets(text, [credential.token, ...held])
     const progress = (line: string) => say(unsecret(line))
-    const opened: Effect.Effect<
-      OpenedPullRequest,
-      OpenError,
-      GitClient | GitHubClient | GitLabClient | FileSystem
-    > =
-      provider === "github"
-        ? createPullRequest(credential.token, params, progress)
-        : createMergeRequest(credential.token, params, progress)
+    const opened = openRequest(provider, credential.token, params, progress)
     return yield* opened.pipe(
       Effect.map((request): ReadonlyArray<Event> => {
         const url = unsecret(request.url)
@@ -486,7 +527,7 @@ const pullRequest = (
             },
           },
           log(
-            `${!request.alreadyOpen ? "Opened" : request.changed ? "Updated" : "No change to"} ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${url}`,
+            `${!request.alreadyOpen ? "Opened" : request.changed ? "Updated" : "No change to"} ${noun.lower} ${GIT_PROVIDER_FACTS[provider].sign}${request.number}: ${url}`,
           ),
           { _tag: "Output", key: "PR_ID", value: String(request.number) },
           { _tag: "Output", key: "PR_URL", value: url },
@@ -526,10 +567,11 @@ const pullRequest = (
         if (error._tag === "GitError") {
           const failure = gitFailureOf(error)
           if (isBranchExists(failure))
-            return gitClient.getCurrentBranch(repo).pipe(
-              Effect.orElseSucceed(() => ""),
+            return Effect.option(gitClient.getCurrentBranch(repo)).pipe(
               Effect.flatMap((current) =>
-                Effect.fail(failed(branchThere(branch, current, noun.lower))),
+                Effect.fail(
+                  failed(branchThere(branch, Option.getOrUndefined(current), noun.lower)),
+                ),
               ),
             )
           const refusal = isHttpRemoteUrl(remoteUrl)
@@ -547,7 +589,7 @@ const pullRequest = (
               )
             : undefined
           if (refusal !== undefined) {
-            const said = quoted(lastLineOf(error), credential.token)
+            const said = quoted(redactSecrets(lastLineOf(error), held), credential.token)
             return Effect.fail(
               new TaskFailed({
                 message: `Git could not push ${branch} to origin${ended(said)} ${refusal.text}`,
@@ -556,7 +598,9 @@ const pullRequest = (
             )
           }
         }
-        return Effect.fail(failed(reasonOf(error, credential.token)))
+        return Effect.flatMap(reasonIn(repo, error, credential.token, held), (reason) =>
+          Effect.fail(failed(reason)),
+        )
       }),
       Effect.tapError(() =>
         gitClient.getCurrentBranch(repo).pipe(
