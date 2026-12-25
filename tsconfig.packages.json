@@ -19,6 +19,7 @@
       // by relative path; these are for the tests in scripts/, which open it beside the registry.
       "@runbooks/app-renderer/app": ["./packages/app-renderer/src/app.tsx"],
       "@runbooks/app-renderer/blockLink": ["./packages/app-renderer/src/blockLink.tsx"],
+      "@runbooks/app-renderer/files/checkout": ["./packages/app-renderer/src/files/checkout.tsx"],
       "@runbooks/app-renderer/logDownload": ["./packages/app-renderer/src/logs/download.ts"],
       "@runbooks/app-renderer/windowCommands": [
         "./packages/app-renderer/src/palette/windowCommands.ts"

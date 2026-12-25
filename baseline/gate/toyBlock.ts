@@ -47,6 +47,7 @@ export const UNIT_TESTS = [
 export const LEFT_OUT = {
   readNoToy: [
     "scripts/apt-tries.test.ts",
+    "scripts/author-text/gitAddressLink.test.ts",
     "scripts/bun-install.test.ts",
     "scripts/oxlint-plugin.test.ts",
     "scripts/plugins/lock.test.ts",
