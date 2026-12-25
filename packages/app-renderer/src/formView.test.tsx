@@ -1993,12 +1993,13 @@ describe("FormView's sections and resets", () => {
       await user.tab()
       reached.push(document.activeElement)
     }
-    expect(reached).toEqual([
+    const inOrder: typeof reached = [
       resetBucket,
       box("Bucket Name"),
       screen.getByRole("checkbox", { name: "Public" }),
       resetPublic,
-    ])
+    ]
+    expect(reached.map((stop) => inOrder.indexOf(stop))).toEqual([0, 1, 2, 3])
   })
 })
 

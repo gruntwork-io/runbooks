@@ -72,7 +72,9 @@ describe("landing on a step", () => {
       "said",
     ])
     expect([...document.querySelectorAll("details")].map((each) => each.open)).toEqual([true, true])
-    expect([document.activeElement, jumped]).toEqual([step, [step]])
+    expect(document.activeElement).toBe(step)
+    expect(jumped).toHaveLength(1)
+    expect(jumped[0]).toBe(step)
   })
 
   it("lends the step the focus only while it has it", () => {
@@ -91,7 +93,8 @@ describe("landing on a step", () => {
     landOnTrust(published())
     stop()
     expect(log).toEqual(["runbook back", "scrolled", "flash 3px solid var(--color-warning) -3px"])
-    expect([document.activeElement, jumps]).toEqual([document.querySelector("section"), 0])
+    expect(document.activeElement).toBe(document.querySelector("section"))
+    expect(jumps).toBe(0)
   })
 
   it("does nothing more for a step or a notice the page doesn't hold", () => {
@@ -141,7 +144,9 @@ describe("landing on a heading", () => {
       "flash 3px solid var(--color-info) -3px",
     ])
     expect([...document.querySelectorAll("details")].map((each) => each.open)).toEqual([true, true])
-    expect([document.activeElement, jumped]).toEqual([heading, [heading]])
+    expect(document.activeElement).toBe(heading)
+    expect(jumped).toHaveLength(1)
+    expect(jumped[0]).toBe(heading)
   })
 
   it.each([
@@ -214,6 +219,9 @@ describe("landing on a heading", () => {
     scroller.scrollTop = 200
     const jumped = told(() => landOnHeading(paged(), { id: "h", level: 2, text: "Here" }))
     const target = document.querySelector(focused)!
-    expect([scroller.scrollTop, document.activeElement, jumped]).toEqual([0, target, [target]])
+    expect(scroller.scrollTop).toBe(0)
+    expect(document.activeElement).toBe(target)
+    expect(jumped).toHaveLength(1)
+    expect(jumped[0]).toBe(target)
   })
 })

@@ -572,9 +572,8 @@ describe("the session menu", () => {
     const user = userEvent.setup()
     await barOf(renaming(), { name: "brave-badger" }, { folder: null })
     await openMenu(user)
-    expect(items().filter((each) => each.getAttribute("aria-disabled") === "true")).toEqual([
-      item("Copy Session Folder Path"),
-    ])
+    const greyed = items().filter((each) => each.getAttribute("aria-disabled") === "true")
+    expect(greyed.map((each) => each.textContent)).toEqual(["Copy Session Folder Path"])
   })
 
   it.each([
@@ -759,7 +758,7 @@ describe("both forms of a path, from the session menu", () => {
     await openMenu(user)
     await WAYS[way](user, name)
     const menu = await offered()
-    expect(screen.getAllByRole("menu")).toEqual([menu])
+    expect(screen.getByRole("menu")).toBe(menu)
     expect(screen.getAllByRole("menuitem").map((each) => each.textContent)).toEqual([
       "Copy path",
       "Copy path quoted for a shell",
@@ -889,7 +888,7 @@ describe("both forms of a path, from the session menu", () => {
     fireEvent.contextMenu(row("Copy Session Folder Path"))
     fireEvent.keyDown(row("Copy Session Folder Path"), { key: "ContextMenu" })
     await act(() => Effect.runPromise(Effect.sleep(20)))
-    expect(screen.getAllByRole("menu")).toEqual([menu])
+    expect(screen.getByRole("menu")).toBe(menu)
     expect(screen.queryByRole("menuitem", { name: "Copy path" })).toBeNull()
   })
 })

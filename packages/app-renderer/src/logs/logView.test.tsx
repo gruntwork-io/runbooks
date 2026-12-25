@@ -981,9 +981,9 @@ describe("a task's log's View Logs bar", () => {
         expect(controls).not.toBeNull()
         expect(document.getElementById(controls!)).toBe(inline)
         await user.click(button("Maximize logs"))
-        expect([...document.querySelectorAll("[id]")].filter(({ id }) => id === controls)).toEqual([
-          inline,
-        ])
+        const named = [...document.querySelectorAll("[id]")].filter(({ id }) => id === controls)
+        expect(named).toHaveLength(1)
+        expect(named[0]).toBe(inline)
       },
       { found: true },
     ))
@@ -1037,7 +1037,7 @@ describe("a task's log's View Logs bar", () => {
     expect(expanded()).toBe("true")
     const controls = bar().getAttribute("aria-controls")
     expect(document.getElementById(controls!)?.textContent).toBe("No logs yet.")
-    expect(screen.getAllByRole("button")).toEqual([bar()])
+    expect(screen.getByRole("button")).toBe(bar())
   })
 
   it("says a run that wrote nothing wrote nothing", () =>

@@ -62,7 +62,8 @@ const announced = async (): Promise<ReadonlyArray<ReadonlyArray<string | null>>>
   const regions = screen.getAllByRole("status")
   expect(regions.map((region) => region.textContent)).toEqual(regions.map(() => ""))
   await inReact(() => Effect.runPromise(Effect.sleep(ANNOUNCED_AFTER_MILLIS)))
-  expect(screen.getAllByRole("status")).toEqual(regions)
+  const now = screen.getAllByRole("status")
+  expect(now.map((region) => regions.indexOf(region))).toEqual([...regions.keys()])
   return regions.map((region) => Array.from(region.querySelectorAll("p"), (p) => p.textContent))
 }
 afterEach(cleanup)

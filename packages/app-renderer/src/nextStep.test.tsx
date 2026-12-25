@@ -367,7 +367,8 @@ describe("Ctrl+J", () => {
     const field = document.body.appendChild(document.createElement("input"))
     await userEvent.setup().type(field, "typed")
     expect(press()).toBe(true)
-    expect([focused(), field.value]).toEqual([frame("one"), "typed"])
+    expect(focused()).toBe(frame("one"))
+    expect(field.value).toBe("typed")
   })
 
   it("asks for the focus ring, which a click does not", async () => {

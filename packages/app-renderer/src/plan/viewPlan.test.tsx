@@ -1013,7 +1013,8 @@ describe("ViewPlan", () => {
 
       it("is a toolbar named for its unit, holding its segments, with only its first a Tab stop", () => {
         renderPlan()
-        expect(within(toolbar(STAGING)).getAllByRole("button")).toEqual(segmentsOf(STAGING))
+        const held = within(toolbar(STAGING)).getAllByRole("button")
+        expect(segmentsOf(STAGING).map((each) => held.indexOf(each))).toEqual([...held.keys()])
         expect(segmentsOf(STAGING).map((s) => s.getAttribute("tabindex"))).toEqual([
           "0",
           "-1",
@@ -1417,7 +1418,7 @@ describe("ViewPlan", () => {
 
       await user.click(run)
       expect(run.getAttribute("aria-expanded")).toBe("false")
-      expect(within(list).getAllByRole("button")).toEqual([run])
+      expect(within(list).getByRole("button")).toBe(run)
     })
 
     it("points an open run at the list of its instances, and a closed one at nothing", async () => {
@@ -1508,10 +1509,7 @@ describe("ViewPlan", () => {
       }
       return { totals: unit.counts, units: [unit] }
     }
-    const selectedTab = (unit: HTMLElement) =>
-      within(unit)
-        .getAllByRole("tab")
-        .filter((tab) => tab.getAttribute("aria-selected") === "true")
+    const selectedTab = (unit: HTMLElement) => within(unit).getByRole("tab", { selected: true })
     const current = (unit: HTMLElement) =>
       within(within(unit).getByRole("navigation"))
         .getAllByRole("button")
@@ -1533,7 +1531,7 @@ describe("ViewPlan", () => {
     it("opens on the most destructive tab, marked for the eye and for a screen reader", () => {
       renderPlan(rbac(), [])
       const unit = detail("platform/rbac")
-      expect(selectedTab(unit)).toEqual([tabOf(unit, "1 to destroy")])
+      expect(selectedTab(unit)).toBe(tabOf(unit, "1 to destroy"))
       for (const tab of within(unit).getAllByRole("tab")) {
         const selected = tab === tabOf(unit, "1 to destroy")
         expect(tab.getAttribute("aria-selected")).toBe(String(selected))
@@ -1594,7 +1592,7 @@ describe("ViewPlan", () => {
       const { user } = renderPlan(rbac(), [])
       const unit = detail("platform/rbac")
       await user.click(tabOf(unit, "24 to create"))
-      expect(selectedTab(unit)).toEqual([tabOf(unit, "24 to create")])
+      expect(selectedTab(unit)).toBe(tabOf(unit, "24 to create"))
       expect(current(unit)).toEqual(['role_assignment["team-0"]'])
       expect(tofuLines()[0]).toBe('  # terraform_data.role_assignment["team-0"] will be created')
 
@@ -1727,14 +1725,14 @@ describe("ViewPlan", () => {
       expect(current(unit)).toEqual(["role_definitionterraform_data"])
 
       unit = await openUnit(user, "subscriptions/dev")
-      expect(selectedTab(unit)).toEqual([tabOf(unit, "1 to destroy")])
+      expect(selectedTab(unit)).toBe(tabOf(unit, "1 to destroy"))
       await user.click(tabOf(unit, "1 to change"))
 
       unit = await openUnit(user, "subscriptions/staging")
-      expect(selectedTab(unit)).toEqual([tabOf(unit, "2 to change")])
+      expect(selectedTab(unit)).toBe(tabOf(unit, "2 to change"))
       expect(current(unit)).toEqual(["federated_credentialterraform_data"])
       unit = await openUnit(user, "subscriptions/dev")
-      expect(selectedTab(unit)).toEqual([tabOf(unit, "1 to change")])
+      expect(selectedTab(unit)).toBe(tabOf(unit, "1 to change"))
     })
 
     it("signs each output as OpenTofu does: + to create, ~ to update, - to destroy", async () => {
@@ -1760,7 +1758,7 @@ describe("ViewPlan", () => {
       )
       const unit = detail("live/outputs")
       expect(tabNames(unit)).toEqual(["3 outputs"])
-      expect(selectedTab(unit)).toEqual([tabOf(unit, "3 outputs")])
+      expect(selectedTab(unit)).toBe(tabOf(unit, "3 outputs"))
       expect(textOf(unit)).not.toMatch(/No resource in this unit changes/)
       const items = within(within(unit).getByRole("list", { name: "Outputs of live/outputs" }))
         .getAllByRole("listitem")
