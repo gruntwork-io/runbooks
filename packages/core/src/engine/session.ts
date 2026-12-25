@@ -3026,7 +3026,15 @@ const openSession = Effect.fnUntraced(function* (
     return [{ _tag: "RunbookOnDiskChanged", ...(now === undefined ? {} : { runbookOnDisk: now }) }]
   }
 
+  const reloadView = () => ({
+    ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
+    ...(options.reloadsOnSave ? { reloadsOnSave: true as const } : {}),
+    ...(runbookOnDiskShown === undefined ? {} : { runbookOnDisk: runbookOnDiskShown }),
+    ...(unwatched === undefined ? {} : { unwatched }),
+  })
+
   let reloading = false
+  const isReloading = () => reloading
 
   const startingOver = new Set<BlockId>()
 
@@ -3040,7 +3048,7 @@ const openSession = Effect.fnUntraced(function* (
         checkingSignIns(block) !== undefined ||
         records.get(slot.index)?.nextFiles?.shown._tag === "Rendering" ||
         startingOver.has(block) ||
-        (reloading && runbook().credentialSlotAt.has(slot.index)))
+        (isReloading() && runbook().credentialSlotAt.has(slot.index)))
     )
   }
 
@@ -3049,7 +3057,7 @@ const openSession = Effect.fnUntraced(function* (
     if (
       instructionMode() ||
       closing() ||
-      reloading ||
+      isReloading() ||
       slot === undefined ||
       startingOver.has(slot.id)
     )
@@ -4370,10 +4378,7 @@ const openSession = Effect.fnUntraced(function* (
       warnings: runbook().document.warnings,
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
       ...(previousFinished === undefined ? {} : { previousFinished }),
-      ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
-      ...(options.reloadsOnSave ? { reloadsOnSave: true as const } : {}),
-      ...(runbookOnDiskShown === undefined ? {} : { runbookOnDisk: runbookOnDiskShown }),
-      ...(unwatched === undefined ? {} : { unwatched }),
+      ...reloadView(),
       ...saving.view(),
       ...(finishedBy === undefined ? {} : { finished: finishedBy.finished }),
       ...viewTicks(),
