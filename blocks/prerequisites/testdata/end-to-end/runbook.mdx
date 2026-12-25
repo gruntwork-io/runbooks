@@ -1,6 +1,6 @@
 # Prerequisites, end to end
 
-`runbooks test` runs this runbook with its runbook_test.yml (`baseline/step3Fixtures.test.ts`), and the window runs it block by block (`e2e/prerequisites.spec.ts`). Each block checks something Prerequisites promises, so a Prerequisites that breaks one fails the test.
+`runbooks test` runs this runbook with its runbook_test.yml (`baseline/step3Fixtures.test.ts`). Each block checks something Prerequisites promises, so a Prerequisites that breaks one fails the test.
 
 `before` looks for a tool no block has installed yet, so it fails.
 

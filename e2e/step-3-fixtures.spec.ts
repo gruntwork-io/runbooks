@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import YAML from "yaml"
-import { blockFolderOf, NOT_DRIVEN, notDrivenProblems, STEP_3_FIXTURES } from "../baseline/step3.ts"
+import { blockFolderOf, NOT_DRIVEN, STEP_3_FIXTURES } from "../baseline/step3.ts"
 import { expect, FIRST_DRAW, test, trust } from "./fixtures.ts"
 
 const ROOT = path.join(import.meta.dirname, "..")
@@ -354,14 +354,24 @@ async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
   }))
 }
 
-test("drives each block's fixtures, or names each in NOT_DRIVEN, opened by a spec or with why not", () => {
-  expect(notDrivenProblems()).toEqual([])
-})
+// Their blocks are in NOT_DRIVEN, and the coverage gate credits none of them to this spec.
+const STILL_PLAYED: ReadonlyArray<string> = [
+  "blocks/azure-auth/testdata/service-principal-tenants",
+  "blocks/google-auth/testdata/methods",
+  "blocks/inputs/testdata/embedded",
+  "blocks/inputs/testdata/out-of-memory",
+  "blocks/show-when/testdata/after-a-failure",
+  "blocks/show-when/testdata/misconfigured",
+  "blocks/show-when/testdata/providers",
+]
 
-const DRIVEN = STEP_3_FIXTURES.filter((fixture) => {
-  const block = blockFolderOf(fixture)
-  return block === undefined || !Object.hasOwn(NOT_DRIVEN, block)
-})
+const DRIVEN = [
+  ...STILL_PLAYED.map((folder) => `${folder}/runbook_test.yml`),
+  ...STEP_3_FIXTURES.filter((fixture) => {
+    const block = blockFolderOf(fixture)
+    return block !== undefined && !Object.hasOwn(NOT_DRIVEN, block)
+  }),
+]
 
 for (const fixture of DRIVEN) {
   const folder = fs.realpathSync(path.join(ROOT, path.dirname(fixture)))

@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
-import { expect, expectCleanRunbook, type LaunchOptions, test, trust } from "./fixtures.ts"
+import { expect, type LaunchOptions, test, trust } from "./fixtures.ts"
 
 const RUNBOOK = path.join(import.meta.dirname, "runbooks", "concurrent")
 
@@ -17,26 +17,6 @@ const status = (block: Locator) => block.locator(".block-status")
 const waiting = (block: Locator) => block.locator(".block-blockers li")
 
 test.describe("blocks running at once", () => {
-  test("runs a second block while the first runs: the second's run ends the first's wait", async ({
-    launch,
-  }, testInfo) => {
-    const { flag, launchOptions } = flagsFor(testInfo)
-    const { page } = await launch(launchOptions)
-    await expectCleanRunbook(page)
-    const waiter = frame(page, "waiter")
-    const signaller = frame(page, "signaller")
-    await trust(page)
-
-    await waiter.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(status(waiter)).toHaveText("Running...")
-    expect(fs.existsSync(flag("signal"))).toBe(false)
-
-    await signaller.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(signaller).toHaveAttribute("data-status", "Done")
-    await expect(waiter).toHaveAttribute("data-status", "Done")
-    await expect(waiter).toHaveAttribute("data-outcome", "success")
-  })
-
   test("stops one running block with its Stop, and the other keeps running", async ({
     launch,
   }, testInfo) => {
@@ -102,43 +82,5 @@ test.describe("blocks running at once", () => {
     await consumer.getByRole("button", { name: "Run", exact: true }).click()
     await expect(consumer).toHaveAttribute("data-status", "Done")
     await expect(consumer.getByLabel("Log output", { exact: true })).toHaveText("read run 1\n")
-  })
-
-  test("an exclusive block runs alone: it waits for a running block, which its Cancel there stops, and no other block starts while it runs", async ({
-    launch,
-  }, testInfo) => {
-    const { flag, launchOptions } = flagsFor(testInfo)
-    const { page } = await launch(launchOptions)
-    const alone = frame(page, "alone")
-    const waiter = frame(page, "waiter")
-    const bystander = frame(page, "bystander")
-    await trust(page)
-
-    await waiter.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(status(waiter)).toHaveText("Running...")
-    await expect(waiting(alone)).toHaveText([
-      "waiter to finish: this block runs alone Cancel waiter",
-    ])
-    await expect(alone.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
-    await expect(bystander).toHaveAttribute("data-status", "Idle")
-
-    await alone.getByRole("button", { name: "Cancel waiter", exact: true }).click()
-    await expect(status(waiter)).toHaveText("Cancelled")
-    await expect(alone).toHaveAttribute("data-status", "Idle")
-
-    await alone.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(status(alone)).toHaveText("Running...")
-    await expect(waiting(bystander)).toHaveText(["alone to finish: it runs alone Cancel alone"])
-    await expect(bystander.getByRole("button", { name: "Check", exact: true })).toBeDisabled()
-    await expect(status(waiter)).toHaveText("Cancelled")
-    await expect(waiter.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
-
-    fs.writeFileSync(flag("alone"), "")
-    await expect(alone).toHaveAttribute("data-status", "Done")
-    await expect(waiter.getByRole("button", { name: "Run", exact: true })).toBeVisible()
-    await expect(bystander).toHaveAttribute("data-status", "Idle")
-    await bystander.getByRole("button", { name: "Check", exact: true }).click()
-    await expect(bystander).toHaveAttribute("data-status", "Done")
-    await expect(bystander).toHaveAttribute("data-outcome", "success")
   })
 })

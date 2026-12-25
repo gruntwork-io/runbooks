@@ -118,35 +118,6 @@ test.describe("Command in the window", () => {
     },
   )
 
-  test("says messages' own words in the status line: successMessage and failMessage, filled from the form, which they don't wait for", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("messages")] })
-    await expectCleanRunbook(page)
-    const who = page.locator("#runbook-block-who")
-    const greet = page.locator("#runbook-block-greet")
-    const fails = page.locator("#runbook-block-fails")
-    await trust(page)
-
-    await expect(greet).toHaveAttribute("data-status", "Idle")
-    await expect(fails).toHaveAttribute("data-status", "Idle")
-
-    await who.getByRole("textbox", { name: "Name" }).fill("Ada")
-    await who.getByRole("textbox", { name: "Token" }).fill("tok-FAKE-e2e-77")
-    await who.getByRole("button", { name: "Submit", exact: true }).click()
-    await expect(who).toHaveAttribute("data-status", "Done")
-
-    await greet.getByRole("button", { name: "Run" }).click()
-    await expect(greet).toHaveAttribute("data-status", "Done")
-    await expect(greet.locator(".block-status")).toHaveText("Greeted Ada with <redacted>")
-    await expect(greet.locator(".block-status strong")).toHaveText("Ada")
-    await expect(page.getByText("tok-FAKE-e2e-77")).toHaveCount(0)
-
-    await fails.getByRole("button", { name: "Run" }).click()
-    await expect(fails).toHaveAttribute("data-status", "Failed")
-    await expect(fails.locator(".block-status")).toHaveText("Could not greet Ada: read the log")
-  })
-
   test("shows its next run before Run: its script, and its env as a run would get it, following the form; Run runs what it shows; a sensitive value never shows, but a run gets it", async ({
     launch,
   }) => {

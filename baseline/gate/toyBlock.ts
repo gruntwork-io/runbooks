@@ -448,7 +448,7 @@ async function inTheWindow(
       "e2e/test-results/toy-block",
       "step-3-fixtures.spec.ts",
       "--grep",
-      [...folders, "drives each block's fixtures"].join("|"),
+      folders.join("|"),
       "--reporter=list,json",
     ],
     signal,

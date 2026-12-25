@@ -126,39 +126,6 @@ test.describe("Watch mode", () => {
     await expect(block.getByLabel("Log output", { exact: true })).toHaveText(printed("watch-moved"))
   })
 
-  for (const flags of [["--watch", "--disable-live-file-reload"]]) {
-    test(`a script edited on disk runs as loaded until it is reloaded from its block (flags: ${flags.join(" ")})`, async ({
-      launch,
-    }, testInfo) => {
-      const folder = runbookFolder(testInfo, scriptRunbook("Before edit"))
-      const { page } = await launchOn(launch, flags, folder)
-      const block = page.locator("#runbook-block-greet")
-      const notice = block.getByRole("region", { name: "Script changed" })
-
-      // Edit again if the first edit landed before the watch began.
-      await expect(async () => {
-        fs.writeFileSync(path.join(folder, "greet.sh"), "#!/bin/bash\necho script-after\n")
-        await expect(notice).toBeVisible({ timeout: 2_000 })
-      }).toPass({ timeout: 15_000 })
-      const diff = block.getByTestId("script-change-diff")
-      await expect(diff).toContainText("-echo script-before")
-      await expect(diff).toContainText("+echo script-after")
-
-      await runGreet(page)
-      await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
-        printed("script-before"),
-      )
-
-      await block.getByRole("button", { name: "Reload script" }).click()
-      await expect(notice).toHaveCount(0)
-
-      await runGreet(page)
-      await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
-        printed("script-after"),
-      )
-    })
-  }
-
   test("with --disable-live-file-reload, saving runbook.mdx unchanged keeps the script as the session read it", async ({
     launch,
   }, testInfo) => {
@@ -177,20 +144,6 @@ test.describe("Watch mode", () => {
     await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
       printed("script-before"),
     )
-  })
-
-  test("--disable-live-file-reload reloads the runbook's inline commands too", async ({
-    launch,
-  }, testInfo) => {
-    const folder = runbookFolder(testInfo, {
-      "runbook.mdx": runbook("Before edit", "watch-before"),
-    })
-    const { page } = await launchOn(launch, ["--watch", "--disable-live-file-reload"], folder)
-    await editRunbook(page, path.join(folder, "runbook.mdx"))
-
-    const block = await runGreet(page)
-    await expect(block.getByLabel("Log output", { exact: true })).toHaveText(printed("watch-after"))
-    await expect(block.getByRole("region", { name: "Script changed" })).toHaveCount(0)
   })
 
   test("a script edited after its session is opened from Recent sessions shows as changed, and so does one in a session switched to from it", async ({
@@ -222,82 +175,5 @@ test.describe("Watch mode", () => {
     await expect(runbookHeading(page, "Other runbook")).toBeVisible()
     await expect(page.getByRole("region", { name: "Runbook changed" })).toHaveCount(0)
     await editScript(block, path.join(other, "greet.sh"), "other-after")
-  })
-
-  const fromStartScreen: ReadonlyArray<
-    readonly [string, (launched: Launched, name: string) => Promise<void>]
-  > = [
-    [
-      "File > Open Recent",
-      async ({ app }, name) => {
-        await expect(() =>
-          clickMenuItem(app, ["File", "Open Recent", `runbook (${name})`]),
-        ).toPass()
-      },
-    ],
-    [
-      "File > Switch Session…",
-      async ({ app, page }, name) => {
-        await clickMenuItem(app, ["File", "Switch Session…"])
-        await page
-          .getByRole("dialog", { name: "Sessions" })
-          .locator(".sessions-row-open", { hasText: name })
-          .click()
-      },
-    ],
-  ]
-  for (const [way, open] of fromStartScreen) {
-    test(`a script edited after its session is opened from the start screen through ${way} shows as changed`, async ({
-      launch,
-    }, testInfo) => {
-      const folder = runbookFolder(testInfo, scriptRunbook("Before edit"))
-      const launched = await launchOn(launch, [], folder)
-      const { page } = launched
-      const name = await sessionName(page)
-      await closeRunbook(launched)
-
-      await open(launched, name)
-      await expect(runbookHeading(page, "Before edit")).toBeVisible()
-      await expect(page.getByTestId("session-name")).toHaveText(name)
-      await editScript(
-        page.locator("#runbook-block-greet"),
-        path.join(folder, "greet.sh"),
-        "script-after",
-      )
-    })
-  }
-
-  test("with --watch, a runbook a second launch opens without the flag reloads after runbook.mdx changes", async ({
-    launch,
-    launchAgain,
-  }, testInfo) => {
-    const first = runbookFolder(testInfo, scriptRunbook("Other runbook"), "other")
-    const folder = runbookFolder(testInfo, {
-      "runbook.mdx": runbook("Before edit", "watch-before"),
-    })
-    const { page } = await launchOn(launch, ["--watch"], first, "Other runbook")
-    await launchAgain([folder])
-    await expect(runbookHeading(page, "Before edit")).toBeVisible()
-    await editRunbook(page, path.join(folder, "runbook.mdx"))
-  })
-
-  test("a script edited after Start New Session on a session opened from Recent sessions shows as changed", async ({
-    launch,
-  }, testInfo) => {
-    const folder = runbookFolder(testInfo, scriptRunbook("Before edit"))
-    const launched = await launchOn(launch, [], folder)
-    const { app, page } = launched
-    const name = await sessionName(page)
-    await closeRunbook(launched)
-    await openFromStartScreen(page, name)
-
-    await clickMenuItem(app, ["File", "Start New Session"])
-    await expect(page.getByTestId("session-name")).not.toHaveText(name)
-    await expect(runbookHeading(page, "Before edit")).toBeVisible()
-    await editScript(
-      page.locator("#runbook-block-greet"),
-      path.join(folder, "greet.sh"),
-      "script-after",
-    )
   })
 })

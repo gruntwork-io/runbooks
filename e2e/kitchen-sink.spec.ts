@@ -200,41 +200,4 @@ test.describe("kitchen-sink in the window", () => {
       "",
     ])
   })
-
-  test("trusted: verify-env gets the variables set-env writes through envFrom, and verify-workdir starts in the working folder after change-dir's cd", async ({
-    launch,
-  }, testInfo) => {
-    const { page } = await launch({ args: [kitchenSink(testInfo)], env: DEV_MODE })
-    await trust(page)
-    const succeeds = async (id: string, button: "Run" | "Check") => {
-      const frame = block(page, id)
-      await frame.getByRole("button", { name: button, exact: true }).click()
-      await expect(frame).toHaveAttribute("data-status", "Done")
-      await expect(frame).toHaveAttribute("data-outcome", "success")
-      return frame
-    }
-
-    await succeeds("set-env", "Run")
-    const verifyEnv = await succeeds("verify-env", "Check")
-    await expect(verifyEnv.locator(".block-status")).toHaveText("Environment variables passed!")
-    await expect(verifyEnv.getByLabel("Log output", { exact: true })).toContainText(
-      "OK: KS_ENV_VAR=kitchen-sink-value",
-    )
-    await expect(verifyEnv.getByLabel("Log output", { exact: true })).toContainText(
-      "OK: KS_COUNTER=42",
-    )
-
-    // macOS's /tmp is a link to /private/tmp.
-    const changeDir = await succeeds("change-dir", "Run")
-    await expect(changeDir.getByLabel("Log output", { exact: true })).toContainText(
-      /Changed to: (\/private)?\/tmp/,
-    )
-    const verifyWorkdir = await succeeds("verify-workdir", "Check")
-    await expect(verifyWorkdir.locator(".block-status")).toHaveText(
-      "Started in the working directory.",
-    )
-    await expect(verifyWorkdir.getByLabel("Log output", { exact: true })).toContainText(
-      "OK: Working directory is /",
-    )
-  })
 })

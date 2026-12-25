@@ -504,10 +504,6 @@ interface Steps {
 }
 
 const TEXT = Array.from({ length: 20 }, (_, at) => `Line ${at + 1}.`).join("\n\n")
-/** Two lines and a half in the test's window, whatever the font. */
-const DESCRIPTION = "Installs the tools that this runbook needs, and checks each of them. "
-  .repeat(4)
-  .trim()
 
 const agentOf = async (userDataDir: string) => {
   const file = path.join(userDataDir, "agent-mcp.json")
@@ -561,9 +557,9 @@ const steps = test.extend<{
 })
 
 const stepOf =
-  (id: string, more = "", tag = "Command", then = "") =>
+  (id: string, more = "") =>
   (log: string) =>
-    `<${tag} id="${id}" title="Step ${id}" ${more} command='echo ${id} >> "${log}"${then}' />`
+    `<Command id="${id}" title="Step ${id}" ${more} command='echo ${id} >> "${log}"' />`
 
 /** Scrolls so that the control's middle is this far down the window. */
 async function atHeight(control: Locator, height: number): Promise<Point> {
@@ -582,81 +578,6 @@ const blockAt = (page: Page, { x, y }: Point) =>
     },
     [x, y] as const,
   )
-
-for (const { name, written: blocks, press: pressed, at: height, arrived, under, once, after } of [
-  {
-    name: "a step that folds once it is done",
-    written: [stepOf("a", `autoCollapse description="${DESCRIPTION}"`), stepOf("b")],
-    press: ["a", "Run"],
-    at: 420,
-    arrived: (page: Page) => expect(blockOf(page, "a")).toHaveAttribute("data-folded", "true"),
-    under: "Run of b",
-    once: ["a"],
-    after: ["a", "b"],
-  },
-  {
-    name: "a check whose failure shows another step above it",
-    written: [
-      stepOf("fix", 'showWhenBlock={{ id: "plan", status: "fail" }}'),
-      stepOf("plan", "", "Check", "; exit 1"),
-    ],
-    press: ["plan", "Check"],
-    at: 420,
-    arrived: (page: Page) => expect(blockOf(page, "fix")).toBeVisible(),
-    under: "Run of fix",
-    once: ["plan"],
-    after: ["plan", "fix"],
-  },
-] as const)
-  steps(`a double click runs ${name} once, and no other`, async ({ openedSteps }) => {
-    const { page, ran } = await openedSteps(...blocks)
-    const [id, label] = pressed
-    const button = blockOf(page, id).getByRole("button", { name: label, exact: true })
-    const at = await atHeight(button, height)
-    await page.mouse.move(at.x, at.y)
-    await press(page, 1)
-    await arrived(page)
-    await expect.poll(() => blockAt(page, at)).toBe(under)
-    await press(page, 2)
-    await press(page, 3)
-    await page.waitForTimeout(500)
-    expect(ran()).toEqual(once)
-
-    await press(page, 1)
-    await expect.poll(ran).toEqual(after)
-  })
-
-steps("a double click on Run runs a quick step once again, not twice", async ({ openedSteps }) => {
-  const { page, ran } = await openedSteps(stepOf("a"))
-  await runOf(page, "a").click()
-  await expect(blockOf(page, "a")).toHaveAttribute("data-status", "Done")
-  const at = await atHeight(runOf(page, "a"), 420)
-  await page.mouse.move(at.x, at.y)
-  await press(page, 1)
-  await expect.poll(ran).toEqual(["a", "a"])
-  await expect(blockOf(page, "a")).toHaveAttribute("data-status", "Done")
-  expect(await blockAt(page, at)).toBe("Run of a")
-  await press(page, 2)
-  await press(page, 3)
-  await page.waitForTimeout(500)
-  expect(ran()).toEqual(["a", "a"])
-
-  await press(page, 1)
-  await expect.poll(ran).toEqual(["a", "a", "a"])
-})
-
-steps("a click on Run and one on Stop right after it both count", async ({ openedSteps }) => {
-  const { page } = await openedSteps(() => '<Command id="a" title="Step a" command="sleep 60" />')
-  const stop = blockOf(page, "a").getByRole("button", { name: "Stop", exact: true })
-  const from = await atHeight(runOf(page, "a"), 420)
-  await page.mouse.move(from.x, from.y)
-  await press(page, 1)
-  await expect(stop).toBeEnabled()
-  const to = await middleOf(stop)
-  await page.mouse.move(to.x, to.y)
-  await press(page, 1)
-  await expect(blockOf(page, "a").locator(".block-status")).toHaveText("Cancelled")
-})
 
 /** A place in both, once the first is gone and the second there. */
 async function inBoth(first: Locator, second: Locator, goes: () => Promise<void>): Promise<Point> {

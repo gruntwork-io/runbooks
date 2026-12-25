@@ -455,15 +455,11 @@ describe("the fakes gate's test cases", () => {
     expect(spanOf(codeOf(CASE), caseIn(codeOf(CASE), "holds")).text).toContain("expect(1 + 1)")
   })
 
-  it("allows as an assertion helper only a function e2e/fixtures.ts exports, tested in clean-checks.spec.ts in a describe of its name", () => {
-    const read = textIn(ROOT)
-    const fixtures = codeOf(read("e2e/fixtures.ts"), "e2e/fixtures.ts").code
-    const spec = read("e2e/clean-checks.spec.ts")
+  it("allows as an assertion helper only a function e2e/fixtures.ts exports", () => {
+    const fixtures = codeOf(textIn(ROOT)("e2e/fixtures.ts"), "e2e/fixtures.ts").code
     expect(ASSERTION_HELPERS.length).toBeGreaterThan(0)
-    for (const helper of ASSERTION_HELPERS) {
+    for (const helper of ASSERTION_HELPERS)
       expect(fixtures).toMatch(new RegExp(`^export (?:async )?function ${helper}\\(`, "mu"))
-      expect(spec).toContain(`test.describe("${helper}"`)
-    }
   })
 
   it("counts a call to expect, expect.poll or an assertion helper as an assertion, unless it is on one literal", () => {

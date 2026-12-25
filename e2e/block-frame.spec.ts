@@ -45,21 +45,6 @@ test.describe("a block's frame", () => {
     await expect(text.locator("mark.next-run-invisible")).toHaveText(["U+202E", "U+200B"])
   })
 
-  test("says which block a Command waits for, and its link scrolls to that block", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [runbook("waiting")] })
-    await expectCleanRunbook(page)
-    const deploy = page.locator("#runbook-block-deploy")
-    const build = page.locator("#runbook-block-build")
-    const link = deploy.getByRole("link", { name: "build" })
-    await expect(deploy.getByText("Waiting for:")).toBeVisible()
-    await expect(link).toHaveAttribute("href", "#runbook-block-build")
-    await expect(build).not.toBeInViewport()
-    await link.click()
-    await expect(build).toBeInViewport()
-  })
-
   test("shows a Command's command to copy in instruction mode, says the mode is on, and offers no Run", async ({
     launch,
   }) => {

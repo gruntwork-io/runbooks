@@ -11,6 +11,7 @@ const BLOCKS = fs
   )
   .map((entry) => entry.name)
 
+/** Opened by no spec: baseline/step3Fixtures.test.ts runs it through `runbooks test` and over MCP, and e2e/admonition.spec.ts opens the block's own fixtures. */
 const DEMOS = ["testdata/feature-demos/admonition"] as const
 
 export const LEFT_OUT: Readonly<Record<string, string>> = {
@@ -67,11 +68,49 @@ const ERRORS = heldBy(
 const RUNS = heldBy(
   "packages/app-renderer/src/frame.test.tsx holds how the window shows a run, how it ended and its outputs",
 )
+const FORMS = heldBy(
+  "packages/app-renderer/src/formView.test.tsx and formBlock.test.tsx hold how the window draws a form and sends its values",
+)
 const SIGN_INS = heldBy(
   "packages/app-renderer/src/authView.test.tsx holds how the window draws a sign-in",
 )
 
 export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
+  admonition: {
+    spec: "admonition.spec.ts",
+    opens: ["misconfigured", "permanent-hide", "types"],
+    how: "each type drawn, and one hidden for good",
+    unopened: {
+      values: heldBy(
+        "blocks/admonition/block.test.ts holds the values filled into its text, and packages/app-renderer/src/frame.test.tsx how the window draws filled text",
+      ),
+    },
+  },
+  "aws-auth": {
+    spec: "aws-auth.spec.ts",
+    opens: ["sign-in"],
+    how: "signed in by a person",
+    unopened: {
+      detect: SIGN_INS,
+      identity: SIGN_INS,
+      mcp: SIGN_INS,
+      methods: SIGN_INS,
+      misconfigured: ERRORS,
+      values: SIGN_INS,
+    },
+  },
+  "azure-auth": {
+    spec: "azure-auth.spec.ts",
+    opens: ["detect", "service-principal-tenants", "sign-in", "tenants"],
+    how: "signed in by a person, and by a service principal",
+    openedBy: { "earlier-run": "earlier-run.spec.ts" },
+    unopened: {
+      cloud: SIGN_INS,
+      methods: SIGN_INS,
+      misconfigured: ERRORS,
+      values: SIGN_INS,
+    },
+  },
   chapter: {
     spec: "chapter.spec.ts",
     opens: ["chapters", "misconfigured"],
@@ -80,8 +119,21 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   check: {
     spec: "check.spec.ts",
-    opens: ["end-to-end", "runbook-source-files", "waits"],
+    opens: ["end-to-end"],
     how: "with the Check button",
+    unopened: { "runbook-source-files": RUNS, waits: RUNS },
+  },
+  command: {
+    spec: "command.spec.ts",
+    opens: ["end-to-end", "terragrunt-plan"],
+    how: "with the Run button",
+    unopened: {
+      close: RUNS,
+      "git-dir": RUNS,
+      messages: RUNS,
+      "runbook-source-files": RUNS,
+      trap: RUNS,
+    },
   },
   "dir-picker": {
     spec: "dir-picker.spec.ts",
@@ -95,8 +147,20 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   finish: {
     spec: "finish.spec.ts",
-    opens: ["end-to-end", "runbook-source-files", "waits"],
+    opens: ["end-to-end"],
     how: "with the Finish button, and the session it finishes",
+    unopened: { "runbook-source-files": RUNS, waits: RUNS },
+  },
+  "google-auth": {
+    spec: "google-auth.spec.ts",
+    opens: ["configuration", "sign-in"],
+    how: "signed in by a person",
+    unopened: {
+      detect: SIGN_INS,
+      methods: SIGN_INS,
+      misconfigured: ERRORS,
+      values: SIGN_INS,
+    },
   },
   "git-auth": {
     spec: "git-auth.spec.ts",
@@ -140,10 +204,37 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     how: "where a frame's page sets its outputs, as no step here can",
     unopened: { misconfigured: ERRORS },
   },
+  inputs: {
+    spec: "inputs.spec.ts",
+    opens: ["all-types", "end-to-end", "prefilled", "rules"],
+    how: "its fields typed in and submitted",
+    openedBy: { "suggest-from": "inputs-suggestions.spec.ts" },
+    unopened: {
+      "derived-secrets": FORMS,
+      embedded: FORMS,
+      merge: FORMS,
+      misconfigured: ERRORS,
+      "out-of-memory":
+        "No spec of its own opens it in the window: baseline/step3Fixtures.test.ts runs its case through `runbooks test` and over MCP, both under Bun, and only the app renders under Node, in Electron, where a default that runs Go out of memory must stay as written too, so e2e/step-3-fixtures.spec.ts plays it in the window.",
+      path: FORMS,
+      "typed-values": FORMS,
+    },
+  },
   prerequisites: {
     spec: "prerequisites.spec.ts",
-    opens: ["end-to-end"],
-    how: "with the Check the tools button",
+    opens: [],
+    how: "with the Check the tools button, in a runbook of the spec's own",
+    unopened: {
+      "end-to-end": heldBy(
+        "blocks/prerequisites/View.test.tsx holds how the window draws the tools and what each check found",
+      ),
+    },
+  },
+  "show-when": {
+    spec: "show-when.spec.ts",
+    opens: ["after-a-failure", "providers"],
+    how: "each step shown or hidden as the block it reads ends",
+    unopened: { misconfigured: ERRORS },
   },
   template: {
     spec: "template.spec.ts",

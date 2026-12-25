@@ -1,4 +1,3 @@
-import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
@@ -6,20 +5,6 @@ const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "check", "testdata", name)
 
 test.describe("Check in the window", () => {
-  test("runs runbook-source-files' checks with Check: one that sources the runbook's helper from its copy, and a check file that sources the helper beside it", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("runbook-source-files")] })
-    await expectCleanRunbook(page)
-    await trust(page)
-    for (const id of ["inline", "sibling"]) {
-      const block = page.locator(`#runbook-block-${id}`)
-      await block.getByRole("button", { name: "Check", exact: true }).click()
-      await expect(block).toHaveAttribute("data-status", "Done")
-      await expect(block).toHaveAttribute("data-outcome", "success")
-    }
-  })
-
   test("runs end-to-end's checks with Check: a pass, a warning that gives its output and says its warnMessage, and a fail", async ({
     launch,
   }) => {
@@ -61,25 +46,5 @@ test.describe("Check in the window", () => {
       "Failed: The script exited with code 1.",
     )
     await expect(missing.getByRole("button", { name: "Check", exact: true })).toBeVisible()
-  })
-
-  test("says Checking... while a check runs, and offers Stop, with Check off", async ({
-    launch,
-  }, testInfo) => {
-    const go = testInfo.outputPath("go")
-    fs.mkdirSync(path.dirname(go), { recursive: true })
-    const { page } = await launch({ args: [testdata("waits")], env: { CHECK_GO_FILE: go } })
-    await expectCleanRunbook(page)
-    const waits = page.locator("#runbook-block-waits")
-    await trust(page)
-
-    await waits.getByRole("button", { name: "Check", exact: true }).click()
-    await expect(waits.locator(".block-status")).toHaveText("Checking...")
-    await expect(waits.getByRole("button", { name: "Check", exact: true })).toBeDisabled()
-    await expect(waits.getByRole("button", { name: "Stop" })).toBeEnabled()
-
-    fs.writeFileSync(go, "")
-    await expect(waits).toHaveAttribute("data-status", "Done")
-    await expect(waits).toHaveAttribute("data-outcome", "success")
   })
 })
