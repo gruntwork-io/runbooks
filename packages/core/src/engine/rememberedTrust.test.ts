@@ -4,11 +4,12 @@ import { Deferred, Effect, Fiber, Layer, Logger, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import type { DocumentHash } from "../document/document.ts"
-import { FileSystem } from "../services/FileSystem.ts"
+import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import {
+  type Hold,
   makeHold,
   type MemorySessionDatabase,
   memorySessionDatabase,
@@ -57,6 +58,7 @@ const start = async <A, E>(
   on: Machine,
   program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>,
   origin: Origin = "person",
+  files: FileSystemShape = testFileSystem(on.files, ["/rb"]),
 ) => {
   const warnings: string[] = []
   const logger = Logger.make(({ logLevel, message }) => {
@@ -79,7 +81,7 @@ const start = async <A, E>(
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database: on.database })),
-      Effect.provide(Layer.succeed(FileSystem, testFileSystem(on.files, ["/rb"]))),
+      Effect.provide(Layer.succeed(FileSystem, files)),
       Effect.provideService(Caller, { origin }),
       Effect.provide(Logger.layer([logger])),
     ),
@@ -310,6 +312,82 @@ describe("trusting a runbook until it changes", () => {
     const hash = result.session.hash
     expect(result).toEqual({ session: { trusted: true, hash }, other: { trusted: true, hash } })
     expect(on.database.rememberedTrust()).toEqual([])
+    expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
+  })
+
+  it("opens a session as one nobody trusted when the trust is forgotten while it opens, and the next as it is trusted", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        yield* trust(session, true)
+        const hold = makeHold()
+        on.database.holding.set("putSession", hold)
+        const opening = yield* Effect.forkChild(open, { startImmediately: true })
+        yield* Deferred.await(hold.reached)
+        on.database.holding.delete("putSession")
+        yield* engine.forgetTrust({ session })
+        yield* Deferred.succeed(hold.release, undefined)
+        const during = yield* Fiber.join(opening)
+        const asked = yield* trustOf(during.session)
+        const saved = on.database.sessions().map(({ trusted }) => trusted._tag)
+        yield* trust(during.session)
+        const trustedThen = yield* trustOf(during.session)
+        yield* trust(session, true)
+        return { asked, saved, trustedThen, next: (yield* open).trust }
+      }),
+    )
+    const hash = result.asked.hash
+    expect(result).toEqual({
+      asked: { trusted: false, hash },
+      saved: ["None", "None"],
+      trustedThen: { trusted: true, hash },
+      next: { trusted: true, hash, remembered: true },
+    })
+  })
+
+  it("resumes a saved session untrusted when the trust is forgotten while it opens", async () => {
+    const on = machine()
+    const held: { read?: Hold } = {}
+    const files = testFileSystem(on.files, ["/rb"])
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const first = yield* open
+        const second = yield* open
+        yield* trust(first.session, true)
+        yield* trust(second.session, true)
+        yield* engine.closeSession({ session: second.session })
+        const hold = makeHold()
+        held.read = hold
+        const opening = yield* Effect.forkChild(engine.resumeSession({ session: second.session }), {
+          startImmediately: true,
+        })
+        yield* Deferred.await(hold.reached)
+        delete held.read
+        yield* engine.forgetTrust({ session: first.session })
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(opening)
+        return yield* trustOf(second.session)
+      }),
+      "person",
+      {
+        ...files,
+        readFileUpTo: (...args) =>
+          Effect.suspend(() => {
+            const hold = held.read
+            if (hold === undefined) return files.readFileUpTo(...args)
+            return Deferred.succeed(hold.reached, undefined).pipe(
+              Effect.andThen(Deferred.await(hold.release)),
+              Effect.andThen(files.readFileUpTo(...args)),
+            )
+          }),
+      },
+    )
+    expect(result).toEqual({ trusted: false, hash: result.hash })
     expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
   })
 
