@@ -12,12 +12,12 @@
     "types": ["bun-types"],
     "erasableSyntaxOnly": true,
     "paths": {
-      // app-main: packages/app-main. For scripts/cli/, which writes the launchers the app installs.
+      // app-main: packages/app-main. For scripts/cli/, which writes the launchers the app installs, and e2e/map/.
       "@runbooks/app-main/cliInstall": ["./packages/app-main/src/system/cliInstall.ts"],
       "@runbooks/app-main/menuEntries": ["./packages/app-main/src/system/menuEntries.ts"],
 
       // app-renderer: packages/app-renderer. The window's own tests and its build import it
-      // by relative path; these are for the tests in scripts/, which open it beside the registry.
+      // by relative path; these are for the tests in scripts/ and e2e/map/, which open it beside the registry.
       "@runbooks/app-renderer/app": ["./packages/app-renderer/src/app.tsx"],
       "@runbooks/app-renderer/blockLink": ["./packages/app-renderer/src/blockLink.tsx"],
       "@runbooks/app-renderer/files/checkout": ["./packages/app-renderer/src/files/checkout.tsx"],

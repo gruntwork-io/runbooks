@@ -62,7 +62,7 @@ async function actOnce(world: World, leg: Leg<Seen>, each: Do): Promise<void> {
         : located(page, each.into).pressSequentially(each.text)
     case "scroll":
       return heading(page, each.to).evaluate(async (it) => {
-        // The app puts a new chapter in its place twice, the second time a frame later.
+        // Waits a frame before it scrolls.
         await new Promise(requestAnimationFrame)
         it.scrollIntoView({ block: "start", behavior: "instant" })
       })

@@ -355,7 +355,7 @@ export function testCaseIn(source: string, name: string): string | undefined {
   return span === undefined ? undefined : source.slice(span.start, span.end)
 }
 
-export function linesAt(code: Code, pin: string): ReadonlyArray<number> {
+function linesAt(code: Code, pin: string): ReadonlyArray<number> {
   const pins = pin.split("\n")
   const pinCodes = codeOf(pin)
     .code.split("\n")
@@ -479,7 +479,7 @@ const focusesOf = (code: Code): ReadonlyArray<string> =>
     Array.from(code.code.matchAll(FOCUSES), ({ index }) => index),
   )
 
-export function unrunOf(code: Code, span: Span): string | undefined {
+function unrunOf(code: Code, span: Span): string | undefined {
   const skips = skipsOf(code, span)
   const focused = focusesOf(code)
   const reasons = [

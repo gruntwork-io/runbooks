@@ -99,7 +99,7 @@ The toy-block gate (`baseline/gate/toyBlock.ts`, `just gate-toy-block-count`) pr
 Outside code, a block also changes:
 
 - `docs/src/content/docs/authoring/blocks.md`: its line in the hand-kept list of blocks, in its group, and in the Progress section. A block the user acts on is a step, and gets a row in the "Done when" table. A block with nothing in it for the user to do, such as a display block, isn't: it goes in the sentence under the table that lists the blocks that aren't steps. No check covers either.
-- `e2e/map/features.ts`: its tag and its docs page in the row of the feature it serves, or a row of its own. `bun test e2e/map/features.test.ts` names what no row has.
+- `e2e/map/features.ts`: its tag and its docs page in the row of the feature it serves, or a row of its own. The list allows 140 rows and is full, so a new row raises the limit in `e2e/map/features.test.ts` in the same change. `bun test e2e/map/features.test.ts` names what no row has.
 - `.github/release-notes/unreleased.md`: an entry under `## ✨ New Features`, written with the block, as the file's comment says: a line under `### Also new`, or a `### ` section of its own with the smallest snippet that shows it, for a block an author will want shown. The release skill's Format section (`.claude/skills/release/SKILL.md`) gives the shape, and the entry links the docs page, `https://runbooks.gruntwork.io/authoring/blocks/<tag in lower case>/`.
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `messages`, or `cosmetic` props. Its own `title` and `description` need no line in `cosmetic`, and neither does a prop its `messages` names.
 - `docs/cspell.json`: new words its docs page uses.
