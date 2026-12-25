@@ -6026,15 +6026,7 @@ const openSession = Effect.fnUntraced(function* (
                 if (writing === undefined) return
                 const before = run.written
                 run.written = writing.written
-                const elsewhere = recordAt(run.slot.index).keptElsewhere
-                elsewhere.delete(writing.written.output)
-                if (
-                  before !== undefined &&
-                  "output" in before &&
-                  before.output !== writing.written.output &&
-                  before.kept.size > 0
-                )
-                  elsewhere.set(before.output, before.kept)
+                settleKeptElsewhere(run.slot.index, before, writing.written.output)
               }),
             ),
           ),
@@ -6174,6 +6166,32 @@ const openSession = Effect.fnUntraced(function* (
       ? heldLeft(kept.read, left, keeping)
       : new Map([...held].filter(([at]) => !only.has(at)))
 
+  const settleFilesAtStart = (index: number, accepts: Accepts | undefined): void => {
+    const blockRecord = recordAt(index)
+    blockRecord.wroteNothing = false
+    if (accepts !== undefined) blockRecord.held = heldAfterAccept(blockRecord.held, accepts)
+    if (accepts === undefined || [...accepts.left].every((path) => accepts.keeping.has(path)))
+      blockRecord.readsChanged = undefined
+    else if (blockRecord.readsChanged !== undefined)
+      blockRecord.readsChanged = { ...blockRecord.readsChanged, ranSince: true }
+  }
+
+  const settleKeptElsewhere = (
+    index: number,
+    before: Written | undefined,
+    output: string,
+  ): void => {
+    const elsewhere = recordAt(index).keptElsewhere
+    elsewhere.delete(output)
+    if (
+      before !== undefined &&
+      "output" in before &&
+      before.output !== output &&
+      before.kept.size > 0
+    )
+      elsewhere.set(before.output, before.kept)
+  }
+
   const runReadsOf = (slot: Slot, runnable: Runnable) => {
     const at: RunRoots = { roots, repository: repositoryFor(slot) }
     const reads = readsFor(slot)
@@ -6206,6 +6224,12 @@ const openSession = Effect.fnUntraced(function* (
         ...request,
         pending: { ...request.pending, asked: stopAsked(slot, asked.action) },
       }
+  }
+
+  const overtakeWaits = (slot: Slot, wait: WaitingRun | undefined): void => {
+    for (const other of waitingRuns)
+      if (other !== wait && other.block === slot.id && other.startsItself) other.second = true
+    moveStop(slot, wait)
   }
 
   const start = (
@@ -6264,20 +6288,9 @@ const openSession = Effect.fnUntraced(function* (
             const blockRecord = recordAt(slot.index)
             blockRecord.run = run
             blockRecord.wrote = undefined
-            blockRecord.wroteNothing = false
-            if (accepts !== undefined) blockRecord.held = heldAfterAccept(blockRecord.held, accepts)
-            if (
-              accepts === undefined ||
-              [...accepts.left].every((path) => accepts.keeping.has(path))
-            )
-              blockRecord.readsChanged = undefined
-            else if (blockRecord.readsChanged !== undefined)
-              blockRecord.readsChanged = { ...blockRecord.readsChanged, ranSince: true }
+            settleFilesAtStart(slot.index, accepts)
             clearNotices(slot, emit)
-            for (const other of waitingRuns)
-              if (other !== wait && other.block === slot.id && other.startsItself)
-                other.second = true
-            moveStop(slot, wait)
+            overtakeWaits(slot, wait)
           })
           yield* Effect.forkIn(
             task(
