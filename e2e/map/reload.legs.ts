@@ -24,6 +24,7 @@ const SCRIPT_CHANGE = [
 ]
 
 const TITLE = "Reloaded runbook"
+const BUILD = "Chapter 2 of 5 · Build"
 const SHIP = "Chapter 3 of 5 · Ship"
 const OPERATE = "Chapter 4 of 5 · Operate"
 const RETIRE = "Chapter 5 of 5 · Retire"
@@ -678,4 +679,147 @@ const other: Leg<ReloadLook> = {
   ],
 }
 
-export const LEGS: ReadonlyArray<Leg<ReloadLook>> = [waits, refused, moved, other]
+const RESUMED = "Resumed session … (The runbook changed since then.): Start new session, Dismiss"
+
+const watching = (name: string, more = {}) =>
+  draft(name, { under: [echoing("restore"), "## What to watch"], ...more })
+
+const watched: Leg<ReloadLook> = {
+  id: "reload-watch",
+  files: { "runbook.mdx": watching("first"), "tag.sh": OLD_SCRIPT },
+  flags: ["--watch"],
+  texts: {
+    "the second draft": watching("second"),
+    "the third draft, with no script": watching("third", { tag: "" }),
+    "a draft with one error": watching("broken", { tag: "", after: ["<Nope />"] }),
+    "the fourth draft": watching("fourth", { tag: "" }),
+    "the new script": NEW_SCRIPT,
+  },
+  from: FROM,
+  steps: [
+    {
+      id: "agreed",
+      why: "you read on",
+      do: [SMALL, AGREE, ...TO_ROLLBACK_PLAN],
+      changes: {
+        asksForTrust: false,
+        steps: IDLE,
+        chapter: OPERATE,
+        place: "Rollback plan",
+        focus: OPERATE,
+      },
+    },
+    {
+      id: "saved",
+      why: "with --watch a save shows by itself, still trusted, with nothing said and nothing moved",
+      do: [saved("the second draft")],
+      changes: { drafts: ["second"] },
+    },
+    {
+      id: "view-reload",
+      why: "a reload after that comes back to where you went since",
+      do: [{ do: "wheel", to: "What to watch" }, RELOAD],
+      changes: { loads: "1", place: "What to watch", focus: "What to watch" },
+    },
+    {
+      id: "script-saved",
+      why: "a saved script is told in its step, and the source you have open stays as it was",
+      do: [
+        press("Previous chapter: Ship"),
+        press("Previous chapter: Build"),
+        press("Previous chapter: Plan"),
+        press("View Source Code", "tag"),
+        saved("the new script", "tag.sh"),
+      ],
+      changes: {
+        chapter: "Chapter 1 of 5 · Plan",
+        place: "between",
+        focus: "View Source Code in step tag",
+        source: OLD_SCRIPT,
+        scriptChange: SCRIPT_CHANGE,
+      },
+    },
+    {
+      id: "saved-unchanged",
+      why: "a save of the runbook takes the script, though its own text is the same",
+      do: [saved("the second draft")],
+      changes: { scriptChange: [], source: NEW_SCRIPT },
+    },
+    {
+      id: "new-script-runs",
+      why: "and that is what runs",
+      do: [press("Run", "tag")],
+      changes: {
+        focus: "nothing",
+        steps: ["outline: Idle", "tag: Done", "restore: Idle", "verify: Idle"],
+        ran: ["tag, as edited"],
+      },
+    },
+    {
+      id: "resumed",
+      why: "its session opened again from the start screen asks you to trust what it had taken",
+      do: [
+        { do: "menu", menu: "File", item: "Close Runbook" },
+        { do: "click", on: { role: "button", name: "runbook", more: true } },
+      ],
+      changes: {
+        loads: "2",
+        place: "the top",
+        source: "",
+        notices: [RESUMED],
+        asksForTrust: true,
+        steps: ["outline: Blocked", "tag: Done", "restore: Blocked", "verify: Blocked"],
+      },
+    },
+    {
+      id: "agreed-again",
+      why: "you agree, and are at your next step",
+      do: [AGREE],
+      changes: {
+        asksForTrust: false,
+        place: "between",
+        focus: "step who",
+        notices: [
+          "Resumed at your next step (The runbook changed since then.): Start new session, Dismiss",
+        ],
+        steps: ["outline: Idle", "tag: Done", "restore: Idle", "verify: Idle"],
+      },
+    },
+    {
+      id: "saved-after",
+      why: "and a save still shows by itself",
+      do: [press("Next chapter: Build"), saved("the third draft, with no script")],
+      changes: {
+        drafts: ["third"],
+        chapter: BUILD,
+        place: BUILD,
+        focus: BUILD,
+        notices: [],
+        steps: ["outline: Idle", "restore: Idle", "verify: Idle"],
+      },
+    },
+    {
+      id: "saved-with-an-error",
+      why: "an error is told with no button, since the next save reloads by itself",
+      do: [saved("a draft with one error")],
+      changes: { notices: ["This runbook changed on disk (Line 319): Dismiss"] },
+    },
+    {
+      id: "moved-away",
+      why: "the runbook's folder moved away is told instead",
+      do: [{ do: "move", file: ".", to: "../elsewhere" }],
+      changes: { notices: [GONE] },
+    },
+    {
+      id: "mended-and-back",
+      why: "mended and moved back, it shows by itself",
+      do: [
+        saved("the fourth draft", "../elsewhere/runbook.mdx"),
+        { do: "move", file: "../elsewhere", to: "." },
+      ],
+      changes: { drafts: ["fourth"], notices: [] },
+    },
+  ],
+}
+
+export const LEGS: ReadonlyArray<Leg<ReloadLook>> = [waits, refused, moved, other, watched]
