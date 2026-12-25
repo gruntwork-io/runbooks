@@ -1,4 +1,5 @@
 import { describe, it, expect } from "bun:test"
+import { parseGitRemoteUrl } from "./remote-url.ts"
 import {
   gitCredentialUsername,
   isHttpRemoteUrl,
@@ -54,6 +55,20 @@ describe("stripUrlCredentials", () => {
     const result = stripUrlCredentials(input)
     expect(result).toBe(expected)
     expect(result).not.toContain(TOKEN)
+  })
+
+  it.each([
+    "ssh://github.com/?@[evil.example]",
+    "ssh://git@github.com/x@[evil.example]/../o/r.git?x",
+    "ssh://git:pw@github.com/x@[evil.example]/../o/r.git",
+    "ssh://git@github.com/o/r.git?x@[evil.example]/y",
+    "ssh://git@github.com/o/r.git#x@[evil.example]/y",
+    "github.com:o/r.git?@[evil.example]:y",
+    "ssh://git@github.com/o/r.git?x\n@[evil.example]/y",
+  ])("gives nothing to read for %j, whose host is hidden in what it takes out", (url) => {
+    expect(parseGitRemoteUrl(url)).toBeUndefined()
+    expect(stripUrlCredentials(url)).toBe("[REDACTED]")
+    expect(parseGitRemoteUrl("[REDACTED]")).toBeUndefined()
   })
 
   it("returns a credential-free http(s) URL exactly as given", () => {

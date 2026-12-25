@@ -4,6 +4,7 @@ import type { GitError, SpawnError } from "./errors/index.ts"
 import { RemoteSourceError } from "./errors/index.ts"
 import { isGitLabHost } from "./domain/git/gitlab-host.ts"
 import { isGitHubHost } from "./domain/git/github-host.ts"
+import { hidesHost } from "./domain/git/remote-url.ts"
 import type { ParsedRemoteSource } from "./types.ts"
 
 const SCHEME_PREFIX = /^(git::|https?:\/\/|ssh:\/\/)/i
@@ -80,6 +81,9 @@ export interface ParseRemoteSourceOptions {
 const UNSUPPORTED =
   "unsupported URL format: use a GitHub or GitLab link to a runbook directory or runbook.mdx, " +
   "or a source like github.com/org/repo//path/to/runbook?ref=main"
+
+const HIDDEN_HOST =
+  "the address holds a second host, which git would connect to: use the address the host shows for the repository"
 
 class InvalidSource extends Error {}
 
@@ -178,6 +182,7 @@ function parseGitSource(source: string): ParsedRemoteSource {
   let host: Lowercase<string>
   let repoPath: string
   let cloneURL: string
+  let user = ""
   if (scp) {
     host = lowerCased(scp[2]!)
     repoPath = scp[3]!
@@ -194,10 +199,11 @@ function parseGitSource(source: string): ParsedRemoteSource {
     }
     host = lowerCased(url.host)
     repoPath = url.pathname
-    const user = protocol === "ssh:" && url.username ? `${url.username}@` : ""
+    if (protocol === "ssh:" && url.username) user = `${url.username}@`
     cloneURL = `${protocol}//${user}${host}${url.pathname.replace(/\/+$/, "")}`
   }
 
+  if (hidesHost(user, repoPath)) throw new InvalidSource(HIDDEN_HOST)
   const { owner, repo } = splitOwnerRepo(decodePath(repoPath))
   if (!repo || !host) throw new InvalidSource(`no repository in ${redactSourceCredentials(source)}`)
   return { host, owner, repo, cloneURL, ref, path: normalizeRepoPath(subdir) }

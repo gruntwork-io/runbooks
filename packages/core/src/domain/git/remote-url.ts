@@ -27,6 +27,9 @@ const SCP_LIKE = new RegExp(
 
 const BRACKETED_HOST_PORT = new RegExp(`^(${NAME}):(\\d{1,5})$`)
 
+export const hidesHost = (user: string, path: string): boolean =>
+  /%(?:2f|5b)/i.test(user) || /(?:@|%40)(?:\[|%5b)/i.test(path)
+
 const withPort = (hostname: string, port: string | undefined): string =>
   port ? `${hostname}:${port}` : hostname
 
@@ -45,6 +48,7 @@ function parseScpLike(raw: string): GitRemoteUrl | undefined {
   const [, outerUser, innerUser, bracketed, plain, matchedPath] = match
   const path = matchedPath!
   if (outerUser !== undefined && innerUser !== undefined) return undefined
+  if (hidesHost("", path)) return undefined
   const user = outerUser ?? innerUser
   if (user?.startsWith("-")) return undefined
 
@@ -91,6 +95,10 @@ function parseUrlForm(raw: string): GitRemoteUrl | undefined {
   }
   const hostname = url.hostname.toLowerCase()
   if (hostname.startsWith("-") || url.username.startsWith("-")) return undefined
+  // As written: the parser drops a segment before `..`, which git reads.
+  const afterAuthority = raw.replace(/^[^/]*\/\/[^/?#]*/, "")
+  if (!/^https?:$/.test(url.protocol) && hidesHost(url.username + url.password, afterAuthority))
+    return undefined
   const port = url.port || undefined
   return {
     scpLike: false,

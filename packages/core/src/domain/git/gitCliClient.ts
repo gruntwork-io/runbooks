@@ -97,6 +97,9 @@ interface GitSpawnerShape {
 
 class GitSpawner extends Context.Service<GitSpawner, GitSpawnerShape>()("GitSpawner") {}
 
+/** git goes by every line of an origin, so what reads one gets them all. */
+const wholeOrigin = (lines: ReadonlyArray<string>): string => stripUrlCredentials(lines.join("\n"))
+
 const spawnsGit = (spawner: ProcessSpawnerShape, program: string): GitSpawnerShape => ({
   spawn: (args, options) => spawner.spawn(program, [...args], options),
 })
@@ -777,7 +780,7 @@ function makeGitClient(deps: Deps): GitClientShape {
     getRemoteUrl: (repoPath: string) =>
       Effect.gen(function* () {
         const lines = yield* runGit(deps, ["remote", "get-url", "origin"], repoPath)
-        return stripUrlCredentials(lines[0] ?? "")
+        return wholeOrigin(lines)
       }),
 
     getInfo: (repoPath: string) =>
@@ -803,7 +806,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         }
 
         const remoteUrl = yield* runGit(deps, ["remote", "get-url", "origin"], repoPath).pipe(
-          Effect.map((lines) => lines[0] && stripUrlCredentials(lines[0])),
+          Effect.map(wholeOrigin),
           Effect.orElseSucceed(() => undefined),
         )
 

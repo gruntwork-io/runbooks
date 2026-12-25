@@ -1,10 +1,12 @@
+import { parseGitRemoteUrl } from "./remote-url.ts"
+
 const isHttpUrl = (parsed: URL): boolean =>
   parsed.protocol === "https:" || parsed.protocol === "http:"
 
 export const gitCredentialUsername = (provider?: "github" | "gitlab"): string =>
   provider === "gitlab" ? "oauth2" : "x-access-token"
 
-export function stripUrlCredentials(url: string): string {
+function withoutCredentials(url: string): string {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -18,6 +20,13 @@ export function stripUrlCredentials(url: string): string {
   parsed.search = ""
   parsed.hash = ""
   return parsed.toString()
+}
+
+/** git reads what is taken out, so an address refused with it stays refused without it. */
+export function stripUrlCredentials(url: string): string {
+  const shown = withoutCredentials(url)
+  const refused = parseGitRemoteUrl(url) === undefined && parseGitRemoteUrl(shown) !== undefined
+  return refused ? "[REDACTED]" : shown
 }
 
 export function isHttpRemoteUrl(url: string): boolean {

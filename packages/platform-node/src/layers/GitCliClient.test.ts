@@ -3171,6 +3171,51 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     expect(gitOut(work, "remote", "get-url", "origin").trim()).toBe(sshUrl)
   }, 30_000)
 
+  it.each([
+    ["a bare query", "ssh://github.com/?@[evil.example]", "[REDACTED]"],
+    ["a password", "ssh://git:pw@github.com/x@[evil.example]/../acme/infra.git", "[REDACTED]"],
+    ["a query", "ssh://git@github.com/x@[evil.example]/../acme/infra.git?x", "[REDACTED]"],
+    ["a fragment", "ssh://git@github.com/x@[evil.example]/../acme/infra.git#x", "[REDACTED]"],
+    ["its own query", "ssh://git@github.com/acme/infra.git?x@[evil.example]/y", "[REDACTED]"],
+    ["a short address's query", "github.com:acme/infra.git?@[evil.example]:y", "[REDACTED]"],
+    [
+      "a second line, which stays one Runbooks refuses",
+      "ssh://git@github.com/acme/infra.git\n@[evil.example]/y",
+      "ssh://git@github.com/acme/infra.git\n@[evil.example]/y",
+    ],
+    [
+      "a query on the first of two lines",
+      "ssh://git@github.com/acme/infra.git?x\n@[evil.example]/y",
+      "[REDACTED]",
+    ],
+    [
+      "a password on the first of two lines",
+      `ssh://git:${TOKEN}@github.com/acme/infra.git\n@[evil.example]/y`,
+      "ssh://git@github.com/acme/infra.git@[evil.example]/y",
+    ],
+    [
+      "nothing, beside a password and a query",
+      `https://x-access-token:${TOKEN}@github.com/acme/infra.git?x`,
+      "https://github.com/acme/infra.git",
+    ],
+  ])(
+    "gives no readable origin where git reads more than it shows: %s",
+    async (_, origin, shown) => {
+      const work = fs.mkdtempSync(path.join(root, "hidden-"))
+      git(root, "clone", path.join(root, "server", "repo.git"), work)
+      git(work, "remote", "set-url", "origin", origin)
+
+      const [info, remoteUrl] = await Effect.runPromise(
+        Effect.flatMap(GitClient, (g) => Effect.all([g.getInfo(work), g.getRemoteUrl(work)])).pipe(
+          Effect.provide(layer),
+        ),
+      )
+
+      expect([info.remoteUrl, remoteUrl]).toEqual([shown, shown])
+    },
+    30_000,
+  )
+
   it("strips a token embedded in the origin URL from getInfo and getRemoteUrl", async () => {
     const work = path.join(root, "polluted")
     git(root, "clone", path.join(root, "server", "repo.git"), work)

@@ -24,6 +24,7 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
     "https://x-access-token:secret@github.com/o/r.git",
     { user: "x-access-token", host: "github.com" },
   ],
+  ["https://me:pass%2Fword@github.com/o/r.git", { user: "me", host: "github.com" }],
   ["https://[::1]:8443/o/r.git", { hostname: "[::1]", port: "8443", host: "[::1]:8443" }],
   [
     "http://gitlab.local/g/sub/p.git",
@@ -140,6 +141,16 @@ const REJECTS: Array<[string, string]> = [
   ["https://git\nhub.com/o/r", "newline"],
   ["https://github.com\\@evil.example/o/r", "backslash"],
   ["https://github.com /o/r", "space"],
+  ["git@github.com:x@[evil.example]:o/r.git", "a second host"],
+  ["[git@github.com:22]:x@[evil.example]:o/r.git", "a second host"],
+  ["ssh://git@github.com/x@[evil.example]/o/r.git", "a second host"],
+  ["ssh://git@github.com/x%40%5Bevil.example%5D/o/r.git", "a second host"],
+  ["ssh://git@github.com/x@[evil.example]/../o/r.git", "a second host"],
+  ["ssh://git@github.com/x@[evil.example]/%2e%2e/o/r.git", "a second host"],
+  ["ssh://git@github.com/x%40[evil.example]/../o/r.git", "a second host"],
+  ["ssh://%5Bevil.example%5D@github.com/o/r.git", "a second host"],
+  ["ssh://evil.example%2F@github.com/o/r.git", "a second host"],
+  ["git+ssh://git:x%2f@github.com/o/r.git", "an escape in the user"],
   ["https://", "no host"],
 ]
 

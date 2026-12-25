@@ -28,7 +28,7 @@ import {
   RetryAfterMillis,
 } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import type { StatusEntry } from "@runbooks/core/services/GitClient"
+import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type {
@@ -53,6 +53,7 @@ import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import {
+  gitClientOver,
   makeTestBoilerplate,
   makeTestGitClient,
   makeTestGitHubClient,
@@ -925,6 +926,24 @@ const run = async (
   }
 }
 
+/** The origin as the real git client reads it from a git that prints `origin`. */
+const originAsRead = (origin: string) => {
+  const git = makeRecordingSpawner(
+    (_, args) => ({
+      lines: args.includes("get-url")
+        ? origin.split("\n").map((line) => ({ source: "stdout" as const, line }))
+        : [],
+      exitCode: 0,
+    }),
+    { answersGitVersion: true },
+  )
+  return Effect.runPromise(
+    Effect.flatMap(GitClient, (client) => client.getRemoteUrl("/infra")).pipe(
+      Effect.provide(gitClientOver(git.layer)),
+    ),
+  )
+}
+
 const github = (): Repo => ({
   remote: "https://github.com/acme/infra.git",
   current: "main",
@@ -1685,6 +1704,16 @@ describe("GitPullRequest's run", () => {
     expect(none.failure).toContain("This block has no GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN")
     const all = [both, neither, nowhere, none]
     expect(all.flatMap((r) => [...r.pushes, ...r.opened])).toEqual([])
+  })
+
+  it.each([
+    "ssh://git:pw@github.com/x@[evil.example]/../acme/infra.git",
+    "ssh://git@github.com/acme/infra.git?@[evil.example]",
+    "ssh://github.com/?@[evil.example]",
+  ])("pushes nothing to %j, an origin that hides its second host", async (origin) => {
+    const result = await run({}, { repo: { ...github(), remote: await originAsRead(origin) } })
+    expect([...result.pushes, ...result.opened]).toEqual([])
+    expect(result.failure).toContain("couldn't tell which host this repository's origin is on")
   })
 
   it("sends the token only to the host it is for, and only when that is origin's host", async () => {
