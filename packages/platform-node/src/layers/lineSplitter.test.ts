@@ -48,6 +48,11 @@ describe("lineSplitter", () => {
     ])
   })
 
+  it("gives no empty piece after a line of exactly the limit whose \\r is held for a \\n", () => {
+    expect(split(["abcd\r", "\nb"], 4)).toEqual(["abcd", "b"])
+    expect(split(["abcd\r"], 4)).toEqual(["abcd"])
+  })
+
   it("never ends a piece between the halves of a surrogate pair", () => {
     expect(split(["ab😀cd\n"], 3)).toEqual(["ab", "😀c", "d"])
   })
