@@ -2515,6 +2515,19 @@ const openSession = Effect.fnUntraced(function* (
     const after = trustState()
     if (JSON.stringify(after) !== before) emit({ _tag: "TrustChanged", trust: after })
   }
+  const trustAfterReload = (
+    takenFor: ReloadBy | "person",
+    hashChanged: boolean,
+    next: DocumentHash,
+  ) => {
+    if (trust._tag === "Trusted")
+      trust =
+        takenFor === "reread" && hashChanged
+          ? remembered?.combined === next.combined
+            ? { ...trust, chosen: true }
+            : { _tag: "Untrusted" }
+          : { ...trust, chosen: trust.chosen && takenFor !== "watcher" }
+  }
   let closeState: "open" | "closing" | "closed" = "open"
   const closing = () => closeState !== "open"
   const records = new Map<number, BlockRecord>(
@@ -4177,13 +4190,7 @@ const openSession = Effect.fnUntraced(function* (
           records.clear()
           for (const [index, made] of nextRecords) records.set(index, made)
           saving.startOver(removed)
-          if (trust._tag === "Trusted")
-            trust =
-              takenFor === "reread" && hashChanged
-                ? remembered?.combined === next.document.hash.combined
-                  ? { ...trust, chosen: true }
-                  : { _tag: "Untrusted" }
-                : { ...trust, chosen: trust.chosen && takenFor !== "watcher" }
+          trustAfterReload(takenFor, hashChanged, next.document.hash)
           const stopped = credentials.reload(taken.credentialSlots, kept)
           store.useBlocks(taken.credentialSlots.map((slot) => slot.id))
           setRunbook(taken)
