@@ -48,6 +48,12 @@ const PATTERNS = [
   "\\Aab\\z",
   "\\b\\w+\\b",
   "(?m)^b$",
+  "a(?i){1000}",
+  "\\b+(?i){10}",
+  "a(?i)(?s){10}",
+  "(){0,40}",
+  "(|a){0,40}",
+  "|\\d{,2}|",
 ]
 
 describe("programBound", () => {
@@ -114,6 +120,11 @@ describe("programBound", () => {
     expect(programBound("x{1000}")).toBeGreaterThan(1000)
     expect(programBound("(?:x{100}){10}")).toBeGreaterThan(1000)
     expect(programBound("(a|b){0,1000}".repeat(315))).toBeGreaterThan(1_260_002)
+  })
+
+  it("multiplies what stands before a group of flags by the repeat after it, however long the group", () => {
+    for (const flags of ["i", "i".repeat(60)])
+      expect(programBound(`(?:${"a".repeat(900)})(?${flags}){1000}`)).toBeGreaterThan(900_000)
   })
 
   it("reads the text in a time in proportion to its length, whatever the repeats say", () => {
