@@ -142,6 +142,7 @@ interface World {
   readonly pushError?: ReadonlyArray<string>
   readonly reaches?: Checkout["reaches"]
   readonly identity?: { readonly name: string; readonly email: string }
+  readonly unreadableConfig?: boolean
 }
 
 interface GitSpawn {
@@ -245,7 +246,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         // `--list --show-scope -z`: `<scope>\0<key>\n<value>\0` each, read back as lines.
         const checkout = world.checkouts?.[fromWorking(cwd ?? "")]
         const config = checkout?.config ?? []
-        if (config === "unreadable")
+        if (config === "unreadable" || world.unreadableConfig === true)
           return answer([], 128, [
             checkout?.gitSays ?? "fatal: bad config line 1 in file .git/config",
           ])
@@ -1997,6 +1998,25 @@ describe("a clone", () => {
       "/infra/.git aside, which goes first: EPERM: operation not permitted.",
     )
     expect(left).toBe("kept")
+  })
+
+  it("with Delete & Clone leaves the folder where git's environment is refused: a token, and a git config that can't be read", async () => {
+    const [ended, kept] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+          yield* s.fs.writeFile(`${s.working}/infra/old.txt`, "old")
+          expect((yield* s.ask("c"))._tag).toBe("Asked")
+          expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
+          return [yield* s.wait("c"), yield* s.fs.readFile(`${s.working}/infra/old.txt`)] as const
+        }),
+      { ...REMOTE, unreadableConfig: true },
+    )
+    expect(messageOf(ended)).toStartWith(
+      "Runbooks gave git no token: it can't read your git config",
+    )
+    expect(kept).toBe("old")
   })
 
   it("with Delete & Clone deletes the folder and clones in its place", async () => {
@@ -4133,6 +4153,19 @@ describe("adopting a checkout", () => {
       "git@github.com:acme/infra.git",
       "https://github.com/acme/infra",
     ])
+  })
+
+  it("refuses a checkout whose remote's address can't be kept as it reads, and points no clone's origin anywhere", async () => {
+    const url = "git@myalias:org/repo#1"
+    const [[end], spawns] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${url}" />`,
+      (s) => Effect.all([adopt(s), Effect.sync(() => s.spawns.map((g) => g.args))]),
+      adoptable({ remotes: { origin: "myalias:org/repo#1" } }),
+    )
+    expect(messageOf(end)).toBe(
+      `Runbooks can't adopt ${MINE}: the address of origin is a short ssh address with no user and has a # or ? in it, so Runbooks can't take out of it what may be a secret. Write that address with its user, such as git@host:org/repo, or empty Adopt Checkout to clone from Git URL.`,
+    )
+    expect(spawns.filter((args) => args.includes("set-url") || args[0] === "clone")).toEqual([])
   })
 
   it("refuses a checkout whose links it can't follow, naming the system's reason as a message names a path", async () => {

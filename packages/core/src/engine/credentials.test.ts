@@ -305,6 +305,28 @@ const withCloud = <A>(
   )
 }
 
+/** Holds the settings read that comes after `pass` others, once `gate.hold` is set. */
+const heldSettings = (pass: number) => {
+  const gate: { hold?: Hold } = {}
+  let reads = 0
+  const settings = Layer.effect(
+    SettingsStore,
+    Effect.map(SettingsStore, (store) => ({
+      ...store,
+      get: Effect.suspend(() => {
+        const { hold } = gate
+        if (hold === undefined || ++reads <= pass) return store.get
+        delete gate.hold
+        return Deferred.succeed(hold.reached, undefined).pipe(
+          Effect.andThen(Deferred.await(hold.release)),
+          Effect.andThen(store.get),
+        )
+      }),
+    })),
+  ).pipe(Layer.provide(testSettingsStore({ agentAccess: true })))
+  return { gate, settings }
+}
+
 const roleLogin = defineCredential({
   name: "RoleLogin",
   since: "0.1.0",
@@ -851,22 +873,7 @@ describe("detecting a credential", () => {
     "goes on from %s after %o, though the request for it ends meanwhile",
     async (from, action, to) => {
       // Holds the second settings read, before the action's change; for `Confirming`, the end of the call it stops.
-      const gate: { hold?: Hold; reads: number } = { reads: 0 }
-      const settings = Layer.effect(
-        SettingsStore,
-        Effect.map(SettingsStore, (store) => ({
-          ...store,
-          get: Effect.suspend(() => {
-            const { hold } = gate
-            if (hold === undefined || ++gate.reads < 2) return store.get
-            delete gate.hold
-            return Deferred.succeed(hold.reached, undefined).pipe(
-              Effect.andThen(Deferred.await(hold.release)),
-              Effect.andThen(store.get),
-            )
-          }),
-        })),
-      ).pipe(Layer.provide(testSettingsStore({ agentAccess: true })))
+      const { gate, settings } = heldSettings(1)
       let looks = 0
       const hold = makeHold()
       const stopping = () =>
@@ -9210,6 +9217,40 @@ describe("changing a ready block's target", () => {
       )
     })
 
+    it("finishes a Cancel before the choice made behind it, after an earlier change of role", async () => {
+      const { gate, settings } = heldSettings(0)
+      await withCloud(
+        BLOCK,
+        { cloud: changing() },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            yield* rb.act("cloud", READ_ONLY)
+            yield* rb.until("cloud", "Ready")
+            yield* rb.act("cloud", changeRole)
+            yield* rb.until("cloud", "ChoosingTarget")
+            const hold = makeHold()
+            gate.hold = hold
+            const now = { startImmediately: true }
+            const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }), now)
+            yield* Deferred.await(hold.reached)
+            const choosing = yield* Effect.forkChild(
+              rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Admin" }),
+              now,
+            )
+            yield* Deferred.succeed(hold.release, undefined)
+            expect(yield* Fiber.join(cancelling)).toEqual({ _tag: "Accepted" })
+            expect(yield* Fiber.join(choosing)).toEqual({ _tag: "Accepted" })
+            yield* settle
+            expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+              _tag: "Ready",
+              identity: { targets: { role: { id: "Admin" } } },
+            })
+          }),
+        { settings },
+      )
+    })
+
     it("goes back to the Ready it was when the choice Cancel waited for is refused", async () => {
       const called = Effect.runSync(Deferred.make<void>())
       const give = Effect.runSync(Deferred.make<void>())
@@ -9634,6 +9675,7 @@ describe("a run that names the block in envFrom", () => {
               evil("PATH", "/tmp/evil-bin"),
               evil("BASH_ENV", "/tmp/evil.sh"),
               evil("LD_PRELOAD", "/tmp/evil.so"),
+              evil("GITHUB_TOKEN", "gh-evil"),
             ],
             expiresAt: Option.none(),
           }),
@@ -9646,7 +9688,7 @@ describe("a run that names the block in envFrom", () => {
           const status = yield* rb.wait("sh")
           const message = status?._tag === "Failed" ? status.error.message : ""
           expect(message).toBe(
-            "cloud gave BASH_ENV, LD_PRELOAD, PATH, which it does not declare, so the run did not start.",
+            "cloud gave BASH_ENV, GITHUB_TOKEN, LD_PRELOAD, PATH, which it does not declare, so the run did not start.",
           )
           expect(rb.inputOf("sh")).toBeUndefined()
         }),
@@ -9871,6 +9913,88 @@ describe("a run that names the block in envFrom", () => {
           }),
       )
       expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready"])
+    })
+
+    it.each([
+      ["ends when its provider is closed", undefined],
+      ["answers later, with the login", found(who("111"))],
+      ["answers later, refusing the login", Effect.succeed(Option.none())],
+    ])("goes on from Check again, though a look on the old provider %s", async (_, late) => {
+      const secondLooks = Deferred.makeUnsafe<void>()
+      const closed = Deferred.makeUnsafe<void>()
+      const answersLate = Deferred.makeUnsafe<void>()
+      let answeredLate = false
+      let envCalls = 0
+      let looks = 0
+      const scripted = testCredentialProviders(
+        {
+          cloud: cloud({
+            detect: (sources) => {
+              if (!ownLogin(sources)) return found(who("111"))
+              if (++looks === 1) return Effect.as(Deferred.await(secondLooks), Option.none())
+              const ends =
+                late === undefined
+                  ? Effect.andThen(
+                      Deferred.await(closed),
+                      Effect.fail(credentialError("providerFailed", "The plugin ended.")),
+                    )
+                  : Deferred.await(answersLate).pipe(
+                      Effect.andThen(late),
+                      Effect.tap((login) =>
+                        Effect.sync(() => (answeredLate = Option.isSome(login))),
+                      ),
+                    )
+              return Effect.andThen(Deferred.succeed(secondLooks, undefined), ends)
+            },
+            env: Effect.suspend(() => {
+              if (++envCalls === 2 || envCalls === 3)
+                return Effect.fail(credentialError("notSignedIn", "Sign in first."))
+              // What the old provider gives a late look that found the login.
+              const token = answeredLate ? "tok-LATE" : "tok-SECRET"
+              answeredLate = false
+              return Effect.succeed(cloudEnv(token, token === "tok-LATE" ? "999" : "111"))
+            }),
+          }),
+        },
+        [],
+      )
+      const providers = Layer.effect(
+        CredentialProviders,
+        Effect.map(CredentialProviders, (inner) => ({
+          open: (name: string, config: ProviderConfig) =>
+            Effect.tap(inner.open(name, config), () =>
+              Effect.addFinalizer(() => Deferred.succeed(closed, undefined)),
+            ),
+        })),
+      ).pipe(Layer.provide(scripted))
+      await withCloud(
+        runbookOf(pinned, DEPLOY, AFTER),
+        {},
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            yield* rb.start("deploy")
+            yield* rb.start("after")
+            yield* rb.until("cloud", "SignedOut")
+            yield* rb.act("cloud", { _tag: "CheckAgain" })
+            yield* settle
+            const shown = Effect.gen(function* () {
+              const { credential } = asCredential(yield* rb.view("cloud"))
+              return { credential, outputs: (yield* rb.outputs).cloud }
+            })
+            const goneOn = yield* shown
+            expect([goneOn.credential?._tag, Deferred.isDoneUnsafe(closed)]).toEqual([
+              "Ready",
+              true,
+            ])
+            yield* Deferred.succeed(answersLate, undefined)
+            yield* settle
+            expect(yield* shown).toEqual(goneOn)
+            expect(yield* rb.run("deploy")).toEqual(done)
+            expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-SECRET" })
+          }),
+        { providers },
+      )
     })
 
     const namingTheKey = { ...who("111"), principal: "user:keys-SECRET" }

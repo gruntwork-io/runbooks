@@ -499,7 +499,7 @@ steps:
     answer: use
 ```
 
-A clone sends a token only when it has one: from the sign-in block its `gitAuthId` or `envFrom` names or, in a runbook with no git sign-in block, from a `GITHUB_TOKEN`, `GH_TOKEN` or `GITLAB_TOKEN` in the test's environment, which goes only to that token's host. To clone anonymously there, set them empty in the test's `env`. See [Private repositories](/authoring/blocks/gitclone/#private-repositories).
+A clone has a token only from the block's own variables (its `env`, or a block it names in `envFrom`), from the login its `gitAuthId` names or, in a runbook with no git sign-in block, from a `GITHUB_TOKEN`, `GH_TOKEN` or `GITLAB_TOKEN` (for a GitHub Enterprise Server that `GH_HOST` names, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`) in the test's environment. It sends one only to that token's host, and only when the host asks for a login. To clone anonymously there, set them empty in the test's `env`. See [Private repositories](/authoring/blocks/gitclone/#private-repositories).
 
 ## Testing pull request blocks
 

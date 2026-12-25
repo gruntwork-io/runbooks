@@ -151,7 +151,7 @@ async function drawnPage(rest: typeof REST) {
     if (active.classList.contains("trust-after")) return "where the notice was"
     const step = stepOf(active)
     if (active.matches("section[id]")) return `step ${step}`
-    // Run loses the focus as its step is drawn running, and keeps it if the step ended before that.
+    // The look leaves out the focus on the Run of a step that is done.
     const own = active.closest<HTMLElement>("section[id]")?.dataset["status"]
     if (text(active) === "Run" && own === "Done") return "nothing"
     const name =

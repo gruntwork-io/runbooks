@@ -791,6 +791,14 @@ export const writtenNamed = (userData: string, name: string): string[] =>
     file.startsWith(path.join("v1", "sessions", "dirs") + path.sep),
   )
 
+/** The window shows a new width or panel before the file has it: wait for it here before the app closes. */
+export const savedSetting = (userDataDir: string, setting: string): unknown => {
+  const file = path.join(userDataDir, "settings.json")
+  return fs.existsSync(file)
+    ? JSON.parse(fs.readFileSync(file, "utf8")).settings?.[setting]
+    : undefined
+}
+
 export const cardOf = (page: Page, id: string): Locator =>
   page.locator(`#runbook-block-${id}`).getByLabel("Signed in as").locator("dt, dd")
 

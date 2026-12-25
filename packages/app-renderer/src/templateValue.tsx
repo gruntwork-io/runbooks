@@ -311,7 +311,7 @@ export function ValueChip({
         </button>
       ) : null}
       {refused === undefined ? null : (
-        <span className="form-error basis-full font-sans" role="alert">
+        <span className="form-error basis-full font-sans" data-testid="form-error" role="alert">
           {refused}
         </span>
       )}

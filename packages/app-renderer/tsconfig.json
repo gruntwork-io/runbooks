@@ -7,7 +7,8 @@
 // with TS2307. Their own imports resolve with their packages' options.
 //
 // Its tests run under bun test, and tsconfig.test.json checks them with
-// Bun's types and these paths.
+// Bun's types and these paths. The two test entries are for them alone:
+// import-outside-package-reads keeps them out of the window.
 {
   "extends": "../../tsconfig.packages.json",
   "compilerOptions": {

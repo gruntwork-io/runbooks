@@ -32,7 +32,6 @@ const chaptered = (note = "first") =>
       filler(12),
       "## Rollback plan",
       filler(20),
-      command("last"),
       filler(20),
     ),
     chapter("Retire", filler(10)),

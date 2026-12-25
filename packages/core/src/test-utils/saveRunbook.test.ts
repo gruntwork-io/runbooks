@@ -12,7 +12,7 @@ describe("how long saveRunbook waits for the reload", () => {
     )
   })
 
-  it("is within the time bun gives a test", () => {
-    expect(Duration.toMillis(RELOADED_WITHIN)).toBeLessThan(BUN_TEST_TIMEOUT_MS)
+  it("leaves half the time bun gives a test", () => {
+    expect(Duration.toMillis(RELOADED_WITHIN)).toBeLessThan(BUN_TEST_TIMEOUT_MS / 2)
   })
 })

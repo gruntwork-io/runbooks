@@ -241,7 +241,7 @@ export function ChoiceFields({
           </p>
         )}
         {refused === undefined ? null : (
-          <p id={`${fieldId}-refused`} className="form-error" role="alert">
+          <p id={`${fieldId}-refused`} className="form-error" data-testid="form-error" role="alert">
             <ScriptText text={providerWords(refused)} />
           </p>
         )}

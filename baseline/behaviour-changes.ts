@@ -249,7 +249,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "It asks to Delete & Clone, Use existing or Cancel; only the person deletes it, as an agent's delete is Forbidden; a runbook test's step that meets it fails unless its answer says delete or use",
     unpinned:
-      "No fixture clones into a folder already there, or into an empty one an earlier step made, and no old e2e spec has an agent clone. dual-clone's overwrite dialog (web/e2e/test-sample-runbooks.spec.ts:686) asks Delete & Clone or Cancel, which still do as they did: the gate maps it to e2e/git-clone.spec.ts, which tests the three answers, as blocks/git-clone/testdata/existing-folder's runbook test and packages/core/src/engine/question.test.ts do the test CLI's and an agent's",
+      "No fixture clones into a folder already there, or into an empty one an earlier step made, and no old e2e spec has an agent clone. dual-clone's overwrite dialog (web/e2e/test-sample-runbooks.spec.ts:686) asks Delete & Clone or Cancel, which still do as they did: e2e/git-clone.spec.ts tests the three answers, as blocks/git-clone/testdata/existing-folder's runbook test and packages/core/src/engine/question.test.ts do the test CLI's and an agent's",
   },
   plainHttpGitLab: {
     before:

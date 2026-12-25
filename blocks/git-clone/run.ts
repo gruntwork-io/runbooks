@@ -38,7 +38,11 @@ import {
   type VariablesToken,
   variablesTokens,
 } from "@runbooks/core/domain/git/token-host"
-import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
+import {
+  addressWithoutCredentials,
+  gitCredentialUsername,
+  stripUrlCredentials,
+} from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import {
@@ -686,7 +690,6 @@ const clone = (
         )
       const adopted = adopting === "" ? undefined : yield* adoptable(input, adopting, folder, url)
       const { auth, note } = adopted === undefined ? yield* tokenFor(url, input) : {}
-      if (there) yield* deleteCheckout(folder, input.roots.working)
       const steps = buildCloneSteps(adopted === undefined ? url : adopting, folder, {
         ...(ref ? { ref } : {}),
         ...(repoPath.success !== undefined ? { repoPath: repoPath.success } : {}),
@@ -710,6 +713,7 @@ const clone = (
             : {},
         )
         .pipe(Effect.mapError((error) => failed(unsecret(error.stderr))))
+      if (there) yield* deleteCheckout(folder, input.roots.working)
       const settled = yield* Ref.make(false)
       yield* madeAnew(folder, input.roots.working)
       yield* removeUnlessSettled(folder, input.roots.working, settled)
@@ -719,7 +723,7 @@ const clone = (
           ...(note === undefined ? [] : [log(note)]),
           adopted === undefined
             ? log(
-                `Cloning ${shown} into ${namedPath(folder)}${auth ? `, with the token for ${auth.host}` : ""}`,
+                `Cloning ${shown} into ${namedPath(folder)}${auth ? `, with the token for ${auth.host} if it asks for a login` : ""}`,
               )
             : log(
                 `Adopting the checkout at ${namedPath(adopting)}, a checkout of ${shown}: cloning its commits into ${namedPath(folder)}, with no network. ${
@@ -881,8 +885,13 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
         `${namedPath(source)} isn't a checkout of ${shown}: ${found}. Adopt a checkout of the repository Git URL names, or empty Adopt Checkout to clone from Git URL.`,
       )
     }
+    const kept = addressWithoutCredentials(named.url)
+    if (kept === undefined)
+      return yield* failed(
+        `Runbooks can't adopt ${namedPath(source)}: the address of ${quoted(named.name, undefined)} is a short ssh address with no user and has a # or ? in it, so Runbooks can't take out of it what may be a secret. Write that address with its user, such as git@host:org/repo, or empty Adopt Checkout to clone from Git URL.`,
+      )
     return {
-      origin: { name: named.name, url: stripUrlCredentials(named.url) },
+      origin: { name: named.name, url: kept },
       changes: yield* changedFiles(source, env),
     }
   })

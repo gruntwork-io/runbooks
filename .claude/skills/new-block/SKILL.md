@@ -99,7 +99,7 @@ The toy-block gate (`baseline/gate/toyBlock.ts`, `just gate-toy-block-count`) pr
 Outside code, a block also changes:
 
 - `docs/src/content/docs/authoring/blocks.md`: its line in the hand-kept list of blocks, in its group, and in the Progress section. A block the user acts on is a step, and gets a row in the "Done when" table. A block with nothing in it for the user to do, such as a display block, isn't: it goes in the sentence under the table that lists the blocks that aren't steps. No check covers either.
-- `e2e/map/features.ts`: its tag and its docs page in the row of the feature it serves, or a row of its own. `bun test e2e/map/features.test.ts` names what no row has.
+- `e2e/map/features.ts`: its tag and its docs page in the row of the feature it serves, or a row of its own. The list is full, so a new row raises the limit in `e2e/map/features.test.ts` in the same change. `bun test e2e/map/features.test.ts` names what no row has.
 - `.github/release-notes/unreleased.md`: an entry under `## ✨ New Features`, written with the block, as the file's comment says: a line under `### Also new`, or a `### ` section of its own with the smallest snippet that shows it, for a block an author will want shown. The release skill's Format section (`.claude/skills/release/SKILL.md`) gives the shape, and the entry links the docs page, `https://runbooks.gruntwork.io/authoring/blocks/<tag in lower case>/`.
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `messages`, or `cosmetic` props. Its own `title` and `description` need no line in `cosmetic`, and neither does a prop its `messages` names.
 - `docs/cspell.json`: new words its docs page uses.
@@ -211,7 +211,7 @@ To look at the block, a person runs `just dev blocks/<name>/testdata/<case>`. It
 
 `e2e/step-3-fixtures.spec.ts` drives every block's fixtures in the window by class. If a fixture needs what it can't drive, name it in `NOT_DRIVEN` (`baseline/step3.ts`) with the spec that opens it. A test case an agent is refused by design goes in `AGENT_REFUSED` there.
 
-Then write `e2e/<name>.spec.ts` for what a person does in the window beyond the fixture's steps: its view, its clicks, instruction mode. Read the spec of your model block (`e2e/admonition.spec.ts`, `e2e/check.spec.ts`, `e2e/aws-auth.spec.ts`). The window runs nothing, a form's Submit included, until the runbook is trusted: call `trust(page)` from `e2e/fixtures.ts` first.
+Then write `e2e/<name>.spec.ts` for what only the real window shows beyond the fixture's steps. Read the spec of your model block (`e2e/admonition.spec.ts`, `e2e/check.spec.ts`, `e2e/aws-auth.spec.ts`). The window runs nothing, a form's Submit included, until the runbook is trusted: call `trust(page)` from `e2e/fixtures.ts` first.
 
 ```bash
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts   # every test passed
@@ -241,7 +241,7 @@ just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|e2e/map/features\.ts$|blocks/(index|views|inProcess|fakes|(oneUserMembers|tokenHosts)\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|scripts/packages\.ts$|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|e2e/map/features(\.test)?\.ts$|blocks/(index|views|inProcess|fakes|(oneUserMembers|tokenHosts)\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|scripts/packages\.ts$|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 

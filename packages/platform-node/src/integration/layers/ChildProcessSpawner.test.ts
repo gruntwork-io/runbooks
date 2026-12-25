@@ -55,7 +55,7 @@ const turnOfTheLoop = () =>
   })
 
 /** Waits for what a child does while this process's timers are fake, which leaves it no real time but the processor's. */
-async function untilInRealTime(holds: () => boolean) {
+async function untilWithinCpuTime(holds: () => boolean) {
   const began = process.cpuUsage()
   while (!holds()) {
     const { user, system } = process.cpuUsage(began)
@@ -78,7 +78,7 @@ async function stopping<A>(program: Effect.Effect<A>, flooding: () => boolean) {
     const running = Effect.runPromise(program).finally(() => {
       ended = Date.now()
     })
-    await untilInRealTime(() => signals.length > 0 && flooding())
+    await untilWithinCpuTime(() => signals.length > 0 && flooding())
     const stopped = Date.now()
     while (signals.length < 2) {
       if (Date.now() - stopped > 2 * GRACE_MILLIS) throw new Error("It was never killed.")
@@ -225,7 +225,7 @@ describe("the spawner, on real processes", () => {
         () => Effect.sync(() => void (atFirstLine = counting.wakes)),
         counting,
       )
-      await untilInRealTime(() => atFirstLine > 0)
+      await untilWithinCpuTime(() => atFirstLine > 0)
       for (let millis = 0; millis < 1_500; millis += 10) {
         jest.advanceTimersByTime(10)
         await turnOfTheLoop()
@@ -391,7 +391,7 @@ describe("the spawner, on real processes", () => {
             const proc = yield* spawner.spawn("/bin/bash", ["-c", flood, "bash", folder])
             if (read)
               return yield* Effect.flip(collectOutput(proc, 30_000, { chars: 1e9, lines: 10_000 }))
-            yield* Effect.promise(() => untilInRealTime(() => existsSync(pidFile)))
+            yield* Effect.promise(() => untilWithinCpuTime(() => existsSync(pidFile)))
             return undefined
           }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive), Effect.orDie),
           () => {

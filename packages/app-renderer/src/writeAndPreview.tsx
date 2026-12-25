@@ -11,7 +11,7 @@ function Answer({ previewed }: { readonly previewed: Previewed }) {
       return <p className="form-preview-note">{previewed.said}</p>
     case "Failed":
       return (
-        <p role="alert" className="form-error">
+        <p role="alert" className="form-error" data-testid="form-error">
           {previewed.said}
         </p>
       )

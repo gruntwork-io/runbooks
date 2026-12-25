@@ -23,7 +23,7 @@ async function seenOnPage(rest: typeof REST) {
       ((labelled ?? element).textContent.trim() || "an empty place")
     return step === null ? name : `${name} in step ${idOf(step)}`
   }
-  // Run loses the focus as its step is drawn running, and keeps it if the step ended before that.
+  // The look leaves out the focus on the Run of a step that is done.
   const focusOf = (focused: Element | null) =>
     focused === null ||
     focused === document.body ||

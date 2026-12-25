@@ -319,7 +319,7 @@ function StateView({
         <>
           {rows}
           {state.lastError === undefined ? null : (
-            <p className="form-error" role="alert">
+            <p className="form-error" data-testid="form-error" role="alert">
               {"Not signed in: "}
               <ProviderText text={state.lastError.message} />
             </p>
@@ -365,7 +365,7 @@ function StateView({
           <IdentityCard identity={state.identity} />
           {rows}
           {state.lastError === undefined ? null : (
-            <p className="form-error" role="alert">
+            <p className="form-error" data-testid="form-error" role="alert">
               {"Not switched: "}
               <ProviderText text={state.lastError.message} />
             </p>
@@ -418,7 +418,7 @@ function StateView({
             />
           </Replaced>
           {state.lastError === undefined ? null : (
-            <p className="form-error" role="alert">
+            <p className="form-error" data-testid="form-error" role="alert">
               {"Not changed: "}
               <ProviderText text={state.lastError.message} />
             </p>
@@ -430,7 +430,7 @@ function StateView({
     case "RequirementNotMet":
       return (
         <>
-          <p className="form-error" role="alert">
+          <p className="form-error" data-testid="form-error" role="alert">
             {"The login lacks what the block requires: "}
             <ScriptText text={state.unmet.map(unmetWords).join("; ")} />
             {state.unmetMore === undefined ? "" : `, and ${state.unmetMore} more`}.
@@ -519,7 +519,7 @@ function StateView({
     case "Expired":
       return (
         <>
-          <p className="form-error" role="alert">
+          <p className="form-error" data-testid="form-error" role="alert">
             The login has expired or is about to. Sign out, then sign in again.
           </p>
           <IdentityCard identity={state.identity} />
@@ -535,7 +535,7 @@ function StateView({
     case "Unavailable":
       return (
         <>
-          <p className="form-error" role="alert">
+          <p className="form-error" data-testid="form-error" role="alert">
             {"Can't sign in: "}
             <ProviderText text={state.error.message} />
           </p>
@@ -811,7 +811,7 @@ function Targets({
       ) : null}
       {state.needsSignIn === undefined ? null : (
         <div className="auth-needs-sign-in">
-          <p className="form-error" role="alert">
+          <p className="form-error" data-testid="form-error" role="alert">
             <ProviderText text={state.needsSignIn.name} />
             {" needs you to sign in again."}
           </p>
@@ -860,12 +860,12 @@ function Targets({
               onChange={() => setRefused(undefined)}
             />
             {refused === undefined ? null : (
-              <p id={`${id}-refused`} className="form-error" role="alert">
+              <p id={`${id}-refused`} className="form-error" data-testid="form-error" role="alert">
                 <ProviderText text={refused} />
               </p>
             )}
           </div>
-          <div className="block-actions">
+          <div className="block-actions" data-testid="block-actions">
             <Button type="submit" size="sm">
               Use
             </Button>
@@ -1100,7 +1100,7 @@ function MethodForm({
         >{`Give one of: ${group.map((name) => labelOf(method, name)).join(", ")}.`}</p>
       ))}
       {unusable === undefined ? (
-        <div className="block-actions">
+        <div className="block-actions" data-testid="block-actions">
           <Button type="submit" className={FILLED} disabled={!ready}>
             {method.look?.submit ?? "Authenticate"}
           </Button>
@@ -1296,7 +1296,7 @@ function Field({
         </div>
       )}
       {notPicked === undefined ? null : (
-        <p className="form-error" role="alert">
+        <p className="form-error" data-testid="form-error" role="alert">
           <ScriptText text={notPicked} />
         </p>
       )}

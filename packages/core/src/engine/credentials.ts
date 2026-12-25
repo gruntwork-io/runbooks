@@ -2507,14 +2507,9 @@ export function makeCredentials(
       ),
     )
 
-  const detect = (
-    credential: Credential,
-    open: OpenProvider,
-    before: Effect.Effect<void> = Effect.void,
-  ) =>
-    start(credential, (turn) =>
+  const detect = (credential: Credential, open: OpenProvider, before?: Effect.Effect<void>) => {
+    const look = (turn: number): Effect.Effect<Move, CredentialError> =>
       Effect.gen(function* () {
-        yield* before
         const opening = Effect.suspend(() => openFor(credential, open))
         const login = yield* resumed(credential, opening)
         if (Option.isSome(login)) {
@@ -2539,8 +2534,9 @@ export function makeCredentials(
         if (confirmsDetected(maskRequest(requestOf(credential))))
           return { _tag: "Found", identity: settledIdentity(opened.info.levels, identity), source }
         return yield* accept(credential, opened, identity, source)
-      }),
-    )
+      })
+    return start(credential, look, before)
+  }
 
   const signIn = (
     credential: Credential,
@@ -3768,7 +3764,7 @@ export function makeCredentials(
             return accepted
           }
           let back = readyBefore(credential)
-          if (back !== undefined && credential.switched) {
+          if (back !== undefined && credential.switched && !credential.settled.isOpen()) {
             yield* host.unlocked(credential.settled.await)
             back = stillAt(credential) ? readyBefore(credential) : undefined
             if (back === undefined) return notAllowedNow(credential)

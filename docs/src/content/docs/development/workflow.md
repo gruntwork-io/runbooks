@@ -46,6 +46,8 @@ It also checks that the Electron binary for your platform is in `node_modules/el
 
 ## Testing
 
+Test a claim at the lowest level where it can fail: an end-to-end spec is for what only the real window or Electron shows. A rule that holds for any input, such as that a round trip gives the text back, is a property made with `holds` (`packages/core/src/test-utils/holds.ts`), as in `packages/core/src/domain/files/lineDiff.test.ts`, while inputs whose answers come from outside, such as what a tool prints, stay a table, and a bug that was found gets one example. An end-to-end test of what a person sees over several steps goes into a walk in `e2e/map/`: a step in an existing walk before a new one. See a new test fail, before the fix or with the code broken by hand, and don't commit the break.
+
 ```bash
 # Everything below, in this order
 just test
@@ -59,7 +61,7 @@ just test-unit
 just test-e2e
 
 # The same specs against the build already in app-out/, without building first.
-# Arguments go to `playwright test`: CI runs the specs in parts, such as `just test-e2e-run --shard=1/3`.
+# Arguments go to `playwright test`: CI runs the specs in parts, such as `just test-e2e-run --shard=1/4`.
 # On Linux with no display, each worker starts an X server of its own, which needs Xvfb, and openbox for `e2e/window-state.spec.ts`.
 just test-e2e-run
 
