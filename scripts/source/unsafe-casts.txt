@@ -74,9 +74,6 @@ packages/core/src/engine/engine.ts no-unsafe-assignment
 packages/core/src/engine/linked.ts no-unsafe-argument
 packages/core/src/engine/linked.ts no-unsafe-argument
 packages/core/src/engine/session.ts no-unsafe-assignment
-packages/core/src/engine/session.ts no-unsafe-assignment
-packages/core/src/engine/session.ts no-unsafe-return
-packages/core/src/engine/session.ts no-unsafe-return
 packages/core/src/engine/settings.ts no-unsafe-type-assertion
 packages/core/src/plugin/memory.ts no-unsafe-type-assertion
 packages/core/src/remote-source.ts no-unsafe-type-assertion

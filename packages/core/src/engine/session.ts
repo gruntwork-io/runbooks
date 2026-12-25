@@ -886,8 +886,11 @@ const personOnly = (slot: Slot, choice: string): boolean =>
       ) === true,
   )
 
+const choicesBy = (runnable: Runnable): ReadonlyArray<Choice<string>> =>
+  runnable.node.block.question?.choices ?? []
+
 const offeredBy = (runnable: Runnable): ReadonlyArray<string> =>
-  runnable.node.block.question?.choices.map(({ key }) => key) ?? []
+  choicesBy(runnable).map(({ key }) => key)
 
 interface BlockRead {
   readonly node: BlockNode
@@ -5330,9 +5333,7 @@ const openSession = Effect.fnUntraced(function* (
         const nextFilesVersion = asked._tag === "run" ? asked.nextFilesVersion : undefined
         const choice =
           asked._tag === "run" && asked.answer !== undefined
-            ? asked.runnable.node.block.question?.choices.find(
-                ({ key }) => key === asked.answer?.choice,
-              )
+            ? choicesBy(asked.runnable).find(({ key }) => key === asked.answer?.choice)
             : undefined
         const approval: Approval = {
           approval: decodeApprovalId(crypto.randomUUID()),
