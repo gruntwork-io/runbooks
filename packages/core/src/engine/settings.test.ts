@@ -1,6 +1,17 @@
 import { describe, expect, it } from "bun:test"
-import { Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream, Struct } from "effect"
-import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Scope,
+  Stream,
+  Struct,
+} from "effect"
+import { MAX_SETTINGS_BYTES, SettingsFile } from "../services/SettingsFile.ts"
 import { shapeOf } from "../test-utils/schemaShape.ts"
 import {
   type MemorySettingsFile,
@@ -13,6 +24,7 @@ import {
   type Origin,
   Settings,
   type SettingsChange,
+  type SettingsNotSaved,
   type SettingsView,
 } from "./protocol.ts"
 import {
@@ -279,6 +291,64 @@ describe("the settings store", () => {
     })
     expect(failed.after.settings).toEqual(DEFAULT_SETTINGS)
   })
+
+  it.each<
+    [
+      string,
+      (store: SettingsStoreShape) => Effect.Effect<unknown, SettingsNotSaved>,
+      SettingsChange,
+    ]
+  >([
+    ["a change", (store) => store.change({ theme: "dark" }), { theme: "dark" }],
+    [
+      "a hide",
+      (store) => store.hide("/runbooks/a/runbook.mdx", "welcome"),
+      { hiddenInRunbooks: [{ runbook: "/runbooks/a/runbook.mdx", keys: ["welcome"] }] },
+    ],
+  ])(
+    "keeps %s whose caller goes while the file is being written, and writes the next change after it",
+    async (_, write, wrote) => {
+      const file = memorySettingsFile()
+      const { writesBeforeItEnds, after } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const written = yield* Deferred.make<void>()
+          const finish = yield* Deferred.make<void>()
+          const slowFile = Layer.effect(
+            SettingsFile,
+            Effect.map(SettingsFile, (files) =>
+              SettingsFile.of({
+                ...files,
+                replace: (text) =>
+                  files
+                    .replace(text)
+                    .pipe(
+                      Effect.andThen(Deferred.succeed(written, undefined)),
+                      Effect.andThen(Deferred.await(finish)),
+                    ),
+              }),
+            ),
+          ).pipe(Layer.provide(file.layer))
+          return yield* Effect.gen(function* () {
+            const store = yield* SettingsStore
+            const now = { startImmediately: true }
+            const writing = yield* Effect.forkChild(write(store), now)
+            yield* Deferred.await(written)
+            const gone = yield* Effect.forkChild(Fiber.interrupt(writing), now)
+            const next = yield* Effect.forkChild(store.change({ zoom: 1 }), now)
+            const writes = file.replaced.length
+            yield* Deferred.succeed(finish, undefined)
+            yield* Fiber.join(gone)
+            yield* Fiber.join(next)
+            return { writesBeforeItEnds: writes, after: (yield* store.get).settings }
+          }).pipe(Effect.provide(SettingsStore.layer), Effect.provide(slowFile))
+        }),
+      )
+      const both = { ...DEFAULT_SETTINGS, ...wrote, zoom: 1 }
+      expect(writesBeforeItEnds).toBe(1)
+      expect(after).toEqual(both)
+      expect((await viewOf(file)).settings).toEqual(both)
+    },
+  )
 
   it("refuses a change that would make the file larger than it reads, and writes nothing", async () => {
     const file = memorySettingsFile(fileOf({ note: "x".repeat(MAX_SETTINGS_BYTES - 1000) }))
