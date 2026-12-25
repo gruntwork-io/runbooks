@@ -3112,6 +3112,11 @@ const openSession = Effect.fnUntraced(function* (
   const liveWaits = (block: BlockId): ReadonlyArray<WaitingRun> =>
     Array.from(waitingRuns).filter((wait) => wait.block === block && isLive(wait))
 
+  const letThroughWaits = (): boolean =>
+    Array.from(waitingRuns).some(
+      (wait) => wait.asked !== undefined && wait.unsubmitted.length === 0 && isLive(wait),
+    )
+
   const personsWait = (block: BlockId): WaitingRun | undefined =>
     liveWaits(block).find(({ origin }) => origin === "person")
 
@@ -3562,11 +3567,7 @@ const openSession = Effect.fnUntraced(function* (
   const movePlace = (at: number) => {
     outputsMoved()
     // While a Run that was let through waits, typing no step reads mustn't renew what it sends.
-    const unread =
-      !readsLive(at) &&
-      Array.from(waitingRuns).some(
-        (wait) => wait.asked !== undefined && wait.unsubmitted.length === 0 && isLive(wait),
-      )
+    const unread = !readsLive(at) && letThroughWaits()
     if (!unread) movedPlaces.add(at)
     moves += 1
     for (const { fieldRenders } of records.values()) giveTimeAgain(fieldRenders)
