@@ -360,7 +360,9 @@ describe("each file under the engine", () => {
   })
 
   it.each(files)("%s reaches no file of the engine, types included", (file) => {
-    expect(reachesTheEngine(importGraph(REPO, file, { types: true }))).toEqual([])
+    const graph = importGraph(REPO, file, { types: true })
+    expect(reachesTheEngine(graph)).toEqual([])
+    expect(graph.unresolved.map(chain)).toEqual([])
   })
 })
 
