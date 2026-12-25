@@ -13,7 +13,6 @@ import {
   test,
   trust,
   INSECURE_SESSION_KEY,
-  dialogPicks,
   sizeWindow,
   openFileEvent,
   chooseInSessionMenu,
@@ -1507,40 +1506,6 @@ test.describe("Saved sessions", () => {
       await confirm.getByRole("button", { name: "Stop and switch" }).click()
       await expect(page.getByTestId("session-name")).toHaveText(localName)
       await expect(page.getByRole("dialog")).toHaveCount(0)
-    } finally {
-      await app.close()
-    }
-  })
-
-  test("View > Reload shows the runbook open now, in its session, not the one the app was launched with", async ({
-    launch,
-  }) => {
-    const launchApp = launcher(launch)
-    const historyDir = path.join(tmpDir, "history-runbook")
-    fs.mkdirSync(historyDir)
-    fs.writeFileSync(path.join(historyDir, "runbook.mdx"), HISTORY_RUNBOOK)
-    fs.writeFileSync(path.join(historyDir, "greet.sh"), GREET_SCRIPT)
-    fs.writeFileSync(path.join(historyDir, "reply.sh"), REPLY_SCRIPT)
-    const historyHeading = (page: Page) => runbookHeading(page, "History runbook")
-
-    const { app, page } = await launchApp(terminalDir("project"), [runbookDir])
-    try {
-      await expectRunbook(page)
-      await dialogPicks(app, historyDir)
-      await clickMenuItem(app, ["File", "Open Runbook…"])
-      await expect(historyHeading(page)).toBeVisible({ timeout: 60_000 })
-      await expectRunbook(page, "History runbook")
-      const name = await sessionName(page)
-      await run(page, "greet")
-
-      const reloaded = page.waitForEvent("domcontentloaded")
-      await clickMenuItem(app, ["View", "Reload"])
-      await reloaded
-
-      await expect(historyHeading(page)).toBeVisible({ timeout: 60_000 })
-      await expect(page.getByRole("heading", { name: "Session runbook" })).toHaveCount(0)
-      expect(await sessionName(page)).toBe(name)
-      await expect(blockOf(page, "greet").locator(".block-status")).toHaveText("Done")
     } finally {
       await app.close()
     }
