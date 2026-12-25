@@ -6176,6 +6176,371 @@ const openSession = Effect.fnUntraced(function* (
       () => Effect.sync(() => (rereadsAsked -= 1)),
     )
 
+  const runBlock: Session["runBlock"] = (
+    block,
+    origin,
+    nextRunVersion,
+    answer,
+    nextFilesVersion,
+    accepting,
+    order = {},
+  ) =>
+    Effect.gen(function* () {
+      const forbidsChoice = (slot: Slot) =>
+        origin === "agent" && answer !== undefined && personOnly(slot, answer.choice)
+          ? Effect.fail(new Forbidden({ command: "RunBlock", origin, reason: "personOnlyChoice" }))
+          : Effect.void
+      const decide = (wait: WaitingRun) =>
+        Effect.gen(function* () {
+          yield* notClosing
+          const ended = yield* stoppedRun(wait)
+          if (ended !== undefined) return ended
+          // Read again: the settings may have changed during the wait.
+          yield* takenNow({ _tag: "RunBlock" })
+          const asks = yield* asksApproval(origin, "RunBlock")
+          const slot = yield* formOrTaskSlot(block)
+          yield* forbidsChoice(slot)
+          const lost = wait.submit !== undefined && wait.second ? undefined : lostRefusal(wait)
+          if (lost !== undefined) return { _tag: "Refused", reason: lost } as const
+          if (ifClass(slot.node, "form") !== undefined)
+            return answer === undefined
+              ? yield* submit(slot, origin, nextRunVersion, wait)
+              : ({ _tag: "Refused", reason: { _tag: "NotOffered", offered: [] } } as const)
+          if (Option.isNone(slot.runnable))
+            return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
+          const runnable = slot.runnable.value
+          const offered = offeredBy(runnable)
+          if (answer !== undefined && !offered.includes(answer.choice))
+            return { _tag: "Refused", reason: { _tag: "NotOffered", offered } } as const
+          if (answer !== undefined && "ahead" in answer && repliesOnly(slot, answer.choice))
+            return { _tag: "Refused", reason: { _tag: "ReplyOnly" } } as const
+          const reason = runRefusal(slot, origin, nextRunVersion, wait)
+          if (reason !== undefined) return { _tag: "Refused", reason } as const
+          const files = yield* nextFilesFor(slot, origin, nextFilesVersion)
+          if (files?._tag === "Changed")
+            return { _tag: "Refused", reason: { _tag: "NextFilesChanged" } } as const
+          if (files !== undefined && accepting !== undefined) {
+            const { writes, removed } = files.kept.read
+            const writing = [...writes, ...removed]
+            if ([...accepting].some((at) => !writing.includes(at)))
+              return {
+                _tag: "Refused",
+                reason: { _tag: "NotOffered", offered: writing },
+              } as const
+          }
+          if (origin === "agent" && !asks && files !== undefined && overwritesEdit(files.kept))
+            return { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
+          const asked = runAsked(slot, runnable, answer, files?.kept.version)
+          // What answers a question or an approval is a press of its own, which these hold.
+          const unsubmitted = unsubmittedFor(slot, origin)
+          const heldBack =
+            unsubmitted === undefined
+              ? undefined
+              : ({ _tag: "Refused", reason: unsubmitted } as const)
+          const runner = trustedRunner()
+          if (runner !== undefined) {
+            const verdict = questionVerdict(
+              yield* questionMet(slot, runnable, runner),
+              answer,
+              takenBy(askingOf(slot.id)),
+            )
+            switch (verdict._tag) {
+              case "TooLong": {
+                if (asks)
+                  return (
+                    heldBack ??
+                    (yield* ask(slot, "run", {
+                      ...asked,
+                      answer: undefined,
+                      fails: verdict.fails,
+                    }))
+                  )
+                const untaken = startRefusal(slot, runnable, wait.asked)
+                if (untaken !== undefined) return { _tag: "Refused", reason: untaken } as const
+                return yield* start(
+                  slot,
+                  runnable,
+                  undefined,
+                  verdict.fails,
+                  undefined,
+                  origin,
+                  runReadsOf(slot, runnable),
+                  wait,
+                )
+              }
+              case "Ask":
+                return heldBack ?? (yield* askQuestion(slot, verdict.met, origin, asked))
+              case "NotOffered":
+                return {
+                  _tag: "Refused",
+                  reason: { _tag: "NotOffered", offered: verdict.offered },
+                } as const
+              case "Unchecked":
+                return { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } } as const
+              case "Gone":
+                // The person's own answer is what tells them that theirs is gone.
+                if (!(asks && personAsked(slot))) yield* withdrawAsking(slot)
+                return { _tag: "Refused", reason: { _tag: "QuestionGone" } } as const
+              case "Clear":
+                break
+              default:
+                Function.absurd(verdict)
+            }
+          }
+          if (asks) return heldBack ?? (yield* ask(slot, "run", asked))
+          const policy = yield* options.editedFiles
+          const late = startRefusal(slot, runnable, wait.asked, files?.kept)
+          if (late !== undefined) return { _tag: "Refused", reason: late } as const
+          if (files !== undefined) takeKept(slot.index, files.kept)
+          return yield* start(
+            slot,
+            runnable,
+            answer?.choice,
+            files === undefined ? failedCheck(slot) : undefined,
+            files === undefined ? undefined : acceptsOf(slot.index, files.kept, policy, accepting),
+            origin,
+            runReadsOf(slot, runnable),
+            wait,
+          ).pipe(
+            Effect.onExit((exit) =>
+              files === undefined || Exit.isSuccess(exit)
+                ? Effect.void
+                : Scope.close(files.kept.scope, Exit.void),
+            ),
+          )
+        }).pipe(Effect.ensuring(release(wait)))
+      // In the lock, as requests take it in the order they arrive: a stop sent after this run
+      // finds its wait, and one sent before it never does.
+      const entered = yield* lock.withPermit(
+        Effect.gen(function* () {
+          yield* takenNow({ _tag: "RunBlock" })
+          const asks = yield* asksApproval(origin, "RunBlock")
+          const named = yield* byId(block)
+          yield* forbidsChoice(named)
+          if (asks && options.opener === "agent" && Option.isSome(named.runnable))
+            return { answered: OPENED_BY_AGENT }
+          const wait = yield* waitingRun(named, origin, !asks, order)
+          const waiting = yield* beginWait(wait)
+          return waiting === undefined ? { answered: yield* decide(wait) } : { wait, waiting }
+        }),
+      )
+      if (entered.waiting === undefined) return entered.answered
+      yield* entered.waiting
+      return yield* lock.withPermit(decide(entered.wait))
+    }).pipe(Effect.scoped)
+
+  const acceptNextFiles: Session["acceptNextFiles"] = (block, nextFilesVersion, files, follows) =>
+    runBlock(block, "person", undefined, undefined, nextFilesVersion, new Set(files), {
+      follows,
+    })
+
+  const cancelBlock: Session["cancelBlock"] = (block, origin, subject) =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        yield* notClosing
+        yield* takenNow({ _tag: "CancelBlock" })
+        const asks = yield* asksApproval(origin, "CancelBlock")
+        const slot = yield* taskSlot(block)
+        if (asks && personAsked(slot, subject)) return QUESTION_OPEN
+        if (subject !== undefined)
+          return (yield* withdrawAsked(slot, subject, !asks)) ? "cancelled" : "notAsked"
+        const waited = yield* stopWaiting(slot, "cancel", asks ? "agent" : undefined)
+        const run = runAt(slot.index)
+        if (
+          asks &&
+          ((run?.state._tag === "Running" && run.origin !== "agent") ||
+            personsWait(slot.id) !== undefined)
+        )
+          return yield* askToStop(slot, "cancel")
+        const withdrew = (yield* withdraw(slot, asks)) || (yield* withdrawAsking(slot))
+        return (yield* stop(slot, "keep")) || withdrew || waited ? "cancelled" : "notRunning"
+      }),
+    )
+
+  const resetBlock: Session["resetBlock"] = (block, origin) =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        yield* notClosing
+        yield* takenNow({ _tag: "ResetBlock" })
+        const asks = yield* asksApproval(origin, "ResetBlock")
+        const slot = yield* formOrTaskSlot(block)
+        if (asks && (personAsked(slot) || approvalOf(slot.id)?.replaced !== undefined))
+          return QUESTION_OPEN
+        yield* stopWaiting(slot, "reset", asks ? "agent" : undefined)
+        if (asks && holdsPersons(slot)) return yield* askToStop(slot, "reset")
+        yield* withdraw(slot, asks)
+        yield* withdrawAsking(slot)
+        yield* reset(slot)
+        return "reset"
+      }),
+    )
+
+  const actOnCredential: Session["actOnCredential"] = (block, action, origin) =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        yield* notClosing
+        yield* takenNow({ _tag: "ActOnCredential" })
+        const asks = yield* asksApproval(origin, "ActOnCredential")
+        const slot = yield* byId(block)
+        if (ifClass(slot.node, "credential") === undefined)
+          return yield* new WrongClass({
+            block,
+            class: slot.node.class,
+            expected: ["credential"],
+          })
+        if (!runbook().credentialSlotAt.has(slot.index))
+          return { _tag: "NotAllowed", state: "Misconfigured" } as const
+        const state = credentials.stateOf(slot.index)
+        const approved = asks ? approvedAction(action, state) : undefined
+        if (approved !== undefined && options.opener === "agent") return OPENED_BY_AGENT
+        const runner = trustedRunner()
+        if (runner === undefined) return { _tag: "NotAllowed", state: "Blocked" } as const
+        const refused = actRefusal(slot, action, origin)
+        if (refused !== undefined) return refused
+        if (approved === undefined)
+          return yield* credentials.act(slot.index, action, runner.openProvider, origin)
+        return yield* ask(slot, approved, { _tag: "act", action, state })
+      }),
+    )
+
+  const resolveApproval: Session["resolveApproval"] = (approval, approve, follows) =>
+    Effect.gen(function* () {
+      const entered = yield* lock.withPermit(
+        Effect.gen(function* () {
+          yield* takenNow({ _tag: "ResolveApproval", approve })
+          const held = approve
+            ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
+            : undefined
+          if (held?.asked._tag !== "run") return undefined
+          const wait = yield* waitingRun(held.slot, "agent", true, { follows }, approval)
+          return { run: held.asked, wait, waiting: yield* beginWait(wait) }
+        }),
+      )
+      if (entered?.waiting !== undefined) yield* entered.waiting
+      const run = entered?.run
+      const answer = lock.withPermit(
+        Effect.gen(function* () {
+          yield* notClosing
+          if (entered?.wait.checking !== undefined) {
+            const ended = yield* stoppedRun(entered.wait)
+            if (ended?.reason._tag === "Stopped") return { ...ended, reason: ended.reason }
+          }
+          yield* takenNow({ _tag: "ResolveApproval", approve })
+          const held = approvalsAsked().find(
+            (candidate) => candidate.approval.approval === approval,
+          )
+          if (held === undefined) return yield* new UnknownApproval({ approval })
+          const { slot, asked } = held
+          const files =
+            approve && asked._tag === "run" && asked.nextFilesVersion !== undefined
+              ? yield* nextFilesFor(slot, "person", asked.nextFilesVersion)
+              : undefined
+          const runner = trustedRunner()
+          const questionStale =
+            approve && asked._tag === "run" && runner !== undefined
+              ? !questionHolds(
+                  asked,
+                  questionVerdict(
+                    yield* questionMet(slot, asked.runnable, runner),
+                    asked.answer,
+                    asked.answer === undefined || "ahead" in asked.answer
+                      ? undefined
+                      : { subject: asked.answer.subject, choices: [asked.answer.choice] },
+                  ),
+                )
+              : false
+          const policy = yield* options.editedFiles
+          // Answered and started in one go: an approval cancelled between would start nothing.
+          return yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              const approved = yield* update((emit) => {
+                if (approvalOf(slot.id) !== held) return undefined
+                if (!approve || (asked._tag === "run" && asked.copy !== copyFor(slot))) {
+                  withdrawn(held).forEach(emit)
+                  return undefined
+                }
+                if (asked._tag === "run") {
+                  const reason: Refusal | undefined =
+                    (entered === undefined ? undefined : lostRefusal(entered.wait)) ??
+                    runRefusal(
+                      slot,
+                      "person",
+                      held.approval.action === "run" ? held.approval.nextRunVersion : undefined,
+                      entered?.wait,
+                    ) ??
+                    startRefusal(slot, asked.runnable, entered?.wait.asked) ??
+                    (files?._tag === "Changed"
+                      ? { _tag: "NextFilesChanged" }
+                      : questionStale
+                        ? { _tag: "QuestionGone" }
+                        : // Last: it takes the render, which only a run that starts may do.
+                          files?._tag === "Same" && !takeKept(slot.index, files.kept)
+                          ? { _tag: "NextFilesChanged" }
+                          : undefined)
+                  if (reason !== undefined) {
+                    withdrawn(held).forEach(emit)
+                    return { _tag: "Refused", reason } as const
+                  }
+                }
+                if (entered !== undefined) entered.wait.approved = true
+                settle(held)
+                emit({ _tag: "ApprovalResolved", approval, approved: true })
+                if (asked._tag !== "run") return asked
+                // Read in this step: saving the answer waits, and a render can start meanwhile.
+                const kept = files?._tag === "Same" ? files.kept : undefined
+                return {
+                  ...asked,
+                  kept,
+                  accepts: kept === undefined ? undefined : acceptsOf(slot.index, kept, policy),
+                  read: runReadsOf(slot, asked.runnable),
+                }
+              })
+              if (approved === undefined) return
+              switch (approved._tag) {
+                case "Refused":
+                  return approved
+                case "run": {
+                  const { kept } = approved
+                  yield* start(
+                    slot,
+                    approved.runnable,
+                    approved.answer?.choice,
+                    approved.fails,
+                    approved.accepts,
+                    // Only an agent's run waits for approval (`asksApproval`): approved, it is still the agent's.
+                    "agent",
+                    approved.read,
+                    entered?.wait,
+                  ).pipe(
+                    Effect.onExit((exit) =>
+                      kept === undefined || Exit.isSuccess(exit)
+                        ? Effect.void
+                        : Scope.close(kept.scope, Exit.void),
+                    ),
+                  )
+                  return
+                }
+                case "act": {
+                  const acting = trustedRunner()
+                  if (acting === undefined)
+                    return yield* bugInRunbooks("an approval held in an untrusted session")
+                  yield* credentials.act(slot.index, approved.action, acting.openProvider, "agent")
+                  return
+                }
+                case "stop":
+                  yield* stopWaiting(slot, approved.action)
+                  yield* approved.action === "cancel" ? stop(slot, "keep") : reset(slot)
+                  return
+              }
+            }),
+          )
+        }).pipe(Effect.ensuring(entered === undefined ? Effect.void : release(entered.wait))),
+      )
+      return yield* run?.copy === undefined ? answer : diskReads.withPermit(answer)
+    }).pipe(Effect.scoped)
+
+  const denyApprovals: Session["denyApprovals"] = lock.withPermit(update(denyAll))
+
   const session: Session = {
     id,
     name: () => sessionName,
@@ -6635,159 +7000,9 @@ const openSession = Effect.fnUntraced(function* (
         }
       }),
 
-    runBlock: (block, origin, nextRunVersion, answer, nextFilesVersion, accepting, order = {}) =>
-      Effect.gen(function* () {
-        const forbidsChoice = (slot: Slot) =>
-          origin === "agent" && answer !== undefined && personOnly(slot, answer.choice)
-            ? Effect.fail(
-                new Forbidden({ command: "RunBlock", origin, reason: "personOnlyChoice" }),
-              )
-            : Effect.void
-        const decide = (wait: WaitingRun) =>
-          Effect.gen(function* () {
-            yield* notClosing
-            const ended = yield* stoppedRun(wait)
-            if (ended !== undefined) return ended
-            // Read again: the settings may have changed during the wait.
-            yield* takenNow({ _tag: "RunBlock" })
-            const asks = yield* asksApproval(origin, "RunBlock")
-            const slot = yield* formOrTaskSlot(block)
-            yield* forbidsChoice(slot)
-            const lost = wait.submit !== undefined && wait.second ? undefined : lostRefusal(wait)
-            if (lost !== undefined) return { _tag: "Refused", reason: lost } as const
-            if (ifClass(slot.node, "form") !== undefined)
-              return answer === undefined
-                ? yield* submit(slot, origin, nextRunVersion, wait)
-                : ({ _tag: "Refused", reason: { _tag: "NotOffered", offered: [] } } as const)
-            if (Option.isNone(slot.runnable))
-              return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
-            const runnable = slot.runnable.value
-            const offered = offeredBy(runnable)
-            if (answer !== undefined && !offered.includes(answer.choice))
-              return { _tag: "Refused", reason: { _tag: "NotOffered", offered } } as const
-            if (answer !== undefined && "ahead" in answer && repliesOnly(slot, answer.choice))
-              return { _tag: "Refused", reason: { _tag: "ReplyOnly" } } as const
-            const reason = runRefusal(slot, origin, nextRunVersion, wait)
-            if (reason !== undefined) return { _tag: "Refused", reason } as const
-            const files = yield* nextFilesFor(slot, origin, nextFilesVersion)
-            if (files?._tag === "Changed")
-              return { _tag: "Refused", reason: { _tag: "NextFilesChanged" } } as const
-            if (files !== undefined && accepting !== undefined) {
-              const { writes, removed } = files.kept.read
-              const writing = [...writes, ...removed]
-              if ([...accepting].some((at) => !writing.includes(at)))
-                return {
-                  _tag: "Refused",
-                  reason: { _tag: "NotOffered", offered: writing },
-                } as const
-            }
-            if (origin === "agent" && !asks && files !== undefined && overwritesEdit(files.kept))
-              return { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
-            const asked = runAsked(slot, runnable, answer, files?.kept.version)
-            // What answers a question or an approval is a press of its own, which these hold.
-            const unsubmitted = unsubmittedFor(slot, origin)
-            const heldBack =
-              unsubmitted === undefined
-                ? undefined
-                : ({ _tag: "Refused", reason: unsubmitted } as const)
-            const runner = trustedRunner()
-            if (runner !== undefined) {
-              const verdict = questionVerdict(
-                yield* questionMet(slot, runnable, runner),
-                answer,
-                takenBy(askingOf(slot.id)),
-              )
-              switch (verdict._tag) {
-                case "TooLong": {
-                  if (asks)
-                    return (
-                      heldBack ??
-                      (yield* ask(slot, "run", {
-                        ...asked,
-                        answer: undefined,
-                        fails: verdict.fails,
-                      }))
-                    )
-                  const untaken = startRefusal(slot, runnable, wait.asked)
-                  if (untaken !== undefined) return { _tag: "Refused", reason: untaken } as const
-                  return yield* start(
-                    slot,
-                    runnable,
-                    undefined,
-                    verdict.fails,
-                    undefined,
-                    origin,
-                    runReadsOf(slot, runnable),
-                    wait,
-                  )
-                }
-                case "Ask":
-                  return heldBack ?? (yield* askQuestion(slot, verdict.met, origin, asked))
-                case "NotOffered":
-                  return {
-                    _tag: "Refused",
-                    reason: { _tag: "NotOffered", offered: verdict.offered },
-                  } as const
-                case "Unchecked":
-                  return { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } } as const
-                case "Gone":
-                  // The person's own answer is what tells them that theirs is gone.
-                  if (!(asks && personAsked(slot))) yield* withdrawAsking(slot)
-                  return { _tag: "Refused", reason: { _tag: "QuestionGone" } } as const
-                case "Clear":
-                  break
-                default:
-                  Function.absurd(verdict)
-              }
-            }
-            if (asks) return heldBack ?? (yield* ask(slot, "run", asked))
-            const policy = yield* options.editedFiles
-            const late = startRefusal(slot, runnable, wait.asked, files?.kept)
-            if (late !== undefined) return { _tag: "Refused", reason: late } as const
-            if (files !== undefined) takeKept(slot.index, files.kept)
-            return yield* start(
-              slot,
-              runnable,
-              answer?.choice,
-              files === undefined ? failedCheck(slot) : undefined,
-              files === undefined
-                ? undefined
-                : acceptsOf(slot.index, files.kept, policy, accepting),
-              origin,
-              runReadsOf(slot, runnable),
-              wait,
-            ).pipe(
-              Effect.onExit((exit) =>
-                files === undefined || Exit.isSuccess(exit)
-                  ? Effect.void
-                  : Scope.close(files.kept.scope, Exit.void),
-              ),
-            )
-          }).pipe(Effect.ensuring(release(wait)))
-        // In the lock, as requests take it in the order they arrive: a stop sent after this run
-        // finds its wait, and one sent before it never does.
-        const entered = yield* lock.withPermit(
-          Effect.gen(function* () {
-            yield* takenNow({ _tag: "RunBlock" })
-            const asks = yield* asksApproval(origin, "RunBlock")
-            const named = yield* byId(block)
-            yield* forbidsChoice(named)
-            if (asks && options.opener === "agent" && Option.isSome(named.runnable))
-              return { answered: OPENED_BY_AGENT }
-            const wait = yield* waitingRun(named, origin, !asks, order)
-            const waiting = yield* beginWait(wait)
-            return waiting === undefined ? { answered: yield* decide(wait) } : { wait, waiting }
-          }),
-        )
-        if (entered.waiting === undefined) return entered.answered
-        yield* entered.waiting
-        return yield* lock.withPermit(decide(entered.wait))
-      }).pipe(Effect.scoped),
+    runBlock,
 
-    acceptNextFiles: (block, nextFilesVersion, files, follows) =>
-      session.runBlock(block, "person", undefined, undefined, nextFilesVersion, new Set(files), {
-        follows,
-      }),
+    acceptNextFiles,
 
     keepNextFiles: (block, nextFilesVersion, files) =>
       lock.withPermit(
@@ -6967,46 +7182,9 @@ const openSession = Effect.fnUntraced(function* (
         }),
       ),
 
-    cancelBlock: (block, origin, subject) =>
-      lock.withPermit(
-        Effect.gen(function* () {
-          yield* notClosing
-          yield* takenNow({ _tag: "CancelBlock" })
-          const asks = yield* asksApproval(origin, "CancelBlock")
-          const slot = yield* taskSlot(block)
-          if (asks && personAsked(slot, subject)) return QUESTION_OPEN
-          if (subject !== undefined)
-            return (yield* withdrawAsked(slot, subject, !asks)) ? "cancelled" : "notAsked"
-          const waited = yield* stopWaiting(slot, "cancel", asks ? "agent" : undefined)
-          const run = runAt(slot.index)
-          if (
-            asks &&
-            ((run?.state._tag === "Running" && run.origin !== "agent") ||
-              personsWait(slot.id) !== undefined)
-          )
-            return yield* askToStop(slot, "cancel")
-          const withdrew = (yield* withdraw(slot, asks)) || (yield* withdrawAsking(slot))
-          return (yield* stop(slot, "keep")) || withdrew || waited ? "cancelled" : "notRunning"
-        }),
-      ),
+    cancelBlock,
 
-    resetBlock: (block, origin) =>
-      lock.withPermit(
-        Effect.gen(function* () {
-          yield* notClosing
-          yield* takenNow({ _tag: "ResetBlock" })
-          const asks = yield* asksApproval(origin, "ResetBlock")
-          const slot = yield* formOrTaskSlot(block)
-          if (asks && (personAsked(slot) || approvalOf(slot.id)?.replaced !== undefined))
-            return QUESTION_OPEN
-          yield* stopWaiting(slot, "reset", asks ? "agent" : undefined)
-          if (asks && holdsPersons(slot)) return yield* askToStop(slot, "reset")
-          yield* withdraw(slot, asks)
-          yield* withdrawAsking(slot)
-          yield* reset(slot)
-          return "reset"
-        }),
-      ),
+    resetBlock,
 
     waitForBlock: (block, timeoutMillis, logOffset, logLimit) =>
       Effect.gen(function* () {
@@ -7024,176 +7202,11 @@ const openSession = Effect.fnUntraced(function* (
         }
       }),
 
-    actOnCredential: (block, action, origin) =>
-      lock.withPermit(
-        Effect.gen(function* () {
-          yield* notClosing
-          yield* takenNow({ _tag: "ActOnCredential" })
-          const asks = yield* asksApproval(origin, "ActOnCredential")
-          const slot = yield* byId(block)
-          if (ifClass(slot.node, "credential") === undefined)
-            return yield* new WrongClass({
-              block,
-              class: slot.node.class,
-              expected: ["credential"],
-            })
-          if (!runbook().credentialSlotAt.has(slot.index))
-            return { _tag: "NotAllowed", state: "Misconfigured" } as const
-          const state = credentials.stateOf(slot.index)
-          const approved = asks ? approvedAction(action, state) : undefined
-          if (approved !== undefined && options.opener === "agent") return OPENED_BY_AGENT
-          const runner = trustedRunner()
-          if (runner === undefined) return { _tag: "NotAllowed", state: "Blocked" } as const
-          const refused = actRefusal(slot, action, origin)
-          if (refused !== undefined) return refused
-          if (approved === undefined)
-            return yield* credentials.act(slot.index, action, runner.openProvider, origin)
-          return yield* ask(slot, approved, { _tag: "act", action, state })
-        }),
-      ),
+    actOnCredential,
 
-    resolveApproval: (approval, approve, follows) =>
-      Effect.gen(function* () {
-        const entered = yield* lock.withPermit(
-          Effect.gen(function* () {
-            yield* takenNow({ _tag: "ResolveApproval", approve })
-            const held = approve
-              ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
-              : undefined
-            if (held?.asked._tag !== "run") return undefined
-            const wait = yield* waitingRun(held.slot, "agent", true, { follows }, approval)
-            return { run: held.asked, wait, waiting: yield* beginWait(wait) }
-          }),
-        )
-        if (entered?.waiting !== undefined) yield* entered.waiting
-        const run = entered?.run
-        const answer = lock.withPermit(
-          Effect.gen(function* () {
-            yield* notClosing
-            if (entered?.wait.checking !== undefined) {
-              const ended = yield* stoppedRun(entered.wait)
-              if (ended?.reason._tag === "Stopped") return { ...ended, reason: ended.reason }
-            }
-            yield* takenNow({ _tag: "ResolveApproval", approve })
-            const held = approvalsAsked().find(
-              (candidate) => candidate.approval.approval === approval,
-            )
-            if (held === undefined) return yield* new UnknownApproval({ approval })
-            const { slot, asked } = held
-            const files =
-              approve && asked._tag === "run" && asked.nextFilesVersion !== undefined
-                ? yield* nextFilesFor(slot, "person", asked.nextFilesVersion)
-                : undefined
-            const runner = trustedRunner()
-            const questionStale =
-              approve && asked._tag === "run" && runner !== undefined
-                ? !questionHolds(
-                    asked,
-                    questionVerdict(
-                      yield* questionMet(slot, asked.runnable, runner),
-                      asked.answer,
-                      asked.answer === undefined || "ahead" in asked.answer
-                        ? undefined
-                        : { subject: asked.answer.subject, choices: [asked.answer.choice] },
-                    ),
-                  )
-                : false
-            const policy = yield* options.editedFiles
-            // Answered and started in one go: an approval cancelled between would start nothing.
-            return yield* Effect.uninterruptible(
-              Effect.gen(function* () {
-                const approved = yield* update((emit) => {
-                  if (approvalOf(slot.id) !== held) return undefined
-                  if (!approve || (asked._tag === "run" && asked.copy !== copyFor(slot))) {
-                    withdrawn(held).forEach(emit)
-                    return undefined
-                  }
-                  if (asked._tag === "run") {
-                    const reason: Refusal | undefined =
-                      (entered === undefined ? undefined : lostRefusal(entered.wait)) ??
-                      runRefusal(
-                        slot,
-                        "person",
-                        held.approval.action === "run" ? held.approval.nextRunVersion : undefined,
-                        entered?.wait,
-                      ) ??
-                      startRefusal(slot, asked.runnable, entered?.wait.asked) ??
-                      (files?._tag === "Changed"
-                        ? { _tag: "NextFilesChanged" }
-                        : questionStale
-                          ? { _tag: "QuestionGone" }
-                          : // Last: it takes the render, which only a run that starts may do.
-                            files?._tag === "Same" && !takeKept(slot.index, files.kept)
-                            ? { _tag: "NextFilesChanged" }
-                            : undefined)
-                    if (reason !== undefined) {
-                      withdrawn(held).forEach(emit)
-                      return { _tag: "Refused", reason } as const
-                    }
-                  }
-                  if (entered !== undefined) entered.wait.approved = true
-                  settle(held)
-                  emit({ _tag: "ApprovalResolved", approval, approved: true })
-                  if (asked._tag !== "run") return asked
-                  // Read in this step: saving the answer waits, and a render can start meanwhile.
-                  const kept = files?._tag === "Same" ? files.kept : undefined
-                  return {
-                    ...asked,
-                    kept,
-                    accepts: kept === undefined ? undefined : acceptsOf(slot.index, kept, policy),
-                    read: runReadsOf(slot, asked.runnable),
-                  }
-                })
-                if (approved === undefined) return
-                switch (approved._tag) {
-                  case "Refused":
-                    return approved
-                  case "run": {
-                    const { kept } = approved
-                    yield* start(
-                      slot,
-                      approved.runnable,
-                      approved.answer?.choice,
-                      approved.fails,
-                      approved.accepts,
-                      // Only an agent's run waits for approval (`asksApproval`): approved, it is still the agent's.
-                      "agent",
-                      approved.read,
-                      entered?.wait,
-                    ).pipe(
-                      Effect.onExit((exit) =>
-                        kept === undefined || Exit.isSuccess(exit)
-                          ? Effect.void
-                          : Scope.close(kept.scope, Exit.void),
-                      ),
-                    )
-                    return
-                  }
-                  case "act": {
-                    const acting = trustedRunner()
-                    if (acting === undefined)
-                      return yield* bugInRunbooks("an approval held in an untrusted session")
-                    yield* credentials.act(
-                      slot.index,
-                      approved.action,
-                      acting.openProvider,
-                      "agent",
-                    )
-                    return
-                  }
-                  case "stop":
-                    yield* stopWaiting(slot, approved.action)
-                    yield* approved.action === "cancel" ? stop(slot, "keep") : reset(slot)
-                    return
-                }
-              }),
-            )
-          }).pipe(Effect.ensuring(entered === undefined ? Effect.void : release(entered.wait))),
-        )
-        return yield* run?.copy === undefined ? answer : diskReads.withPermit(answer)
-      }).pipe(Effect.scoped),
+    resolveApproval,
 
-    denyApprovals: lock.withPermit(update(denyAll)),
+    denyApprovals,
 
     instructionModeChanged: lock.withPermit(
       Effect.suspend(() => (closing() ? Effect.void : update(() => {}))),
