@@ -14,7 +14,7 @@ export interface World {
   /** The app's own, empty at the start: a script can leave there what it did. */
   readonly home: string
   readonly launch: (
-    flags: ReadonlyArray<string>,
+    args: ReadonlyArray<string>,
   ) => Promise<{ app: ElectronApplication; page: Page }>
   /** How often the page loaded anew since the app opened: a step that changes nothing else can wait for it. */
   readonly loads: () => number

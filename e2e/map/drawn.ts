@@ -50,6 +50,30 @@ export function keepWhatIsHeard(): void {
   }).observe(document, { childList: true, subtree: true, characterData: true })
 }
 
+export interface First {
+  held: boolean
+  /** What could be seen while it was to be hidden. */
+  readonly early: string[]
+}
+
+/** Runs in the page, so it names nothing outside itself. */
+export function keepFirstPictures(): void {
+  const first: First = { held: false, early: [] }
+  Object.assign(globalThis, { walkFirst: first })
+  const seen = (selector: string) =>
+    document.querySelector(selector)?.checkVisibility({ visibilityProperty: true }) === true
+  const found = (what: string) => {
+    if (!first.early.includes(what)) first.early.push(what)
+  }
+  new MutationObserver(() => {
+    const opening = document.querySelector(".runbook-column[data-opening]") !== null
+    const counting = document.querySelector(".app-header[data-counting]") !== null
+    if (opening) first.held = true
+    if (opening && seen(".runbook-column[data-opening] > .app-main")) found("the page")
+    if ((opening || counting) && seen('[data-testid="runbook-progress-count"]')) found("the count")
+  }).observe(document, { childList: true, subtree: true })
+}
+
 /** Runs in the page. */
 export function stepBegins(): void {
   const kept: Kept = Reflect.get(globalThis, "walkKept")

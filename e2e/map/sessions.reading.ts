@@ -1,9 +1,10 @@
+import fs from "node:fs"
 import path from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import type { ElectronApplication, Page } from "@playwright/test"
 import type { SavedSessions, SessionView } from "@runbooks/core/protocol"
 import { readFromMain } from "../main-process.ts"
-import { type Kept, REST, stepBegins } from "./drawn.ts"
+import { type First, type Kept, REST, stepBegins } from "./drawn.ts"
 import { ask, ranIn, sessionShown } from "./readings.ts"
 import type { SessionsLook } from "./sessions.entry.ts"
 import type { Reading, World } from "./walk.ts"
@@ -11,8 +12,9 @@ import type { Reading, World } from "./walk.ts"
 /** Runs in the page, so it names nothing outside itself. It looks once the page is at rest. */
 async function seenOnPage(rest: typeof REST) {
   const kept: Kept = Reflect.get(globalThis, "walkKept")
+  const first: First = Reflect.get(globalThis, "walkFirst")
   const FRAME = "section.block-frame"
-  const TASK = `${FRAME}[data-class=task]`
+  const STEP = `${FRAME}:is([data-class=task], [data-class=form])`
   const isSeen = (element: Element | null | undefined) =>
     element?.checkVisibility({ visibilityProperty: true }) === true
   const all = (selector: string, within: ParentNode = document) =>
@@ -20,7 +22,7 @@ async function seenOnPage(rest: typeof REST) {
   const one = (selector: string, within: ParentNode = document) => all(selector, within)[0]
   const text = (element: Element | null | undefined) =>
     (element?.textContent ?? "").replace(/\s+/gu, " ").trim()
-  const RUN = /^Run( again)?$/u
+  const RUN = /^(Run( again)?|Finish)$/u
   const idOf = (step: Element) => step.id.replace("runbook-block-", "")
   const barBottom = (pane: Element) =>
     one(".page-bar")?.getBoundingClientRect().bottom ?? pane.getBoundingClientRect().top
@@ -53,9 +55,12 @@ async function seenOnPage(rest: typeof REST) {
       const under = pane.getBoundingClientRect().bottom - box.bottom
       const stands =
         over >= -1 && under >= -1
-          ? Math.abs(over - under) < 80
+          ? // The page keeps 8 px more free above a step than below it.
+            Math.abs(over - under - 8) <= 4
             ? "whole, in the middle"
-            : "whole under the bar"
+            : Math.abs(over - under) < 80
+              ? "whole, near the middle"
+              : "whole under the bar"
           : box.height > pane.getBoundingClientRect().bottom - bar && over >= -1 && over <= 20
             ? "its top under the bar"
             : undefined
@@ -140,14 +145,35 @@ async function seenOnPage(rest: typeof REST) {
     })
   }
 
+  const buttonsOf = (step: Element) =>
+    [...step.querySelectorAll("button")].flatMap((each) => {
+      const does = /^(Run|Finish|Submit|Undo Submit)( again)?$/u.exec(text(each))?.[1]
+      if (does === undefined || (isSeen(step) && !isSeen(each))) return []
+      const barred = each.closest(':disabled, [aria-disabled="true"], [inert]') !== null
+      return [`${does} ${barred ? "off" : "on"}`]
+    })
+
+  const stepLine = (step: HTMLElement) => {
+    const { status } = step.dataset
+    const ended = status === "Done" || status === "Failed"
+    const fields = step.querySelectorAll<HTMLInputElement>('[data-testid^="field-"] input')
+    return [
+      `${idOf(step)} ${ended ? text(step.querySelector(".block-status")) : status}`,
+      ...[...fields].map((field) => `${text(field.labels?.[0])} ${field.value}`),
+      ...buttonsOf(step),
+    ].join(", ")
+  }
+
   const read = () => {
     const pane = one(".app-main")
     const body = one(".runbook-body")
     const count = one('[data-testid="runbook-progress-count"] .sr-only')
     const { words, element, top } = placeOf()
+    const steps = [...document.querySelectorAll<HTMLElement>(STEP)]
     return {
       element,
       top,
+      statuses: steps.map((step) => `${idOf(step)} ${step.dataset["status"]}`),
       moving: {
         top,
         scrolled: [pane, ...all(".session-notice-text")].map((each) => each?.scrollTop),
@@ -178,14 +204,15 @@ async function seenOnPage(rest: typeof REST) {
         chapter: text(one(".page-position")) || "none",
         place: words,
         focus: focusOf(),
-        steps: [...document.querySelectorAll<HTMLElement>(TASK)].map((step) => {
-          const run = [...step.querySelectorAll("button")].find((each) => RUN.test(text(each)))
-          const barred = run?.closest(':disabled, [aria-disabled="true"], [inert]') !== null
-          const button = run === undefined ? "" : `, Run ${barred ? "off" : "on"}`
-          const { status } = step.dataset
-          const word = status === "Done" ? text(step.querySelector(".block-status")) : status
-          return `${idOf(step)} ${word}${button}`
-        }),
+        steps: steps.map(stepLine),
+        waits: steps.flatMap((step) =>
+          [...step.querySelectorAll(".block-blockers")].map(
+            (strip) => `${idOf(step)}: ${[...strip.querySelectorAll("p, li")].map(text).join(" ")}`,
+          ),
+        ),
+        logs: steps.flatMap((step) =>
+          all("[data-log-line]", step).map((line) => `${idOf(step)}: ${text(line)}`),
+        ),
         heard: kept.heard.slice(kept.from),
         open: popups().map(openOf),
         dialog: all(".sessions-dialog section[role=group]").flatMap((group) => [
@@ -210,25 +237,36 @@ async function seenOnPage(rest: typeof REST) {
     last = now
   }
 
-  const { element, top, seen } = last
+  const { element, top, seen, statuses } = last
   kept.at = element && { element, top }
   kept.read = kept.heard.length
   // A look is taken again, and a step that jumped may have come back by then.
   if (!seen.place.endsWith(", where it stood")) kept.was = undefined
-  return { seen, misfits: [...sideways(), ...outOfReach()] }
+  return { seen, statuses, first, misfits: [...sideways(), ...outOfReach()] }
 }
 
-const openRecentIn = (app: ElectronApplication) =>
+const inMain = (app: ElectronApplication) =>
   readFromMain(
     app,
-    ({ Menu }) =>
-      Menu.getApplicationMenu()
-        ?.items.find(({ label }) => label === "File")
-        ?.submenu?.items.find(({ label }) => label === "Open Recent")
-        ?.submenu?.items.filter(({ enabled }) => enabled)
-        .map(({ label }) => label) ?? [],
+    ({ app: electronApp, Menu }) => ({
+      recent:
+        Menu.getApplicationMenu()
+          ?.items.find(({ label }) => label === "File")
+          ?.submenu?.items.find(({ label }) => label === "Open Recent")
+          ?.submenu?.items.filter(({ enabled }) => enabled)
+          .map(({ label }) => label) ?? [],
+      userData: electronApp.getPath("userData"),
+    }),
     undefined,
   )
+
+const filesUnder = (folder: string) =>
+  fs.existsSync(folder)
+    ? fs
+        .readdirSync(folder, { recursive: true, withFileTypes: true })
+        .filter((each) => !each.isDirectory())
+        .map((each) => path.join(each.parentPath, each.name))
+    : []
 
 /** What the engine holds, but for when each session was last used. */
 async function held(page: Page) {
@@ -244,11 +282,15 @@ async function held(page: Page) {
       id: String(shown.session),
       trusted: shown.trust.trusted,
       steps: shown.blocks.flatMap((block) =>
-        block.class === "task" ? [`${block.block} ${block.status._tag}`] : [],
+        block.class === "task" || block.class === "form"
+          ? [`${block.block} ${block.status._tag}`]
+          : [],
       ),
     },
   }
 }
+
+const MADE_NAME = /^[a-z]+-[a-z]+$/u
 
 function numbered(
   { sessions }: World,
@@ -256,28 +298,31 @@ function numbered(
 ) {
   for (const { id, name } of seen.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     const at = sessions.findIndex((each) => each.id === id)
+    if (at !== -1 && MADE_NAME.test(name)) continue
     sessions.splice(at === -1 ? sessions.length : at, 1, { id, name })
   }
 }
 
-/** Ids, names, times and the folder the runbooks are in differ by run. */
-function toldAnew({ sessions, folder }: World, line: string): string {
-  const anew = sessions.reduce(
-    (told, { id, name }, at) =>
-      told
-        .replaceAll(id, `session ${at + 1}`)
-        // One name can end another.
-        .replace(new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "gu"), `name ${at + 1}`),
-    line,
-  )
+/** Ids, made names, times and the folders the runbooks and sessions are in differ by run. */
+function toldAnew({ sessions, folder }: World, dirs: string, line: string): string {
+  const anew = sessions.reduce((told, { id, name }, at) => {
+    const unnamed = told.replaceAll(id, `session ${at + 1}`)
+    // A name that somebody gave is told as it is.
+    if (!MADE_NAME.test(name)) return unnamed
+    // One name can end another.
+    return unnamed.replace(new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "gu"), `name ${at + 1}`)
+  }, line)
   return anew
     .replaceAll(`${path.dirname(folder)}${path.sep}`, "")
+    .replaceAll(`${dirs}${path.sep}`, "")
     .replace(/just now|\b[1-3] minutes? ago/gu, "some time ago")
 }
 
 interface Read {
   readonly look: SessionsLook
   readonly shown: Awaited<ReturnType<typeof held>>["shown"]
+  readonly statuses: ReadonlyArray<string>
+  readonly first: First
   readonly misfits: ReadonlyArray<string>
 }
 
@@ -295,15 +340,16 @@ const numberOf = ({ sessions }: World, id: string | undefined) =>
 export const sessionsReading: Reading<SessionsLook> = {
   begins: ({ page }) => page.evaluate(stepBegins),
   look: async (world) => {
-    const { app, page, home, loads } = world
+    const { app, page, folder, home, loads } = world
     const before = await held(page)
-    const { seen, misfits } = await page.evaluate(seenOnPage, REST)
-    const recent = await openRecentIn(app)
+    const { seen, statuses, first, misfits } = await page.evaluate(seenOnPage, REST)
+    const { recent, userData } = await inMain(app)
     const ran = ranIn(home).toSorted()
     if (!isDeepStrictEqual(await held(page), before))
       throw new Error("The engine moved on meanwhile.")
     numbered(world, before.sessions)
-    const anew = (line: string) => toldAnew(world, line)
+    const dirs = path.join(userData, "v1", "sessions", "dirs")
+    const anew = (line: string) => toldAnew(world, dirs, line)
     const number = (name: string) =>
       name === "none" ? name : String(world.sessions.findIndex((each) => each.name === name) + 1)
     const look: SessionsLook = {
@@ -317,6 +363,9 @@ export const sessionsReading: Reading<SessionsLook> = {
       place: seen.place,
       focus: seen.focus,
       steps: seen.steps,
+      waits: seen.waits,
+      logs: seen.logs.map(anew),
+      files: [...filesUnder(path.dirname(folder)), ...filesUnder(dirs)].map(anew).toSorted(),
       heard: seen.heard.map(anew),
       open: seen.open,
       dialog: seen.dialog.map(anew),
@@ -324,16 +373,16 @@ export const sessionsReading: Reading<SessionsLook> = {
       openRecent: recent.map((label) => number(/\(([^()]*)\)$/u.exec(label)?.[1] ?? label)),
       ran,
     }
-    reads.set(world, { look, shown: before.shown, misfits })
+    reads.set(world, { look, shown: before.shown, statuses, first, misfits })
     return look
   },
   rules: {
     engine: async (world) => {
-      const { look, shown } = readIn(world)
+      const { look, shown, statuses } = readIn(world)
       const page = {
         session: look.session,
         trusted: look.trust === "none" ? undefined : look.trust === "not asked",
-        steps: look.steps.map((step) => step.split(",")[0]),
+        steps: statuses,
       }
       const engine = {
         session: numberOf(world, shown?.id),
@@ -345,5 +394,11 @@ export const sessionsReading: Reading<SessionsLook> = {
         : `the page has ${JSON.stringify(page)}, the engine ${JSON.stringify(engine)}`
     },
     fits: async (world) => readIn(world).misfits.join("; ") || undefined,
+    first: async (world) => {
+      const { look, first } = readIn(world)
+      if (look.session === "none") return undefined
+      if (first.early.length > 0) return `${first.early.join(" and ")} could be seen too early`
+      return first.held ? undefined : "the page was never held back"
+    },
   },
 }

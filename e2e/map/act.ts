@@ -1,7 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 import { expect, type Locator, type Page } from "@playwright/test"
-import { clickMenuItem, dialogPicks, openFileEvent, sizeWindow } from "../fixtures.ts"
+import { clickMenuItem, dialogPicks, openFileEvent, sizeWindow, zoomTo200 } from "../fixtures.ts"
+import { quitLeaving } from "../window-state.ts"
 import type { Do, Leg, On, Seen } from "./entry.ts"
 import type { World } from "./walk.ts"
 
@@ -54,7 +55,7 @@ async function actOnce(world: World, leg: Leg<Seen>, each: Do): Promise<void> {
   const { app, page, folder, home } = world
   switch (each.do) {
     case "launch":
-      Object.assign(world, await world.launch(each.flags ?? []))
+      Object.assign(world, await world.launch([folder, ...(each.flags ?? [])]))
       return
     case "quit":
       return app.close()
@@ -89,6 +90,14 @@ async function actOnce(world: World, leg: Leg<Seen>, each: Do): Promise<void> {
       return page.locator(".app-main").evaluate(atRest)
     case "resize":
       return sizeWindow(app, page, each.width, each.height)
+    case "restart":
+      await quitLeaving(app, each.width, each.height)
+      Object.assign(world, await world.launch([]))
+      return expect
+        .poll(() => world.page.evaluate(() => [innerWidth, innerHeight]))
+        .toEqual([each.width, each.height])
+    case "zoom":
+      return zoomTo200(app, page)
     case "save": {
       const text = leg.texts[each.as]
       if (text === undefined) throw new Error(`Leg ${leg.id} has no text "${each.as}".`)

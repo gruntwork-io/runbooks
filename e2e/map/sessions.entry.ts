@@ -1,6 +1,8 @@
 import type { Do, Entry, On } from "./entry.ts"
 import { press } from "./reload.runbook.ts"
-import { BUILD_SCRIPT, ORDER, RELEASE } from "./sessions.runbook.ts"
+import { opens } from "./sessions.opens.ts"
+import { restart } from "./sessions.restart.ts"
+import { asking, BUILD_SCRIPT, BUTTONS, CLOSE, ORDER, RELEASE } from "./sessions.runbook.ts"
 
 export interface SessionsLook {
   readonly [part: string]: string | ReadonlyArray<string>
@@ -16,6 +18,12 @@ export interface SessionsLook {
   readonly place: string
   readonly focus: string
   readonly steps: ReadonlyArray<string>
+  /** What each step says it waits for, in the chapters out of view too. */
+  readonly waits: ReadonlyArray<string>
+  /** The lines of the open logs. */
+  readonly logs: ReadonlyArray<string>
+  /** Every file under the folder above the runbook's, and in the sessions' folders. */
+  readonly files: ReadonlyArray<string>
   /** What a screen reader was given since the step began. */
   readonly heard: ReadonlyArray<string>
   readonly open: ReadonlyArray<string>
@@ -29,12 +37,7 @@ const FIRST = "Release it (name 1) - Gruntwork Runbooks"
 const SECOND = "Order the parts (name 2) - Gruntwork Runbooks"
 const NOTHING_DONE = "Last used some time ago. 0 of 1 step done."
 const NEXT = "Last used some time ago. 4 of 6 steps done. Next: Staging manifests."
-const ABOVE = [
-  "above the page",
-  "Resumed at your next step",
-  NEXT,
-  "buttons: Start new session, Dismiss",
-]
+const ABOVE = ["above the page", "Resumed at your next step", NEXT, BUTTONS]
 const RESUMED = `Resumed at your next step. ${NEXT}`
 const STAGING = "step staging, whole, in the middle"
 const STOOD = "step staging, where it stood"
@@ -51,7 +54,6 @@ const ORDER_WAITS = ["order Blocked, Run off"]
 
 const FOUR = released("on", "Done", "Done", "Done", "Done", "Idle", "Idle")
 
-const CLOSE: Do = { do: "menu", menu: "File", item: "Close Runbook" }
 const SWITCH: Do = { do: "menu", menu: "File", item: "Switch Session…" }
 
 /** Its row on the start screen. */
@@ -67,6 +69,7 @@ const CLOSED = {
   place: "none",
   focus: "nothing",
   steps: [],
+  waits: [],
   heard: [],
 }
 
@@ -80,6 +83,7 @@ const AT_NEXT = {
   place: STAGING,
   focus: "step staging",
   steps: FOUR,
+  waits: [],
 }
 
 export const sessions: Entry<SessionsLook> = {
@@ -87,6 +91,8 @@ export const sessions: Entry<SessionsLook> = {
   holds: {
     engine: "The session, the trust and the steps on the page are the ones the engine holds.",
     fits: "Nothing scrolls sideways, and each control of an open menu, dialog or question is whole in the window and is what the pointer lands on.",
+    first:
+      "While a runbook opens, its page and its count can't be seen before the app knows where to open it.",
   },
   legs: [
     {
@@ -108,6 +114,9 @@ export const sessions: Entry<SessionsLook> = {
         place: "the top",
         focus: "nothing",
         steps: released("off", "Blocked", "Blocked", "Blocked", "Blocked", "Blocked", "Blocked"),
+        waits: asking(STEPS),
+        logs: [],
+        files: ["other/runbook.mdx", "runbook/build.sh", "runbook/runbook.mdx"],
         heard: [],
         open: [],
         dialog: [],
@@ -128,6 +137,7 @@ export const sessions: Entry<SessionsLook> = {
             trust: "not asked",
             count: "1 of 6 steps done",
             steps: released("on", "Done", "Idle", "Idle", "Idle", "Idle", "Idle"),
+            waits: [],
             heard: ["Runbook trusted"],
             ran: ["create"],
           },
@@ -202,6 +212,7 @@ export const sessions: Entry<SessionsLook> = {
             place: "the top",
             focus: "nothing",
             steps: ORDER_WAITS,
+            waits: asking(["order"]),
             heard: [],
             openRecent: ["2", "1"],
           },
@@ -237,14 +248,10 @@ export const sessions: Entry<SessionsLook> = {
             title: SECOND,
             count: "0 of 1 step done",
             trust: "asked",
-            notice: [
-              "in the page",
-              "Resumed session name 2",
-              NOTHING_DONE,
-              "buttons: Start new session, Dismiss",
-            ],
+            notice: ["in the page", "Resumed session name 2", NOTHING_DONE, BUTTONS],
             place: "the top",
             steps: ORDER_WAITS,
+            waits: asking(["order"]),
             heard: [`Resumed session name 2. ${NOTHING_DONE}`],
             startScreen: [],
             openRecent: ["2", "1"],
@@ -325,5 +332,7 @@ export const sessions: Entry<SessionsLook> = {
         },
       ],
     },
+    opens,
+    restart,
   ],
 }

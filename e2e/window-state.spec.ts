@@ -1,15 +1,8 @@
 import fs from "node:fs"
 import type { ElectronApplication } from "@playwright/test"
 import { expect, type Launched, test, WIDE_WINDOW } from "./fixtures.ts"
-import { placed, saves, stateFile } from "./window-state.ts"
+import { entry, placed, type Rect, saves, stateFile } from "./window-state.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
-
-interface Rect {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
 
 const MOVED: Rect = { x: 60, y: 60, width: 1100, height: 700 }
 
@@ -217,20 +210,6 @@ const screensOf = ({ app }: Launched): Promise<Screens> =>
     }),
     undefined,
   )
-
-const entry = ({ x, y, width, height }: Rect, on: Rect) => ({
-  left: x,
-  top: y,
-  right: x + width,
-  bottom: y + height,
-  maximized: false,
-  fullscreen: false,
-  kiosk: false,
-  workAreaLeft: on.x,
-  workAreaTop: on.y,
-  workAreaRight: on.x + on.width,
-  workAreaBottom: on.y + on.height,
-})
 
 const stateOf = (main: unknown) => JSON.stringify({ windowStates: { main } })
 

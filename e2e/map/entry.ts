@@ -52,6 +52,9 @@ export type Do =
   | { readonly do: "wheel"; readonly to: string }
   | { readonly do: "wheel"; readonly by: number }
   | { readonly do: "resize"; readonly width: number; readonly height: number }
+  /** Its window opens so large, where the last one stood. */
+  | { readonly do: "restart"; readonly width: number; readonly height: number }
+  | { readonly do: "zoom" }
   | { readonly do: "save"; readonly file: string; readonly as: string; readonly replacing?: true }
   | { readonly do: "move"; readonly file: string; readonly to: string }
   | { readonly do: "pick"; readonly file: string }
@@ -128,6 +131,10 @@ function words(each: Do): string {
       return "to" in each ? `turn the wheel to ${each.to}` : `turn the wheel by ${each.by}`
     case "resize":
       return `make the window ${each.width} by ${each.height}`
+    case "restart":
+      return `quit the app, then open it with no runbook named, its window ${each.width} by ${each.height}`
+    case "zoom":
+      return "make everything twice as large"
     case "save":
       return `save ${each.file} as "${each.as}"${each.replacing === undefined ? "" : ", by putting a new file in its place"}`
     case "move":
