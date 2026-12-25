@@ -29,7 +29,7 @@ import {
   type NotDriven,
   STEP_3_FIXTURES,
 } from "../step3.ts"
-import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
+import { LEDGER, type LedgerEntry, OPENS_EVERY_BLOCK } from "./coverageLedger.ts"
 import { playwrightRuns } from "./e2eSpecs.ts"
 import { caseFaultOf, caseIn, caseNamingFaultOf, codeOf, reachedBy } from "./fakes.ts"
 import { patchedFixtures } from "./fixtures.ts"
@@ -420,6 +420,7 @@ export function ledgerProblems(
         if (!Object.hasOwn(reg, tag)) return [`${test}: ${tag} is no block in the registry`]
         const folder = folderOf(baseTagOf(reg, tag))
         return entry.file.startsWith(`blocks/${folder}/`) ||
+          (entry.file === OPENS_EVERY_BLOCK && entry.covers.every((each) => each === "trust")) ||
           (inE2e && namesBlock(named, tag, folder))
           ? []
           : [

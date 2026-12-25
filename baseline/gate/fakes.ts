@@ -343,7 +343,7 @@ export function caseIn(code: Code, name: string): Span | undefined {
   const title = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
   for (const callee of ["it", "test"])
     for (const { index } of code.text.matchAll(
-      new RegExp(`(?<![\\w$])${callee}\\(\\s*"${title}"`, "gu"),
+      new RegExp(`(?<![\\w$])${callee}\\(\\s*(["\`])${title}\\1`, "gu"),
     ))
       if (code.code.startsWith(`${callee}(`, index))
         return { start: index + 1, end: closing(code.code, index + callee.length) }

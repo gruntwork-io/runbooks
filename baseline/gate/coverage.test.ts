@@ -27,7 +27,7 @@ import {
   uncoveredCells,
   uncoveredMessage,
 } from "./coverage.ts"
-import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
+import { LEDGER, type LedgerEntry, OPENS_EVERY_BLOCK } from "./coverageLedger.ts"
 
 const byTag: Registry = registry
 const { found, unread } = await readFixtures(registry)
@@ -288,13 +288,13 @@ describe("the block coverage matrix's cells", () => {
     expect(cell("GitHubPullRequest", "reloadEdit")?.kind).toBe("class")
   })
 
-  it("credits DirPicker's trust to its block's test and to the window's, which finds no dropdown before the runbook is trusted", () => {
+  it("credits DirPicker's trust to the test that opens every block and to the window's, which finds no dropdown before the runbook is trusted", () => {
     const trust = cell("DirPicker", "trust")
     const files =
       trust?.kind === "covered"
         ? trust.by.map((by) => (by.kind === "test" ? by.file : by.kind))
         : []
-    expect(files).toEqual(["blocks/dir-picker/block.test.ts", "e2e/dir-picker.spec.ts"])
+    expect(files).toEqual([OPENS_EVERY_BLOCK, "e2e/dir-picker.spec.ts"])
   })
 
   it("takes a part in trust for a form, a task, a credential block and a display block that reads view data, and in none for one that reads none", () => {
