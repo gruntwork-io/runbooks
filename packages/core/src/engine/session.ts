@@ -489,7 +489,7 @@ export interface Wait {
   readonly onlyTemplated: boolean
 }
 
-interface Runnable {
+export interface Runnable {
   readonly node: ConfiguredNode<"task">
   readonly outputs: OutputDecls<string>
   readonly exclusive: boolean
@@ -503,6 +503,14 @@ interface OutputsRead {
   readonly id: BlockId
   readonly keys: ReadonlySet<string>
   readonly filledOnly: ReadonlySet<string>
+}
+
+export interface RunReadsTaken {
+  readonly at: RunRoots
+  readonly reads: TaskReads
+  readonly refused: Result.Result<TaskFailed | undefined, unknown>
+  readonly sensitive: ReadonlySet<string>
+  readonly roleIds: ReadonlyMap<BlockId, ReadonlyMap<string, string>>
 }
 
 export interface Slot {
@@ -641,7 +649,7 @@ interface AcceptSettings {
   readonly editedFiles: EditedFiles
 }
 
-interface Accepts {
+export interface Accepts {
   readonly kept: KeptRender
   readonly left: ReadonlySet<string>
   readonly keeps: Keeps
@@ -6200,7 +6208,7 @@ const openSession = Effect.fnUntraced(function* (
       elsewhere.set(before.output, before.kept)
   }
 
-  const runReadsOf = (slot: Slot, runnable: Runnable) => {
+  const runReadsOf = (slot: Slot, runnable: Runnable): RunReadsTaken => {
     const at: RunRoots = { roots, repository: repositoryFor(slot) }
     const reads = readsFor(slot)
     return {
@@ -6247,7 +6255,7 @@ const openSession = Effect.fnUntraced(function* (
     fails: TaskFailed | undefined,
     accepts: Accepts | undefined,
     origin: Origin,
-    read: ReturnType<typeof runReadsOf>,
+    read: RunReadsTaken,
     wait?: WaitingRun,
   ) =>
     Effect.gen(function* () {
