@@ -121,6 +121,7 @@ const text = oneOf([
   " ",
   "it's",
   "a\\nb",
+  "one\ntwo",
   "\u202e",
 ])
 

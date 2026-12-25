@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import * as expressionWork from "./expressionWork.ts"
-import { type MdxNode, parseMdx as parseWhole } from "./mdx.ts"
+import { attributeValue, type MdxNode, parseMdx as parseWhole } from "./mdx.ts"
 
 /** mdx.ts loaded anew: no other import names this query, so its next parse is its processor's first. */
 const freshMdx = async () => (await import("./mdx.ts?first-parse")) as typeof import("./mdx.ts")
@@ -293,5 +293,17 @@ ${AT_TEXT}\``,
       },
     })
     expect(parses).toBe(1)
+  })
+})
+
+describe("attributeValue", () => {
+  it("reads a line break in a plain attribute as \\n, whatever line endings the file has", () => {
+    const source = '<Note text="one\ntwo" />'
+    for (const each of [source, source.replace("\n", "\r\n")]) {
+      const read = parseWhole(each)
+      if (!("tree" in read)) throw new Error(JSON.stringify(read))
+      const [toy] = read.tree.children ?? []
+      expect(attributeValue(toy?.attributes?.[0]?.value)).toBe("one\ntwo")
+    }
   })
 })

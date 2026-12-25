@@ -317,7 +317,7 @@ function syntaxProblem(error: unknown): SyntaxProblem {
 
 export function attributeValue(value: MdxNode["value"]): PropValue | undefined {
   if (value === null || value === undefined) return true
-  if (typeof value === "string") return value
+  if (typeof value === "string") return value.replaceAll("\r\n", "\n")
   const [statement, ...rest] = value.data?.estree?.body ?? []
   return statement?.type === "ExpressionStatement" && rest.length === 0
     ? literalValue(statement.expression)
