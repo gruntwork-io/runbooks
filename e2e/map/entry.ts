@@ -23,6 +23,8 @@ export interface On {
   readonly more?: true
   /** The id of the step it is in, or none for the window's own. */
   readonly step?: string
+  /** The number of the session whose row it is in: its id and name differ by run. */
+  readonly session?: string
 }
 
 /** What a person does. The words a reader sees are made from it, so they can't differ from what runs. */
@@ -91,8 +93,8 @@ export interface Entry<Look extends Seen> {
   readonly legs: ReadonlyArray<Leg<Look>>
 }
 
-const named = ({ name, more, step }: On) =>
-  `"${name}${more === undefined ? "" : "…"}"${step === undefined ? "" : ` in step ${step}`}`
+const named = ({ name, more, step, session }: On) =>
+  `"${name}${more === undefined ? "" : "…"}"${step === undefined ? "" : ` in step ${step}`}${session === undefined ? "" : ` in the row of session ${session}`}`
 
 /** A file by its path from the runbook's folder. */
 const placed = (file: string) =>
@@ -111,7 +113,7 @@ function words(each: Do): string {
     case "hold":
       return each.repeats === 0
         ? `press and keep down ${each.keys}`
-        : `hold ${each.keys} for ${each.repeats} repeats`
+        : `hold ${each.keys} for ${each.repeats} repeat${each.repeats === 1 ? "" : "s"}`
     case "release":
       return `let go of ${each.keys}`
     case "click":

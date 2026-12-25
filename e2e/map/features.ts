@@ -131,7 +131,14 @@ export const FEATURES = {
   Sessions: {
     "resume-session": {
       is: "Come back to a runbook where it was left",
-      ways: ["start", "relaunch", "open the runbook again"],
+      ways: [
+        "start",
+        "relaunch",
+        "open the runbook again",
+        "start screen",
+        "close the runbook in front",
+        "Sessions dialog",
+      ],
       docs: ["commands/sessions.mdx"],
       commands: ["LaunchRunbook", "ResumeSession", "GetSession"],
     },

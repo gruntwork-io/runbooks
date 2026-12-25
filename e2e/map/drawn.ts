@@ -22,6 +22,40 @@ export function sayWhatIsDrawn(): void {
   }).observe(document, { childList: true, subtree: true, attributeFilter: ["aria-label"] })
 }
 
+export interface Kept {
+  /** What each polite live region was given, in order, since the page loaded. */
+  readonly heard: string[]
+  /** How much of it the last look read, and from where the step now under way counts. */
+  read: number
+  from: number
+  /** What the last look's place names, and what the look before this step named. */
+  at: { readonly element: Element; readonly top: number } | undefined
+  was: Kept["at"]
+}
+
+/** Runs in the page, so it names nothing outside itself. */
+export function keepWhatIsHeard(): void {
+  const kept: Kept = { heard: [], read: 0, from: 0, at: undefined, was: undefined }
+  Object.assign(globalThis, { walkKept: kept })
+  const last = new WeakMap<Element, string>()
+  new MutationObserver(() => {
+    for (const region of document.querySelectorAll("[role=status], [aria-live=polite]")) {
+      if (!region.checkVisibility() || region.closest("[aria-hidden=true]") !== null) continue
+      const words = (region.textContent ?? "").replace(/\s+/gu, " ").trim()
+      if (last.get(region) === words) continue
+      last.set(region, words)
+      if (words !== "") kept.heard.push(words)
+    }
+  }).observe(document, { childList: true, subtree: true, characterData: true })
+}
+
+/** Runs in the page. */
+export function stepBegins(): void {
+  const kept: Kept = Reflect.get(globalThis, "walkKept")
+  kept.from = kept.read
+  kept.was = kept.at
+}
+
 /**
  * In frames: how long the page must stand still to be at rest, and how long a look waits for that. A
  * link's smooth scroll stands still for two at most, and one that the app cuts off goes on within six.

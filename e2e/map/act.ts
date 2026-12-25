@@ -1,15 +1,32 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { Page } from "@playwright/test"
+import { expect, type Locator, type Page } from "@playwright/test"
 import { clickMenuItem, dialogPicks, openFileEvent, sizeWindow } from "../fixtures.ts"
 import type { Do, Leg, On, Seen } from "./entry.ts"
 import type { World } from "./walk.ts"
 
-const located = (page: Page, { role, name, more, step }: On) =>
-  (step === undefined ? page : page.locator(`#runbook-block-${step}`)).getByRole(
-    role,
-    more === undefined ? { name, exact: true } : { name: new RegExp(`^${name}`, "u") },
+const within = ({ page, sessions }: World, { step, session }: On): Page | Locator => {
+  if (session === undefined)
+    return step === undefined ? page : page.locator(`#runbook-block-${step}`)
+  const id = sessions[Number(session) - 1]?.id
+  if (id === undefined) throw new Error(`No session ${session} was seen yet.`)
+  return page.locator(`[data-session="${id}"]`)
+}
+
+const located = (world: World, on: On) =>
+  within(world, on).getByRole(
+    on.role,
+    on.more === undefined
+      ? { name: on.name, exact: true }
+      : { name: new RegExp(`^${on.name}`, "u") },
   )
+
+/** Waited for first: Playwright scrolls as it tries to click what is off, and a focus on it is lost. */
+const onceOn = async (world: World, on: On): Promise<Locator> => {
+  const it = located(world, on)
+  await expect(it).toBeEnabled()
+  return it
+}
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true })
 
@@ -53,13 +70,13 @@ async function actOnce(world: World, leg: Leg<Seen>, each: Do): Promise<void> {
     case "release":
       return page.keyboard.up(each.keys)
     case "click":
-      return located(page, each.on).click()
+      return (await onceOn(world, each.on)).click()
     case "focus":
-      return located(page, each.on).focus()
+      return (await onceOn(world, each.on)).focus()
     case "type":
       return each.into === undefined
         ? page.keyboard.type(each.text)
-        : located(page, each.into).pressSequentially(each.text)
+        : (await onceOn(world, each.into)).pressSequentially(each.text)
     case "scroll":
       return heading(page, each.to).evaluate(async (it) => {
         // Waits a frame before it scrolls.

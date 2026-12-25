@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "../fixtures.ts"
 import { githubOnDisk } from "../github-on-disk.ts"
-import { drawnIn, sayWhatIsDrawn } from "./drawn.ts"
+import { drawnIn, keepWhatIsHeard, sayWhatIsDrawn } from "./drawn.ts"
 import { walkEnvironment } from "./environment.ts"
 import { askedOfOthers, standInForOthers } from "./others.ts"
 import { WALKS } from "./show.ts"
@@ -33,6 +33,7 @@ for (const { entry, legs } of WALKS)
           beforeStart: async (starting) => {
             await standInForOthers(starting)
             await starting.context().addInitScript(sayWhatIsDrawn)
+            await starting.context().addInitScript(keepWhatIsHeard)
             starting.context().on("console", (message) => {
               const notice = drawnIn(message.text())
               if (notice !== undefined) drew.push(notice)
@@ -53,6 +54,7 @@ for (const { entry, legs } of WALKS)
         loads: () => loads,
         asked: () => askedOfOthers(world.app, folder),
         drawn: async () => drew.splice(0),
+        sessions: [],
       }
       await play(world, testInfo)
     })

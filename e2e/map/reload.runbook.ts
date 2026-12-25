@@ -1,9 +1,9 @@
 import type { Do } from "./entry.ts"
 
-const filler = (about: string, lines: number) =>
+export const filler = (about: string, lines: number) =>
   Array.from({ length: lines }, (_, at) => `Line ${at + 1} about ${about}.`)
 
-const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
+export const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
   [`<Chapter title="${title}">`, ...parts, "</Chapter>"].join("\n\n")
 
 export const echoing = (id: string, props = "") =>
