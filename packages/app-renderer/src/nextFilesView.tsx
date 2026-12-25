@@ -212,7 +212,10 @@ export function MoreLinesNote({ more }: { readonly more: number }) {
 export function NextFileCard({ file }: { readonly file: NextFile }) {
   const [folded, setFolded] = useState(false)
   return (
-    <article className="files-card files-diff" data-testid={`next-file-${file.path}`}>
+    <article
+      className="files-card files-diff"
+      data-testid={`next-file-${markedOneLine(file.path)}`}
+    >
       <header>
         <button
           type="button"

@@ -8,7 +8,7 @@ import { ConfigError } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invisible"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineClient, SessionView } from "@runbooks/core/protocol"
+import { type EngineClient, MAX_UNMET_NAME, type SessionView } from "@runbooks/core/protocol"
 import { memorySessionDatabase } from "@runbooks/core/test-utils/TestSessionDatabase"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -33,6 +33,7 @@ import {
   hostileProviders,
   PROVIDER_LABELS,
   TOOL_LABELS,
+  UNMET_LABELS,
 } from "./hostileProvider.ts"
 import { startPageClock } from "./pageClock.ts"
 
@@ -81,6 +82,7 @@ const ONE_LINE = [".block-output-value"]
 const TOOLTIP_MAX = 200
 
 const PATH_LABEL = "tool.path"
+const RENDERED_LABEL = "rendered.file"
 
 function checkingBash(
   real: ProcessSpawnerShape,
@@ -280,6 +282,7 @@ function drawn(
   parts: Readonly<Record<string, string>>
 }> {
   const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
+  let renders = 0
   const ending: { exit: number | "never" } = { exit: 1 }
   const prints: ReadonlyArray<OutputLine> = [
     { line: `${RUN_LABELS[0]}${INVISIBLE}`, source: "stdout" },
@@ -309,7 +312,12 @@ function drawn(
     processEnvironment: provider === "words" ? LOGIN_ENVIRONMENT : {},
   }).pipe(
     Layer.provideMerge(testSettingsStore({ agentAccess: false, instructionMode })),
-    Layer.provideMerge(makeTestBoilerplate()),
+    Layer.provideMerge(
+      makeTestBoilerplate({
+        renderTemplate: (_template, output) =>
+          Effect.orDie(files.writeFile(`${output}/${h(RENDERED_LABEL)}.txt`, `${renders++}`)),
+      }),
+    ),
     Layer.provideMerge(makeTestGitClient()),
     Layer.provideMerge(makeTestGitHubClient()),
     Layer.provideMerge(makeTestGitLabClient()),
@@ -355,8 +363,10 @@ function drawn(
         OUTPUT_LABEL,
         ...PLAN_LABELS,
         PATH_LABEL,
+        RENDERED_LABEL,
         ...(provider === "words" ? PROVIDER_LABELS : []),
         ...(provider === "missingTool" ? TOOL_LABELS : []),
+        ...(provider === "unmet" ? UNMET_LABELS : []),
         ...WATCH_LABELS,
       ]
       const read = (phase: string) => {
@@ -537,6 +547,22 @@ function drawn(
               : "after a run",
         )
       }
+      const tips: string[] = []
+      for (const segment of body.querySelectorAll<HTMLElement>("[role='toolbar'] button")) {
+        act(() => segment.focus())
+        yield* settle
+        scan("the tooltip of a bar in a plan")
+        for (const tip of body.querySelectorAll("[role='tooltip']")) tips.push(shownIn(tip))
+      }
+      let waiting = ""
+      for (const pending of buttons(/^Pending \d/u)) {
+        yield* Effect.promise(() => user.click(pending))
+        yield* settle
+        scan("the files that wait")
+        waiting = Array.from(body.querySelectorAll("[aria-label^='Pending in']"), shownIn).join(
+          "\n",
+        )
+      }
       ending.exit = "never"
       for (const task of tasks)
         yield* client
@@ -556,25 +582,6 @@ function drawn(
       ending.exit = 1
       yield* settle
       scan("once nothing runs")
-      for (const [step, panel, selector] of [
-        ["its panel", /View Plan/u, "button[aria-expanded='false']"],
-        ["each unit", /./u, "section[aria-label='Units'] button[aria-expanded='false']"],
-        ["each resource", /./u, "[aria-label^='Resources in'] button"],
-      ] as const) {
-        const targets = [...body.querySelectorAll<HTMLButtonElement>(selector)].filter(
-          (button) => !button.disabled && panel.test(button.textContent ?? ""),
-        )
-        for (const target of targets) {
-          yield* Effect.promise(() => user.click(target))
-          yield* settle
-          scan(`the plan, ${step}`)
-        }
-      }
-      for (const segment of body.querySelectorAll<HTMLElement>("[role='toolbar'] button")) {
-        act(() => segment.focus())
-        yield* settle
-        scan("a bar segment's tooltip")
-      }
       for (const load of buttons(/^Load page$/u)) {
         yield* Effect.promise(() => user.click(load))
         yield* settle
@@ -587,7 +594,8 @@ function drawn(
         yield* settle
         scan(`page ${page}`)
       }
-      const result = { raw: [...raw], shown: shown.join("\n"), suggested, parts: {} }
+      const parts = { waiting, tips: tips.join("\n") }
+      const result = { raw: [...raw], shown: shown.join("\n"), suggested, parts }
       cleanup()
       return result
     }).pipe(Effect.scoped, Effect.provide(served)),
@@ -603,6 +611,8 @@ async function drawnInBothModes(document: HostileDocument, provider?: Hostility)
       ...instructions.raw.map((place) => `instruction mode: ${place}`),
     ],
     shown: `${page.shown}\n${instructions.shown}`,
+    waiting: page.parts["waiting"],
+    tips: page.parts["tips"] ?? "",
   }
 }
 
@@ -657,6 +667,34 @@ describe("a runbook that hides characters in its own prose", () => {
     const { raw, shown } = await drawnInBothModes(PROSE_DOCUMENT)
     expect(raw).toEqual([])
     expect(PROSE_LABELS.filter((label) => shown.includes(label))).toEqual(PROSE_LABELS)
+  }, 60_000)
+})
+
+const SCRIPT = `scripts/${h("script.path")}.sh`
+const NAMES = `# Names
+
+<Command id="deploy" title="Deploy" path="${SCRIPT}" />
+
+<Template id="app" title="App" path="templates/app" />
+`
+
+describe("a runbook that hides characters in the names of its files", () => {
+  it("draws none of its script's path, nor of a waiting file's name, as it is", async () => {
+    const { raw, shown, waiting } = await drawnInBothModes({
+      ...PROSE_DOCUMENT,
+      fixture: "file names",
+      files: {
+        [RUNBOOK]: NAMES,
+        [`/rb/${SCRIPT}`]: "true",
+        "/rb/templates/app/boilerplate.yml": "variables: []",
+      },
+      folders: ["/rb/scripts", "/rb/templates", "/rb/templates/app"],
+      labels: ["script.path"],
+      ownLabels: 1,
+    })
+    expect(raw).toEqual([])
+    expect(shown).toContain(`Source of ${markedOneLine(SCRIPT)}`)
+    expect(waiting).toContain(markedOneLine(h(RENDERED_LABEL)))
   }, 60_000)
 })
 
@@ -851,7 +889,7 @@ describe("a runbook that hides characters in every text a block takes", () => {
   it.each(documents.map((document) => ({ ...document, name: document.block.name })))(
     "draws none of $name's texts with a character a reader doesn't see as it is",
     async (document) => {
-      const { raw, shown } = await drawnInBothModes(document)
+      const { raw, shown, tips } = await drawnInBothModes(document)
       expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
         block: document.block.name,
         fixture: document.fixture,
@@ -861,7 +899,9 @@ describe("a runbook that hides characters in every text a block takes", () => {
       expect({
         block: document.block.name,
         drawn: document.labels.filter((label) => shown.includes(label)).length > 0,
-        missing: (HAS_TO_DRAW[document.block.name] ?? []).filter((label) => !shown.includes(label)),
+        missing: (HAS_TO_DRAW[document.block.name] ?? []).filter(
+          (label) => !(label === PLAN_LABELS[0] ? tips : shown).includes(label),
+        ),
       }).toEqual({ block: document.block.name, drawn: true, missing: [] })
     },
     60_000,
@@ -950,6 +990,17 @@ describe("a sign-in block whose provider's text hides characters", () => {
     ]
     expect(PROVIDER_LABELS.filter((label) => !kinds.includes(label))).toEqual([])
   })
+})
+
+describe("a sign-in block whose provider names what a login lacks in long words that hide characters", () => {
+  it("draws no scope or role with a character a reader doesn't see as it is, and cuts each", async () => {
+    const [document] = signIns
+    if (document === undefined) throw new Error("No sign-in block opens.")
+    const { raw, shown } = await drawnInBothModes({ ...document, files: document.plain }, "unmet")
+    expect(raw).toEqual([])
+    expect(UNMET_LABELS.filter((label) => shown.includes(label))).toEqual([...UNMET_LABELS])
+    expect(shown).not.toContain("n".repeat(MAX_UNMET_NAME))
+  }, 60_000)
 })
 
 describe("a sign-in block whose provider needs a tool that hides characters", () => {

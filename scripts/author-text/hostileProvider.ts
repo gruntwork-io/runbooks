@@ -6,6 +6,7 @@ import {
   type Identity,
   type Target,
 } from "@runbooks/core/credential/provider"
+import { MAX_UNMET_NAME } from "@runbooks/core/protocol"
 import { INVISIBLE } from "./hostile.ts"
 
 export const PROVIDER_LABELS = [
@@ -21,10 +22,17 @@ export const PROVIDER_LABELS = [
 
 export const TOOL_LABELS = ["provider.tool", "provider.install"] as const
 
-export type Hostility = "words" | "missingTool"
+export const UNMET_LABELS = ["provider.scope", "provider.role", "provider.roleAt"] as const
 
-const hide = (text: string, label: (typeof PROVIDER_LABELS | typeof TOOL_LABELS)[number]) =>
-  `${text}${label}${INVISIBLE}`
+export type Hostility = "words" | "missingTool" | "unmet"
+
+const hide = (
+  text: string,
+  label: (typeof PROVIDER_LABELS | typeof TOOL_LABELS | typeof UNMET_LABELS)[number],
+) => `${text}${label}${INVISIBLE}`
+
+const longAfter = (label: (typeof UNMET_LABELS)[number]) =>
+  `${hide("", label)}${"n".repeat(MAX_UNMET_NAME)}`
 
 const hostileTarget = (target: Target): Target => ({
   ...target,
@@ -56,6 +64,24 @@ export function hostileProvider(
             kind: "toolMissing",
             message: "The provider's tool is not installed.",
             tool: { name: hide("cli", "provider.tool"), installUrl: hide("", "provider.install") },
+          }),
+        ),
+    }
+  if (hostility === "unmet")
+    return {
+      ...provider,
+      detect: () =>
+        Effect.fail(
+          new CredentialError({
+            kind: "requirementNotMet",
+            message: "",
+            unmet: [
+              { kind: "scopes", scopes: [longAfter("provider.scope")] },
+              {
+                kind: "roles",
+                roles: [{ role: longAfter("provider.role"), scope: longAfter("provider.roleAt") }],
+              },
+            ],
           }),
         ),
     }
