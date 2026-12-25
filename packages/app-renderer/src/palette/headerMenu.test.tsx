@@ -153,33 +153,42 @@ const repeatEnter = () =>
   fireEvent.keyDown(globalThis.document.activeElement!, { key: "Enter", repeat: true })
 
 describe("a dialog opened from the Header menu", () => {
-  it.each([
+  const DIALOGS = [
     ["Command Palette…Ctrl+K", "Command Palette"],
     ["Open from URL…Ctrl+Shift+O", "Open from URL"],
     ["Switch Session…", "Sessions"],
     ["Custom CA Certificate…", "Custom CA Certificate"],
     ["AI Agent Access…", "AI Agent Access"],
-  ])("from %s, gives the focus back to the Menu button when it closes", async (item, dialog) => {
-    const user = userEvent.setup()
-    await app()
-    const menu = screen.getByRole("button", { name: "Menu" })
-    await user.click(menu)
-    await user.click(screen.getByRole("menuitem", { name: item }))
-    await screen.findByRole("dialog", { name: dialog })
-    await settle()
-    await user.keyboard("{Escape}")
-    await settle()
-    expect(screen.queryByRole("dialog")).toBeNull()
-    expect(globalThis.document.activeElement === menu).toBe(true)
-  })
+  ] as const
 
-  it("is not acted in by the key that chose it, held down, though the palette sends itself a key", async () => {
-    await app()
-    await chooseWithHeldEnter("Command Palette…Ctrl+K")
-    await screen.findByRole("dialog", { name: "Command Palette" })
-    expect(repeatEnter()).toBe(false)
-    expect(screen.queryByRole("dialog", { name: "Command Palette" })).not.toBeNull()
-  })
+  it.each(DIALOGS)(
+    "from %s, gives the focus back to the Menu button when it closes",
+    async (item, dialog) => {
+      const user = userEvent.setup()
+      await app()
+      const menu = screen.getByRole("button", { name: "Menu" })
+      await user.click(menu)
+      await user.click(screen.getByRole("menuitem", { name: item }))
+      await screen.findByRole("dialog", { name: dialog })
+      await settle()
+      await user.keyboard("{Escape}")
+      await settle()
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(globalThis.document.activeElement === menu).toBe(true)
+    },
+  )
+
+  // Open from URL's field prevents every Enter itself, so its row could not fail.
+  it.each(DIALOGS.filter(([, dialog]) => dialog !== "Open from URL"))(
+    "from %s, is not acted in by the key that chose it, held down",
+    async (item, dialog) => {
+      await app()
+      await chooseWithHeldEnter(item)
+      await screen.findByRole("dialog", { name: dialog })
+      expect(repeatEnter()).toBe(false)
+      expect(screen.queryByRole("dialog", { name: dialog })).not.toBeNull()
+    },
+  )
 })
 
 describe("the Header menu", () => {

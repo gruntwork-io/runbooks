@@ -50,8 +50,12 @@ function runbook(name: string): string {
 
 type Launch = (options?: LaunchOptions) => Promise<Launched>
 
-const started = (launch: Launch, args: string[] = [], cwd = NOWHERE) =>
-  launch({ args, cwd, env: INSECURE_SESSION_KEY })
+const started = (
+  launch: Launch,
+  args: string[] = [],
+  cwd = NOWHERE,
+  env: Record<string, string> = {},
+) => launch({ args, cwd, env: { ...INSECURE_SESSION_KEY, ...env } })
 
 const shown = (page: Page, name: string) =>
   expect(runbookHeading(page, name)).toBeVisible({ timeout: 60_000 })
@@ -97,7 +101,9 @@ test.describe("the session a restart comes back to", () => {
 
   const restartShows = async (launch: Launch, app: ElectronApplication, name: string) => {
     await app.close()
-    const again = await started(launch)
+    const home = path.join(folder, "home")
+    fs.mkdirSync(home)
+    const again = await started(launch, [], home, { HOME: home, USERPROFILE: home })
     await shown(again.page, name)
   }
 

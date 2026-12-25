@@ -1502,8 +1502,10 @@ describe("a started runbook", () => {
     const change = await opened({ trust: untrusted, blocks: BEFORE_TRUST })
     await act_()
     const stood = scrollTop
+    const showing = chapter()
     await trustIt(change)
     expect(scrollTop).toBe(stood)
+    expect(chapter()).toBe(showing)
     expect(focused()).not.toBe("runbook-block-second")
   })
 })
