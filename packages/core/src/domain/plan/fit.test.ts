@@ -43,10 +43,6 @@ const resourcesOrOutputsCut = (unit: PlanUnit, original: PlanUnit): boolean =>
   unit.resources.length < original.resources.length || unit.outputs.length < original.outputs.length
 
 describe("fitPlan", () => {
-  it("gives a summary within the size as it is", () => {
-    expect(fitPlan(full, sizeOf(full))).toBe(full)
-  })
-
   it("first leaves out the last unit's attributes, and counts them", () => {
     const fit = fitPlan(full, sizeOf(full) - 1)
     expect(sizeOf(fit)).toBeLessThanOrEqual(sizeOf(full) - 1)

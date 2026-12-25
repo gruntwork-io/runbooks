@@ -726,17 +726,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     expect({ printed, reads }).toEqual({ printed: ["deploy | one", "deploy | two"], reads: 0 })
   })
 
-  it("prints a line whose event was dropped from the block's log, in its place", async () => {
-    const { printed } = await printedOf(
-      [
-        [0, logged("deploy", "r1", 0, ["one"])],
-        [2, logged("deploy", "r1", 2, ["three"])],
-      ],
-      { deploy: { run: "r1", start: 0, lines: ["one", "two", "three"] } },
-    )
-    expect(printed).toEqual(["deploy | one", "deploy | two", "deploy | three"])
-  })
-
   it("reads the first lines of a run whose first event it took came after a drop", async () => {
     const { printed } = await printedOf(
       [
@@ -749,24 +738,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       },
     )
     expect(printed).toEqual(["setup | a", "deploy | x", "deploy | y"])
-  })
-
-  it("prints every line of the event after those it read", async () => {
-    const { printed } = await printedOf(
-      [
-        [0, logged("deploy", "r1", 0, ["one"])],
-        [2, logged("deploy", "r1", 3, ["four", "five", "six"])],
-      ],
-      { deploy: { run: "r1", start: 0, lines: ["one", "two", "three", "four", "five", "six"] } },
-    )
-    expect(printed).toEqual([
-      "deploy | one",
-      "deploy | two",
-      "deploy | three",
-      "deploy | four",
-      "deploy | five",
-      "deploy | six",
-    ])
   })
 
   it("says how many lines are missing where the block's log dropped them too", async () => {

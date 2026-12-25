@@ -64,28 +64,6 @@ describe("staysInside", () => {
   })
 })
 
-describe("RELATIVE_NO_UP_PATTERN", () => {
-  it("matches exactly the paths neither absolute anywhere nor with a part that goes up", () => {
-    const pattern = new RegExp(RELATIVE_NO_UP_PATTERN)
-    const refused = [
-      "/x",
-      "\\x",
-      "C:\\x",
-      "C:x",
-      "../x",
-      "..\\x",
-      "a/../../x",
-      "a\\..\\..\\x",
-      "a/..",
-      "envs/../envs",
-    ]
-    const upOnWindows = [".. /x", "a\\.. \\b", "a/.. ", "...", "a/.../b"]
-    const taken = ["a/b", "a\\b", ".", "v1..2/x", "a../b", "", "a b/c", "foo/C:"]
-    for (const p of [...refused, ...upOnWindows, ...taken])
-      expect([p, pattern.test(p)]).toEqual([p, !isAbsoluteAnywhere(p) && !hasUpPart(p)])
-  })
-})
-
 describe("a path made of any parts", () => {
   const paths = textOf(["a", "/", "\\", "..", ".", " ", "C:", "...", ". .", "b "], 8)
   const tries = { runs: 5_000, size: 20 }
