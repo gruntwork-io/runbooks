@@ -19,13 +19,46 @@ const PREVIEW = path.join(
   "preview",
 )
 
+const TEMPLATES = path.join(PREVIEW, "../../../template/testdata/generate/templates")
+
+const OTHER_BLOCKS = `
+<Template id="vpc" path="templates/vpc" />
+
+<DirPicker id="folder" title="Pick a folder" rootDir="." dirLabels={["Folder"]} />
+
+<Command id="pick" outputs={["SIDE"]} command='echo "SIDE=left" >> "$RUNBOOK_OUTPUT"' />
+
+<ShowWhen output="pick.SIDE" equals="left">
+
+Shown until the side is another one.
+
+</ShowWhen>
+
+<GitClone id="infra" title="Use the checkout" prefilledRepoDir="infra" />
+
+<GitPullRequest id="pr" title="Open a pull request" repository="infra" />
+
+<GitLabMergeRequest id="mr" title="Open a merge request" repository="infra" />
+`
+
 test.describe("TemplateInline in the window", () => {
   test(
     "renders each file once trusted, again as the form's values change, and writes one only on Generate",
     { tag: "@packaged" },
-    async ({ launch, userDataDir }) => {
-      const { page } = await launch({ args: [PREVIEW] })
+    async ({ launch, userDataDir }, testInfo) => {
+      const copy = testInfo.outputPath("preview")
+      fs.cpSync(PREVIEW, copy, { recursive: true })
+      fs.cpSync(TEMPLATES, path.join(copy, "templates"), { recursive: true })
+      fs.appendFileSync(path.join(copy, "runbook.mdx"), OTHER_BLOCKS)
+      const { page } = await launch({ args: [copy] })
       await expectCleanRunbook(page)
+      const drawn = (id: string) => page.locator(`#runbook-block-${id}`)
+      await expect(
+        drawn("folder").getByText("Lists folders to pick from once you trust this runbook."),
+      ).toBeVisible()
+      await expect(drawn("pr").getByRole("textbox", { name: "PR Title" })).toBeVisible()
+      await expect(drawn("mr").getByRole("textbox", { name: "MR Title" })).toBeVisible()
+      await expect(page.getByText("Shown until the side is another one.")).toBeVisible()
       const [shown, generated] = [
         page.locator(".template-inline").first(),
         page.locator("#runbook-block-config"),
@@ -66,6 +99,16 @@ test.describe("TemplateInline in the window", () => {
         "service:\n  name: web\n  port: 8080\n",
       )
       expect(filesNamed(userDataDir, "web.env")).toEqual([])
+
+      const vpc = page.locator("#runbook-block-vpc")
+      await expect(vpc.getByRole("button", { name: "Generate" })).toHaveCount(1)
+      await vpc.getByRole("button", { name: "Generate" }).click()
+      await expect(vpc).toHaveAttribute("data-status", "Done")
+      await expect(vpc).toHaveAttribute("data-outcome", "success")
+      const module = writtenNamed(userDataDir, "main.tf")[0]!
+      expect(fs.readFileSync(path.join(userDataDir, module), "utf8")).toContain(
+        'Name        = "main"',
+      )
     },
   )
 

@@ -205,7 +205,8 @@ test.describe("launching the app", () => {
     "again with a runbook's path, from another folder, shows that runbook in the first window",
     { tag: "@packaged" },
     async ({ launch, launchAgain }) => {
-      const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
+      const [from, named] = [path.dirname(RUNBOOK_FOLDER), path.basename(RUNBOOK_FOLDER)]
+      const { app, page } = await launch({ args: [named], cwd: from })
       await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
 
       const second = await launchAgain(["walk"], { cwd: RUNBOOKS })

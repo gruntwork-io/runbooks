@@ -5,7 +5,15 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ElectronApplication, Page } from "@playwright/test"
 import { readFromMain } from "./main-process.ts"
-import { expect, expectFirstDraw, PAGE, recordBrowserOpens, runAsPage, test } from "./fixtures.ts"
+import {
+  clickMenuItem,
+  expect,
+  expectFirstDraw,
+  PAGE,
+  recordBrowserOpens,
+  runAsPage,
+  test,
+} from "./fixtures.ts"
 
 /** On Linux the sandbox shows only as seccomp mode: 2 under Chromium's sandbox, 0 without. */
 async function rendererConfinement(
@@ -284,6 +292,15 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
       location.href = "https://example.invalid/away"
     })
     await expect.poll(opened).toEqual(["https://example.invalid/away"])
+    await clickMenuItem(app, ["Help", "Documentation"])
+    await clickMenuItem(app, ["Help", "Report an Issue"])
+    await expect
+      .poll(opened)
+      .toEqual([
+        "https://example.invalid/away",
+        "https://runbooks.gruntwork.io/",
+        "https://github.com/gruntwork-io/runbooks/issues",
+      ])
     // Locators would wait for the refused navigation to finish, and it never does.
     const shown = await page.evaluate(() => [
       location.href,

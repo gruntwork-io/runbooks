@@ -97,11 +97,16 @@ test.describe("The theme", () => {
       "system",
     )
     // Main's themeSource does not change `prefers-color-scheme` on Linux, so Chromium's emulation drives this test.
+    await page.keyboard.press("ControlOrMeta+k")
+    const list = page.locator("[cmdk-list]")
     await page.emulateMedia({ colorScheme: "dark" })
     await expect.poll(() => isDark(page)).toBe(true)
+    await expect(list).toHaveCSS("color-scheme", "dark")
     await page.emulateMedia({ colorScheme: "light" })
     await expect.poll(() => isDark(page)).toBe(false)
+    await expect(list).toHaveCSS("color-scheme", "light")
     await page.emulateMedia({ colorScheme: "dark" })
     await expect.poll(() => isDark(page)).toBe(true)
+    await expect(list).toHaveCSS("color-scheme", "dark")
   })
 })

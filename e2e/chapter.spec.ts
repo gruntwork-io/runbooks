@@ -650,6 +650,7 @@ test.describe("Chapter in the window", () => {
       "# Long titles",
       chapterOf(title, made),
       chapterOf("Two", "Second."),
+      chapterOf("Three", "Third."),
     )
     const { app, page } = await launch({ args: [folder] })
     await sizeWindow(app, page, 1024, 600)
@@ -670,6 +671,11 @@ test.describe("Chapter in the window", () => {
       await expect(position).toHaveAttribute("title", title)
       expect(await unreachable(page)).toEqual([])
     }
+    // The buttons ease into a new size, from none at all under 160px.
+    const buttonsAtRest = () =>
+      expect
+        .poll(() => bar.evaluate((each) => each.getAnimations({ subtree: true }).length))
+        .toBe(0)
     const narrow = async (under: number) => {
       await expect
         .poll(
@@ -678,10 +684,7 @@ test.describe("Chapter in the window", () => {
         .toBe(true)
       await expect(contentsWords).toHaveCSS("position", "absolute")
       await expect(bar.getByRole("button", { name: "Contents" })).toBeVisible()
-      // The buttons ease into a new size, from none at all under 160px.
-      await expect
-        .poll(() => bar.evaluate((each) => each.getAnimations({ subtree: true }).length))
-        .toBe(0)
+      await buttonsAtRest()
       expect(await unreachable(page)).toEqual([])
       expect(await bar.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true)
     }
@@ -728,6 +731,15 @@ test.describe("Chapter in the window", () => {
     await sharing()
 
     await sizeWindow(app, page, 1280, 900)
+    const next = bar.getByRole("button", { name: /^Next chapter/ })
+    await buttonsAtRest()
+    const before = await boxOf(next)
+    await next.click()
+    await expect(next).toHaveAccessibleName("Next chapter: Three")
+    await expect(next).toBeEnabled()
+    await buttonsAtRest()
+    expect(await boxOf(next)).toEqual(before)
+    await bar.getByRole("button", { name: "Previous chapter" }).click()
     await frameOf(page, "make").getByRole("button", { name: "Run", exact: true }).click()
     await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
     await asWideAsTheText()
