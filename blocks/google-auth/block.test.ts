@@ -144,7 +144,7 @@ describe("GoogleAuth's request", () => {
       expect(drawsAsMarkdown(answer)).toBe(true)
     const [create, external] = helps("oauth").map(({ answer }) => answer)
     for (const part of [
-      "(https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview)",
+      "[Cloud Resource Manager API](https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview)",
       "(https://console.developers.google.com/auth/branding)",
       "(https://console.developers.google.com/auth/clients)",
       "choose **Desktop app**",
@@ -162,7 +162,7 @@ describe("GoogleAuth's request", () => {
     for (const part of [
       "`gcloud auth application-default login`",
       "**Select all**",
-      "(https://docs.cloud.google.com/sdk/docs/install)",
+      "[install the Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install)",
     ])
       expect(login).toContain(part)
   })

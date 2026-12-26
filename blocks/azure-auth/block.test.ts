@@ -4311,17 +4311,20 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       (s) =>
         Effect.gen(function* () {
           const before = yield* changeToFabrikam(s)
-          yield* needing(s)
+          const asked = yield* needing(s)
           yield* act(s, "azure", { _tag: "SignInTo", level: "tenant", id: FABRIKAM })
           yield* once(s, "azure", "SigningInTo")
           yield* act(s, "azure", { _tag: "Cancel" })
           const after = yield* once(s, "azure", "Ready")
-          return { before, after }
+          return { before, asked, after }
         }),
       {},
       undefined,
       WAITING,
     )
+    expect(change.asked.credential).toMatchObject({
+      identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: MANAGEMENT } } },
+    })
     expect(change.after.credential).toEqual(change.before.credential)
     expect(change.after.outputs).toEqual(change.before.outputs)
   })

@@ -48,6 +48,10 @@ describe("remarkLiteralOnly", () => {
         '<div style="color: red;">\nRed text\n</div>\n\nInline <img src="./x.png" alt="x" /> image',
       ],
       [
+        "a button, a handler written as text and a popover",
+        '<button popovertarget="x" onClick="go()">Go</button>\n\n<div popover>Over</div>',
+      ],
+      [
         "object keys that only resemble __proto__",
         `<X a={{ proto: 1, '__proto': 2, constructor: 3 }} />`,
       ],

@@ -131,11 +131,11 @@ describe("step 3's fixtures", () => {
       })
   })
 
-  it("name each fixture of a block the window's spec does not drive: opened by its spec, or with why not", () => {
+  it("name each fixture of a block in NOT_DRIVEN: opened by a spec, played by step 3's, or with why neither", () => {
     expect(notDrivenProblems()).toEqual([])
   })
 
-  it("say what is wrong with a list that breaks each rule", () => {
+  it("say what is wrong with a list that breaks a rule of opens, openedBy or unopened", () => {
     const fixtures = ["a", "b", "c"].map(
       (name) => `blocks/chapter/testdata/${name}/runbook_test.yml`,
     )
@@ -165,7 +165,8 @@ describe("step 3's fixtures", () => {
       ]),
     ).toEqual(
       ["a", "b", "c"].map(
-        (name) => `blocks/chapter/testdata/${name} is in none of opens, openedBy and unopened`,
+        (name) =>
+          `blocks/chapter/testdata/${name} is in none of opens, openedBy, played and unopened`,
       ),
     )
     expect(

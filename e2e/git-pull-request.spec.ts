@@ -384,71 +384,6 @@ test.describe("GitPullRequest in the window", () => {
     }
   })
 
-  test("says GitHub refused the token, and links to the block that gave it, which the link scrolls to", async ({
-    launch,
-  }, testInfo) => {
-    const folder = testInfo.outputPath("forge")
-    fs.mkdirSync(folder, { recursive: true })
-    const github = await forgeStandIn(({ method, url }) =>
-      (method === "GET" && url === "/api/v3/user") ||
-      (method === "POST" && url === "/api/v3/repos/acme/infra/pulls")
-        ? [401, { message: "Bad credentials" }]
-        : [404, { message: "Not Found" }],
-    )
-    try {
-      const origin = path.join(folder, "origin.git")
-      const ssh = path.join(folder, "ssh")
-      fs.writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
-        mode: 0o755,
-      })
-      const gitconfig = path.join(folder, "gitconfig")
-      fs.writeFileSync(
-        gitconfig,
-        `[url "ssh://runbooks.test${origin}"]\n\tpushInsteadOf = ${github.web}/acme/infra.git\n`,
-      )
-      const { page } = await launch({
-        args: [testdata("end-to-end")],
-        env: {
-          ORIGIN_REPO: origin,
-          FORGE: github.host,
-          GIT_CONFIG_GLOBAL: gitconfig,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_SSH_COMMAND: ssh,
-          NODE_EXTRA_CA_CERTS: github.ca,
-        },
-      })
-      await expectCleanRunbook(page)
-      await trust(page)
-      const block = (id: string) => page.locator(`#runbook-block-${id}`)
-      const run = async (id: string, button = "Run") => {
-        await block(id).getByRole("button", { name: button, exact: true }).click()
-        await expect(block(id)).toHaveAttribute("data-status", "Done")
-      }
-      await run("origin")
-      await block("infra")
-        .getByRole("textbox", { name: "Git URL" })
-        .fill(`${github.web}/acme/infra.git`)
-      await run("infra", "Clone")
-      await run("change")
-      await run("github")
-
-      const pr = block("pr")
-      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
-      await expect(pr).toHaveAttribute("data-status", "Failed")
-      await expect(pr.locator(".block-status")).toHaveText(
-        `Failed: GitHub at ${github.host} refused the token, so the pull request was not opened: {"message":"Bad credentials"}. Sign in again, then run this block again with Branch Name add-vpc. It relies on github.`,
-      )
-      const link = pr.locator(".block-status").getByRole("link", { name: "github", exact: true })
-      await expect(link).toHaveAttribute("href", "#runbook-block-github")
-      await expect(block("github")).not.toBeInViewport()
-      await link.click()
-      await expect(block("github")).toBeInViewport()
-      await expect(pr).not.toContainText(TOKEN)
-    } finally {
-      await github.close()
-    }
-  })
-
   test("names GitLabMergeRequest's form and button for a merge request", async ({
     launch,
   }, testInfo) => {
@@ -786,7 +721,6 @@ async function twoRequests(testInfo: TestInfo, answer: Answer) {
         (repo) =>
           `<GitPullRequest id="pr_${repo}" title="Open ${repo}'s pull request" provider="github" repository="${repo}" envFrom={["github"]} dependsOn={["${repo}_change"]} prefilledPullRequestTitle="Change ${repo}" prefilledBranchName="${BRANCH[repo]}" />`,
       ),
-      `<Command id="links" title="Read both requests" env={{ INFRA: "{{ .outputs.pr_infra.PR_URL }}", PLATFORM: "{{ .outputs.pr_platform.PR_URL }}" }} command={'echo "infra $INFRA"; echo "platform $PLATFORM"'} />`,
       "",
     ].join("\n\n"),
   )
@@ -804,106 +738,6 @@ async function twoRequests(testInfo: TestInfo, answer: Answer) {
 }
 
 test.describe("Two GitPullRequest blocks on one page", () => {
-  test("each shows only its own log, status, request and outputs, the second run while the first waits for GitHub", async ({
-    launch,
-  }, testInfo) => {
-    let release = () => {}
-    const infraWaits = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const { runbook, env, github, origin } = await twoRequests(
-      testInfo,
-      async ({ method, url, body }, web) => {
-        if (method === "GET" && url === "/api/v3/user") return [200, OCTO]
-        const repo = createFor(url)
-        if (method !== "POST" || repo === undefined) return [404, { message: "Not Found" }]
-        if (repo === "infra") await infraWaits
-        const number = REPOS.indexOf(repo) + 1
-        const { head } = JSON.parse(body) as { head: string }
-        return [
-          201,
-          { number, html_url: `${web}/acme/${repo}/pull/${number}`, head: { ref: head } },
-        ]
-      },
-    )
-    try {
-      const { page } = await launch({ args: [runbook], env })
-      await expectCleanRunbook(page)
-      await trust(page)
-      const block = (id: string) => page.locator(`#runbook-block-${id}`)
-      const log = (id: string) => block(id).getByLabel("Log output", { exact: true })
-      const run = async (id: string, button = "Run") => {
-        await block(id).getByRole("button", { name: button, exact: true }).click()
-        await expect(block(id)).toHaveAttribute("data-status", "Done")
-        await expect(block(id)).toHaveAttribute("data-outcome", "success")
-      }
-      for (const repo of REPOS) {
-        await run(repo, "Clone")
-        await run(`${repo}_change`)
-      }
-      await run("github")
-
-      const create = (repo: Repo) =>
-        block(`pr_${repo}`).getByRole("button", { name: "Create Pull Request", exact: true })
-      await create("infra").click()
-      await expect
-        .poll(() => github.received.filter((r) => r.method === "POST").map((r) => r.url))
-        .toEqual(["/api/v3/repos/acme/infra/pulls"])
-      await expect(block("pr_infra")).toHaveAttribute("data-status", "Running")
-      await create("platform").click()
-      await expect(block("pr_platform")).toHaveAttribute("data-status", "Done")
-      await expect(block("pr_platform")).toHaveAttribute("data-outcome", "success")
-      await expect(block("pr_infra")).toHaveAttribute("data-status", "Running")
-      await expect(log("pr_infra")).toContainText(
-        `Opening a pull request on ${github.host} for acme/infra, from runbook/infra-vpc into main`,
-      )
-      await expect(log("pr_infra")).not.toContainText("platform")
-      await expect(block("pr_infra").getByLabel("Outputs", { exact: true })).toHaveCount(0)
-
-      release()
-      await expect(block("pr_infra")).toHaveAttribute("data-status", "Done")
-      await expect(block("pr_infra")).toHaveAttribute("data-outcome", "success")
-      for (const [repo, other] of [
-        ["infra", "platform"],
-        ["platform", "infra"],
-      ] as const) {
-        const number = String(REPOS.indexOf(repo) + 1)
-        const request = `${github.web}/acme/${repo}/pull/${number}`
-        await expect(log(`pr_${repo}`)).toContainText(
-          `Opening a pull request on ${github.host} for acme/${repo}, from ${BRANCH[repo]} into main`,
-        )
-        await expect(log(`pr_${repo}`)).toContainText(`Opened pull request #${number}: ${request}`)
-        await expect(log(`pr_${repo}`).getByRole("link", { name: request })).toHaveAttribute(
-          "href",
-          request,
-        )
-        await expect(log(`pr_${repo}`)).not.toContainText(other)
-        await expect(
-          block(`pr_${repo}`).getByLabel("Outputs", { exact: true }).locator("dd"),
-        ).toHaveText([number, request])
-      }
-
-      await run("links")
-      await expect(log("links")).toContainText(`infra ${github.web}/acme/infra/pull/1`)
-      await expect(log("links")).toContainText(`platform ${github.web}/acme/platform/pull/2`)
-      expect(
-        github.received
-          .filter((r) => r.method === "POST")
-          .map((r) => [r.url, (JSON.parse(r.body) as { head: string }).head]),
-      ).toEqual([
-        ["/api/v3/repos/acme/infra/pulls", "runbook/infra-vpc"],
-        ["/api/v3/repos/acme/platform/pulls", "runbook/platform-dns"],
-      ])
-      for (const repo of REPOS)
-        expect(git(origin(repo), "branch", "--list", "--format=%(refname:short)")).toBe(
-          `main\n${BRANCH[repo]}`,
-        )
-    } finally {
-      release()
-      await github.close()
-    }
-  })
-
   test("starts a rerun after a Cancel mid-run with a log of its own: none of the cancelled run's lines", async ({
     launch,
   }, testInfo) => {

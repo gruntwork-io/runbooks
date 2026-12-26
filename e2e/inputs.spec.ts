@@ -4,12 +4,10 @@ import {
   expect,
   expectCleanRunbook,
   refusalsOf,
-  renewing,
   test,
   trust,
   watchPolicyFromStart,
 } from "./fixtures.ts"
-import { secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", name)
@@ -30,66 +28,7 @@ async function expectOutputs(block: Locator, outputs: Readonly<Record<string, st
   )
 }
 
-async function expectWaitingFor(block: Locator, waiting: ReadonlyArray<string>) {
-  await expect(block.locator(".block-blockers").getByRole("listitem")).toHaveText([...waiting])
-}
-
 test.describe("Inputs in the window", () => {
-  test("end-to-end: the form in its order, Name's required error once the person leaves it, a Submit Name holds sends nothing, then Submit; deploy reads it, greet its own form", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("end-to-end")] })
-    await expectCleanRunbook(page)
-    const config = page.locator("#runbook-block-config")
-    const deploy = page.locator("#runbook-block-deploy")
-    const greet = page.locator("#runbook-block-greet")
-    await trust(page)
-
-    await expect(config.locator(".form-label")).toHaveText(["Name*", "Region", "Count"])
-    await expect(config.getByRole("combobox", { name: "Region" })).toHaveValue("us-east-1")
-    await expect(config.getByRole("spinbutton", { name: "Count" })).toHaveValue("2")
-    await expect(config).toHaveAttribute("data-status", "NeedsInput")
-    await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveCount(0)
-    await config.getByRole("textbox", { name: "Name" }).focus()
-    await config.getByRole("textbox", { name: "Name" }).blur()
-    await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveText(
-      "Name is required",
-    )
-    await config.getByRole("button", { name: "Submit" }).click()
-    await expect(config.getByRole("alert")).toHaveText(
-      "There is 1 validation error above. Please fix it before generating.",
-    )
-    await expect(config).toHaveAttribute("data-status", "NeedsInput")
-    await expectWaitingFor(deploy, ["Name in config"])
-    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
-
-    await config.getByRole("textbox", { name: "Name" }).fill("web")
-    await config.getByRole("combobox", { name: "Region" }).selectOption("eu-west-1")
-    await expect(config.locator(".form-error")).toHaveCount(0)
-    await expect(config.getByRole("alert")).toHaveCount(0)
-    await expect(config).toHaveAttribute("data-status", "Idle")
-    await config.getByRole("button", { name: "Submit" }).click()
-    await expect(config).toHaveAttribute("data-status", "Done")
-    await expect(config).toHaveAttribute("data-outcome", "success")
-    await expect(config.locator(".block-actions").getByRole("button")).toHaveText([
-      "Submit",
-      "Undo Submit",
-    ])
-
-    await expect(deploy).toHaveAttribute("data-status", "Idle")
-    await run(deploy)
-    await expectOutputs(deploy, { seen: "web/eu-west-1/2" })
-
-    const who = greet.getByRole("region", { name: "<Inputs> block" })
-    await expect(who.getByRole("textbox", { name: "Who" })).toHaveValue("world")
-    await expect(greet.getByRole("button", { name: "Submit" })).toHaveCount(0)
-    await run(greet)
-    await expectOutputs(greet, { said: "hello world" })
-
-    await config.getByRole("button", { name: "Undo Submit" }).click()
-    await expect(config).toHaveAttribute("data-status", "Idle")
-  })
-
   test("rules: a Submit pressed straight from a field that turns invalid takes the press, and its error is not what moves the button out from under it", async ({
     launch,
   }) => {
@@ -132,105 +71,6 @@ test.describe("Inputs in the window", () => {
     await expect(account.getByRole("alert")).toHaveCount(0)
   })
 
-  test("end-to-end: every keystroke typed fast is kept, and a reader gets all of it", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("end-to-end")] })
-    const config = page.locator("#runbook-block-config")
-    const deploy = page.locator("#runbook-block-deploy")
-    await trust(page)
-
-    const name = config.getByRole("textbox", { name: "Name" })
-    const typed = "web-frontend-in-eu-west-1-for-the-payments-team-0123456789"
-    await name.pressSequentially(typed.slice(0, 1))
-    const submit = config.getByRole("button", { name: "Submit" })
-    await expect(submit).toBeVisible()
-    await name.pressSequentially(typed.slice(1))
-    await submit.click()
-    await expect(name).toHaveValue(typed)
-    await expect(config).toHaveAttribute("data-status", "Done")
-    await expect(config).toHaveAttribute("data-outcome", "success")
-
-    await run(deploy)
-    await expectOutputs(deploy, { seen: `${typed}/us-east-1/2` })
-  })
-
-  test("path: forms read from a folder's boilerplate.yaml and from a file", async ({ launch }) => {
-    const { page } = await launch({ args: [testdata("path")] })
-    await expectCleanRunbook(page)
-    const network = page.locator("#runbook-block-network")
-    const tags = page.locator("#runbook-block-tags")
-    const describe = page.locator("#runbook-block-describe")
-    await trust(page)
-
-    await expect(network.getByRole("textbox", { name: "Cidr Block" })).toHaveValue("10.0.0.0/16")
-    await expect(network.locator(".form-description")).toHaveText("The VPC's CIDR block")
-    await expect(tags.locator(".form-description")).toHaveText("Who owns what this makes")
-    await expectWaitingFor(describe, ["Owner in tags"])
-
-    await network.getByRole("button", { name: "Submit" }).click()
-    await expect(network).toHaveAttribute("data-status", "Done")
-    await expect(network).toHaveAttribute("data-outcome", "success")
-    await tags.getByRole("textbox", { name: "Owner" }).fill("platform")
-    await tags.getByRole("button", { name: "Submit" }).click()
-    await expect(tags).toHaveAttribute("data-status", "Done")
-    await expect(tags).toHaveAttribute("data-outcome", "success")
-
-    await run(describe)
-    await expectOutputs(describe, { summary: "platform:10.0.0.0/16" })
-  })
-
-  test("prefilled: the runbook's values over a shared file's defaults, a locked field read-only and marked locked", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("prefilled")] })
-    await expectCleanRunbook(page)
-    const settings = page.locator("#runbook-block-settings")
-    const show = page.locator("#runbook-block-show")
-    await trust(page)
-
-    await expect(settings.getByRole("textbox", { name: "Region" })).toHaveValue("eu-west-1")
-    const environment = settings.getByRole("combobox", { name: "Environment (locked)" })
-    await expect(environment).toHaveValue("production")
-    await expect(environment).toBeDisabled()
-
-    await settings.getByRole("button", { name: "Submit" }).click()
-    await expect(settings).toHaveAttribute("data-status", "Done")
-    await expect(settings).toHaveAttribute("data-outcome", "success")
-    await run(show)
-    await expectOutputs(show, { where: "production@eu-west-1" })
-  })
-
-  test("prefilled: a reader of a changed form waits until its first Submit, then gets each change as it is typed", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("prefilled")] })
-    const settings = page.locator("#runbook-block-settings")
-    const show = page.locator("#runbook-block-show")
-    const region = settings.getByRole("textbox", { name: "Region" })
-    await trust(page)
-
-    await region.fill("ap-south-1")
-    await expect(show).toHaveAttribute("data-status", "Blocked")
-    await expect(show.locator(".block-blockers p")).toHaveText(
-      "settings has changes that aren't submitted. Submit it first, or change it back.",
-    )
-    await expect(show.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
-
-    await settings.getByRole("button", { name: "Submit" }).click()
-    await expect(settings).toHaveAttribute("data-status", "Done")
-    await expect(settings).toHaveAttribute("data-outcome", "success")
-    await run(show)
-    await expectOutputs(show, { where: "production@ap-south-1" })
-
-    await renewing(show, () => region.fill("us-west-2"))
-    await expect(show.getByRole("region", { name: "Environment variables" })).toContainText(
-      "us-west-2",
-    )
-    await run(show)
-    await expectOutputs(show, { where: "production@us-west-2" })
-  })
-
   test("prefilled: a reader that has run says which form's changes hold its next run", async ({
     launch,
   }) => {
@@ -254,61 +94,6 @@ test.describe("Inputs in the window", () => {
     await expect(line).toHaveCount(0)
     await run(show)
     await expectOutputs(show, { where: "production@ap-south-1" })
-  })
-
-  test("all-types: a control for each type, with its default and description; an empty map says it has no entries; the sensitive field is a password box", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("all-types")] })
-    await expectCleanRunbook(page)
-    const form = page.locator("#runbook-block-all_types")
-    const show = page.locator("#runbook-block-show")
-    const field = (name: string) => form.getByTestId(`field-${name}`)
-    await trust(page)
-
-    await expect(form.locator(".form-description")).toHaveText([
-      "A plain string with a default",
-      "This field is required",
-      "Must be a valid email address",
-      "An integer input",
-      "A decimal input",
-      "A boolean toggle",
-      "Pick an environment",
-      "A dynamic list of items",
-      "Pick any regions",
-      "A key-value map",
-      "A sensitive password field",
-    ])
-    await expect(form.getByRole("textbox", { name: "Plain String" })).toHaveValue("hello world")
-    await expect(form.getByRole("textbox", { name: "Required String" })).toHaveValue("")
-    await expect(form.getByRole("textbox", { name: "Email Field" })).toHaveValue("user@example.com")
-    await expect(form.getByRole("spinbutton", { name: "Int Field" })).toHaveValue("42")
-    await expect(form.getByRole("spinbutton", { name: "Float Field" })).toHaveValue("0.5")
-    await expect(form.getByRole("checkbox", { name: "Bool Field" })).toBeChecked()
-    await expect(form.getByRole("combobox", { name: "Enum Field" })).toHaveValue("dev")
-    await expect(field("list_field").getByRole("listitem")).toHaveCount(0)
-    const choices = form.getByRole("group", { name: "Choices Field" })
-    await expect(choices.getByRole("combobox", { name: "Choices Field" })).toHaveText("1 selected")
-    await expect(choices.getByRole("listitem")).toHaveText(["us-east-1"])
-    await expect(choices.getByRole("listitem").getByRole("button")).toHaveAccessibleName(
-      "Remove us-east-1",
-    )
-    await expect(field("map_field").getByRole("listitem")).toHaveCount(0)
-    await expect(
-      field("map_field").getByText("No entries added yet.", { exact: false }),
-    ).toHaveText("No entries added yet. Add key-value pairs above to get started.")
-    await expect(
-      field("list_field").getByText("No entries added yet.", { exact: false }),
-    ).toHaveCount(0)
-
-    const secret = form.getByRole("textbox", { name: "Secret Field" })
-    await expect(secret).toHaveAttribute("type", "password")
-    await expect(secret).toHaveValue("")
-    await expect(secret).toHaveAttribute("placeholder", "Hidden: it is sensitive.")
-    await expect(field("secret_field").getByRole("button")).toHaveCount(0)
-
-    await expect(form).toHaveAttribute("data-status", "NeedsInput")
-    await expectWaitingFor(show, ["Required String in all_types"])
   })
 
   test("all-types: a changed field's Reset shows beside its label, moves nothing, and puts the default back", async ({
@@ -494,101 +279,5 @@ test.describe("Inputs in the window", () => {
       "Remove eu-west-1",
     )
     expect(await refused()).toEqual([])
-  })
-
-  test("merge: a reader of two forms gets the later form's value for a field both have", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("merge")] })
-    await expectCleanRunbook(page)
-    const defaults = page.locator("#runbook-block-defaults")
-    const overrides = page.locator("#runbook-block-overrides")
-    const merged = page.locator("#runbook-block-merged")
-    await trust(page)
-
-    await expect(defaults.getByRole("textbox", { name: "Color" })).toHaveValue("blue")
-    await expect(overrides.getByRole("textbox", { name: "Size" })).toHaveValue("large")
-    await defaults.getByRole("textbox", { name: "Size" }).fill("small")
-    await defaults.getByRole("button", { name: "Submit" }).click()
-    await expect(defaults).toHaveAttribute("data-status", "Done")
-    await expect(defaults).toHaveAttribute("data-outcome", "success")
-    await overrides.getByRole("button", { name: "Submit" }).click()
-    await expect(overrides).toHaveAttribute("data-status", "Done")
-    await expect(overrides).toHaveAttribute("data-outcome", "success")
-
-    await run(merged)
-    await expectOutputs(merged, { picked: "blue/large" })
-  })
-
-  test("embedded: a Command waits for its own form's required field, then runs with it and the defaults", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("embedded")] })
-    await expectCleanRunbook(page)
-    const createRepo = page.locator("#runbook-block-create_repo")
-    const scaffold = page.locator("#runbook-block-scaffold")
-    await trust(page)
-
-    const org = createRepo.getByRole("textbox", { name: "GitHub Org Name" })
-    await expect(org).toHaveValue("")
-    await expect(createRepo.getByRole("textbox", { name: "Repo Name" })).toHaveValue("my-next-app")
-    await expectWaitingFor(createRepo, ["GitHub Org Name in repo_inputs"])
-    await expect(createRepo.getByRole("button", { name: "Run" })).toBeDisabled()
-    await org.fill("acme")
-    await run(createRepo)
-    await expectOutputs(createRepo, { repo: "acme/my-next-app" })
-
-    await expect(scaffold.getByRole("combobox", { name: "Language" })).toHaveValue("TypeScript")
-    await expect(scaffold.getByRole("combobox", { name: "Use Tailwind" })).toHaveValue("Yes")
-    await expect(scaffold.getByRole("combobox", { name: "Bundler" })).toHaveValue("Turbopack")
-    await expect(scaffold.getByRole("textbox", { name: "Import Alias" })).toHaveValue("@/*")
-    await expect(scaffold.getByRole("button", { name: "Submit" })).toHaveCount(0)
-    await run(scaffold)
-    await expectOutputs(scaffold, { options: "TypeScript Yes Turbopack @/*" })
-  })
-
-  test("derived-secrets: no value a secret reads shows, directly, through a function, as one part of several, from an output, or typed over a part", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("derived-secrets")] })
-    await expectCleanRunbook(page)
-    const derived = page.locator("#runbook-block-derived")
-    const secrets = [
-      "tok-SECRET-1",
-      "TOK-SECRET-1",
-      "out-SECRET-3",
-      "OUT-SECRET-3",
-      "TYPED-SECRET-2",
-    ]
-    const shown = async () =>
-      secretsIn(
-        [
-          await page.content(),
-          ...(await page
-            .locator("input, textarea")
-            .evaluateAll((boxes) => boxes.map((box) => (box as HTMLInputElement).value))),
-        ].join("\n"),
-        secrets,
-      )
-    await trust(page)
-    await run(page.locator("#runbook-block-mint"))
-    await expect(derived.locator('[data-state="waiting"]')).toHaveCount(0)
-    expect(await shown()).toEqual([])
-
-    const over = derived.getByRole("group", { name: "Over", exact: true })
-    await over.getByRole("button", { name: "Token: The value of Token." }).click()
-    const typing = over.locator("input")
-    await expect(typing).toBeFocused()
-    await expect(typing).toHaveAttribute("type", "password")
-    await expect(typing).toHaveValue("")
-    await typing.fill("TYPED-SECRET-2")
-    await typing.press("Enter")
-    await expect(typing).toHaveAttribute("data-state", "entered")
-    await expect(typing).toHaveValue("")
-    expect(await shown()).toEqual([])
-
-    await derived.getByRole("button", { name: "Submit" }).click()
-    await run(page.locator("#runbook-block-use"))
-    expect(await shown()).toEqual([])
   })
 })

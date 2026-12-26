@@ -246,7 +246,7 @@ describe("a field with suggestions", () => {
   })
 
   it("gives the field the value of the one clicked, closes, keeps the caret in the field and marks it as chosen the next time", async () => {
-    const { left, sent, user } = form([fieldOf("Account", "string")], () => ACCOUNTS)
+    const { asked, left, sent, user } = form([fieldOf("Account", "string")], () => ACCOUNTS)
     await user.click(box("Account"))
     expect(await rows()).toEqual(["production111", "staging222", "Refresh the list"])
     await user.click(row("staging"))
@@ -257,6 +257,7 @@ describe("a field with suggestions", () => {
     expect(left).toEqual([])
     await user.click(box("Account"))
     await rows()
+    expect(asked.map(({ query }) => query)).toEqual(["", ""])
     expect(row("staging").getAttribute("aria-checked")).toBe("true")
     expect(row("staging").textContent).toStartWith("✓")
     expect(row("production").getAttribute("aria-checked")).toBeNull()
@@ -298,7 +299,7 @@ describe("a field with suggestions", () => {
   })
 
   it("keeps what was typed on Enter and on Escape, which close the list, and goes on to the next control with Tab", async () => {
-    const { left, sent, user } = form([fieldOf("Region", "string")])
+    const { asked, left, sent, user } = form([fieldOf("Region", "string")])
     for (const key of ["{Enter}", "{Escape}"]) {
       await user.type(box(), "x")
       await rows()
@@ -309,6 +310,7 @@ describe("a field with suggestions", () => {
     expect(sent.at(-1)).toEqual({ Region: "xx" })
     await user.keyboard("{ArrowDown}")
     await rows()
+    expect(asked.at(-1)?.query).toBe("")
     await user.tab()
     expect(list()).toBeNull()
     expect(document.activeElement?.textContent).toBe("After")

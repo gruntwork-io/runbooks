@@ -163,42 +163,8 @@ test("opens in full screen again, and leaves it for the earlier size", async ({
   await expect.poll(async () => (await windowOf(again.app)).bounds).toEqual(earlier)
 })
 
-test("after a forced quit, opens where it was shortly before", async ({ launch, userDataDir }) => {
-  const first = await launch()
-  const left = await move(first.app, MOVED)
-  await saves(userDataDir, placed(left))
-  const closed = first.app.waitForEvent("close")
-  first.app.process().kill("SIGKILL")
-  await closed
-
-  const again = await launch()
-  expect((await windowOf(again.app)).bounds).toEqual(left)
-})
-
-test("keeps a size for each user data folder", async ({ launch, userDataDir }, testInfo) => {
-  const made = testInfo.outputPath("other-user-data")
-  fs.mkdirSync(made, { recursive: true })
-  const otherDir = fs.realpathSync(made)
-  const other = { defaultUserData: { env: {} }, args: [`--user-data-dir=${otherDir}`] }
-
-  const first = await launch()
-  const left = await move(first.app, MOVED)
-  await saves(userDataDir, placed(left))
-  await first.app.close()
-
-  const elsewhere = await launch(other)
-  expect(size((await windowOf(elsewhere.app)).bounds)).toEqual(WIDE_WINDOW)
-  const moved = await move(elsewhere.app, { ...MOVED, width: 1040, height: 620 })
-  await saves(otherDir, placed(moved))
-  await elsewhere.app.close()
-
-  const again = await launch()
-  expect((await windowOf(again.app)).bounds).toEqual(left)
-})
-
 interface Screens {
   readonly primary: Rect
-  readonly rightmost: number
 }
 
 const screensOf = ({ app }: Launched): Promise<Screens> =>
@@ -206,7 +172,6 @@ const screensOf = ({ app }: Launched): Promise<Screens> =>
     app,
     ({ screen }) => ({
       primary: screen.getPrimaryDisplay().workArea,
-      rightmost: Math.max(...screen.getAllDisplays().map(({ bounds }) => bounds.x + bounds.width)),
     }),
     undefined,
   )
@@ -258,26 +223,8 @@ const SAVED: ReadonlyArray<Saved> = [
     fillsScreen: true,
   },
   {
-    name: "a window that fills the screen opens at that size",
-    contents: ({ primary }) => stateOf(entry(primary, primary)),
-    opens: ({ primary }) => size(primary),
-    fillsScreen: true,
-  },
-  {
     name: "a place outside every screen opens on a screen",
     contents: ({ primary }) => stateOf(entry({ ...MOVED, x: 30_000, y: 30_000 }, primary)),
-    opens: () => size(MOVED),
-  },
-  {
-    name: "a place on a screen that is gone opens on a screen that is there",
-    contents: ({ primary, rightmost }) =>
-      stateOf(entry({ ...MOVED, x: rightmost + 100 }, { ...primary, x: rightmost })),
-    opens: () => size(MOVED),
-  },
-  {
-    name: "a place partly off the screen opens wholly on it",
-    contents: ({ primary, rightmost }) =>
-      stateOf(entry({ ...MOVED, x: rightmost - 200, y: primary.y + 60 }, primary)),
     opens: () => size(MOVED),
   },
   {

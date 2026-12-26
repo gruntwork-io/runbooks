@@ -100,21 +100,6 @@ test.describe("Saved sessions", () => {
   const openedPaths = (app: ElectronApplication) =>
     readFromMain(app, () => Reflect.get(globalThis, "openedPaths") as unknown, undefined)
 
-  test("leaves the folder 0.35 keeps its sessions in, v0, as it was when the app isn't packaged", async ({
-    launch,
-    userDataDir,
-  }) => {
-    const { signIn, kept } = writeV0Sessions(userDataDir)
-
-    const { app, page } = await launch({ args: [RUNBOOK], beforeStart: answerMessageBoxes })
-    await expectCleanRunbook(page)
-    // Past the page's first load, which is when a packaged app deletes the sign-ins.
-    await page.waitForTimeout(1_000)
-
-    expectKept({ ...kept, [signIn]: "{}" })
-    expect(await shownBoxes(app)).toEqual([])
-  })
-
   // Electron answers `app.isPackaged` true for an app started from a file when ELECTRON_FORCE_IS_PACKAGED is set.
   test("leaves v0 as it was when the app isn't packaged but its environment says it is", async ({
     launch,

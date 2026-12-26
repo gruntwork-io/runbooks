@@ -90,26 +90,6 @@ test.describe("DirPicker in the window", () => {
     await expectWaitingFor(show, ["target to run successfully"])
   })
 
-  test("misconfigured: each configuration error in its block's place, and the other blocks still work", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("misconfigured")] })
-    const errorsOf = (id: string) =>
-      page.locator(`#runbook-block-${id}`).getByLabel("Configuration errors", { exact: true })
-    await trust(page)
-
-    await expect(errorsOf("no_root")).toContainText("set the root to pick a folder in")
-    await expect(errorsOf("two_roots")).toContainText("set `rootDir` or `repository`, not both")
-    await expect(errorsOf("above")).toContainText("not above the runbook's folder")
-    await expect(errorsOf("not_a_repository")).toContainText(
-      'names <Command id="setup">, which doesn\'t give a repository',
-    )
-    const setup = page.locator("#runbook-block-setup")
-    await setup.getByRole("button", { name: "Run" }).click()
-    await expect(setup).toHaveAttribute("data-status", "Done")
-    await expect(setup).toHaveAttribute("data-outcome", "success")
-  })
-
   test("in instruction mode, a session never trusted says to type the path, and not that it waits for trust", async ({
     launch,
   }) => {

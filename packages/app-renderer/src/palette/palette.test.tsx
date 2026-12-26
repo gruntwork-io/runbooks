@@ -1089,7 +1089,9 @@ describe("the palette in the window, over a runbook in chapters", () => {
       await user.keyboard("{Control>}k{/Control}")
       await focused()
       expect(options()).toContain("Find in Runbook…Ctrl+F")
-      await user.keyboard("find in runbook{Enter}")
+      await user.keyboard("find")
+      expect(highlighted()).toEqual(["Find in Runbook…Ctrl+F"])
+      await user.keyboard("{Enter}")
       await fadeOut()
       await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
       await user.keyboard("name the app")
@@ -1359,7 +1361,11 @@ describe("the palette's places in a runbook", () => {
     await user.clear(screen.getByRole("combobox"))
     await user.keyboard("jump{Enter}x")
     expect(screen.getByText("No matching sections or steps.")).toBeDefined()
-    await user.keyboard("{Backspace}{Backspace}")
+    await user.keyboard("{Backspace}")
+    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
+      "Jump to Section or Step…",
+    )
+    await user.keyboard("{Backspace}")
     expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
       "Type a command, chapter, section or step",
     )
@@ -1914,5 +1920,8 @@ describe("the field of the palette", () => {
     expect(prevented(globalThis.document.querySelector("[cmdk-group-heading]"))).toBe(true)
     expect(prevented(screen.getByTestId("palette-keys").querySelector("kbd"))).toBe(true)
     expect(prevented(screen.getByRole("combobox"))).toBe(false)
+    const field = screen.getByRole("combobox")
+    fireEvent.change(field, { target: { value: "jump" } })
+    expect(fireEvent.keyDown(field, { key: "ArrowRight" })).toBe(true)
   })
 })

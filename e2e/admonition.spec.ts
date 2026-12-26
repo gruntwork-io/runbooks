@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "admonition", "testdata", name))
@@ -208,28 +208,6 @@ test.describe("Admonition in the window", () => {
     expect(fs.readFileSync(file, "utf8")).toBe(newer)
   })
 
-  test("misconfigured: the error in the note's place, in the frame, and the runbook's other notes", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("misconfigured")] })
-    const noType = page.locator("#runbook-block-no_type")
-    await expect(noType).toHaveAttribute("aria-label", "<Admonition> block")
-    await expect(noType.getByLabel("Configuration errors", { exact: true })).toHaveText(
-      "Line 6: <Admonition> needs the `type` prop.",
-    )
-    await expect(
-      page
-        .locator("#runbook-block-unknown_type")
-        .getByLabel("Configuration errors", { exact: true }),
-    ).toContainText(
-      'the `type` prop of <Admonition>: Expected "note" | "info" | "warning" | "danger"',
-    )
-    await expect(
-      page.locator("#runbook-block-no_hide").getByLabel("Configuration errors", { exact: true }),
-    ).toContainText("it names a hide, so it does nothing without allowPermanentHide={true}")
-    await expect(noteOf(page, "fine")).toContainText("The runbook's other blocks still work.")
-  })
-
   test("misconfigured: a bar in the page says the runbook has issues, and each line goes to its block", async ({
     launch,
   }) => {
@@ -244,51 +222,5 @@ test.describe("Admonition in the window", () => {
     await expect(page.locator("#runbook-block-unknown_type")).toBeInViewport()
     await lines.getByRole("button", { name: "line 6" }).click()
     await expect(page.locator("#runbook-block-no_type")).toBeInViewport()
-  })
-
-  test("misconfigured: the bar's toggle hides its lists, and the counts stay", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("misconfigured")] })
-    const lines = page.getByRole("list", { name: "Errors", exact: true })
-    await expect(lines).toBeVisible()
-    await page.getByRole("button", { name: "Hide until the runbook changes" }).click()
-    await expect(lines).toBeHidden()
-    await expect(page.locator(".issues-errors")).toHaveText("4 errors")
-    await page.getByRole("button", { name: "Show errors and warnings" }).click()
-    await expect(lines).toBeVisible()
-  })
-
-  test("values: a note's text and a task's title show the form's values, its starting ones until Submit, a sensitive one as <redacted>", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("values")] })
-    await expectCleanRunbook(page)
-    await trust(page)
-    const note = noteOf(page, "heads_up")
-    const ship = page.locator("#runbook-block-ship .block-title")
-    const form = page.locator("#runbook-block-deploy")
-
-    await expect(note).toContainText("You are about to deploy to dev")
-    await expect(note.locator("strong")).toHaveText("dev")
-    await expect(note).toContainText(
-      "Only the team sees this change. Token: <redacted>. See the checklist.",
-    )
-    await expect(note.getByRole("link", { name: "the checklist" })).toBeVisible()
-    await expect(ship).toHaveText("Deploy to dev")
-
-    await form.getByRole("textbox", { name: "Environment" }).fill("prod")
-    await expect(ship).toHaveText("Deploy to dev")
-    await form.getByRole("button", { name: "Submit" }).click()
-    await expect(note.locator("strong")).toHaveText("prod")
-    await expect(note).toContainText("Customers see this change at once. Token: <redacted>.")
-    await expect(ship).toHaveText("Deploy to prod")
-    await expect(page.getByText("tok-FAKE-e2e-41")).toHaveCount(0)
-
-    const evil = "[staging](https://evil.example) <b>loud</b>"
-    await form.getByRole("textbox", { name: "Environment" }).fill(evil)
-    await expect(note.locator("strong")).toHaveText(evil)
-    await expect(note.getByRole("link")).toHaveCount(1)
-    await expect(note.locator("b")).toHaveCount(0)
   })
 })

@@ -1950,7 +1950,7 @@ describe("git a test starts", () => {
       "blocks/git-clone/block.test.ts",
       "packages/platform-node/src/integration/domain/tls/caBundle.test.ts",
       "packages/platform-node/src/layers/GitCliClient.test.ts",
-      "e2e/git-clone.spec.ts",
+      "e2e/git-pull-request.spec.ts",
     ])
       expect(starting).toContain(file)
     for (const folder of ["packages/", "blocks/", "e2e/"])

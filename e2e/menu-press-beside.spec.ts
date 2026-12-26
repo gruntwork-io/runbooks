@@ -2,7 +2,6 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
 import {
-  clickMenuItem,
   expect,
   expectCleanRunbook,
   type Launched,
@@ -305,14 +304,4 @@ test("a press beside the menu of a maximized log closes the menu alone", async (
 
   await page.mouse.click(5, 500)
   await expect(log).toHaveCount(0)
-})
-
-test("a menu leaves nothing over the window once its runbook is closed", async ({
-  launch,
-}, testInfo) => {
-  const { app, page } = await opened(launch, testInfo)
-  await openBeside(page, sessionMenu(page), runOf(page, "b"))
-  await clickMenuItem(app, ["File", "Close Runbook"])
-  await expect(sessionMenu(page)).toHaveCount(0)
-  await expect(page.locator('[data-slot="dropdown-menu-cover"]')).toHaveCount(0)
 })

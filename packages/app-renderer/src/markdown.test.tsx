@@ -668,6 +668,12 @@ describe("the walk", () => {
 
   it("counts nothing in a tree it knows", () => {
     expect(unknownParts(root(p(text("a")), el("kbd", {}, text("K"))))).toEqual(new Map())
+    const drawnInPart = root(
+      el("div", { popover: "", onClick: "go()" }, text("Over")),
+      p({ type: "image", url: "https://example.com/pixel.gif", alt: "A pixel" }),
+      p({ type: "link", url: "file:///etc/passwd", children: [text("go")] }),
+    )
+    expect(unknownParts(drawnInPart)).toEqual(new Map())
   })
 
   it("renders a block in its frame, with its markdown children inside", () => {

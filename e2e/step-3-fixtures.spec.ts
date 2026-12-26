@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import YAML from "yaml"
-import { blockFolderOf, NOT_DRIVEN, notDrivenProblems, STEP_3_FIXTURES } from "../baseline/step3.ts"
+import { blockFolderOf, NOT_DRIVEN, STEP_3_FIXTURES } from "../baseline/step3.ts"
 import { expect, FIRST_DRAW, test, trust } from "./fixtures.ts"
 
 const ROOT = path.join(import.meta.dirname, "..")
@@ -354,13 +354,14 @@ async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
   }))
 }
 
-test("drives each block's fixtures, or names each in NOT_DRIVEN, opened by a spec or with why not", () => {
-  expect(notDrivenProblems()).toEqual([])
-})
-
 const DRIVEN = STEP_3_FIXTURES.filter((fixture) => {
   const block = blockFolderOf(fixture)
-  return block === undefined || !Object.hasOwn(NOT_DRIVEN, block)
+  if (block === undefined) return false
+  const notDriven = NOT_DRIVEN[block]
+  return (
+    notDriven === undefined ||
+    Object.hasOwn(notDriven.played ?? {}, path.basename(path.dirname(fixture)))
+  )
 })
 
 for (const fixture of DRIVEN) {

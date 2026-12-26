@@ -1188,7 +1188,9 @@ describe("GitAuth's switch of its host, through the engine and the git provider"
           yield* act(sign("glpat-second", CORP))
           const second = yield* until((credential) => hostOf(credential) === CORP)
           const outputsAfter = (yield* stateOf()).outputs
-          return { first, switching, refused, back, outputsBack, second, outputsAfter }
+          yield* act({ _tag: "Switch", level: "host" })
+          const again = yield* once("lab", "Switching")
+          return { first, switching, refused, back, outputsBack, second, outputsAfter, again }
         }),
       SERVICES,
     )
@@ -1217,6 +1219,10 @@ describe("GitAuth's switch of its host, through the engine and the git provider"
     expect(seen.outputsBack).toMatchObject({ GITLAB_HOST: { value: "gitlab.com" } })
     expect(hostOf(seen.second)).toBe(CORP)
     expect(seen.outputsAfter).toMatchObject({ GITLAB_HOST: { value: "gitlab.corp.example" } })
+    expect(seen.again._tag === "Switching" ? seen.again.choices[0]?.options : []).toEqual([
+      { id: "https://gitlab.com", name: "gitlab.com" },
+      { id: CORP, name: "gitlab.corp.example", foundIn: ["glab"], default: true },
+    ])
     expect(checks).toEqual([
       ["https://gitlab.com", "glpat-first"],
       [CORP, "glpat-refused"],

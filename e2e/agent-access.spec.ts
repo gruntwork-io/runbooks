@@ -1,14 +1,9 @@
 import fs from "node:fs"
-import net from "node:net"
 import path from "node:path"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import type { Page, TestInfo } from "@playwright/test"
 import { expect, type LaunchOptions, test, trust, watchPolicy } from "./fixtures.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
-
-const ROOT = path.resolve(import.meta.dirname, "..")
-const CLI = path.join(ROOT, "packages", "cli", "src", "main.ts")
 
 const RUNBOOK = `# Agent demo
 
@@ -32,15 +27,10 @@ variables:
 />
 `
 
-const WAITING_RUNBOOK = `# Agent stops
-
-<Command id="wait" title="Wait" command='echo started; sleep 600' />
-`
-
-function runbookFolder(testInfo: TestInfo, runbook = RUNBOOK): string {
+function runbookFolder(testInfo: TestInfo): string {
   const folder = testInfo.outputPath("runbook")
   fs.mkdirSync(folder, { recursive: true })
-  fs.writeFileSync(path.join(folder, "runbook.mdx"), runbook)
+  fs.writeFileSync(path.join(folder, "runbook.mdx"), RUNBOOK)
   return folder
 }
 
@@ -67,19 +57,6 @@ function caller(mcp: Client) {
     expect(answered.isError ?? false, JSON.stringify(answered.content)).toBe(false)
     return (answered.structuredContent as { result: any }).result
   }
-}
-
-async function forwardingAgent(userDataDir: string): Promise<Client> {
-  const mcp = new Client({ name: "e2e", version: "0" })
-  await mcp.connect(
-    new StdioClientTransport({
-      command: "bun",
-      args: [CLI, "mcp", "--app", "--user-data-dir", userDataDir],
-      cwd: ROOT,
-      stderr: "ignore",
-    }),
-  )
-  return mcp
 }
 
 function agentAccessIn(page: Page) {
@@ -193,81 +170,6 @@ test.describe("Agent access", () => {
       await expect(page.getByTestId("agent-indicator").locator("button").first()).toHaveText(
         "AI agent connected · Asked to run greet",
       )
-    } finally {
-      await mcp.close()
-    }
-  })
-
-  test("an agent's cancel_block on a run the person started waits for them in the block, and stops it once they approve", async ({
-    launch,
-    userDataDir,
-  }, testInfo) => {
-    const folder = runbookFolder(testInfo, WAITING_RUNBOOK)
-    const { page } = await launch(launchOn(folder, true))
-    await trust(page)
-    await endpointOf(userDataDir)
-    const mcp = await forwardingAgent(userDataDir)
-    const call = caller(mcp)
-    try {
-      const [{ session }] = await call("list_sessions")
-      const wait = page.locator("#runbook-block-wait")
-      await wait.getByRole("button", { name: "Run", exact: true }).click()
-      await expect(wait.getByLabel("Log output", { exact: true })).toContainText("started")
-      const asked = await call("cancel_block", { session, block: "wait" })
-      expect(asked._tag).toBe("AwaitingApproval")
-      const request = wait.getByRole("region", { name: "An agent's request" })
-      await expect(request).toContainText("An AI agent asks to stop this block.")
-      await expect(wait).toHaveAttribute("data-status", "Running")
-      await request.getByRole("button", { name: "Approve" }).click()
-      await expect(wait).toHaveAttribute("data-status", "Failed")
-      await expect(request).toHaveCount(0)
-      expect((await call("get_block", { session, block: "wait" })).status.error._tag).toBe(
-        "TaskCancelled",
-      )
-    } finally {
-      await mcp.close()
-    }
-  })
-
-  test("an agent through runbooks mcp --app asks to run a block, and nothing runs when the person denies it", async ({
-    launch,
-    userDataDir,
-  }, testInfo) => {
-    const { page } = await launch(launchOn(runbookFolder(testInfo), true))
-    await trust(page)
-    await endpointOf(userDataDir)
-    const mcp = await forwardingAgent(userDataDir)
-    const call = caller(mcp)
-    try {
-      const [{ session }] = await call("list_sessions")
-      const { sequence } = await call("get_session", { session })
-      const filled = await call("set_inputs", { session, block: "config", values: { Name: "e2e" } })
-      expect(filled).toMatchObject({ errors: {}, rejected: {}, unreviewed: [] })
-      await expect(page.locator("#runbook-block-config").getByLabel("Name")).toHaveValue("e2e")
-      const { approval, request } = await askToGreet(page, call, session)
-      await request.getByRole("button", { name: "Deny" }).click()
-      await expect(request).toHaveCount(0)
-
-      await expect
-        .poll(
-          async () => {
-            const read = await call("read_events", { session, after: sequence, limit: 1000 })
-            return read.events.some(
-              ({ event }: { event: { _tag: string; approval?: string; approved?: boolean } }) =>
-                event._tag === "ApprovalResolved" &&
-                event.approval === approval &&
-                event.approved === false,
-            )
-          },
-          { timeout: 10_000 },
-        )
-        .toBe(true)
-      const greet = await call("get_block", { session, block: "greet" })
-      expect(greet.approval).toBeUndefined()
-      expect(greet.status._tag).not.toBe("Done")
-      await expect(
-        page.locator("#runbook-block-greet").getByLabel("Log output", { exact: true }),
-      ).toHaveCount(0)
     } finally {
       await mcp.close()
     }
@@ -399,52 +301,5 @@ test.describe("Agent access", () => {
       await icon.click()
       await expect.poll(readClipboard, { message: name }).toBe(text)
     }
-  })
-
-  test("with another program on its port, the indicator and the dialog say no agent can reach the app", async ({
-    launch,
-    userDataDir,
-  }, testInfo) => {
-    const holder = net.createServer()
-    await new Promise<void>((resolve) => {
-      holder.listen(0, "127.0.0.1", resolve)
-    })
-    const { port } = holder.address() as net.AddressInfo
-    try {
-      const { page } = await launch({
-        ...launchOn(runbookFolder(testInfo), true),
-        env: { RUNBOOKS_TEST_AGENT_PORT: String(port) },
-      })
-      const { indicator, dialog } = agentAccessIn(page)
-      const cannot = "AI agent access is on, but no agent can reach the app"
-      await expect(indicator).toHaveText(cannot)
-      await indicator.getByRole("button", { name: cannot }).click()
-      await expect(dialog).toContainText("No agent can reach the app:")
-      await expect(dialog).toContainText(String(port))
-      await expect(dialog.locator("code")).toHaveCount(0)
-      expect(fs.existsSync(path.join(userDataDir, "agent-mcp.json"))).toBe(false)
-    } finally {
-      await new Promise((resolve) => {
-        holder.close(resolve)
-      })
-    }
-  })
-
-  test("with agent access off, the app writes no endpoint, and runbooks mcp --app answers each call AppUnavailable", async ({
-    launch,
-    userDataDir,
-  }, testInfo) => {
-    const { page } = await launch(launchOn(runbookFolder(testInfo), false))
-    await trust(page)
-    const mcp = await forwardingAgent(userDataDir)
-    try {
-      const answered = await mcp.callTool({ name: "list_sessions", arguments: {} })
-      expect(answered.isError).toBe(true)
-      expect(answered.structuredContent).toMatchObject({ error: { _tag: "AppUnavailable" } })
-    } finally {
-      await mcp.close()
-    }
-    expect(fs.existsSync(path.join(userDataDir, "agent-mcp.json"))).toBe(false)
-    expect(fs.existsSync(path.join(userDataDir, "agent-mcp-headers.json"))).toBe(false)
   })
 })

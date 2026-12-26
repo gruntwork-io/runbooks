@@ -17,7 +17,7 @@ export interface Received {
   readonly body: string
 }
 
-type Reply = readonly [status: number, body: unknown, headers?: Readonly<Record<string, string>>]
+type Reply = readonly [status: number, body: unknown]
 
 export type Answer = (request: Received, web: string) => Reply | Promise<Reply>
 
@@ -37,8 +37,8 @@ export async function forgeStandIn(answer: Answer) {
         const { method = "", url = "" } = request
         const got = { method, url, authorization: request.headers.authorization, body }
         received.push(got)
-        const reply = ([status, value, headers = {}]: Reply) => {
-          response.writeHead(status, { ...headers, "content-type": "application/json" })
+        const reply = ([status, value]: Reply) => {
+          response.writeHead(status, { "content-type": "application/json" })
           response.end(JSON.stringify(value))
         }
         void Promise.resolve(answer(got, web)).then(reply, (error: unknown) =>

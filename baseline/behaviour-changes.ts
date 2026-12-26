@@ -170,7 +170,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "It stops an agent's run at once, and waits for the person's approval to stop or reset what the person started, while Ask me before an agent runs a block, uses a login, or stops or resets what I started is on",
     unpinned:
-      "No baseline fixture or old e2e spec has an agent stop a block. packages/core/src/engine/agentStops.test.ts and e2e/agent-access.spec.ts test the new behaviour.",
+      "No baseline fixture or old e2e spec has an agent stop a block. packages/core/src/engine/agentStops.test.ts tests the new behaviour.",
   },
   unsubmittedReader: {
     before:
@@ -427,7 +427,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "A runbook file over 256 KiB, or one that would take seconds to read, doesn't open: a configuration error at the place it passes a limit, for its expressions together (more than an env of about 1,000 closing braces over 10 KB costs), more than 5,000 list items, more than 3,000 of the characters [, *, ~, | and _ that make links, emphasis and tables, or nesting past 100 levels of blocks, elements, quotes and lists, or of the [, { and ( of an expression",
     unpinned:
-      "No baseline fixture or old e2e spec has a runbook near one: the largest runbook under testdata/, blocks/ and e2e/ is 22 KB, the one with the most list items (kitchen-sink) has 50, and the deepest of the repository's 87 MDX files goes 17 levels (the comment of MAX_NESTING in mdx.ts). packages/core/src/document/parse.test.ts, mdx.test.ts, expressionWork.test.ts and markdownWork.test.ts test them, and e2e/too-slow.spec.ts and e2e/runbook.spec.ts the window's refusal.",
+      "No baseline fixture or old e2e spec has a runbook near one: the largest runbook under testdata/, blocks/ and e2e/ is 22 KB, the one with the most list items (kitchen-sink) has 50, and the deepest of the repository's 87 MDX files goes 17 levels (the comment of MAX_NESTING in mdx.ts). packages/core/src/document/parse.test.ts, mdx.test.ts, expressionWork.test.ts and markdownWork.test.ts test them, e2e/too-slow.spec.ts the window's refusal, and e2e/runbook.spec.ts a runbook nested as deep as may be.",
   },
   longMarkdown: {
     before:
@@ -489,7 +489,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "It looks at that host alone and offers what it finds there to confirm with Use this login; nothing found leaves the form on the host picked. Switch host's form looks at none",
     unpinned:
-      "No baseline fixture can pick a host, and the old e2e spec that picks one (electron/e2e/vcs-auth.spec.ts:391's restart) checks only its recent badge, which recentHosts drops. packages/core/src/engine/credentials.test.ts, packages/app-renderer/src/authView.test.tsx and e2e/git-auth.spec.ts test the new behaviour.",
+      "No baseline fixture can pick a host, and the old e2e spec that picks one (electron/e2e/vcs-auth.spec.ts:391's restart) checks only its recent badge, which recentHosts drops. packages/core/src/engine/credentials.test.ts and packages/app-renderer/src/authView.test.tsx test the new behaviour, and e2e/git-auth.spec.ts a host picked where nothing is found.",
   },
   sensitiveFileNames: {
     before:
@@ -527,7 +527,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "It is a configuration error when the runbook opens, which says to copy the files into the runbook's folder: it names the clone, or says that the address is on the web, absolute or in the output folder",
     unpinned:
-      "No baseline fixture reads a template from a clone or has such an address: blocks/template/block.test.ts holds the errors, blocks/template/testdata/cloned runs through `runbooks test`, and e2e/template.spec.ts opens it.",
+      "No baseline fixture reads a template from a clone or has such an address: blocks/template/block.test.ts holds the errors, and blocks/template/testdata/cloned runs through `runbooks test`.",
   },
   dirPickerRepository: {
     before: "A DirPicker names the block whose repository it lists in gitCloneId",

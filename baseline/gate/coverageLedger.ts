@@ -189,6 +189,11 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "blocks/prerequisites/block.test.ts",
     "looks on a PATH its env takes from a form it names in inputsId, waiting for it to have one",
   ),
+  of(["Prerequisites"])(
+    ["window"],
+    "e2e/prerequisites.spec.ts",
+    "keeps its block's height and each tool's place as one block fails, is checked again and warns",
+  ),
 
   of(["Template"])(
     ["trust"],
@@ -280,6 +285,11 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "blocks/aws-auth/block.test.ts",
     "waits for the block a source lists first, and takes the login in its outputs over the environment's, with no Check again",
   ),
+  of(["AwsAuth"])(
+    ["window"],
+    "e2e/aws-auth.spec.ts",
+    "sign-in: a wrong secret key is refused and the right one signs the block in and reaches the run; neither is in a message the window gets, main's output or the user data folder",
+  ),
   of(["AzureAuth"])(
     ["waits"],
     "blocks/azure-auth/block.test.ts",
@@ -289,6 +299,11 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     ["waits"],
     "blocks/google-auth/block.test.ts",
     "waits for the block a source lists first, and takes the login in its outputs over the environment's",
+  ),
+  of(["GoogleAuth"])(
+    ["window"],
+    "e2e/google-auth.spec.ts",
+    "sign-in: a wrong key is refused and the right one signs the block in, in its project, and reaches the run; neither is in a message the window gets, main's output or the user data folder",
   ),
   of(["GitAuth"])(
     ["waits"],

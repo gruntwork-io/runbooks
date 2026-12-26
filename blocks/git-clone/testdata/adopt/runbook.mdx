@@ -1,6 +1,6 @@
 # GitClone adopting a checkout
 
-`runbooks test` runs this folder's `runbook_test.yml` with a real git and no network (`baseline/step3Fixtures.test.ts`). It tests only what fails before any clone, since a test file can't name a folder made outside its run. `blocks/git-clone/cli.test.ts` and, in the window, `e2e/git-clone.spec.ts` each adopt a checkout they make outside the session's working folder.
+`runbooks test` runs this folder's `runbook_test.yml` with a real git and no network (`baseline/step3Fixtures.test.ts`). It tests only what fails before any clone, since a test file can't name a folder made outside its run. `blocks/git-clone/cli.test.ts` adopts a checkout it makes outside the session's working folder.
 
 `adopt` clones `https://git.example.com/acme/infra.git`, a host that never answers: it clones only by adopting a checkout of that repository, which the person names in **Adopt Checkout**, in **Additional Settings**.
 

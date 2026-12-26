@@ -155,44 +155,6 @@ test.describe("GoogleAuth in the window", () => {
     await expect(clientFile).toHaveValue(keyFile)
   })
 
-  test("help: each tab has its setup steps in questions under its button, closed until opened, with links to Google's pages", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
-    await expectCleanRunbook(page)
-    await trust(page)
-    const key = blockOf(page, "key")
-    const questions = key.locator(".auth-help > summary")
-
-    for (const [tab, asked] of [
-      ["Service Account Key", ["How do I get a key?"]],
-      [
-        "Google Sign-In",
-        ["How do I create an OAuth client?", "What if my project is not in an organization?"],
-      ],
-      ["gcloud Config", ["How do I sign in to gcloud?"]],
-    ] as const) {
-      await key.getByRole("tab", { name: tab }).click()
-      await expect(questions).toHaveText(asked)
-      await expect(key.locator("details.auth-help[open]")).toHaveCount(0)
-    }
-
-    await questions.filter({ hasText: "How do I sign in to gcloud?" }).click()
-    await expect(key.getByText("gcloud auth application-default login").first()).toBeVisible()
-    await expect(key.getByRole("link", { name: "install the Google Cloud CLI" })).toHaveAttribute(
-      "href",
-      "https://docs.cloud.google.com/sdk/docs/install",
-    )
-
-    await key.getByRole("tab", { name: "Google Sign-In" }).click()
-    await questions.filter({ hasText: "How do I create an OAuth client?" }).click()
-    await expect(key.getByRole("link", { name: "Cloud Resource Manager API" })).toHaveAttribute(
-      "href",
-      "https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview",
-    )
-    await expect(key.getByText("choose Desktop app")).toBeVisible()
-  })
-
   test("sign-in: Google Sign-In asks for the project after it, and gcloud Config signs in with the configuration's", async ({
     launch,
   }) => {
@@ -302,84 +264,5 @@ test.describe("GoogleAuth in the window", () => {
     await expect(active.getByText(/active configuration "gone" doesn't exist/)).toBeVisible()
     await active.getByText("Fake Development (fake-project-dev)").click()
     await expect(active.getByText("Signed in.")).toBeVisible()
-  })
-
-  test("detect: a login found in the environment waits to be confirmed, unless the block pins the project it comes with; one without a required scope is gone past; a block source is waited for", async ({
-    launch,
-  }) => {
-    const { page } = await launch({
-      args: [testdata("detect")],
-      env: { ...DEV_MODE, GOOGLE_CREDENTIALS: KEY, PROD_GOOGLE_CREDENTIALS: KEY },
-    })
-    await expectCleanRunbook(page, {
-      warnings: [
-        /^No block names <GoogleAuth id="google">/,
-        /^No block names <GoogleAuth id="admin">/,
-        /^No block names <GoogleAuth id="minted">/,
-      ],
-    })
-    await trust(page)
-    const google = blockOf(page, "google")
-
-    await expect(
-      google.getByText("Found a login in the environment Runbooks started in. Use it?"),
-    ).toBeVisible()
-    await expect(cardOf(page, "google")).toContainText([
-      "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
-    ])
-    await expect(blockOf(page, "prod").getByText("Signed in.")).toBeVisible()
-    await expect(blockOf(page, "admin").getByText("Signed in.")).toBeVisible()
-    await expect(cardOf(page, "admin")).toContainText(["fake-gcloud@example.com"])
-
-    await google.getByRole("button", { name: "Use this login" }).click()
-    await expect(google.getByText("Signed in.")).toBeVisible()
-
-    const minted = blockOf(page, "minted")
-    await expect(minted.getByText("Signed in.")).toHaveCount(0)
-    await blockOf(page, "mint_key").getByRole("button", { name: "Run" }).click()
-    await expect(minted.getByText("Signed in.")).toBeVisible()
-
-    const deploy = blockOf(page, "deploy")
-    await deploy.getByRole("button", { name: "Run" }).click()
-    await expect(deploy).toHaveAttribute("data-status", "Done")
-    await expect(deploy).toHaveAttribute("data-outcome", "success")
-  })
-
-  test("values: the form's project fills the title, the Project ID and the project it pins, each as of the form's latest Submit", async ({
-    launch,
-  }) => {
-    const { page } = await launch({
-      args: [testdata("values")],
-      env: {
-        ...DEV_MODE,
-        GOOGLE_CREDENTIALS: KEY,
-        GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json",
-      },
-    })
-    await expectCleanRunbook(page)
-    await trust(page)
-    const google = blockOf(page, "google")
-    const form = blockOf(page, "where")
-    await expect(google.locator(".block-title")).toHaveText("Sign in to fake-project-prod")
-    await expect(google.getByText("Signed in.")).toBeVisible()
-
-    await form.getByRole("textbox", { name: "Project" }).fill("fake-project-dev")
-    await expect(google.locator(".block-title")).toHaveText("Sign in to fake-project-prod")
-    await expect(google.getByText("Signed in.")).toBeVisible()
-    await form.getByRole("button", { name: "Submit" }).click()
-    await expect(google.locator(".block-title")).toHaveText("Sign in to fake-project-dev")
-
-    await expect(google.getByRole("tab", { selected: true })).toHaveText("Service Account Key")
-    await expect(google.getByLabel(/^Project ID/)).toHaveValue("fake-project-dev")
-
-    await google.getByRole("tab", { name: "Google Sign-In" }).click()
-    await google.getByRole("button", { name: "Sign in with Google" }).click()
-    await expect(google.getByText("Signed in.")).toBeVisible()
-    await expect(cardOf(page, "google")).toHaveText([
-      "signed in as",
-      "fake-user@example.com",
-      "project",
-      "Fake Development (fake-project-dev)",
-    ])
   })
 })

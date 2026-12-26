@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
+import { Effect } from "effect"
 import * as registry from "@runbooks/blocks"
 import { type AnyBlock, blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
-import type { TestCase } from "@runbooks/cli/testFile"
+import type { ExpectedStatus } from "@runbooks/cli/contract"
+import { parseTestFile, type TestCase } from "@runbooks/cli/testFile"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { shrinkOnly } from "@runbooks/core/test-utils/shrinkOnly"
 import { AGENT_REFUSED, NOT_DRIVEN } from "../step3.ts"
@@ -332,8 +334,23 @@ describe("the block coverage matrix's cells", () => {
       Object.keys(why).map((name) => `blocks/${block}/testdata/${name}`),
     )
     expect(unopened.length).toBeGreaterThan(0)
+    const endsOnlyIn =
+      (end: ExpectedStatus) =>
+      ({ steps }: TestCase) => {
+        const ends = new Set((steps ?? []).map((step) => step.expect))
+        return ends.size === 1 && ends.has(end)
+      }
     for (const folder of unopened) {
-      expect(ran(evidence("cli"), folder), `${folder} in the CLI`).toBe(true)
+      const file = path.join(import.meta.dir, "../..", folder, "runbook_test.yml")
+      const { tests } = Effect.runSync(parseTestFile(file, readFileSync(file, "utf8")))
+      expect(
+        tests.some(endsOnlyIn("skip")),
+        `${folder} has a case that only skips: open or play it`,
+      ).toBe(false)
+      expect(
+        ran(evidence("cli"), folder) || tests.every(endsOnlyIn("config_error")),
+        `${folder} in the CLI`,
+      ).toBe(true)
       expect(ran(evidence("window"), folder), `${folder} in the window`).toBe(false)
     }
   })

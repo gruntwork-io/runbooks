@@ -1330,6 +1330,7 @@ describe("the step count and the progress bar", () => {
     expect(spinner()).toBeNull()
     act(() => store.set({ ...store.get(), blocks: viewsOf({ check: { _tag: "Running" } }) }))
     expect(spinner()?.getAttribute("aria-hidden")).toBe("true")
+    expect(document.querySelectorAll(".lucide-loader-circle")).toHaveLength(1)
     expect(count()).toBe("0 of 7 steps done, 1 running")
     expect(failedButton()).toBeNull()
   })

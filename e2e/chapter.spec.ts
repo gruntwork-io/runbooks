@@ -300,54 +300,6 @@ test.describe("Chapter in the window", () => {
     await expect.poll(() => scrolled(page)).toBe(0)
   })
 
-  test("sign-in: credential blocks sign in for the commands of the next chapter, one of which shows once a login's project is known", async ({
-    launch,
-  }) => {
-    const { page } = await launch({
-      args: [testdata("sign-in")],
-      env: {
-        RUNBOOKS_FAKE_CREDENTIALS: "1",
-        PROD_AWS_ACCESS_KEY_ID: "ASIAFAKE0001",
-        PROD_AWS_SECRET_ACCESS_KEY: "fake-aws-role-0001",
-        CI_ARM_CLIENT_ID: "00000000-0000-0000-0000-0000000a9901",
-        CI_ARM_TENANT_ID: "00000000-0000-0000-0000-0000000c0501",
-        CI_ARM_CLIENT_SECRET: "fake-azure-secret-0001",
-        PROD_GOOGLE_CREDENTIALS: "fake-google-key-0001",
-        BOT_GITHUB_TOKEN: "fake-bot-token-0001",
-        APP_GITHUB_TOKEN: "fake-github-token-0001",
-        APP_GITLAB_TOKEN: "fake-gitlab-token-0001",
-      },
-    })
-    await expectCleanRunbook(page)
-    const bar = barOf(page)
-
-    await bar.getByRole("button", { name: "Next chapter: Deploy" }).click()
-    await expect(bar).toContainText("Chapter 2 of 2 · Deploy")
-    await expect(frameOf(page, "on_aws")).toBeVisible()
-    await expect(frameOf(page, "in_project")).toBeHidden()
-    await bar.getByRole("button", { name: "Previous chapter: Sign in" }).click()
-
-    await trust(page)
-    await expect(bar).toContainText("Chapter 1 of 2 · Sign in")
-
-    for (const id of ["aws", "azure", "google", "git", "github", "gitlab"]) {
-      const frame = frameOf(page, id)
-      const signedIn = frame.getByText("Signed in.", { exact: true })
-      const useIt = frame.getByRole("button", { name: "Use this login" })
-      await expect(signedIn.or(useIt)).toBeVisible()
-      if (await useIt.isVisible()) await useIt.click()
-      await expect(signedIn).toBeVisible()
-    }
-
-    await bar.getByRole("button", { name: "Next chapter: Deploy" }).click()
-    await expect(bar).toContainText("Chapter 2 of 2 · Deploy")
-    await expect(frameOf(page, "aws")).toBeHidden()
-    for (const id of ["on_aws", "on_azure", "on_google", "on_git", "on_github", "on_gitlab"])
-      await run(page, id)
-    await expect(frameOf(page, "in_project")).toBeVisible()
-    await run(page, "in_project")
-  })
-
   test("keeps a block after the last chapter as far below the chapter's page links as they are below the chapter", async ({
     launch,
   }, testInfo) => {

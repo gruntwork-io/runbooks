@@ -166,6 +166,12 @@ describe("Next step", () => {
     await waitFor(() => expect(said()).toEqual(["At step 2 of 3: Second[U+200B]"]))
   })
 
+  it("stands beside a button that goes to the step that failed, not to the first", async () => {
+    await page({ ...READ, blocks: viewsOf({ two: FAILED }) })
+    await userEvent.setup().click(screen.getByRole("button", { name: /^1 failed/ }))
+    expect(focused()).toBe(frame("two"))
+  })
+
   it("leaves a stop of Tab for each button of the header", async () => {
     await page({ ...READ, blocks: viewsOf({ one: FAILED }) })
     const user = userEvent.setup()

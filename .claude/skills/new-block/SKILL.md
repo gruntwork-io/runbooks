@@ -210,7 +210,7 @@ bunx playwright test --config e2e/playwright.config.ts e2e/step-3-fixtures.spec.
 
 To look at the block, a person runs `just dev blocks/<name>/testdata/<case>`. It runs `electron-vite dev`, which never returns, and opens the app's window in front, so an agent never runs it. An agent checks the window through the e2e specs: `e2e/fixtures.ts` launches the app on a user data folder of its own, with `--use-mock-keychain`, and holds its start with `e2e/start-gate.mjs`, which keeps a window from taking focus.
 
-`e2e/step-3-fixtures.spec.ts` drives every block's fixtures in the window by class. If a fixture needs what it can't drive, name it in `NOT_DRIVEN` (`baseline/step3.ts`) with the spec that opens it. A test case an agent is refused by design goes in `AGENT_REFUSED` there.
+`e2e/step-3-fixtures.spec.ts` drives in the window, by class, the fixtures of each block that `NOT_DRIVEN` (`baseline/step3.ts`) doesn't name, so a new block's too. If a fixture needs what it can't drive, name the block there, with each of its fixtures in one list: `played`, with why this spec still plays it, even if another opens it too; `opens` or `openedBy`, for the spec that opens it; or `unopened`, with why none does, which isn't for a fixture with a case that only skips. A test case an agent is refused by design goes in `AGENT_REFUSED` there.
 
 Then write `e2e/<name>.spec.ts` for what only the real window shows beyond the fixture's steps. Read the spec of your model block (`e2e/admonition.spec.ts`, `e2e/check.spec.ts`, `e2e/aws-auth.spec.ts`). The window runs nothing, a form's Submit included, until the runbook is trusted: call `trust(page)` from `e2e/fixtures.ts` first.
 

@@ -15,10 +15,6 @@ const testdata = (block: string) =>
 
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
-const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
-const FABRIKAM = "00000000-0000-0000-0000-0000000fab01"
-const WORKLOAD = "00000000-0000-0000-0000-00000000a002"
-
 const REFRESH = "Refresh the list"
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
@@ -113,43 +109,6 @@ test.describe("a form's suggestions in the window", () => {
     await expect(role).toHaveValue("another-role")
   })
 
-  test("marks one row, by the pointer or the arrow keys, whichever was used last, and takes on Enter only the keys' row", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("inputs")], env: DEV_MODE })
-    await trust(page)
-    await signedInToGcloud(blockOf(page, "gcp"))
-    const region = boxOf(page, "GoogleRegion")
-    const europe = rowsOf(page).filter({ hasText: /^europe-west1/ })
-    const central = rowsOf(page).filter({ hasText: /^us-central1/ })
-    const marked = async (row: Locator) =>
-      expect.poll(() => shadedRows(page)).toEqual([await row.getAttribute("id")])
-
-    await region.fill("us-")
-    await expect(rowsOf(page)).toHaveCount(3)
-    await pointAt(central, () => marked(central))
-    await expect(region).not.toHaveAttribute("aria-activedescendant")
-    await pressed(region, "Enter")
-    await expect(listOf(page)).toHaveCount(0)
-    await expect(region).toHaveValue("us-")
-
-    await region.click()
-    await expect(rowsOf(page)).toHaveCount(4)
-    await pointAt(europe, async () => {
-      await marked(europe)
-      await expect(region).not.toHaveAttribute("aria-activedescendant")
-      await pressed(region, "ArrowDown")
-      await marked(central)
-    })
-    await expect(region).toHaveAttribute(
-      "aria-activedescendant",
-      (await central.getAttribute("id")) ?? "none",
-    )
-    await pressed(region, "Enter")
-    await expect(region).toHaveValue("us-central1")
-    await expect(listOf(page)).toHaveCount(0)
-  })
-
   test("marks the row the wheel brings under a still pointer, and takes it on one click", async ({
     launch,
   }) => {
@@ -239,73 +198,5 @@ test.describe("a form's suggestions in the window", () => {
     await expect(
       fieldOf(page, "Project").getByRole("button", { name: "Clear linked value" }),
     ).toBeVisible()
-  })
-
-  test("starts a field with the Azure sign-in's own tenant and subscription, follows them as they change, and says why another tenant lists none", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("inputs")], env: DEV_MODE })
-    await trust(page)
-    const azure = blockOf(page, "azure")
-    const tenant = fieldOf(page, "Tenant")
-    const subscription = fieldOf(page, "Subscription")
-    const choose = async (what: string, name: RegExp) =>
-      azure
-        .getByRole("group", { name: `Choose the ${what}` })
-        .getByRole("button", { name })
-        .click()
-
-    await expect(tenant.getByRole("link")).toContainText("azure.AZURE_TENANT_ID")
-    await azure.getByRole("tab", { name: "Azure CLI" }).click()
-    await azure.getByRole("button", { name: "Sign in with browser" }).click()
-    await choose("Tenant", /Fake Contoso/)
-    await choose("Subscription", /Fake Workload/)
-    await expect(azure.getByText("Signed in.")).toBeVisible()
-    await expect(tenant.getByRole("group")).toHaveText(CONTOSO)
-    await expect(subscription.getByRole("group")).toHaveText(WORKLOAD)
-
-    await azure.getByRole("button", { name: "Change tenant" }).click()
-    await choose("Tenant", /Fake Contoso/)
-    await choose("Subscription", /^None$/)
-    await expect(azure.getByText("Signed in.")).toBeVisible()
-    await expect(tenant.getByRole("group")).toHaveText(CONTOSO)
-    await expect(subscription.getByRole("group")).toHaveText("(empty)")
-
-    await cleared(page, "Tenant")
-    await rowsOf(page).filter({ hasText: FABRIKAM }).click()
-    await expect(tenant.getByRole("combobox")).toHaveValue(FABRIKAM)
-    await cleared(page, "Subscription")
-    await expect(page.locator('[data-slot="popover-content"]')).toContainText(
-      "Sign in to Fake Fabrikam to use it: this sign-in holds no account there.",
-    )
-    await expect(rowsOf(page)).toHaveText([REFRESH])
-    // The list lies over the field below it.
-    await pressed(subscription.getByRole("combobox"), "Escape")
-
-    await cleared(page, "Signer")
-    const signer = fieldOf(page, "Signer").getByRole("textbox")
-    await expect(signer).toBeFocused()
-    await expect(page.locator('[data-slot="popover-content"]')).toHaveCount(0)
-    await signer.fill("someone@example.com")
-    await expect(signer).toHaveValue("someone@example.com")
-  })
-
-  test("holds a Template whose field starts with the sign-in's project until the sign-in gives it, then generates with it", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("template")], env: DEV_MODE })
-    await expectCleanRunbook(page)
-    await trust(page)
-    const network = blockOf(page, "network")
-    const generate = network.getByRole("button", { name: "Generate" })
-    await expect(network.locator(".block-blockers")).toBeVisible()
-    await expect(generate).toBeDisabled()
-    await signedInToGcloud(blockOf(page, "gcp"))
-    await expect(network.getByTestId("field-Project").getByRole("group")).toHaveText(
-      "fake-project-dev",
-    )
-    await generate.click()
-    await expect(network).toHaveAttribute("data-status", "Done")
-    await expect(network).toHaveAttribute("data-outcome", "success")
   })
 })

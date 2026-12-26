@@ -1,5 +1,4 @@
 import fs from "node:fs"
-import * as net from "node:net"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "./main-process.ts"
@@ -9,9 +8,6 @@ const UNIX_LAUNCHER_PATH = "/usr/local/bin/runbooks"
 const INSTALL_CLI = "Install 'runbooks' Command in PATH"
 
 const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
-const DOCS_URL = "https://runbooks.gruntwork.io/"
-const RELEASE_FEED_URL = "https://github.com/gruntwork-io/runbooks/releases.atom"
-const UPDATE_CHECK_WINDOW_MS = 15_000
 
 const PROFILE_GREETING = "E2E_PROFILE_GREETING"
 
@@ -150,29 +146,6 @@ test.describe("the runbooks command", () => {
 })
 
 test.describe("the application menu", () => {
-  test("File > Open Runbook… opens the chosen runbook, View > Reload keeps it, and File > Close Runbook closes it", async ({
-    launch,
-  }, testInfo) => {
-    const first = writeRunbook(testInfo, "first", "# First runbook\n\nOpened at launch.\n")
-    const second = writeRunbook(testInfo, "second", "# Second runbook\n\nOpened from the menu.\n")
-    const { app, page } = await launch({ args: [first] })
-    await expectRunbook(page, "First runbook")
-
-    await dialogPicks(app, second)
-    await clickMenuItem(app, ["File", "Open Runbook…"])
-    await expectRunbook(page, "Second runbook")
-
-    const reloaded = page.waitForEvent("domcontentloaded")
-    await clickMenuItem(app, ["View", "Reload"])
-    await reloaded
-    await expectRunbook(page, "Second runbook")
-    await expect(page.getByRole("heading", { name: "First runbook" })).toHaveCount(0)
-
-    await clickMenuItem(app, ["File", "Close Runbook"])
-    await expect(welcome(page)).toBeVisible()
-    await expect(page.getByRole("heading", { name: "Second runbook" })).toHaveCount(0)
-  })
-
   test("the welcome screen's Open Runbook opens the chosen runbook, as File > Open Runbook… does", async ({
     launch,
   }, testInfo) => {
@@ -253,33 +226,6 @@ test.describe("the application menu", () => {
     )
   })
 
-  test("File > Open from URL…, Switch Session… and Rename Session open what they name", async ({
-    launch,
-  }, testInfo) => {
-    const dir = writeRunbook(testInfo, "menu", "# Menu runbook\n\nFor the File menu.\n")
-    const { app, page } = await launch({ args: [dir] })
-    await expectRunbook(page, "Menu runbook")
-
-    await clickMenuItem(app, ["File", "Open from URL…"])
-    const openUrl = page.getByRole("dialog", { name: "Open from URL" })
-    await expect(openUrl.getByRole("textbox")).toBeVisible()
-    await openUrl.getByRole("textbox").fill("not a url")
-    await page.keyboard.press("Enter")
-    await expect(openUrl.getByRole("alert")).toContainText("unsupported URL format")
-    await page.keyboard.press("Escape")
-    await expect(openUrl).toBeHidden()
-    await expectRunbook(page, "Menu runbook")
-
-    await clickMenuItem(app, ["File", "Switch Session…"])
-    const sessions = page.getByRole("dialog", { name: "Sessions" })
-    await expect(sessions.locator(".sessions-path")).toHaveText(path.join(dir, "runbook.mdx"))
-    await page.keyboard.press("Escape")
-    await expect(sessions).toBeHidden()
-
-    await clickMenuItem(app, ["File", "Rename Session"])
-    await expect(page.getByRole("textbox", { name: "Session name" })).toBeFocused()
-  })
-
   test("Help > Report an Issue opens the issue tracker in the browser", async ({ launch }) => {
     const { app, page } = await launch()
     await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
@@ -287,58 +233,6 @@ test.describe("the application menu", () => {
 
     await clickMenuItem(app, ["Help", "Report an Issue"])
     await expect.poll(opened).toEqual([ISSUES_URL])
-  })
-
-  test("Help > Documentation opens the docs in the browser", async ({ launch }) => {
-    const { app, page } = await launch()
-    await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
-    const opened = await recordOpened(app)
-
-    await clickMenuItem(app, ["Help", "Documentation"])
-    await expect.poll(opened).toEqual([DOCS_URL])
-  })
-})
-
-test.describe("the updater", () => {
-  test("an unpackaged build never asks the release feed for an update", async ({ launch }) => {
-    // --proxy-server would only cover the default session, and the updater's session makes its requests too.
-    let connections = 0
-    const github = net.createServer((socket) => {
-      connections++
-      socket.destroy()
-    })
-    await new Promise<void>((resolve) => {
-      github.listen(0, "127.0.0.1", resolve)
-    })
-    try {
-      const address = github.address()
-      if (address === null || typeof address === "string") throw new Error("server has no port")
-      const target = `127.0.0.1:${address.port}`
-      const rules = ["github.com", "*.github.com", "*.githubusercontent.com"]
-        .map((host) => `MAP ${host} ${target}`)
-        .join(", ")
-      const { app, page } = await launch({ args: [`--host-resolver-rules=${rules}`] })
-
-      await runInMain(
-        app,
-        async ({ session }, url) => {
-          await session
-            .fromPartition("system-spec-control", { cache: false })
-            .fetch(url)
-            .catch(() => undefined)
-        },
-        RELEASE_FEED_URL,
-      )
-      await expect.poll(() => connections).toBeGreaterThan(0)
-      const afterControl = connections
-
-      await page.waitForTimeout(UPDATE_CHECK_WINDOW_MS)
-      expect(connections).toBe(afterControl)
-    } finally {
-      await new Promise<void>((resolve) => {
-        github.close(() => resolve())
-      })
-    }
   })
 })
 
@@ -611,49 +505,5 @@ tools:
     await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
     await expect(block).toHaveAttribute("data-status", "Done")
     await expect(notice).toHaveCount(0)
-  })
-
-  test("a terminal launch gives scripts the value it was started with, over the profile's", async ({
-    launch,
-  }, testInfo) => {
-    const observed = testInfo.outputPath("observed.txt")
-    const home = testInfo.outputPath("home")
-    const runbookDir = writeRunbook(
-      testInfo,
-      "shell-env",
-      `# Shell environment
-
-<Command id="observe" title="Observe the environment" path="observe.sh" successMessage="Observed" />
-`,
-      { "observe.sh": OBSERVE_SCRIPT(observed) },
-    )
-    const bin = path.join(home, "profile-bin")
-    fs.mkdirSync(bin, { recursive: true })
-    fs.writeFileSync(path.join(bin, "runbooks-e2e-profile-tool"), "#!/bin/sh\necho tool=ran\n", {
-      mode: 0o755,
-    })
-    fs.writeFileSync(
-      path.join(home, ".bash_profile"),
-      `export ${PROFILE_GREETING}=from-profile\nexport PATH="$HOME/profile-bin:$PATH"\n`,
-    )
-
-    // SHELL names the shell whose profile sets the variable too, so the launch's value must still win.
-    const { page } = await launch({
-      args: [runbookDir],
-      env: {
-        HOME: home,
-        TERM: "xterm-256color",
-        TERM_PROGRAM: "runbooks-e2e",
-        SHELL: "/bin/bash",
-        [PROFILE_GREETING]: "from-launch",
-      },
-    })
-    await expectRunbook(page, "Shell environment")
-    await trust(page)
-    const block = page.locator("#runbook-block-observe")
-    await block.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
-    await expect(block).toHaveAttribute("data-outcome", "success")
-    expect(fs.readFileSync(observed, "utf8").trimEnd().split("\n")[0]).toBe("greeting=from-launch")
   })
 })

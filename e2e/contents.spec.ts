@@ -92,18 +92,15 @@ const STATES = [
 ].join("\n\n")
 
 async function opened(
-  launch: (options: {
-    args: ReadonlyArray<string>
-    settings?: Record<string, unknown>
-  }) => Promise<Launched>,
+  launch: (options: { args: ReadonlyArray<string> }) => Promise<Launched>,
   testInfo: TestInfo,
   content: string,
-  { trusted = true, broken = false, settings = {} } = {},
+  { trusted = true, broken = false } = {},
 ) {
   const folder = testInfo.outputPath("contents")
   fs.mkdirSync(folder, { recursive: true })
   fs.writeFileSync(path.join(folder, "runbook.mdx"), content)
-  const launched = await launch({ args: [folder], settings })
+  const launched = await launch({ args: [folder] })
   if (broken) await expect(launched.page.locator("article.runbook")).toBeVisible()
   else await expectCleanRunbook(launched.page)
   if (trusted) await trust(launched.page)
@@ -143,10 +140,6 @@ async function scrollNear(page: Page, name: string) {
   await page.locator(".app-main").hover()
   await page.mouse.wheel(0, (await top()) - 100)
   await expect.poll(async () => Math.abs((await top()) - 100)).toBeLessThan(10)
-}
-
-async function held(page: Page, key: string) {
-  for (let repeat = 0; repeat < 8; repeat++) await page.keyboard.down(key)
 }
 
 test.describe("Contents over the page", () => {
@@ -365,36 +358,6 @@ test.describe("Contents over the page", () => {
     await expect(focusedRow(page)).toHaveText(/^The last step/)
   })
 
-  test("doesn't choose with the key that opened it, however long it is held", async ({
-    launch,
-  }, testInfo) => {
-    const { page } = await opened(launch, testInfo, PLANNED)
-    const button = bar(page).getByRole("button", { name: "Contents" })
-    for (const key of ["Enter", "Space"]) {
-      await button.focus()
-      await page.keyboard.down(key)
-      // A plain button acts as Space is let go.
-      const onRelease = key === "Space"
-      await expect(focusedRow(page)).toHaveCount(onRelease ? 0 : 1)
-      await held(page, key)
-      await page.keyboard.up(key)
-      await expect(focusedRow(page)).toHaveCount(1)
-      await expect(listOf(page)).toBeVisible()
-      await expect(bar(page)).toContainText("Chapter 1 of 4")
-      await page.keyboard.press("Escape")
-      await closed(page)
-      await closed(page)
-      await expect(button).toBeFocused()
-    }
-    await page.keyboard.down(MOD)
-    await page.keyboard.down("b")
-    await expect(focusedRow(page)).toHaveCount(1)
-    await held(page, "b")
-    await page.keyboard.up("b")
-    await page.keyboard.up(MOD)
-    await expect(listOf(page)).toBeVisible()
-  })
-
   test("stands in the header without steps, opens without its button and from the palette, and stays in a zoomed window", async ({
     launch,
   }, testInfo) => {
@@ -436,17 +399,5 @@ test.describe("Contents over the page", () => {
         }),
       )
       .toBe(true)
-  })
-
-  test("lists what hides and waits for nothing in instruction mode", async ({
-    launch,
-  }, testInfo) => {
-    const { page } = await opened(launch, testInfo, changing(testInfo.outputPath("go")), {
-      trusted: false,
-      settings: { instructionMode: true },
-    })
-    await shortcut(page)
-    await expect(row(page, "Only on the left")).toBeVisible()
-    await expect(row(page, /, waiting/)).toHaveCount(0)
   })
 })

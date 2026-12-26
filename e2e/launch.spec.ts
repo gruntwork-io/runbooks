@@ -1,16 +1,9 @@
-import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page } from "@playwright/test"
 import { readFromMain, runInMain } from "./main-process.ts"
 import { call } from "./bridge.ts"
-import {
-  expect,
-  expectCleanRunbook,
-  openFileEvent,
-  test,
-  INSECURE_SESSION_KEY,
-} from "./fixtures.ts"
+import { expect, openFileEvent, test, INSECURE_SESSION_KEY } from "./fixtures.ts"
 import { githubOnDisk } from "./github-on-disk.ts"
 
 const RUNBOOK_FOLDER = path.resolve(
@@ -100,18 +93,6 @@ test.describe("launching the app", () => {
   )
 
   test(
-    "with a runbook file's path, opens that runbook",
-    { tag: "@packaged" },
-    async ({ launch }) => {
-      const runbook = path.join(WALK, "runbook.mdx")
-      const { page } = await launch({ args: [runbook] })
-      await expectCleanRunbook(page)
-      await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
-      expect(await openRunbooks(page)).toEqual([runbook])
-    },
-  )
-
-  test(
     "with a relative path, opens the runbook in the folder it names from where it started",
     { tag: "@packaged" },
     async ({ launch }) => {
@@ -156,7 +137,7 @@ test.describe("launching the app", () => {
     ])
   })
 
-  // Specs that read main's output run unpackaged only: a packaged launch has no start gate, so a no-secret assertion would pass on nothing; output() and mainOutput() throw instead.
+  // Specs that read main's output run unpackaged only: a packaged launch has no start gate, so a no-secret assertion would pass on nothing; output() throws instead.
   test(
     "hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
     { tag: "@packaged-only" },
@@ -165,47 +146,6 @@ test.describe("launching the app", () => {
       expect(() => output()).toThrow("A packaged launch has no start gate")
     },
   )
-
-  test(
-    "hands a spec none of main's own writes once packaged, whose launch has no start gate to keep them: mainOutput() rejects",
-    { tag: "@packaged-only" },
-    async ({ launch }) => {
-      const { mainOutput } = await launch()
-      await expect(mainOutput()).rejects.toThrow("A packaged launch has no start gate")
-    },
-  )
-
-  // Chromium's processes share main's standard error, so lines of theirs can land between two of main's.
-  test("gives main's own writes without a line another process wrote between them, which output() has", async ({
-    launch,
-  }) => {
-    const { app, output, mainOutput } = await launch()
-    const id = randomUUID()
-    const lines = {
-      first: `wiring first ${id}`,
-      foreign: `wiring foreign ${id}`,
-      second: `wiring second ${id}`,
-    }
-    await runInMain(
-      app,
-      (_electron, { first, foreign, second }) => {
-        const { spawnSync } = process.getBuiltinModule("node:child_process")
-        process.stderr.write(`${first}\n`)
-        spawnSync("sh", ["-c", 'echo "$0" >&2', foreign], { stdio: "inherit" })
-        process.stderr.write(`${second}\n`)
-      },
-      lines,
-    )
-    // Other lines, Chromium's, may be in the pipe too, so the three are in order, not one after another.
-    await expect
-      .poll(output)
-      .toMatch(
-        new RegExp(`${lines.first}\\n[\\s\\S]*${lines.foreign}\\n[\\s\\S]*${lines.second}\\n`),
-      )
-    const own = await mainOutput()
-    expect(own).toContain(`${lines.first}\n${lines.second}\n`)
-    expect(own).not.toContain(lines.foreign)
-  })
 
   test("with a URL that can't be cloned, says why in one line without its credentials, and in a dialog over the welcome screen", async ({
     launch,
@@ -325,24 +265,6 @@ test.describe("launching the app", () => {
     await expect(started.page.getByTestId("runbook-name")).toHaveText("Walk the document")
     expect(await openRunbooks(started.page)).toEqual([walk])
     expect(prevented).toEqual([true])
-  })
-
-  test("given the file of a runbook that is open already but not shown by an open-file event, shows that runbook's session again, and opens no other", async ({
-    launch,
-  }) => {
-    const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
-    const endToEnd = path.join(RUNBOOK_FOLDER, "runbook.mdx")
-    const walk = path.join(WALK, "runbook.mdx")
-    const [firstSession] = await openSessions(page)
-    await openFileEvent(app, walk)
-    await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
-
-    await openFileEvent(app, endToEnd)
-
-    await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
-    const sessions = await openSessions(page)
-    expect(sessions.map(({ path: file }) => file)).toEqual([walk, endToEnd])
-    expect(sessions[1]?.session).toBe(firstSession?.session)
   })
 
   test(

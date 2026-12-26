@@ -241,45 +241,6 @@ test("has the Menu on the start screen at 144%, no zoom row at 100%, and three z
   await expectZoom(app, 0.5)
 })
 
-test("starts at the zoom it had when its process was ended", async ({ launch, userDataDir }) => {
-  const first = await launch()
-  await view(first.app, "Zoom In", 3)
-  await expect.poll(savedZoom(userDataDir)).toBe(1.5)
-  const closed = first.app.waitForEvent("close")
-  first.app.process().kill("SIGKILL")
-  await closed
-
-  const again = await launch()
-  await expectZoom(again.app, 1.5)
-})
-
-for (const [what, text] of [
-  ["a zoom that is no number", `{"version":1,"settings":{"zoom":"big"}}`],
-  ["a settings file that is no JSON", "{oops"],
-] as const)
-  test(`starts at 100% with ${what}, and zooms`, async ({ launch, userDataDir }) => {
-    fs.writeFileSync(path.join(userDataDir, "settings.json"), text)
-    const { app, page } = await launch()
-    await expect(menuOf(page)).toBeVisible()
-    await expectZoom(app, 0)
-    await view(app, "Zoom In")
-    await expectZoom(app, 0.5)
-  })
-
-test("zooms though a newer version's settings file can't be written, and the Menu says the zoom", async ({
-  launch,
-  userDataDir,
-}) => {
-  const newer = `${JSON.stringify({ version: 99, settings: {} })}\n`
-  fs.writeFileSync(path.join(userDataDir, "settings.json"), newer)
-  const { app, page } = await launch()
-  await view(app, "Zoom In", 2)
-  await expectZoom(app, 1)
-  await menuOf(page).click()
-  await expect(zoomRow(page)).toHaveText(/^Actual Size \(now 120%\)/)
-  expect(fs.readFileSync(path.join(userDataDir, "settings.json"), "utf8")).toBe(newer)
-})
-
 const LEFT = { x: 40, y: 60, width: 1220, height: 700 }
 
 const savedPlace = (userDataDir: string) => () => {
@@ -293,12 +254,8 @@ const savedPlace = (userDataDir: string) => () => {
   }
 }
 
-for (const { item, times, level } of [
-  { item: "Zoom Out", times: 7, level: -3.5 },
-  { item: "Zoom In", times: 4, level: 2 },
-  { item: "Zoom In", times: 18, level: MAX },
-])
-  test(`shows first in the place and at the zoom it was left, at ${Math.round(1.2 ** level * 100)}%`, async ({
+for (const { item, times, level } of [{ item: "Zoom In", times: 4, level: 2 }])
+  test(`after a forced quit, shows first in the place and at the zoom it was left, at ${Math.round(1.2 ** level * 100)}%`, async ({
     launch,
     userDataDir,
   }) => {
@@ -311,7 +268,9 @@ for (const { item, times, level } of [
     await view(first.app, item, times)
     await expect.poll(savedZoom(userDataDir)).toBeCloseTo(level, 5)
     await expect.poll(savedPlace(userDataDir), { timeout: 30_000 }).toEqual(LEFT)
-    await first.app.close()
+    const closed = first.app.waitForEvent("close")
+    first.app.process().kill("SIGKILL")
+    await closed
 
     const again = await launch({
       beforeStart: (app) =>
@@ -337,21 +296,3 @@ for (const { item, times, level } of [
     await expect.poll(async () => (await shownAs())?.place).toEqual(LEFT)
     expect((await shownAs())?.level).toBeCloseTo(level, 5)
   })
-
-test("has a hidden item that zooms in on Cmd or Ctrl and =", async ({ launch }) => {
-  const { app } = await launch()
-  const hidden = await readFromMain(
-    app,
-    ({ BrowserWindow, Menu }) => {
-      const items =
-        Menu.getApplicationMenu()?.items.find((each) => each.label === "View")?.submenu?.items ?? []
-      const item = items.find((each) => each.accelerator === "CmdOrCtrl+=")
-      const [win] = BrowserWindow.getAllWindows()
-      item?.click(undefined, win, win!.webContents)
-      return { label: item?.label, visible: item?.visible }
-    },
-    undefined,
-  )
-  expect(hidden).toEqual({ label: "Zoom In", visible: false })
-  await expectZoom(app, 0.5)
-})

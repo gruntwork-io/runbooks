@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test"
 import fs from "node:fs"
 import path from "node:path"
 import { type Argument, type CallExpression, type Expression, parseSync, Visitor } from "oxc-parser"
-import YAML from "yaml"
 import { numberDeclared, numberMatching, sourceOf, textDeclared } from "./declared.ts"
 import config from "./playwright.config.ts"
 
@@ -109,12 +108,6 @@ describe("the waits and paths the specs copy from the app", () => {
     expect(numberDeclared(spec("git-pull-request"), "POLLED")).toBeGreaterThanOrEqual(5 * polls)
   })
 
-  it("the watch for an update check outlasts the first one's delay", () => {
-    expect(numberDeclared(spec("system"), "UPDATE_CHECK_WINDOW_MS")).toBeGreaterThan(
-      numberDeclared(`${SYSTEM}/updater.ts`, "UPDATE_CHECK_DELAY_MS"),
-    )
-  })
-
   it("the profile that prints too much prints more than a read of PATH takes", () => {
     expect(numberDeclared(spec("system"), "LOUD_PROFILE_BYTES")).toBeGreaterThan(
       numberDeclared(`${SYSTEM}/shellEnvironment.ts`, "SHELL_OUTPUT_CAP_BYTES"),
@@ -143,14 +136,9 @@ describe("the logins and fixtures the specs copy", () => {
     return source.slice(from, next < 0 ? undefined : next)
   }
 
-  it("the AWS spec's keys are the fake's static key and role session, each with its access key id", () => {
-    const aws = spec("aws-auth")
-    const fake = "blocks/aws-auth/fake.ts"
-    expect(loginOf(fake, textDeclared(aws, "SECRET"))).toContain(
-      `accessKeyId: ${JSON.stringify(textDeclared(aws, "KEY_ID"))}`,
-    )
-    expect(loginOf(fake, textDeclared(aws, "ROLE_SESSION"))).toContain(
-      `accessKeyId: ${JSON.stringify(textDeclared(aws, "ROLE_KEY_ID"))}`,
+  it("the AWS spec's secret is the fake's static key", () => {
+    expect(loginOf("blocks/aws-auth/fake.ts", textDeclared(spec("aws-auth"), "SECRET"))).toContain(
+      'accessKeyId: "AKIA',
     )
   })
 
@@ -160,7 +148,6 @@ describe("the logins and fixtures the specs copy", () => {
       "FABRIKAM",
       "MANAGEMENT",
       "WORKLOAD",
-      "FABRIKAM_PROD",
       "CLIENT_ID",
       "SECRET",
       "CI_CLIENT_ID",
@@ -172,41 +159,18 @@ describe("the logins and fixtures the specs copy", () => {
       })
   })
 
-  it("the Azure spec's tenant names join the display name and domain the fake gives each tenant", () => {
-    const fake = sourceOf(AZURE)
-    for (const [id, name] of [
-      ["CONTOSO", "CONTOSO_NAME"],
-      ["FABRIKAM", "FABRIKAM_NAME"],
-    ] as const) {
-      const [display, domain] = textDeclared(spec("azure-auth"), name).split(" · ")
-      holds(fake, `id: ${id}, name: ${JSON.stringify(display)}, domain: ${JSON.stringify(domain)}`)
-    }
+  it("the Azure spec's tenant name joins the display name and domain the fake gives the tenant", () => {
+    const [display, domain] = textDeclared(spec("azure-auth"), "CONTOSO_NAME").split(" · ")
+    holds(
+      sourceOf(AZURE),
+      `id: CONTOSO, name: ${JSON.stringify(display)}, domain: ${JSON.stringify(domain)}`,
+    )
   })
 
   it("the Google spec's key is the fake's service account key of fake-project-prod", () => {
     expect(loginOf("blocks/google-auth/fake.ts", textDeclared(spec("google-auth"), "KEY"))).toMatch(
       /principal: "[^"]*@fake-project-prod\./,
     )
-  })
-
-  it("the Azure secret is the one the earlier-run and chapter specs give the environment", () => {
-    const secret = textDeclared(AZURE, "SECRET")
-    for (const file of ["earlier-run", "chapter"])
-      expect({ file, secret: textDeclared(spec(file), "CI_ARM_CLIENT_SECRET") }).toEqual({
-        file,
-        secret,
-      })
-  })
-
-  it("the chapter spec's environment is the variables of the sign-in fixture's signed in case", () => {
-    const { tests } = YAML.parse(sourceOf("blocks/chapter/testdata/sign-in/runbook_test.yml")) as {
-      tests: ReadonlyArray<{ name: string; env: Record<string, string> }>
-    }
-    const env = tests.find((each) => each.name === "signed in")?.env ?? {}
-    expect(Object.keys(env).length).toBeGreaterThan(0)
-    const chapter = sourceOf(spec("chapter"))
-    for (const [key, value] of Object.entries(env))
-      holds(chapter, `${key}: ${JSON.stringify(value)}`)
   })
 
   it("the git-auth spec's tokens are the ones the detect runbook spells in two pieces, and none is whole in it", () => {

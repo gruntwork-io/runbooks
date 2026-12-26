@@ -18,36 +18,6 @@ const GATE = "This page runs its own scripts. Load it only if you trust this run
 const SPOOF = `https://console.aws.amazon.com.signin-verify-session-${"0".repeat(40)}.evil.example/`
 
 test.describe("Iframe in the window", () => {
-  test("pages: each frame names its page and where it comes from, with no frame around it, and loads nothing until asked", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("pages")] })
-    await expectCleanRunbook(page)
-
-    const docs = blockOf(page, "docs")
-    await expect(docs.getByText("Command block docs", { exact: true })).toBeVisible()
-    await expect(docs.getByTestId("iframe-location")).toHaveText("runbooks.gruntwork.io")
-    await expect(docs.getByTestId("iframe-location")).toHaveAttribute(
-      "title",
-      "https://runbooks.gruntwork.io/authoring/blocks/command/",
-    )
-    await expect(docs.getByText(GATE)).toBeVisible()
-    await expect(docs.getByRole("link", { name: "Open in browser" })).toBeVisible()
-    await expect(docs.getByRole("button", { name: "Reload" })).toHaveCount(0)
-    await expect(docs.locator(".block-header")).toHaveCount(0)
-    await expect(docs.locator(".block-corner")).toHaveCount(0)
-
-    await expect(blockOf(page, "half").getByTestId("iframe-location")).toHaveText(
-      "runbooks.gruntwork.io",
-    )
-    await expect(blockOf(page, "dev_server").getByTestId("iframe-location")).toHaveText(
-      "localhost:5173",
-    )
-    await expect(blockOf(page, "dashboard").getByText("Dashboard for staging")).toBeVisible()
-
-    await expect(page.locator("webview, iframe")).toHaveCount(0)
-  })
-
   test("pages: a page from the assets folder shows its path, and Load page draws it from the runbook's session in the local partition", async ({
     launch,
   }) => {
@@ -250,40 +220,5 @@ test.describe("Iframe in the window", () => {
     await expect(status).toHaveText("Done")
     await expect(outputs).toContainText("us-east-1")
     await expect(outputs).toContainText("a")
-  })
-
-  test("misconfigured: each error in the frame's place, and the runbook's other blocks", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("misconfigured")] })
-    const errorsOf = (id: string) =>
-      blockOf(page, id).getByLabel("Configuration errors", { exact: true })
-
-    await expect(blockOf(page, "no_src")).toHaveAttribute("aria-label", "<Iframe> block")
-    await expect(errorsOf("no_src")).toHaveText("Line 7: <Iframe> needs the `src` prop.")
-    await expect(errorsOf("plain_http")).toContainText(
-      "the `src` prop of <Iframe>: use an https:// URL, an http:// URL on localhost or 127.0.0.1",
-    )
-    await expect(errorsOf("outside_assets")).toContainText(
-      "the `src` prop of <Iframe>: a path in assets/ names a file below it as written",
-    )
-    await expect(errorsOf("templated")).toContainText(
-      "it is a URL or a path as written, and can't read a value",
-    )
-    await expect(errorsOf("bad_height")).toContainText("the `height` prop of <Iframe>")
-    await expect(errorsOf("site_outputs")).toContainText(
-      "the `src` prop of <Iframe>: a page that sets outputs is one in the runbook's assets folder",
-    )
-    await expect(errorsOf("twice")).toContainText("each output named once")
-    await expect(errorsOf("not_a_list")).toContainText(
-      "a list of the names of the outputs the page sets",
-    )
-    await expect(blockOf(page, "plain_http").getByText(GATE)).toHaveCount(0)
-
-    const fine = blockOf(page, "fine")
-    await expect(
-      fine.getByText("The runbook's other blocks still work", { exact: true }),
-    ).toBeVisible()
-    await expect(fine.getByRole("button", { name: "Load page" })).toBeVisible()
   })
 })

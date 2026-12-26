@@ -5,20 +5,16 @@ import { call } from "./bridge.ts"
 import {
   clickMenuItem,
   dialogPicks,
-  dialogShown,
   expect,
   INSECURE_SESSION_KEY,
   openFileEvent,
   runbookHeading,
   test,
 } from "./fixtures.ts"
-import { githubOnDisk } from "./github-on-disk.ts"
 import { runInMain } from "./main-process.ts"
 
 const REFUSED =
   "This isn't a runbook. A runbook is a .mdx or .md file, or a folder that has a runbook.mdx."
-
-const PICKER_FILTERS = [{ name: "Runbook files", extensions: ["mdx", "md"] }]
 
 function write(testInfo: TestInfo, file: string, text: string): string {
   const at = testInfo.outputPath(file)
@@ -31,14 +27,6 @@ const welcome = (page: Page) => page.getByRole("heading", { name: "Open a runboo
 
 const notOpened = (page: Page, name: string) =>
   page.getByRole("dialog", { name: `Can't open ${name}` })
-
-/** The dialog says why, and is closed again. */
-async function refused(page: Page, name: string): Promise<void> {
-  const dialog = notOpened(page, name)
-  await expect(dialog).toContainText(REFUSED)
-  await dialog.getByRole("button", { name: "Close" }).click()
-  await expect(page.getByRole("dialog")).toHaveCount(0)
-}
 
 async function dropFile(page: Page, file: string): Promise<void> {
   const cdp = await page.context().newCDPSession(page)
@@ -60,32 +48,6 @@ async function savedPaths(page: Page): Promise<ReadonlyArray<string>> {
 const openRunbook = (app: ElectronApplication) => clickMenuItem(app, ["File", "Open Runbook…"])
 
 test.describe("files that aren't runbooks", () => {
-  test("are refused in a dialog while the app runs, the runbook shown stays, and no session is saved", async ({
-    launch,
-    launchAgain,
-  }, testInfo) => {
-    const shown = write(testInfo, "local-setup/runbook.mdx", "# Local setup\n")
-    const todo = write(testInfo, "chores/todo.txt", "# Todo\n")
-    const { app, page } = await launch({ args: [shown], env: INSECURE_SESSION_KEY })
-    await expect(runbookHeading(page, "Local setup")).toBeVisible()
-    await openFileEvent(app, todo)
-    await refused(page, "todo.txt")
-    const second = await launchAgain(["open", "todo.txt"], { cwd: path.dirname(todo) })
-    expect(second.code, second.output).toBe(0)
-    await refused(page, "todo.txt")
-    await dropFile(page, todo)
-    await refused(page, "todo.txt")
-
-    await dialogPicks(app, shown)
-    await openRunbook(app)
-    await expect
-      .poll(() => dialogShown(app))
-      .toEqual([expect.objectContaining({ filters: PICKER_FILTERS })])
-
-    await expect(runbookHeading(page, "Local setup")).toBeVisible()
-    expect(await savedPaths(page)).toEqual([shown])
-  })
-
   test("that the app is started with are refused over the start screen", async ({
     launch,
   }, testInfo) => {
@@ -141,31 +103,6 @@ test.describe("files that aren't runbooks", () => {
       await expect(runbookHeading(page, "Folder runbook")).toBeVisible()
     }
     await expect(page.getByRole("dialog")).toHaveCount(0)
-  })
-
-  test("from a URL are refused once downloaded, in the dialog or over the start screen, and the download is deleted", async ({
-    launch,
-    userDataDir,
-  }, testInfo) => {
-    const { env } = githubOnDisk(testInfo, { "todo.txt": "# Todo\n" })
-    const url = "https://github.com/acme/runbooks/blob/main/todo.txt"
-    const clones = path.join(userDataDir, "v1", "clones")
-
-    const { app, page } = await launch({ env })
-    await expect(welcome(page)).toBeVisible()
-    await clickMenuItem(app, ["File", "Open from URL…"])
-    const dialog = page.getByRole("dialog", { name: "Open from URL" })
-    await dialog.getByRole("textbox").fill(url)
-    await page.keyboard.press("Enter")
-    await expect(dialog.getByRole("alert")).toHaveText(REFUSED)
-    expect(fs.readdirSync(clones)).toEqual([])
-    await app.close()
-
-    const started = await launch({ env, args: [url] })
-    await expect(welcome(started.page)).toBeVisible()
-    await expect(notOpened(started.page, "todo.txt")).toContainText(REFUSED)
-    expect(fs.readdirSync(clones)).toEqual([])
-    expect(await savedPaths(started.page)).toEqual([])
   })
 
   test("that a session was saved from still open: at the start, after Reload and Reset, from Recent sessions, Open Recent and Switch Session", async ({

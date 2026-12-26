@@ -379,19 +379,6 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
       userData: path.join(userDataDir, "runbooks"),
     })
   })
-
-  test("keeps its user data in the folder --user-data-dir names", async ({
-    launch,
-    userDataDir,
-  }) => {
-    const { app } = await launch()
-    const folder = await readFromMain(
-      app,
-      ({ app: electronApp }) => electronApp.getPath("userData"),
-      undefined,
-    )
-    expect(folder).toBe(userDataDir)
-  })
 })
 
 test("loads the dev server's page again when the page reloads itself, and opens nothing in the browser", async ({

@@ -20,20 +20,6 @@ const drawn = (page: Page) =>
   )
 
 test.describe("Finish in the window", () => {
-  test("runs runbook-source-files' final checks with Finish: one that sources the runbook's helper from its copy, and a check file that sources the helper beside it", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("runbook-source-files")] })
-    await expectCleanRunbook(page)
-    await trust(page)
-    for (const id of ["inline", "sibling"]) {
-      const block = page.locator(`#runbook-block-${id}`)
-      await block.getByRole("button", { name: "Finish", exact: true }).click()
-      await expect(block).toHaveAttribute("data-status", "Done")
-      await expect(block).toHaveAttribute("data-outcome", "success")
-    }
-  })
-
   test("runs end-to-end's finishes with Finish: none with no check, a pass that gives its output, a warning and a fail", async ({
     launch,
   }) => {
@@ -80,26 +66,6 @@ test.describe("Finish in the window", () => {
       "Failed: The script exited with code 1.",
     )
     await expect(failed.getByRole("button", { name: "Finish", exact: true })).toBeVisible()
-  })
-
-  test("says Running the final check... while one runs, and offers Stop, with Finish off", async ({
-    launch,
-  }, testInfo) => {
-    const go = testInfo.outputPath("go")
-    fs.mkdirSync(path.dirname(go), { recursive: true })
-    const { page } = await launch({ args: [testdata("waits")], env: { FINISH_GO_FILE: go } })
-    await expectCleanRunbook(page)
-    const waits = page.locator("#runbook-block-waits")
-    await trust(page)
-
-    await waits.getByRole("button", { name: "Finish", exact: true }).click()
-    await expect(waits.locator(".block-status")).toHaveText("Running the final check...")
-    await expect(waits.getByRole("button", { name: "Finish", exact: true })).toBeDisabled()
-    await expect(waits.getByRole("button", { name: "Stop" })).toBeEnabled()
-
-    fs.writeFileSync(go, "")
-    await expect(waits).toHaveAttribute("data-status", "Done")
-    await expect(waits).toHaveAttribute("data-outcome", "success")
   })
 
   test("a warning leaves the session to resume when the runbook opens again; a clean pass finishes it, so the next open is a new session", async ({

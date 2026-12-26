@@ -44,7 +44,6 @@ export interface Launched {
   readonly app: ElectronApplication
   readonly page: Page
   readonly output: () => string
-  readonly mainOutput: () => Promise<string>
   readonly errors: () => ReadonlyArray<LoggedError>
 }
 
@@ -231,23 +230,6 @@ export const test = base.extend<
             )
           return output
         },
-        mainOutput: async () => {
-          if (packagedApp !== undefined)
-            throw new Error(
-              "A packaged launch has no start gate, so it keeps nothing of what main writes: read it in a spec that isn't tagged @packaged.",
-            )
-          return readFromMain(
-            app,
-            () => {
-              const writes: unknown = Reflect.get(globalThis, "runbooksE2eWrites")
-              if (typeof writes !== "function") throw new Error("start-gate.mjs did not load")
-              const written: unknown = writes()
-              if (typeof written !== "string") throw new Error("start-gate.mjs kept no text")
-              return written
-            },
-            undefined,
-          )
-        },
         errors: () => ofTheApp(heard),
       }
     })
@@ -432,26 +414,6 @@ export async function expectCleanRunbook(
       .getByRole("listitem", { includeHidden: true }),
     "Configuration errors",
   ).toHaveText([])
-}
-
-export async function recordSentToPage(app: ElectronApplication): Promise<() => Promise<string[]>> {
-  await runInMain(
-    app,
-    ({ BrowserWindow }) => {
-      const [appWindow] = BrowserWindow.getAllWindows()
-      if (!appWindow) throw new Error("the app has no window")
-      const sent: string[] = []
-      Object.assign(globalThis, { sentToPage: sent })
-      const send = appWindow.webContents.send.bind(appWindow.webContents)
-      appWindow.webContents.send = (channel, ...args) => {
-        sent.push(String(args[0]))
-        send(channel, ...args)
-      }
-    },
-    undefined,
-  )
-  return () =>
-    readFromMain(app, () => [...(Reflect.get(globalThis, "sentToPage") as string[])], undefined)
 }
 
 export interface Received {
@@ -724,14 +686,6 @@ export async function recordBrowserOpens(
   return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
 }
 
-export async function renewing(block: Locator, action: () => Promise<unknown>): Promise<void> {
-  const nextRun = block.locator(".next-run")
-  const before = await nextRun.getAttribute("data-next-run")
-  if (before === null) throw new Error("The block draws no next run.")
-  await action()
-  await expect(nextRun).not.toHaveAttribute("data-next-run", before)
-}
-
 /** Lets Linux's hardcoded key encrypt, where there is no secret service. */
 export const INSECURE_SESSION_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
 
@@ -801,16 +755,3 @@ export const savedSetting = (userDataDir: string, setting: string): unknown => {
 
 export const cardOf = (page: Page, id: string): Locator =>
   page.locator(`#runbook-block-${id}`).getByLabel("Signed in as").locator("dt, dd")
-
-export const pageHolds = (page: Page, value: string, besides?: string): Promise<boolean> =>
-  page.evaluate(
-    ([held, left]) => {
-      const copy = document.documentElement.cloneNode(true) as Element
-      if (left !== undefined) for (const node of copy.querySelectorAll(left)) node.remove()
-      const typed = [...document.querySelectorAll("input, textarea, select")]
-        .filter((field) => left === undefined || field.closest(left) === null)
-        .map((field) => (field as HTMLInputElement).value)
-      return [document.title, copy.outerHTML, ...typed].some((text) => text.includes(held))
-    },
-    [value, besides] as const,
-  )

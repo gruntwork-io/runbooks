@@ -924,8 +924,6 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
 
 describe("the toy block gate's window step", () => {
   const SPEC = "step-3-fixtures.spec.ts"
-  const REGISTRY =
-    "drives each block's fixtures, or names each in NOT_DRIVEN, opened by a spec or with why not"
   const SAYS = "blocks/toy/testdata/says"
 
   const spec = (title: string, status: "passed" | "failed" | "skipped") => ({
@@ -958,7 +956,7 @@ describe("the toy block gate's window step", () => {
           file: SPEC,
           line: 0,
           column: 0,
-          specs: [spec(REGISTRY, "passed")],
+          specs: [],
           suites: Object.entries(describes).map(([title, status]) => ({
             title,
             file: SPEC,
@@ -976,7 +974,7 @@ describe("the toy block gate's window step", () => {
     expect(windowFaults(reportOf({ [SAYS]: "passed" }), [SAYS])).toEqual([])
   })
 
-  it("fails a run of the registry's test alone, which Playwright exits 0 on, naming the fixture no test ran", () => {
+  it("fails a run that holds no test of a fixture, naming the fixture", () => {
     expect(windowFaults(reportOf({}), [SAYS])).toEqual([
       `${SAYS}: no test in the window's run has it for a title`,
     ])

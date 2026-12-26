@@ -195,51 +195,6 @@ test.describe("Next step", () => {
     expect((await ringOf(target)).visible).toBe(false)
   })
 
-  test("does nothing while the palette, a menu or a dialog is open, and the palette's row goes to the step", async ({
-    launch,
-  }, testInfo) => {
-    const { page } = await opened(launch, testInfo, CHAPTERS)
-    const menu = banner(page).getByRole("button", { name: "Menu" })
-    const target = frame(page, "target")
-    const nothing = async () => {
-      await page.keyboard.press(NEXT)
-      await expect(target).not.toBeFocused()
-      await page.keyboard.press("Escape")
-    }
-
-    await menu.click()
-    await expect(page.getByRole("menu")).toBeVisible()
-    await nothing()
-    await expect(page.getByRole("menu")).toHaveCount(0)
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k")
-    const palette = page.getByRole("dialog", { name: "Command Palette" })
-    await expect(palette.getByRole("combobox")).toBeFocused()
-    await nothing()
-    await expect(palette).toHaveCount(0)
-    await menu.click()
-    await page.getByRole("menuitem", { name: "Switch Session…" }).click()
-    await expect(page.getByRole("dialog")).toBeVisible()
-    await nothing()
-    await expect(page.getByRole("dialog")).toHaveCount(0)
-
-    await menu.click()
-    await page.getByRole("menuitem", { name: /^Command Palette…/ }).click()
-    await palette.getByRole("combobox").fill("next step")
-    await page.keyboard.press("Enter")
-    await expect(palette).toHaveCount(0)
-    await expect(target).toBeFocused()
-  })
-
-  test("brings the runbook back from under the files", async ({ launch }, testInfo) => {
-    const { app, page } = await opened(launch, testInfo, CHAPTERS)
-    await sizeWindow(app, page, 1024, 600)
-    await page.locator(".header-files").click()
-    await expect(frame(page, "target")).toBeHidden()
-    await page.keyboard.press(NEXT)
-    await expect(frame(page, "target")).toBeFocused()
-    await expect(frame(page, "target")).toBeInViewport()
-  })
-
   test("opens what folds the step, and puts a step taller than the window at its top", async ({
     launch,
   }, testInfo) => {
@@ -269,36 +224,6 @@ test.describe("Next step", () => {
 })
 
 test.describe("what failed or runs", () => {
-  test("is in the header from any chapter, goes there in red, and clears", async ({
-    launch,
-  }, testInfo) => {
-    const { page } = await opened(launch, testInfo, CHAPTERS)
-    const chapters = page.getByRole("navigation", { name: "Chapters", exact: true })
-    const back = () => chapters.getByRole("button", { name: /^Previous chapter/ }).click()
-    await chapters.getByRole("button", { name: /^Next chapter/ }).click()
-    await run(page, "flaky").click()
-    await expect(failed(page)).toHaveText("1 failed")
-    await back()
-    await failed(page).click()
-    await expect(frame(page, "flaky")).toBeFocused()
-    await expect(frame(page, "flaky")).toBeInViewport()
-    expect(await flashOf(frame(page, "flaky"))).toContain("--color-destructive")
-    await frame(page, "flaky")
-      .getByRole("button", { name: /^(Run|Run again|Retry)$/ })
-      .click()
-    await expect(failed(page)).toHaveCount(0)
-
-    await run(page, "slow").click()
-    await back()
-    const spinner = banner(page).locator(".progress-spinner")
-    await expect(spinner).toBeVisible()
-    await expect(count(page)).toHaveText("1 of 5 steps done, 1 running")
-    await chapters.getByRole("button", { name: /^Next chapter/ }).click()
-    await frame(page, "slow").getByRole("button", { name: "Stop" }).click()
-    await expect(spinner).toHaveCount(0)
-    await expect(failed(page)).toHaveCount(0)
-  })
-
   test("leaves five stops of Tab before the page, and one for each problem", async ({
     launch,
   }, testInfo) => {

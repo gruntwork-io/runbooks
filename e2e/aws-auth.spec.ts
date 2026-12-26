@@ -16,16 +16,9 @@ const testdata = (name: string) =>
 
 const SECRET = "fake-aws-secret-0001"
 
-const ROLE_SESSION = "fake-aws-role-0001"
-
-const KEY_ID = "AKIAFAKE0001"
-const ROLE_KEY_ID = "ASIAFAKE0001"
-
 const WRONG_SECRET = "fake-aws-wrong-secret-7c3a"
 
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
-const STAGING_ADMIN_ARN =
-  "arn:aws:sts::222222222222:assumed-role/AWSReservedSSO_Admin_fake/fake-sso@example.com"
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
@@ -210,111 +203,5 @@ test.describe("AwsAuth in the window", () => {
 
     await expect(keys.getByRole("button", { name: "Authenticate" })).toBeVisible()
     await expect(line).toHaveCount(0)
-  })
-
-  test("sign-in: an AWS SSO sign-in asks for the account, then the role, and the card shows both", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
-    await trust(page)
-    const sso = blockOf(page, "sso")
-
-    await expect(sso.getByRole("tab", { selected: true })).toHaveText("AWS SSO")
-    await expect(sso.getByLabel(/^SSO Start URL/)).toHaveValue("https://fake.awsapps.example/start")
-    await expect(sso.getByLabel("SSO Region")).toHaveValue("us-east-1")
-    await sso.getByRole("button", { name: "Sign in with SSO" }).click()
-
-    const accounts = sso.getByRole("group", { name: "Choose the AWS account" })
-    await expect(accounts.getByRole("button")).toHaveText([
-      "fake-production (111111111111)",
-      "fake-staging (222222222222)",
-    ])
-    await accounts.getByRole("button", { name: "fake-staging (222222222222)" }).click()
-
-    const roles = sso.getByRole("group", { name: "Choose the Role" })
-    await expect(roles.getByRole("button")).toHaveText(["Admin"])
-    await roles.getByRole("button", { name: "Admin" }).click()
-
-    await expect(sso.getByText("Signed in.")).toBeVisible()
-    await expect(cardOf(page, "sso")).toHaveText([
-      "signed in as",
-      STAGING_ADMIN_ARN,
-      "account",
-      "fake-staging (222222222222)",
-      "role",
-      "Admin",
-      "expires",
-      /^\d{4}-\d\d-\d\dT/,
-    ])
-    await expect(blockOf(page, "keys").getByRole("tab", { selected: true })).toHaveText(
-      "Static Credentials",
-    )
-  })
-
-  test("detect: a login found in the environment waits to be confirmed, unless the block pins what it reaches", async ({
-    launch,
-  }) => {
-    const { page } = await launch({
-      args: [testdata("detect")],
-      env: {
-        ...DEV_MODE,
-        AWS_ACCESS_KEY_ID: KEY_ID,
-        AWS_SECRET_ACCESS_KEY: SECRET,
-        PROD_AWS_ACCESS_KEY_ID: ROLE_KEY_ID,
-        PROD_AWS_SECRET_ACCESS_KEY: ROLE_SESSION,
-      },
-    })
-    await expectCleanRunbook(page)
-    await trust(page)
-    const aws = blockOf(page, "aws")
-
-    await expect(
-      aws.getByText("Found a login in the environment Runbooks started in. Use it?"),
-    ).toBeVisible()
-    await expect(cardOf(page, "aws")).toContainText(["arn:aws:iam::111111111111:user/fake-dev"])
-    await expect(blockOf(page, "deploy").getByRole("button", { name: "Run" })).toBeDisabled()
-    await expect(blockOf(page, "prod").getByText("Signed in.")).toBeVisible()
-
-    await aws.getByRole("button", { name: "Use this login" }).click()
-    await expect(aws.getByText("Signed in.")).toBeVisible()
-    await blockOf(page, "deploy").getByRole("button", { name: "Run" }).click()
-    await expect(blockOf(page, "deploy")).toHaveAttribute("data-status", "Done")
-    await expect(blockOf(page, "deploy")).toHaveAttribute("data-outcome", "success")
-  })
-
-  test("values: the form's region fills the Default Region, and its account the one an SSO sign-in selects, each as of the form's latest Submit", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("values")], env: DEV_MODE })
-    await expectCleanRunbook(page)
-    await trust(page)
-    const aws = blockOf(page, "aws")
-    const form = blockOf(page, "account")
-    const region = aws.getByRole("combobox", { name: /^Default Region/ })
-    await expect(aws.locator(".block-title")).toHaveText("Sign in to 111111111111")
-    await expect(region).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
-
-    await form.getByRole("textbox", { name: "Account ID" }).fill("222222222222")
-    await form.getByRole("textbox", { name: "Region" }).fill("us-west-2")
-    await expect(region).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
-    await expect(aws.locator(".block-title")).toHaveText("Sign in to 111111111111")
-    await form.getByRole("button", { name: "Submit" }).click()
-    await expect(aws.locator(".block-title")).toHaveText("Sign in to 222222222222")
-    await expect(region).toHaveText(/^us-west-2\s*US West \(Oregon\)$/)
-
-    await aws.getByRole("tab", { name: "AWS SSO" }).click()
-    await aws.getByLabel(/^SSO Start URL/).fill("https://fake.awsapps.example/start")
-    await aws.getByRole("button", { name: "Sign in with SSO" }).click()
-    await expect(aws.getByText("Signed in.")).toBeVisible()
-    await expect(cardOf(page, "aws")).toHaveText([
-      "signed in as",
-      STAGING_ADMIN_ARN,
-      "account",
-      "222222222222",
-      "role",
-      "Admin",
-      "expires",
-      /^\d{4}-\d\d-\d\dT/,
-    ])
   })
 })

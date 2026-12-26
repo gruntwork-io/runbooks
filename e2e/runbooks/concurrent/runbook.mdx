@@ -6,10 +6,6 @@ title: Concurrent runs
 
 The window runs this runbook in `e2e/concurrent-runs.spec.ts`. Most scripts here wait until a file is in the folder `$CONCURRENT_FLAGS` names, so the test decides how long each run lasts.
 
-<Command id="waiter" title="Waiter" command={`until [ -e "$CONCURRENT_FLAGS/signal" ]; do sleep 0.1; done`} />
-
-<Command id="signaller" title="Signaller" command={`touch "$CONCURRENT_FLAGS/signal"`} />
-
 <Command id="stopped" title="Stopped" command={`until [ -e "$CONCURRENT_FLAGS/never" ]; do sleep 0.1; done`} />
 
 <Command id="survivor" title="Survivor" command={`until [ -e "$CONCURRENT_FLAGS/release" ]; do sleep 0.1; done`} />
@@ -32,7 +28,3 @@ until [ -e "$CONCURRENT_FLAGS/produced-$runs" ]; do sleep 0.1; done`}
   env={{ VALUE: "{{ .outputs.producer.value }}" }}
   command={`echo "read $VALUE"`}
 />
-
-<Command id="alone" title="Alone" exclusive command={`until [ -e "$CONCURRENT_FLAGS/alone" ]; do sleep 0.1; done`} />
-
-<Check id="bystander" title="Bystander" command="true" />
