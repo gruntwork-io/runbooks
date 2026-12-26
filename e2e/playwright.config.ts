@@ -19,7 +19,10 @@ export default defineConfig({
   forbidOnly: CI,
   // Test by test in CI alone: on a person's screen, two workers would share its clipboard.
   fullyParallel: CI,
-  reporter: CI && process.platform !== "darwin" ? [["list"], ["./skipsReporter.ts"]] : [["list"]],
+  reporter:
+    CI && process.platform !== "darwin"
+      ? [["list"], ["./partReporter.ts"], ["./skipsReporter.ts"]]
+      : [["list"], ["./partReporter.ts"]],
   use: {
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
