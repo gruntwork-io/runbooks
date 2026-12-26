@@ -241,6 +241,7 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
     "mytoken=fakeopaque0042",
     "tokens=fakeopaque0042",
     "token_count=12",
+    "FAKESECRET1234",
   ])("leaves %s alone", (text) => {
     expect(redactSecrets(text)).toBe(text)
   })

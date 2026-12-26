@@ -3,7 +3,7 @@ import type { EngineClient, SessionId } from "../engine/protocol.ts"
 import { WATCH_DEBOUNCE } from "../engine/watcher.ts"
 import type { FileSystemShape } from "../services/FileSystem.ts"
 
-export const RELOADED_WITHIN = Duration.times(WATCH_DEBOUNCE, 12)
+const RELOADED_WITHIN = Duration.times(WATCH_DEBOUNCE, 12)
 
 export const saveRunbook = Effect.fnUntraced(function* (
   client: EngineClient,

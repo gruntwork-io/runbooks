@@ -34,14 +34,23 @@ const SESSION = "0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"
 const OTHER = "0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f71"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 
-type Step = readonly [id: string, title?: string]
+type Step = readonly [id: string, title?: string, broken?: "broken"]
+
+const PROBLEM = {
+  _tag: "ConfigError",
+  code: "badProp",
+  message: "<Example> needs the `command` prop.",
+  location: { file: "/work/deploy/runbook.mdx", span: SPAN },
+}
 
 const documentOf = (steps: ReadonlyArray<Step>) =>
   Schema.decodeUnknownSync(DocumentView)({
     hash: `sha256:${"0".repeat(64)}`,
     tree: { type: "root", children: steps.map((_, index) => ({ type: "block", index })) },
-    blocks: steps.map(([id, title], index) => ({
-      _tag: "Configured",
+    blocks: steps.map(([id, title, broken], index) => ({
+      ...(broken === undefined
+        ? { _tag: "Configured" }
+        : { _tag: "Misconfigured", errors: [PROBLEM] }),
       index,
       tag: "Example",
       block: "Example",
@@ -171,6 +180,7 @@ describe("the notice of how the session opened", () => {
 
   it.each([
     [[["only"]], "Last used 3 hours ago. 0 of 1 step done."],
+    [[["only"], ["it", "Never runs", "broken"]], "Last used 3 hours ago. 0 of 2 steps done."],
     [[], "Last used 3 hours ago."],
   ] as const)("counts the steps %j", async (steps, said) => {
     await noticeOf({ opened: resumed() }, { steps })
@@ -498,13 +508,14 @@ describe("the notice of how the session opened", () => {
       ),
     ],
   ])("goes by itself above the page once %s", async (_, blocks) => {
-    const { store } = await noticeOf(
-      { opened: resumed(), blocks: viewsOf(viewOf("greet")) },
-      { at: NEXT },
-    )
+    const opened = resumed()
+    const { store } = await noticeOf({ opened, blocks: viewsOf(viewOf("greet")) }, { at: NEXT })
     act(() => store.set({ ...store.get(), name: "prod-deploy" }))
     expect(notice()).not.toBeNull()
     act(() => store.set({ ...store.get(), blocks }))
+    expect(notice()).toBeNull()
+    cleanup()
+    await noticeOf({ opened, blocks }, { at: NEXT })
     expect(notice()).toBeNull()
   })
 

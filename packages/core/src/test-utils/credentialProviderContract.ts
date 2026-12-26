@@ -80,13 +80,13 @@ const setupFields = {
   files: Schema.optionalKey(KeyedStrings(homePathIssue)),
 }
 
-export const ContractSignIn = Schema.Struct({
+const ContractSignIn = Schema.Struct({
   method: Schema.String,
   fields: Schema.Record(Schema.String, Schema.String),
   pins: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   requirements: Schema.optionalKey(Schema.Array(Requirement)),
 })
-export type ContractSignIn = typeof ContractSignIn.Type
+type ContractSignIn = typeof ContractSignIn.Type
 
 const ContractSource = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("env"), prefix: Schema.optionalKey(EnvPrefix) }),
@@ -209,7 +209,7 @@ const expectsAGivenSource = Schema.makeFilter(
         ],
 )
 
-export const ContractDetection = Schema.Struct({
+const ContractDetection = Schema.Struct({
   name: CaseName,
   sources: Schema.Array(ContractSource).check(Schema.isMinLength(1)),
   pins: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
@@ -220,14 +220,14 @@ export const ContractDetection = Schema.Struct({
     method: Schema.optionalKey(Schema.NonEmptyString),
   }),
 }).check(expectsAGivenSource)
-export type ContractDetection = typeof ContractDetection.Type
+type ContractDetection = typeof ContractDetection.Type
 
-export const ContractNamedSignIn = Schema.Struct({
+const ContractNamedSignIn = Schema.Struct({
   name: CaseName,
   ...ContractSignIn.fields,
   ...setupFields,
 })
-export type ContractNamedSignIn = typeof ContractNamedSignIn.Type
+type ContractNamedSignIn = typeof ContractNamedSignIn.Type
 
 export const ContractScenarios = Schema.Struct({
   invalidSignIns: Schema.Array(ContractSignIn),
@@ -296,7 +296,7 @@ export interface OpenedSubject {
 /** `offline` cases must not reach the network, and a subject may give them a proxy that never answers. */
 export type Reach = "offline" | "account"
 
-export interface CredentialSubject {
+interface CredentialSubject {
   /** A fresh provider, with a state folder of its own, for each case. */
   readonly open: (reach: Reach) => Promise<OpenedSubject>
   readonly scenarios: ContractScenarios
@@ -338,7 +338,7 @@ interface CaseContext {
   readonly hide: (text: string) => string
 }
 
-export const withCase = async <A>(
+const withCase = async <A>(
   subject: CredentialSubject,
   reach: Reach,
   use: (context: CaseContext) => Effect.Effect<A, unknown, Scope.Scope>,
@@ -680,7 +680,7 @@ const detectionCase = (
     ),
 })
 
-export const accountCases = (
+const accountCases = (
   subject: CredentialSubject,
 ): ReadonlyArray<{
   readonly name: string

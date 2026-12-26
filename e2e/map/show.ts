@@ -2,6 +2,8 @@ import { type Entry, inWords, type Seen } from "./entry.ts"
 import { FEATURES } from "./features.ts"
 import { reload } from "./reload.entry.ts"
 import { reloadReading } from "./reload.reading.ts"
+import { sessions } from "./sessions.entry.ts"
+import { sessionsReading } from "./sessions.reading.ts"
 import { trust } from "./trust.entry.ts"
 import { trustReading } from "./trust.reading.ts"
 import { paired, type Walk } from "./walk.ts"
@@ -10,6 +12,7 @@ import { paired, type Walk } from "./walk.ts"
 export const WALKS: ReadonlyArray<Walk> = [
   paired(trust, trustReading),
   paired(reload, reloadReading),
+  paired(sessions, sessionsReading),
 ]
 
 export const ENTRIES: ReadonlyArray<Entry<Seen>> = WALKS.map(({ entry }) => entry)

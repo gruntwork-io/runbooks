@@ -23,6 +23,8 @@ export interface On {
   readonly more?: true
   /** The id of the step it is in, or none for the window's own. */
   readonly step?: string
+  /** The number of the session whose row it is in: its id and name differ by run. */
+  readonly session?: string
 }
 
 /** What a person does. The words a reader sees are made from it, so they can't differ from what runs. */
@@ -50,6 +52,9 @@ export type Do =
   | { readonly do: "wheel"; readonly to: string }
   | { readonly do: "wheel"; readonly by: number }
   | { readonly do: "resize"; readonly width: number; readonly height: number }
+  /** Its window opens so large, where the last one stood. */
+  | { readonly do: "restart"; readonly width: number; readonly height: number }
+  | { readonly do: "zoom" }
   | { readonly do: "save"; readonly file: string; readonly as: string; readonly replacing?: true }
   | { readonly do: "move"; readonly file: string; readonly to: string }
   | { readonly do: "pick"; readonly file: string }
@@ -91,8 +96,8 @@ export interface Entry<Look extends Seen> {
   readonly legs: ReadonlyArray<Leg<Look>>
 }
 
-const named = ({ name, more, step }: On) =>
-  `"${name}${more === undefined ? "" : "…"}"${step === undefined ? "" : ` in step ${step}`}`
+const named = ({ name, more, step, session }: On) =>
+  `"${name}${more === undefined ? "" : "…"}"${step === undefined ? "" : ` in step ${step}`}${session === undefined ? "" : ` in the row of session ${session}`}`
 
 /** A file by its path from the runbook's folder. */
 const placed = (file: string) =>
@@ -111,7 +116,7 @@ function words(each: Do): string {
     case "hold":
       return each.repeats === 0
         ? `press and keep down ${each.keys}`
-        : `hold ${each.keys} for ${each.repeats} repeats`
+        : `hold ${each.keys} for ${each.repeats} repeat${each.repeats === 1 ? "" : "s"}`
     case "release":
       return `let go of ${each.keys}`
     case "click":
@@ -126,6 +131,10 @@ function words(each: Do): string {
       return "to" in each ? `turn the wheel to ${each.to}` : `turn the wheel by ${each.by}`
     case "resize":
       return `make the window ${each.width} by ${each.height}`
+    case "restart":
+      return `quit the app, then open it with no runbook named, its window ${each.width} by ${each.height}`
+    case "zoom":
+      return "make everything twice as large"
     case "save":
       return `save ${each.file} as "${each.as}"${each.replacing === undefined ? "" : ", by putting a new file in its place"}`
     case "move":

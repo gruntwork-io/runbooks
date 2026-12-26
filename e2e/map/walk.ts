@@ -14,7 +14,7 @@ export interface World {
   /** The app's own, empty at the start: a script can leave there what it did. */
   readonly home: string
   readonly launch: (
-    flags: ReadonlyArray<string>,
+    args: ReadonlyArray<string>,
   ) => Promise<{ app: ElectronApplication; page: Page }>
   /** How often the page loaded anew since the app opened: a step that changes nothing else can wait for it. */
   readonly loads: () => number
@@ -22,9 +22,13 @@ export interface World {
   readonly asked: () => Promise<ReadonlyArray<string>>
   /** The notices drawn since it was last asked, also one that went again at once. */
   readonly drawn: () => Promise<ReadonlyArray<string>>
+  /** The sessions seen so far, in that order: their ids and names differ by run, so a look has their numbers. */
+  readonly sessions: Array<{ readonly id: string; readonly name: string }>
 }
 
 export interface Reading<Look extends Seen> {
+  /** Before a step does anything: marks what the look counts from there. */
+  readonly begins?: (world: World) => Promise<void>
   readonly look: (world: World) => Promise<Look>
   /** One for each name in the entry's `holds`: what is wrong, or nothing. */
   readonly rules: Readonly<
@@ -99,7 +103,11 @@ async function walk<Look extends Seen>(
       expect.soft(failure, `${step.id}: ${name}: ${rule}`).toBeUndefined()
     }
     const did = inWords(step)
-    softly("do", await failureOf(act(world, leg, step.do)), did)
+    const begun = async () => {
+      await reading.begins?.(world)
+      await act(world, leg, step.do)
+    }
+    softly("do", await failureOf(begun()), did)
 
     const expected: Look = { ...was, ...step.changes }
     const { seen, unread } = await lookedFor(expected, reading, world)

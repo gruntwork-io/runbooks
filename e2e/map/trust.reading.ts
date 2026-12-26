@@ -1,24 +1,17 @@
 import fs from "node:fs"
 import path from "node:path"
-import { setTimeout as after } from "node:timers/promises"
-import type { RunResult, SessionSummary, SessionView } from "@runbooks/core/protocol"
+import type { RunResult, SessionView } from "@runbooks/core/protocol"
 import type { Page } from "@playwright/test"
-import { call } from "../bridge.ts"
 import { filesNamed } from "../fixtures.ts"
 import { readFromMain } from "../main-process.ts"
 import { REST } from "./drawn.ts"
+import { ask, ranIn, sessionShown } from "./readings.ts"
 import type { TrustLook } from "./trust.entry.ts"
 import type { Reading, World } from "./walk.ts"
 
 const TRUST_NOTICE = "Trust this runbook"
 const WAITS = "waits for trust"
-const ANSWERS_WITHIN = 5_000
 const CHANGE = / (?:added|changed|removed)$| more files?$/u
-
-const ranIn = (home: string): ReadonlyArray<string> => {
-  const file = path.join(home, "ran.txt")
-  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trimEnd().split("\n") : []
-}
 
 /** A look holds no path: a clone's file is told by the last two names of it. */
 const withoutPaths = (line: string, folder: string): string => {
@@ -29,23 +22,10 @@ const withoutPaths = (line: string, folder: string): string => {
   return `${what} ${path.join(path.basename(path.dirname(file)), path.basename(file))} of a copy`
 }
 
-let asked = 0
-
-async function ask<Value>(page: Page, tag: string, payload: unknown): Promise<Value> {
-  const exit = (await Promise.race([
-    call(page, `walk-${asked++}`, tag, payload),
-    after(ANSWERS_WITHIN, { _tag: "NoAnswer" }, { ref: false }),
-  ])) as { readonly _tag: string; readonly value: Value }
-  if (exit._tag !== "Success") throw new Error(`The engine gave ${tag} ${exit._tag}.`)
-  return exit.value
-}
-
-/** The session the window shows, as the engine has it. */
 async function engineSession(page: Page): Promise<SessionView> {
-  const open = await ask<ReadonlyArray<SessionSummary>>(page, "ListSessions", null)
-  const shown = open.findLast(({ openedBy }) => openedBy === "person")
-  if (shown === undefined) throw new Error("No session is open.")
-  return ask<SessionView>(page, "GetSession", { session: shown.session })
+  const view = await sessionShown(page)
+  if (view === undefined) throw new Error("No session is open.")
+  return view
 }
 
 const isUntrusted = (reasons: ReadonlyArray<{ readonly _tag: string }>) =>
