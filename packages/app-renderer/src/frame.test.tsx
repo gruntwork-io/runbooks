@@ -3724,10 +3724,13 @@ describe("a task's default view", () => {
 
   const heldBy = (block: DocumentBlock, shown: BlockView) => {
     const asked: string[] = []
+    const live = makeLiveStore()
+    const show = (now: BlockView) => live.set(followingViews(now).live.get())
+    show(shown)
     render(
       <FollowingContext
         value={{
-          ...followingViews(shown),
+          ...fakeFollowing({ live }),
           act: (_, request) =>
             Effect.sync(() => {
               asked.push(request._tag)
@@ -3747,6 +3750,7 @@ describe("a task's default view", () => {
     )
     return {
       asked,
+      show,
       errors: () => Array.from(screen.queryAllByTestId("form-error"), (error) => error.textContent),
       count: () =>
         screen.queryByText(/above\. Please fix (it|them) before generating\.$/)?.textContent,
@@ -3765,7 +3769,7 @@ describe("a task's default view", () => {
         fields: [{ ...REGION, error: "Region is required" }, ZONE],
       },
     )
-    const { asked, errors, count } = heldBy(placed({ id: "config", class: "form" }), config)
+    const { asked, show, errors, count } = heldBy(placed({ id: "config", class: "form" }), config)
     expect([errors(), count()]).toEqual([[], undefined])
     await userEvent.setup().click(screen.getByRole("button", { name: "Submit" }))
     expect([errors(), count(), asked]).toEqual([
@@ -3773,6 +3777,11 @@ describe("a task's default view", () => {
       "There are 2 validation errors above. Please fix them before generating.",
       [],
     ])
+    const right = { ...REGION, value: { _tag: "Shown", value: "eu-west-1" } }
+    const fields = [right, { ...right, name: "zone" }]
+    const actions = ["run", "setValues", "confirmValues"]
+    inReact(() => show(view("config", { _tag: "Idle" }, { class: "form", actions, fields })))
+    expect([errors(), count()]).toEqual([[], undefined])
   })
 
   it("says there is one error when one field holds a press, under a task's run that a field emptied since it was done", async () => {
