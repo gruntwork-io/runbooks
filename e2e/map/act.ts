@@ -1,7 +1,14 @@
 import fs from "node:fs"
 import path from "node:path"
 import { expect, type Locator, type Page } from "@playwright/test"
-import { clickMenuItem, dialogPicks, openFileEvent, sizeWindow, zoomTo200 } from "../fixtures.ts"
+import {
+  clickMenuItem,
+  dialogPicks,
+  openFileEvent,
+  panelText,
+  sizeWindow,
+  zoomTo200,
+} from "../fixtures.ts"
 import { quitLeaving } from "../window-state.ts"
 import type { Do, Leg, On, Seen } from "./entry.ts"
 import type { World } from "./walk.ts"
@@ -30,6 +37,8 @@ const onceOn = async (world: World, on: On): Promise<Locator> => {
 }
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true })
+
+const line = (page: Page, text: string) => panelText(page.locator(".app-main"), text)
 
 /** From where the heading is to just under the chapter bar. */
 const upTo = (page: Page, name: string): Promise<number> =>
@@ -79,7 +88,7 @@ async function actOnce(world: World, leg: Leg<Seen>, each: Do): Promise<void> {
         ? page.keyboard.type(each.text)
         : (await onceOn(world, each.into)).pressSequentially(each.text)
     case "scroll":
-      return heading(page, each.to).evaluate(async (it) => {
+      return (each.line === undefined ? heading : line)(page, each.to).evaluate(async (it) => {
         // Waits a frame before it scrolls.
         await new Promise(requestAnimationFrame)
         it.scrollIntoView({ block: "start", behavior: "instant" })

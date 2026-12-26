@@ -756,8 +756,8 @@ export const dialogShown = (app: ElectronApplication) =>
   readFromMain(app, () => Reflect.get(globalThis, "dialogShown") as unknown, undefined)
 
 /** The narrow layout's hidden copy of the panel stays in the page, so matches are limited to what is on screen. */
-export const panelText = (page: Page, text: string | RegExp): Locator =>
-  page.getByText(text, { exact: true }).filter({ visible: true })
+export const panelText = (within: Page | Locator, text: string | RegExp): Locator =>
+  within.getByText(text, { exact: true }).filter({ visible: true })
 
 function recordRefusals() {
   const refused: string[] = []

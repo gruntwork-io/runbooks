@@ -5,6 +5,7 @@ import { githubOnDisk } from "../github-on-disk.ts"
 import { drawnIn, keepFirstPictures, keepWhatIsHeard, sayWhatIsDrawn } from "./drawn.ts"
 import { walkEnvironment } from "./environment.ts"
 import { askedOfOthers, standInForOthers } from "./others.ts"
+import { keepPageWords } from "./page.ts"
 import { WALKS } from "./show.ts"
 import type { World } from "./walk.ts"
 
@@ -19,19 +20,22 @@ test.use({
   },
 })
 
-for (const { entry, legs } of WALKS)
+for (const { entry, starting: ofLook, legs } of WALKS)
   for (const { leg, play } of legs)
-    test(`${entry.feature}: ${leg.id}`, async ({ launch }, testInfo) => {
+    test(`${entry.feature}: ${leg.id}`, async ({ launch, userDataDir }, testInfo) => {
       const made = testInfo.outputPath("team", "runbook")
       for (const [file, text] of Object.entries(leg.files)) {
         fs.mkdirSync(path.dirname(path.join(made, file)), { recursive: true })
         fs.writeFileSync(path.join(made, file), text)
       }
       const folder = fs.realpathSync(made)
-      const environment = walkEnvironment(
-        testInfo.outputPath("environment"),
-        leg.github && githubOnDisk(testInfo).env,
-      )
+      const environment = {
+        ...walkEnvironment(
+          testInfo.outputPath("environment"),
+          leg.github && githubOnDisk(testInfo).env,
+        ),
+        ...leg.environment,
+      }
       const drew: string[] = []
       let loads = 0
       const opened = async (args: ReadonlyArray<string>) => {
@@ -40,6 +44,7 @@ for (const { entry, legs } of WALKS)
           environment,
           beforeStart: async (starting) => {
             await standInForOthers(starting)
+            await starting.context().addInitScript(keepPageWords)
             await starting.context().addInitScript(sayWhatIsDrawn)
             await starting.context().addInitScript(keepWhatIsHeard)
             await starting.context().addInitScript(keepFirstPictures)
@@ -47,6 +52,7 @@ for (const { entry, legs } of WALKS)
               const notice = drawnIn(message.text())
               if (notice !== undefined) drew.push(notice)
             })
+            await ofLook?.(starting)
           },
         })
         page.setDefaultTimeout(5_000)
@@ -59,6 +65,7 @@ for (const { entry, legs } of WALKS)
         ...(await opened([folder, ...(leg.flags ?? [])])),
         folder,
         home: environment.HOME,
+        userData: userDataDir,
         launch: opened,
         loads: () => loads,
         asked: () => askedOfOthers(world.app, folder),
