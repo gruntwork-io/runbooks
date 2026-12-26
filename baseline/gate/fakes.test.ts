@@ -455,11 +455,15 @@ describe("the fakes gate's test cases", () => {
     expect(spanOf(codeOf(CASE), caseIn(codeOf(CASE), "holds")).text).toContain("expect(1 + 1)")
   })
 
-  it("allows as an assertion helper only a function e2e/fixtures.ts exports", () => {
+  it("allows as an assertion helper only a function e2e/fixtures.ts exports that asserts something", () => {
     const fixtures = codeOf(textIn(ROOT)("e2e/fixtures.ts"), "e2e/fixtures.ts").code
     expect(ASSERTION_HELPERS.length).toBeGreaterThan(0)
-    for (const helper of ASSERTION_HELPERS)
-      expect(fixtures).toMatch(new RegExp(`^export (?:async )?function ${helper}\\(`, "mu"))
+    for (const helper of ASSERTION_HELPERS) {
+      const declared = new RegExp(`^export (?:async )?function ${helper}(\\([^]*?^\\})`, "mu")
+      expect(fixtures).toMatch(declared)
+      const asCase = `it("${helper}", async function ${declared.exec(fixtures)?.[1]})`
+      expect(caseFaultOf(asCase, helper), helper).toBeUndefined()
+    }
   })
 
   it("counts a call to expect, expect.poll or an assertion helper as an assertion, unless it is on one literal", () => {

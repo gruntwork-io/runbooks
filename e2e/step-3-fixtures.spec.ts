@@ -354,24 +354,15 @@ async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
   }))
 }
 
-// Their blocks are in NOT_DRIVEN, and the coverage gate credits none of them to this spec.
-const STILL_PLAYED: ReadonlyArray<string> = [
-  "blocks/azure-auth/testdata/service-principal-tenants",
-  "blocks/google-auth/testdata/methods",
-  "blocks/inputs/testdata/embedded",
-  "blocks/inputs/testdata/out-of-memory",
-  "blocks/show-when/testdata/after-a-failure",
-  "blocks/show-when/testdata/misconfigured",
-  "blocks/show-when/testdata/providers",
-]
-
-const DRIVEN = [
-  ...STILL_PLAYED.map((folder) => `${folder}/runbook_test.yml`),
-  ...STEP_3_FIXTURES.filter((fixture) => {
-    const block = blockFolderOf(fixture)
-    return block !== undefined && !Object.hasOwn(NOT_DRIVEN, block)
-  }),
-]
+const DRIVEN = STEP_3_FIXTURES.filter((fixture) => {
+  const block = blockFolderOf(fixture)
+  if (block === undefined) return false
+  const notDriven = NOT_DRIVEN[block]
+  return (
+    notDriven === undefined ||
+    Object.hasOwn(notDriven.played ?? {}, path.basename(path.dirname(fixture)))
+  )
+})
 
 for (const fixture of DRIVEN) {
   const folder = fs.realpathSync(path.join(ROOT, path.dirname(fixture)))

@@ -54,6 +54,8 @@ export interface NotDriven {
   readonly opens: ReadonlyArray<string>
   readonly how: string
   readonly openedBy?: Readonly<Record<string, string>>
+  /** Still played by e2e/step-3-fixtures.spec.ts, each with why, even if another spec opens it too. */
+  readonly played?: Readonly<Record<string, string>>
   readonly unopened?: Readonly<Record<string, string>>
 }
 
@@ -74,6 +76,7 @@ const FORMS = heldBy(
 const SIGN_INS = heldBy(
   "packages/app-renderer/src/authView.test.tsx holds how the window draws a sign-in",
 )
+const HIDDEN = "No unit test reads the stylesheet's rule that takes a hidden block off the page."
 
 export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   admonition: {
@@ -101,8 +104,12 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "azure-auth": {
     spec: "azure-auth.spec.ts",
-    opens: ["detect", "service-principal-tenants", "sign-in", "tenants"],
+    opens: ["detect", "sign-in", "tenants"],
     how: "signed in by a person, and by a service principal",
+    played: {
+      "service-principal-tenants":
+        "No unit test looks for `Signed in.` on a service principal's block with a tenant it can't reach.",
+    },
     unopened: {
       cloud: SIGN_INS,
       "earlier-run": heldBy(
@@ -158,9 +165,12 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "google-auth.spec.ts",
     opens: ["configuration", "sign-in"],
     how: "signed in by a person",
+    played: {
+      methods:
+        "No unit test sees that a frame's id comes from the block's id, not from the id as written with dashes.",
+    },
     unopened: {
       detect: SIGN_INS,
-      methods: SIGN_INS,
       misconfigured: ERRORS,
       values: SIGN_INS,
     },
@@ -216,13 +226,15 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
       "end-to-end": "saved-sessions.spec.ts",
       "suggest-from": "inputs-suggestions.spec.ts",
     },
+    played: {
+      embedded: "No unit test types in a form inside a Command that waits for its values.",
+      "out-of-memory":
+        "baseline/step3Fixtures.test.ts runs its case under Bun. Of the clients, only the app renders under Node, in Electron, where a default that runs Go out of memory must stay as written too.",
+    },
     unopened: {
       "derived-secrets": FORMS,
-      embedded: FORMS,
       merge: FORMS,
       misconfigured: ERRORS,
-      "out-of-memory":
-        "No spec of its own opens it in the window: baseline/step3Fixtures.test.ts runs its case through `runbooks test` and over MCP, both under Bun, and only the app renders under Node, in Electron, where a default that runs Go out of memory must stay as written too, so e2e/step-3-fixtures.spec.ts plays it in the window.",
       path: FORMS,
       "typed-values": FORMS,
     },
@@ -239,9 +251,9 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "show-when": {
     spec: "show-when.spec.ts",
-    opens: ["after-a-failure", "providers"],
+    opens: [],
     how: "each step shown or hidden as the block it reads ends",
-    unopened: { misconfigured: ERRORS },
+    played: { "after-a-failure": HIDDEN, misconfigured: HIDDEN, providers: HIDDEN },
   },
   template: {
     spec: "template.spec.ts",
@@ -280,27 +292,40 @@ export function notDrivenProblems(
   notDriven: Readonly<Record<string, NotDriven>> = NOT_DRIVEN,
   fixtures: ReadonlyArray<string> = STEP_3_FIXTURES,
 ): ReadonlyArray<string> {
-  return Object.entries(notDriven).flatMap(([folder, { opens, openedBy = {}, unopened = {} }]) => {
+  return Object.entries(notDriven).flatMap(([folder, entry]) => {
+    const { opens, openedBy = {}, played = {}, unopened = {} } = entry
     const at = (name: string) => `blocks/${folder}/testdata/${name}`
     const have = fixtures
       .filter((fixture) => blockFolderOf(fixture) === folder)
       .map((fixture) => path.basename(path.dirname(fixture)))
     const elsewhere = Object.keys(openedBy)
-    const named = [...opens, ...elsewhere, ...Object.keys(unopened)]
+    const named = [...opens, ...elsewhere, ...Object.keys(played), ...Object.keys(unopened)]
     return [
       ...(have.length === 0 ? [`blocks/${folder} has no fixture step 3 runs`] : []),
       ...have
         .filter((name) => !named.includes(name))
-        .map((name) => `${at(name)} is in none of opens, openedBy and unopened`),
+        .map((name) => `${at(name)} is in none of opens, openedBy, played and unopened`),
       ...opens
         .filter((name) => Object.hasOwn(unopened, name))
         .map((name) => `${at(name)} is in both opens and unopened`),
       ...elsewhere
         .filter((name) => opens.includes(name) || Object.hasOwn(unopened, name))
         .map((name) => `${at(name)} is in openedBy and in opens or unopened`),
+      ...Object.keys(played)
+        .filter((name) => Object.hasOwn(unopened, name))
+        .map((name) => `${at(name)} is in both played and unopened`),
+      ...Object.keys(played)
+        .filter((name) => opens.includes(name) || elsewhere.includes(name))
+        .map(
+          (name) =>
+            `${at(name)} is in played and in opens or openedBy: name it in one. Step 3 plays what is in played.`,
+        ),
       ...[...new Set(named)]
         .filter((name) => !have.includes(name))
         .map((name) => `${at(name)} is named, and is no fixture step 3 runs`),
+      ...Object.entries(played)
+        .filter(([, why]) => why.trim() === "")
+        .map(([name]) => `${at(name)} is played with no why`),
       ...Object.entries(unopened)
         .filter(([, why]) => why.trim() === "")
         .map(([name]) => `${at(name)} is unopened with no why`),
