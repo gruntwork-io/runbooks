@@ -100,7 +100,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.validate.outputs.commit }}
 
-      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -202,7 +202,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.validate.outputs.commit }}
 
-      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -255,7 +255,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.validate.outputs.commit }}
 
-      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
