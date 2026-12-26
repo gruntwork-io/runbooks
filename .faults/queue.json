@@ -1,0 +1,172 @@
+[
+  {
+    "number": 1,
+    "spec": "e2e/launch.spec.ts",
+    "title": "again with a runbook's path, from another folder, shows that runbook in the first window"
+  },
+  {
+    "number": 2,
+    "spec": "e2e/template-inline.spec.ts",
+    "title": "renders each file once trusted, again as the form's values change, and writes one only on Generate"
+  },
+  {
+    "number": 3,
+    "spec": "e2e/window-state.spec.ts",
+    "title": "opens maximized once it has drawn, or in full screen, and goes back to the saved size"
+  },
+  {
+    "number": 4,
+    "spec": "e2e/quit.spec.ts",
+    "title": "leaves no script running when SIGTERM comes, and all three signals again during the script's grace"
+  },
+  {
+    "number": 5,
+    "spec": "e2e/chapter.spec.ts",
+    "title": "a later chapter folds the introduction to a line, which opens and folds it where it stands, and leaves the blocks there"
+  },
+  {
+    "number": 6,
+    "spec": "e2e/clipboard.spec.ts",
+    "title": "a click on the Files panel's Copy folder path puts the generated folder's path on the clipboard"
+  },
+  {
+    "number": 7,
+    "spec": "e2e/system.spec.ts",
+    "title": "the welcome screen's Open Runbook opens the chosen runbook, as File > Open Runbook… does"
+  },
+  {
+    "number": 8,
+    "spec": "e2e/template-inline.spec.ts",
+    "title": "renders each file once trusted, again as the form's values change, and writes one only on Generate"
+  },
+  {
+    "number": 9,
+    "spec": "e2e/theme.spec.ts",
+    "title": "the system theme follows the OS's color scheme as it changes"
+  },
+  {
+    "number": 10,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "resume-session: sessions-ways-back"
+  },
+  {
+    "number": 11,
+    "spec": "e2e/launch-cannot-open.spec.ts",
+    "title": "comes up over the one of a session chosen on the start screen, each with its own Try again"
+  },
+  {
+    "number": 12,
+    "spec": "e2e/launch-cannot-open.spec.ts",
+    "title": "scrolls its errors alone in a small window, and tries once for a held Enter"
+  },
+  {
+    "number": 13,
+    "spec": "e2e/launch.spec.ts",
+    "title": "again with a runbook's path, from another folder, shows that runbook in the first window"
+  },
+  {
+    "number": 14,
+    "spec": "e2e/system.spec.ts",
+    "title": "the welcome screen's Open Runbook opens the chosen runbook, as File > Open Runbook… does"
+  },
+  {
+    "number": 15,
+    "spec": "e2e/window-state.spec.ts",
+    "title": "opens maximized once it has drawn, or in full screen, and goes back to the saved size"
+  },
+  {
+    "number": 16,
+    "spec": "e2e/template-inline.spec.ts",
+    "title": "renders each file once trusted, again as the form's values change, and writes one only on Generate"
+  },
+  {
+    "number": 17,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "trust-runbook: trust-changes"
+  },
+  {
+    "number": 18,
+    "spec": "e2e/window-state.spec.ts",
+    "title": "opens on a screen from a saved place outside every screen, and at 1280x900 from a damaged file"
+  },
+  {
+    "number": 19,
+    "spec": "e2e/links.spec.ts",
+    "title": "follow the parts as they show and hide"
+  },
+  {
+    "number": 20,
+    "spec": "e2e/find-runbook.spec.ts",
+    "title": "counts from where the person is through every chapter, and Enter goes on, back and round"
+  },
+  {
+    "number": 21,
+    "spec": "e2e/window-state.spec.ts",
+    "title": "opens maximized once it has drawn, or in full screen, and goes back to the saved size"
+  },
+  {
+    "number": 22,
+    "spec": "e2e/command-palette.spec.ts",
+    "title": "lets the list's scrollbar be dragged, and a row clicked"
+  },
+  {
+    "number": 23,
+    "spec": "e2e/command-palette.spec.ts",
+    "title": "lands on each under the chapter bar with the focus, and at the chapter's start for one that is gone"
+  },
+  {
+    "number": 24,
+    "spec": "e2e/map/walk.spec.ts",
+    "title": "reload: reload-a"
+  },
+  {
+    "number": 25,
+    "spec": "e2e/launch.spec.ts",
+    "title": "again with a runbook's path, from another folder, shows that runbook in the first window"
+  },
+  {
+    "number": 26,
+    "spec": "e2e/chapter.spec.ts",
+    "title": "the chapter bar is as wide as the text and keeps its buttons in reach, with a long title, zoomed, narrow and beside Files"
+  },
+  {
+    "number": 27,
+    "spec": "e2e/window-state.spec.ts",
+    "title": "opens maximized once it has drawn, or in full screen, and goes back to the saved size"
+  },
+  {
+    "number": 28,
+    "spec": "e2e/quit.spec.ts",
+    "title": "leaves no script running when SIGTERM comes, and all three signals again during the script's grace"
+  },
+  {
+    "number": 29,
+    "spec": "e2e/prerequisites.spec.ts",
+    "title": "keeps its block's height and each tool's place as one block fails, is checked again and warns"
+  },
+  {
+    "number": 30,
+    "spec": "e2e/window.spec.ts",
+    "title": "stays on its page, and opens an https link in the browser instead"
+  },
+  {
+    "number": 31,
+    "spec": "e2e/clipboard.spec.ts",
+    "title": "a click on the Files panel's Copy folder path puts the generated folder's path on the clipboard"
+  },
+  {
+    "number": 32,
+    "spec": "e2e/template-inline.spec.ts",
+    "title": "renders each file once trusted, again as the form's values change, and writes one only on Generate"
+  },
+  {
+    "number": 33,
+    "spec": "e2e/launch.spec.ts",
+    "title": "again with a runbook's path, from another folder, shows that runbook in the first window"
+  },
+  {
+    "number": 34,
+    "spec": "e2e/quit.spec.ts",
+    "title": "leaves no script running when SIGTERM comes, and all three signals again during the script's grace"
+  }
+]

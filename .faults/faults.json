@@ -1,0 +1,342 @@
+[
+  {
+    "number": 1,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "  if (later !== undefined) waitToOpen(laterLaunches, later, (line) => console.error(line))\n",
+        "becomes": "  if (later?.argument === undefined && later !== undefined)\n    waitToOpen(laterLaunches, later, (line) => console.error(line))\n"
+      }
+    ]
+  },
+  {
+    "number": 2,
+    "swaps": [
+      {
+        "file": "blocks/template/block.ts",
+        "text": "  input.rendered === undefined\n    ? Stream.fail(",
+        "becomes": "  input.rendered !== undefined\n    ? Stream.empty\n    : input.rendered === undefined\n    ? Stream.fail("
+      }
+    ]
+  },
+  {
+    "number": 3,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/windowPlace.ts",
+        "text": "const fit = withinArea(bounds, area, { width, height })",
+        "becomes": "const fit = withinArea(bounds, area, area)"
+      }
+    ]
+  },
+  {
+    "number": 4,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "for (const signal of [\"SIGHUP\", \"SIGINT\", \"SIGTERM\"])",
+        "becomes": "for (const signal of [\"SIGHUP\", \"SIGTERM\"])"
+      }
+    ]
+  },
+  {
+    "number": 5,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/titleBar.tsx",
+        "text": "<span className=\"title-bar-runbook-name\" title={runbook.tooltip} data-testid=\"runbook-name\">",
+        "becomes": "<span\n          role=\"heading\"\n          aria-level={1}\n          className=\"title-bar-runbook-name\"\n          title={runbook.tooltip}\n          data-testid=\"runbook-name\"\n        >"
+      }
+    ]
+  },
+  {
+    "number": 6,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/files/fileCard.tsx",
+        "text": "path={fullPathIn(copies.folder, file.path)} name=\"Copy full path\"",
+        "becomes": "path={file.path} name=\"Copy full path\""
+      }
+    ]
+  },
+  {
+    "number": 7,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "            openRunbook: () =>\n              void run(\n                askToOpenRunbook(person, {\n                  window: appWindow,\n                  dialog,\n                  later: laterLaunches,\n                  log: (line) => console.error(line),\n                }),\n              ),\n",
+        "becomes": "            openRunbook: () =>\n              void askToOpenRunbook(person, {\n                window: appWindow,\n                dialog,\n                later: laterLaunches,\n                log: (line) => console.error(line),\n              }),\n"
+      }
+    ]
+  },
+  {
+    "number": 8,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/frame.tsx",
+        "text": "withForm?.fields === undefined || formFolded ? null",
+        "becomes": "withForm?.fields === undefined || withForm === task || formFolded ? null"
+      }
+    ]
+  },
+  {
+    "number": 9,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/system/colorScheme.ts",
+        "text": "const apply = () => root.classList.toggle(\"dark\", dark.matches)",
+        "becomes": "let last: boolean | undefined\n  const apply = () => {\n    root.classList.toggle(\"dark\", dark.matches)\n    if (last !== undefined && last !== dark.matches) location.reload()\n    last = dark.matches\n  }"
+      }
+    ]
+  },
+  {
+    "number": 10,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/sessions/savedSessions.ts",
+        "text": "  for (const session of sessions) {\n    const matches",
+        "becomes": "  for (const session of sessions) {\n    if (session.progress?.done === 0) continue\n    const matches"
+      }
+    ]
+  },
+  {
+    "number": 11,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/preload.ts",
+        "text": "(file) => webUtils.getPathForFile(file),",
+        "becomes": "(file) => (webUtils.getPathForFile(file) === \"\" ? \"\" : file.name),"
+      }
+    ]
+  },
+  {
+    "number": 12,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/launch.ts",
+        "text": "if (outcome._tag === \"Opened\" && outcome.shownChanged) launches.show()",
+        "becomes": "if (outcome._tag === \"Opened\" && outcome.shownChanged && launch.retryOf === undefined)\n              launches.show()"
+      }
+    ]
+  },
+  {
+    "number": 13,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/launch.ts",
+        "text": "    const runbook = path.join(target, RUNBOOK_FILE)\n",
+        "becomes": "    const runbook = path.join(argument, RUNBOOK_FILE)\n"
+      }
+    ]
+  },
+  {
+    "number": 14,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/system/appCommands.ts",
+        "text": "    yield* Stream.runForEach(client.WatchAppCommands(), ({ command }) =>",
+        "becomes": "    yield* Stream.runForEach(Stream.drop(client.WatchAppCommands(), 1), ({ command }) =>"
+      }
+    ]
+  },
+  {
+    "number": 15,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "placeBeforeShow(appWindow, process.platform, screen)",
+        "becomes": "placeBeforeShow(appWindow, process.platform, screen)\n  appWindow.setFullScreen = () => undefined"
+      }
+    ]
+  },
+  {
+    "number": 16,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "const BOILERPLATE = appBoilerplate(\n  RESOURCES,",
+        "becomes": "const BOILERPLATE = appBoilerplate(\n  path.join(RESOURCES, \"boilerplate\"),"
+      }
+    ]
+  },
+  {
+    "number": 17,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "    minWidth: 1024,\n",
+        "becomes": "    minWidth: 1280,\n"
+      }
+    ]
+  },
+  {
+    "number": 18,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/windowPlace.ts",
+        "text": "x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - width)),",
+        "becomes": "x: bounds.x,"
+      }
+    ]
+  },
+  {
+    "number": 19,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/runbook.tsx",
+        "text": "  const places = { find: placesOf(document, sections), sections }\n",
+        "becomes": "  const views = useShownViews()\n  const drawn = sections.all.filter(\n    ({ around }) => !around.some((index) => views?.get(index)?.hidden === true),\n  )\n  const places = { find: placesOf(document, { ...sections, all: drawn }), sections }\n"
+      }
+    ]
+  },
+  {
+    "number": 20,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/find/whereYouAre.ts",
+        "text": "  if (anchor !== undefined || place.covered) return left[0]!\n",
+        "becomes": "  if (anchor !== undefined || place.covered)\n    return (\n      left.find((index) => {\n        const { chapter } = matches[index]!\n        return place.covered || chapter === null || chapter === place.chapter\n      }) ?? left.at(-1)!\n    )\n"
+      }
+    ]
+  },
+  {
+    "number": 21,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "placeBeforeShow(appWindow, process.platform, screen)",
+        "becomes": "placeBeforeShow(appWindow, process.platform, screen)\n  const leave = appWindow.setFullScreen.bind(appWindow)\n  appWindow.setFullScreen = (on) => {\n    leave(on)\n    appWindow.maximize()\n  }"
+      }
+    ]
+  },
+  {
+    "number": 22,
+    "swaps": [
+      {
+        "file": "packages/ui/src/command.tsx",
+        "text": "overflow-x-hidden overflow-y-auto",
+        "becomes": "overflow-x-hidden overflow-y-hidden"
+      }
+    ]
+  },
+  {
+    "number": 23,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/markdown.tsx",
+        "text": "        `h${part.depth}`,\n        { key,",
+        "becomes": "        part.depth > 2 ? \"p\" : `h${part.depth}`,\n        { key,"
+      }
+    ]
+  },
+  {
+    "number": 24,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "    minWidth: 1024,\n",
+        "becomes": "    minWidth: 1280,\n"
+      }
+    ]
+  },
+  {
+    "number": 25,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "return process.cwd()",
+        "becomes": "return app.getAppPath()"
+      }
+    ]
+  },
+  {
+    "number": 26,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/app.css",
+        "text": "m-0 min-w-0 flex-1 truncate px-2",
+        "becomes": "m-0 min-w-0 truncate px-2"
+      }
+    ]
+  },
+  {
+    "number": 27,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "placeBeforeShow(appWindow, process.platform, screen)",
+        "becomes": "placeBeforeShow(appWindow, process.platform, screen)\n  appWindow.once(\"ready-to-show\", () => appWindow.setFullScreen(false))"
+      }
+    ]
+  },
+  {
+    "number": 28,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "for (const signal of [\"SIGHUP\", \"SIGINT\", \"SIGTERM\"])",
+        "becomes": "for (const signal of [\"SIGINT\", \"SIGTERM\"])"
+      }
+    ]
+  },
+  {
+    "number": 29,
+    "swaps": [
+      {
+        "file": "packages/app-renderer/src/app.css",
+        "text": "  .block-frame[data-status=\"Done\"] > .block-status {\n    @apply text-success;",
+        "becomes": "  .block-frame[data-status=\"Done\"] > .block-status {\n    @apply mb-16 text-success;"
+      }
+    ]
+  },
+  {
+    "number": 30,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "\n                  openInBrowser,\n",
+        "becomes": "\n                  openInBrowser: () => undefined,\n"
+      }
+    ]
+  },
+  {
+    "number": 31,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/clipboardPermission.ts",
+        "text": "\"clipboard-sanitized-write\"",
+        "becomes": "\"clipboard-write\""
+      }
+    ]
+  },
+  {
+    "number": 32,
+    "swaps": [
+      {
+        "file": "blocks/git-pull-request/block.ts",
+        "text": "fieldsFor(noun.abbrev)",
+        "becomes": "fieldsFor(\"PR\")"
+      }
+    ]
+  },
+  {
+    "number": 33,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "if (!firstInstance) app.quit()\n",
+        "becomes": ""
+      }
+    ]
+  },
+  {
+    "number": 34,
+    "swaps": [
+      {
+        "file": "packages/app-main/src/main.ts",
+        "text": "  event.preventDefault()\n  stopThenQuit(engine)\n",
+        "becomes": "  stopThenQuit(engine)\n"
+      }
+    ]
+  }
+]
