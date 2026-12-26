@@ -741,6 +741,7 @@ describe("FormView", () => {
       field("Secrets", "map", { sensitive: true, value: hidden }),
     ])
     expect(password.value).toBe("hu")
+    expect(container.textContent).not.toContain("hu")
     expect(engine.sent).toEqual([
       { DbPassword: "h" },
       { DbPassword: "hu" },

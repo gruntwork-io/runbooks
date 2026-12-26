@@ -217,6 +217,7 @@ describe("the window's zoom", () => {
 
   it.each([
     ["zoomIn", 0.5],
+    ["zoomOut", -0.5],
     ["actualSize", 0],
   ] as const)(
     "keeps a %s made before the saved zoom arrives, and saves it",

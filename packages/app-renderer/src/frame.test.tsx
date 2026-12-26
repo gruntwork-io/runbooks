@@ -2835,6 +2835,13 @@ describe("a task's default view", () => {
         {},
       ),
     ).toEqual([["Submit", true]])
+    const written = "{{ .outputs.a.id }}"
+    const state = { _tag: "Entered", value: { _tag: "Hidden" } }
+    const part = { _tag: "Part", key: "outputs.a.id", label: "id", written, sensitive: true, state }
+    const entered = { ...REGION, default: written, linkedDefault: true, parts: [{ value: [part] }] }
+    expect(submitOf({ _tag: "Idle" }, { actions: ["run"], fields: [entered] })).toEqual([
+      ["Submit", false],
+    ])
   })
 
   it("links a form's waiting chip to the frame of the block it waits for, which the page draws", () => {

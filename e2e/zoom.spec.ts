@@ -255,7 +255,7 @@ const savedPlace = (userDataDir: string) => () => {
 }
 
 for (const { item, times, level } of [{ item: "Zoom In", times: 4, level: 2 }])
-  test(`shows first in the place and at the zoom it was left, at ${Math.round(1.2 ** level * 100)}%`, async ({
+  test(`after a forced quit, shows first in the place and at the zoom it was left, at ${Math.round(1.2 ** level * 100)}%`, async ({
     launch,
     userDataDir,
   }) => {
@@ -268,7 +268,9 @@ for (const { item, times, level } of [{ item: "Zoom In", times: 4, level: 2 }])
     await view(first.app, item, times)
     await expect.poll(savedZoom(userDataDir)).toBeCloseTo(level, 5)
     await expect.poll(savedPlace(userDataDir), { timeout: 30_000 }).toEqual(LEFT)
-    await first.app.close()
+    const closed = first.app.waitForEvent("close")
+    first.app.process().kill("SIGKILL")
+    await closed
 
     const again = await launch({
       beforeStart: (app) =>

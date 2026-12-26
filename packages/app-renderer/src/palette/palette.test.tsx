@@ -1359,7 +1359,11 @@ describe("the palette's places in a runbook", () => {
     await user.clear(screen.getByRole("combobox"))
     await user.keyboard("jump{Enter}x")
     expect(screen.getByText("No matching sections or steps.")).toBeDefined()
-    await user.keyboard("{Backspace}{Backspace}")
+    await user.keyboard("{Backspace}")
+    expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
+      "Jump to Section or Step…",
+    )
+    await user.keyboard("{Backspace}")
     expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
       "Type a command, chapter, section or step",
     )

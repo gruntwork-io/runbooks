@@ -6385,7 +6385,7 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
         Effect.gen(function* () {
           const wasReady = yield* readyBlock(rb)
           yield* rb.act("git", { _tag: "Switch", level: "host" })
-          yield* rb.until("git", "Switching")
+          const form = yield* rb.until("git", "Switching")
           yield* rb.act("git", withToken("bad", "gitlab.com"))
           yield* rb.until("git", "SigningIn")
           const failed = yield* rb.until("git", "Switching")
@@ -6393,11 +6393,13 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
             identity: { targets: { host: { id: "github.com" } } },
             lastError: { kind: "accessDenied", message: "The host refused the token." },
           })
+          expect({ ...failed, lastError: undefined }).toEqual({ ...form, lastError: undefined })
           yield* rb.act("git", withToken("wait", "gitlab.com"))
           yield* rb.until("git", "SigningIn")
           expect(yield* rb.act("git", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
           const given = yield* rb.until("git", "Switching")
           expect(given._tag === "Switching" ? given.lastError : "moved").toBeUndefined()
+          expect(given).toEqual(form)
           expect(yield* rb.act("git", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
           expect(yield* rb.until("git", "Ready")).toEqual(wasReady)
           expect(yield* rb.run("deploy")).toEqual(done)

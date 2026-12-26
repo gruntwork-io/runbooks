@@ -1,8 +1,8 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { BlockView, DocumentBlock } from "@runbooks/core/protocol"
-import { makeLiveStore } from "./live.ts"
+import { BlockView, DocumentBlock, type DocumentView, TrustState } from "@runbooks/core/protocol"
+import { type Live, makeLiveStore } from "./live.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
@@ -14,7 +14,13 @@ const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
+const { TrustAsked } = await import("./trustPrompt.tsx")
 afterEach(cleanup)
+
+const UNTRUSTED = Schema.decodeSync(TrustState)({
+  trusted: false,
+  hash: `sha256:${"0".repeat(64)}`,
+})
 
 const placed = (kind: "form" | "task") =>
   Schema.decodeUnknownSync(DocumentBlock)({
@@ -66,12 +72,12 @@ const viewOf = (
     ...rest,
   })
 
-function page(view: BlockView, instructionMode = false, said?: string) {
+function page(view: BlockView, instructionMode = false, said?: string, more: Partial<Live> = {}) {
   const asked: ViewRequest[] = []
   const suggested: Array<unknown> = []
   let logged = view.sequence ?? -1
   const live = makeLiveStore()
-  live.set({ blocks: new Map([[view.block, view]]), instructionMode })
+  live.set({ blocks: new Map([[view.block, view]]), instructionMode, ...more })
   const following = fakeFollowing({
     live,
     settings: makeSettingsStore({ ...SETTINGS, instructionMode }),
@@ -88,16 +94,21 @@ function page(view: BlockView, instructionMode = false, said?: string) {
         return { _tag: "Waiting", on: ["zone"] }
       }),
   })
+  const document: DocumentView = {
+    hash: UNTRUSTED.hash,
+    tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+    blocks: [placed(view.class === "task" ? "task" : "form")],
+    warnings: [],
+  }
   render(
     <FollowingContext value={following}>
-      <Markdown
-        document={{
-          tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-          blocks: [placed(view.class === "task" ? "task" : "form")],
-        }}
-        runbook="/work/runbook.mdx"
-        session="00000000-0000-7000-8000-000000000001"
-      />
+      <TrustAsked document={document}>
+        <Markdown
+          document={document}
+          runbook="/work/runbook.mdx"
+          session="00000000-0000-7000-8000-000000000001"
+        />
+      </TrustAsked>
     </FollowingContext>,
   )
   return { asked, live, suggested }
@@ -123,8 +134,10 @@ describe("a form block's frame", () => {
 
   it("in instruction mode, takes the values typed and offers no Submit or Reset, but Mark as done", async () => {
     const user = userEvent.setup()
-    const { asked } = page(viewOf({ _tag: "Idle" }, ["run", "setValues"]), true)
+    const untrusted = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }
+    const { asked } = page(viewOf(untrusted, ["setValues"]), true, undefined, { trust: UNTRUSTED })
     await user.type(screen.getByRole("textbox", { name: "Region*" }), "e")
+    expect(screen.queryByTestId("block-blockers")).toBeNull()
     expect(actionButtons()).toEqual([])
     expect(screen.getByRole("button", { name: "Mark as done: config" })).toBeDefined()
     expect(asked).toEqual([{ _tag: "SetValues", values: { region: "e" } }])

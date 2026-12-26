@@ -290,6 +290,7 @@ describe("a repository's changed files", () => {
       within(card("main.tf")).getByRole("button", { name: "Copy path in the repository" }),
     )
     expect(copied).toEqual(["main.tf"])
+    expect(rows("main.tf")).toHaveLength(4)
     expect((await within(card("main.tf")).findByRole("status")).textContent).toBe("Copied")
     const icon = () =>
       within(card("main.tf"))
