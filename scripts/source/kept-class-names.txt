@@ -56,3 +56,6 @@ packages/app-renderer/src/fieldSlots.test.tsx form-section-slot
 packages/app-renderer/src/fieldSlots.test.tsx form-section-slot
 packages/app-renderer/src/frame.test.tsx block-frame
 packages/app-renderer/src/frame.test.tsx block-frame
+
+# `expectCleanRunbook` (e2e/fixtures.ts) finds the part by this class, so under another name its check would pass on nothing.
+packages/app-renderer/src/runbook.test.tsx unknown-parts

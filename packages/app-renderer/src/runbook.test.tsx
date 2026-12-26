@@ -299,6 +299,7 @@ describe("the runbook page", () => {
     })
     expect(shown).toContain("can&#x27;t show 3 parts of the runbook yet")
     expect(shown).toContain("&lt;button&gt; (2), math (1)")
+    expect(shown).toContain('class="unknown-parts"')
   })
 
   it("says nothing of such parts when there are none", () => {
