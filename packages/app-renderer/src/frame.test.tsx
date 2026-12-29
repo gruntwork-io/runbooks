@@ -396,6 +396,18 @@ describe("a block's frame", () => {
     expect(credentialShown({})).toContain('<p data-testid="block-status">Done</p>')
   })
 
+  it("says in a sign-in's frame what it waits for", () => {
+    const by = [{ _tag: "WaitingFor", block: "config", capability: "values" }]
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(
+      followingViews(view("cloud", { _tag: "Blocked", by }, { class: "credential" })),
+      placed({ id: "cloud", class: "credential" }),
+      placed({ id: "config", class: "form" }),
+    )
+    const waiting = partIn(box.querySelector("#runbook-block-cloud"), "block-blockers")
+    expect(waiting?.textContent ?? "").toContain("config")
+  })
+
   it("draws a credential block's Check again only while its view lists CheckAgain", () => {
     const unavailable = {
       _tag: "Unavailable",
