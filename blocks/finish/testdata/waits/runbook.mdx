@@ -1,5 +1,0 @@
-# A final check that waits
-
-The final check waits for the file `$FINISH_GO_FILE` names, so it runs until that file is made. Its runbook_test.yml names a file that is there, so `runbooks test` passes it at once (`baseline/step3Fixtures.test.ts`).
-
-<Finish id="waits" title="Finish once the file is there" command={`until [ -e "$FINISH_GO_FILE" ]; do sleep 0.1; done`} />
