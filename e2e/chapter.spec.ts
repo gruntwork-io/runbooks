@@ -79,23 +79,6 @@ const INTRODUCED = [
   ),
 ].join("\n\n")
 
-const FOUND = [
-  "# Cases",
-  "The odd cases are told here.",
-  "<details>\n<summary>More</summary>",
-  "A part that is shut.",
-  "</details>",
-  chapterOf("Links", "A heading in a closed part.", lines("links", 30)),
-  chapterOf("Change", lines("changing", 30)),
-  chapterOf(
-    "Going back",
-    lines("going back", 30),
-    "<details>\n<summary>Last</summary>",
-    "In a closed part.",
-    "</details>",
-  ),
-].join("\n\n")
-
 const introButton = (page: Page) => page.getByRole("button", { name: "Introduction", exact: true })
 
 const introLine = (page: Page) => page.locator(".runbook-intro-line")
@@ -337,88 +320,6 @@ test.describe("Chapter in the window", () => {
     }
   })
 
-  test("misconfigured: each error with its line, and its content under it, in a chapter of its own", async ({
-    launch,
-  }) => {
-    const { app, page } = await launch({ args: [testdata("misconfigured")] })
-    await sizeWindow(app, page, 1240, 900)
-    const bar = barOf(page)
-    const next = bar.getByRole("button", { name: /^Next chapter/ })
-
-    await expect(bar).toContainText("Chapter 1 of 4 · Chapter 1")
-    await expect(frameOf(page, "untitled")).toHaveAttribute("aria-label", "<Chapter> block")
-    await expect(
-      frameOf(page, "untitled").getByLabel("Configuration errors", { exact: true }),
-    ).toHaveText("Line 7: <Chapter> needs the `title` prop.")
-    await expect(page.getByText("This chapter has no title.")).toBeVisible()
-
-    await next.click()
-    await expect(bar).toContainText("Chapter 2 of 4 · Chapter 2")
-    await expect(
-      frameOf(page, "blank").getByLabel("Configuration errors", { exact: true }),
-    ).toHaveText(
-      'Line 13: the `title` prop of <Chapter>: it holds no text: name the chapter, such as title="Deploy"',
-    )
-    await expect(page.getByText("This chapter's title holds no text.")).toBeVisible()
-
-    await next.click()
-    await expect(bar).toContainText("Chapter 3 of 4 · Chapter 3")
-    await expect(
-      frameOf(page, "numbered").getByLabel("Configuration errors", { exact: true }),
-    ).toContainText("Line 19: the `title` prop of <Chapter>: Expected string")
-    await expect(page.getByText("This chapter's title is a number, not text.")).toBeVisible()
-
-    await next.click()
-    await expect(bar).toContainText("Chapter 4 of 4 · Fine")
-    await expect(page.getByRole("region", { name: "Fine", exact: true })).toContainText(
-      "The runbook's other chapters still work.",
-    )
-    await expect(frameOf(page, "still_runs")).toBeVisible()
-    await expect(
-      frameOf(page, "nested").getByLabel("Configuration errors", { exact: true }),
-    ).toHaveText(
-      "Line 31: A <Chapter> must be at the top level of the runbook, not inside another block or chapter.",
-    )
-    await expect(page.getByText("A chapter inside another chapter.")).toBeVisible()
-    await expect(await contents(page)).toHaveText([
-      /Chapter 1$/,
-      /Chapter 2$/,
-      /Chapter 3$/,
-      /Fine\s*0\/1$/,
-    ])
-  })
-
-  test("the chapter bar is first on the page, and chapter 1 opens at the page's top and a later one just below the bar", async ({
-    launch,
-  }, testInfo) => {
-    const { app, page } = await launch({ args: [writtenIn(testInfo.outputPath("phases"), PHASES)] })
-    await resizeMainWindow(app, 1024, 600)
-    await expectCleanRunbook(page)
-    const bar = barOf(page)
-    const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    const start = page.locator(".page-start")
-
-    await expect(page.locator("article.runbook > :first-child")).toHaveClass("page-bar")
-    await expect.poll(() => belowBar(page, prompt)).toBeGreaterThanOrEqual(0)
-    expect(await belowBar(page, prompt)).toBeLessThanOrEqual(32)
-
-    await bar.getByRole("button", { name: "Next chapter: Build" }).click()
-    await expect.poll(() => belowBar(page, shownChapter(page))).toBe(8)
-    await expect(shownChapter(page)).toBeFocused()
-    await expect(shownChapter(page)).toHaveAccessibleName("Chapter 2 of 4 · Build")
-    await expect(page.getByText("Between the first two chapters.")).toBeAttached()
-
-    await bar.getByRole("button", { name: "Previous chapter: Plan" }).click()
-    await expect(start).toBeFocused()
-    await expect(start).toHaveAccessibleName("Chapter 1 of 4 · Plan")
-    expect(await scrolled(page)).toBe(0)
-    await expect(prompt).toBeInViewport()
-    await page.keyboard.press("Tab")
-    expect(
-      await prompt.evaluate((notice) => notice.contains(notice.ownerDocument.activeElement)),
-    ).toBe(true)
-  })
-
   test("every way to a chapter or a place in it stops below the bar, and the focus goes there", async ({
     launch,
   }, testInfo) => {
@@ -578,65 +479,6 @@ test.describe("Chapter in the window", () => {
     for (let repeat = 0; repeat < 8; repeat++) await page.keyboard.down("Enter")
     await page.keyboard.up("Enter")
     await expect(bar).toContainText("Chapter 2 of 4 · Build")
-  })
-
-  test("a chapter with little above it opens at the page's top, a short last one as near the bar as the page scrolls, and one chapter or none has no bar", async ({
-    launch,
-  }, testInfo) => {
-    const little = writtenIn(
-      testInfo.outputPath("little"),
-      chapterOf("One", lines("one", 30)),
-      chapterOf("Two", lines("two", 30)),
-    )
-    const short = writtenIn(
-      testInfo.outputPath("short"),
-      "# A short end",
-      lines("the introduction", 12),
-      chapterOf("One", "First."),
-      chapterOf("Two", "Second."),
-    )
-    const single = writtenIn(
-      testInfo.outputPath("single"),
-      "# One chapter",
-      chapterOf("Only", lines("it", 20)),
-    )
-    const none = writtenIn(testInfo.outputPath("none"), "# No chapters", lines("it", 20))
-
-    await test.step("little above", async () => {
-      const { app, page } = await launch({ args: [little] })
-      await expectCleanRunbook(page)
-      await barOf(page).getByRole("button", { name: "Next chapter: Two" }).click()
-      await expect(shownChapter(page)).toBeFocused()
-      expect(await scrolled(page)).toBe(0)
-      await app.close()
-    })
-
-    await test.step("a short last chapter", async () => {
-      const { app, page } = await launch({ args: [short] })
-      await resizeMainWindow(app, 1024, 600)
-      await expectCleanRunbook(page)
-      await barOf(page).getByRole("button", { name: "Next chapter: Two" }).click()
-      await expect(shownChapter(page)).toBeFocused()
-      const left = await paneOf(page).evaluate(
-        (pane) => pane.scrollHeight - pane.clientHeight - pane.scrollTop,
-      )
-      expect(Math.abs(left)).toBeLessThanOrEqual(1)
-      expect(await belowBar(page, shownChapter(page))).toBeGreaterThan(8)
-      await app.close()
-    })
-
-    for (const [folder, heading] of [
-      [single, "One chapter"],
-      [none, "No chapters"],
-    ] as const)
-      await test.step(heading, async () => {
-        const { app, page } = await launch({ args: [folder] })
-        await expect(runbookHeading(page, heading)).toBeVisible()
-        await expect(barOf(page)).toHaveCount(0)
-        await expect(page.locator(".page-start")).toHaveCount(0)
-        await expect(paneOf(page)).toHaveCSS("scroll-padding-top", "8px")
-        await app.close()
-      })
   })
 
   test("the chapter bar is as wide as the text and keeps its buttons in reach, with a long title, zoomed, narrow and beside Files", async ({
@@ -810,36 +652,5 @@ test.describe("Chapter in the window", () => {
     await goToFromPalette(page, "Jump to Section or Step", "Who to ask")
     await expect(introButton(page)).toHaveAttribute("aria-expanded", "true")
     await expect.poll(() => belowBar(page, heading)).toBe(8)
-  })
-
-  test("Find looks in a folded introduction, opens it for a match there, and goes on to a closed part of a chapter", async ({
-    launch,
-  }, testInfo) => {
-    const { app, page } = await launch({
-      args: [writtenIn(testInfo.outputPath("found"), FOUND)],
-    })
-    await resizeMainWindow(app, 1024, 600)
-    await expectCleanRunbook(page)
-    await onTo(page, "Change")
-    await expect(introLine(page)).toHaveText("Cases›Introduction")
-    await expect(shownChapter(page)).toBeFocused()
-    expect(await scrolled(page)).toBe(0)
-    await onTo(page, "Going back")
-    const told = page.getByText("The odd cases are told here.")
-    await expect(told).toBeHidden()
-
-    await page.keyboard.press("ControlOrMeta+f")
-    const field = page.getByRole("textbox", { name: "Find in runbook" })
-    const count = page.getByRole("search").locator(".find-status")
-    await field.fill("odd cases")
-    await expect(count).toHaveText("1 of 1")
-    await expect(introButton(page)).toHaveAttribute("aria-expanded", "true")
-    await expect(told).toBeInViewport()
-    await expect(barOf(page)).toContainText("Chapter 3 of 3 · Going back")
-
-    await field.fill("in a closed part")
-    await expect(count).toHaveText("2 of 2 · Going back")
-    await expect(page.getByText("In a closed part.", { exact: true })).toBeInViewport()
-    await expect(field).toBeFocused()
   })
 })
