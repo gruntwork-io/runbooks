@@ -60,10 +60,18 @@ test.describe("the window's clipboard", () => {
   test("a click on the Files panel's Copy folder path puts the generated folder's path on the clipboard", async ({
     launch,
   }) => {
-    const { panel, folderCopy, generated, readClipboard } = await generatedHello(launch)
+    const { page, panel, folderCopy, generated, readClipboard } = await generatedHello(launch)
     await folderCopy.click()
     await expect(panel.getByRole("status")).toHaveText("Copied")
     await expect.poll(readClipboard).toBe(shellWord(generated))
+
+    const full = path.join(generated, "hello.txt")
+    await panel.getByRole("button", { name: "Copy full path", exact: true }).click({
+      button: "right",
+    })
+    await page.getByRole("menuitem", { name: "Copy path", exact: true }).click()
+    await expect.poll(readClipboard).toBe(full)
+    expect(fs.readFileSync(await readClipboard(), "utf8")).toBe("hello alpha\n")
   })
 
   test("a generated file's Copy full path puts a path on the clipboard that reads the file from another folder", async ({

@@ -43,6 +43,7 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
         GIT_CONFIG_GLOBAL: gitconfig,
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_SSH_COMMAND: ssh,
+        GIT_DIR: path.join(folder, "theirs.git"),
       },
     })
     await expectCleanRunbook(page)
