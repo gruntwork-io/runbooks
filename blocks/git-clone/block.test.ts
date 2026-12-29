@@ -1185,18 +1185,18 @@ describe("GitClone's form", () => {
     ])
   })
 
-  it("offers the reset its Clone again and Stop using this repo send once it is done, and the form comes back with it, holding what was typed", async () => {
+  it("runs on the source chosen in the form, offers the reset its Clone again and Stop using this repo send once it is done, and the form comes back with it, holding what was typed", async () => {
     const typed = "git@git.example.com:acme/infra.git"
     const [cloned, local, afterClone, afterLocal] = await withSession(
       [
         `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
-        '<GitClone id="local" title="Use it" prefilledRepoDir="infra-live" />',
+        '<GitClone id="local" title="Use it" source="clone" prefilledRepoDir="infra-live" />',
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
           yield* s.fs.mkdir(`${s.working}/infra-old`, { recursive: true })
           yield* s.set("c", { [FIELD.gitUrl]: typed })
-          yield* s.set("local", { [FIELD.localCheckout]: "infra-old" })
+          yield* s.set("local", { [FIELD.source]: "local", [FIELD.localCheckout]: "infra-old" })
           yield* s.run("c")
           yield* s.run("local")
           const done = [yield* s.view("c"), yield* s.view("local")] as const

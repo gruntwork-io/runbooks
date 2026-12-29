@@ -79,7 +79,7 @@ describe("validateVariableValue", () => {
     ).toBeUndefined()
   })
 
-  it("enforces a regex, a length and a semver rule, and takes a right URL and a right alphanumeric value", () => {
+  it("enforces a regex, a length and a semver rule, and takes a right URL and a right alphanumeric value and refuses a wrong one of each", () => {
     const code = {
       name: "code",
       required: true,
@@ -97,6 +97,8 @@ describe("validateVariableValue", () => {
     const tag = { name: "tag", validations: [{ kind: "alphanumeric" as const }] }
     expect(validateVariableValue(link, "https://example.com")).toBeUndefined()
     expect(validateVariableValue(tag, "abc123")).toBeUndefined()
+    expect(validateVariableValue(link, "example.com")).toBeDefined()
+    expect(validateVariableValue(tag, "abc-123")).toBeDefined()
   })
 })
 
