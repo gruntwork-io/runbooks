@@ -1661,6 +1661,8 @@ describe("a field that starts with the sign-in's current item", () => {
           yield* signIn
           const shown = shownIn(yield* field("Account"))
           expect(shown).toEqual({ unresolved: 0, value: "333", resolved: undefined })
+          const { default: start, linkedDefault } = yield* field("Account")
+          expect([start, linkedDefault]).toEqual([linked, true])
           yield* type({ Account: linked })
           expect(shownIn(yield* field("Account")).resolved).toBe("111")
         }),

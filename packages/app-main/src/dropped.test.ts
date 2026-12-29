@@ -14,7 +14,7 @@ function fakeWindow() {
   ) => {
     const dataTransfer = {
       types: files.length > 0 ? ["Files"] : ["text/plain"],
-      files,
+      files: type === "dragover" ? [] : files,
       dropEffect: "none",
     }
     const event = {

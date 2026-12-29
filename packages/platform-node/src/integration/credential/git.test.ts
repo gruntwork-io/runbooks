@@ -1,11 +1,12 @@
 import { EnvPrefix } from "@runbooks/blocks-core/given"
-import { afterAll } from "bun:test"
-import { Effect, Layer, Option, Redacted } from "effect"
+import { afterAll, expect, it } from "bun:test"
+import { Effect, Exit, Layer, Option, Redacted, Stream } from "effect"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import { CredentialProviders, type ProviderConfig } from "@runbooks/core/credential/provider"
 import { gitCredentialProvider } from "@runbooks/core/domain/gitAuth/live"
 import { MinPollSeconds } from "@runbooks/core/domain/gitAuth/provider"
+import { githubEndpoints } from "@runbooks/core/domain/git/github-host"
 import { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
@@ -27,6 +28,7 @@ const USERS: Readonly<Record<string, string>> = {
   "fake-gitlab-token-0001": "tanuki",
   "fake-granted-token-0001": "octocat",
   "fake-cli-token-0001": "octocat",
+  "fake-typed-token-0001": "hubber",
 }
 const EXPIRED = "fake-expired-token-0001"
 
@@ -39,11 +41,13 @@ const tokenOf = (request: Request) =>
     "",
   )
 
+const sent: Array<readonly [string, string | null]> = []
 const standIn = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch: (request) => {
     const url = new URL(request.url)
+    sent.push([`${url.pathname}${url.search}`, request.headers.get("authorization")])
     const token = tokenOf(request)
     const user = USERS[token] ?? (token === EXPIRED ? "expired" : undefined)
     if (/^\/github\/[^/]+\/login\/device\/code$/.test(url.pathname))
@@ -56,7 +60,7 @@ const standIn = Bun.serve({
       })
     if (/^\/github\/[^/]+\/login\/oauth\/access_token$/.test(url.pathname))
       return json({ access_token: "fake-granted-token-0001", token_type: "bearer", scope: "repo" })
-    if (/^\/github\/[^/]+\/api\/user$/.test(url.pathname)) {
+    if (/^\/github\/[^/]+\/api(\/v3)?\/user$/.test(url.pathname)) {
       if (user === undefined)
         return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 })
       return json(
@@ -86,7 +90,7 @@ afterAll(() => {
   return silent.close()
 })
 
-const served = (origin: string) =>
+const served = (origin: string, apiPathOf: (host: string) => string = () => "/api") =>
   withInProcess(
     { git: gitCredentialProvider },
     Layer.succeed(CredentialProviders, {
@@ -103,7 +107,7 @@ const served = (origin: string) =>
           makeGitHubHttpClient((host) => ({
             host,
             web: `${origin}/github/${host}`,
-            api: `${origin}/github/${host}/api`,
+            api: `${origin}/github/${host}${apiPathOf(host)}`,
           })),
         ),
         Layer.succeed(
@@ -232,4 +236,49 @@ const SCENARIOS: ContractScenarios = {
 credentialProviderContract("git, in process, over stand-ins for GitHub and GitLab", {
   scenarios: SCENARIOS,
   open,
+})
+
+it("sends a token typed for a host to that host, at its own API paths, and nowhere else, whatever tokens the environment holds", async () => {
+  const files = Layer.succeed(FileSystem, testFileSystem({}, ["/home/contract"]))
+  const environment = [
+    ["GITHUB_TOKEN", "fake-github-token-0001"],
+    ["GH_TOKEN", "fake-gh-token-0001"],
+    ["GH_ENTERPRISE_TOKEN", "fake-ghes-token-0001"],
+    ["GITLAB_TOKEN", "fake-gitlab-token-0001"],
+  ] as const
+  const signIn = (provider: string, host: string) =>
+    Effect.gen(function* () {
+      const git = yield* (yield* CredentialProviders).open("git", {
+        stateDir: "/state/s1/git",
+        environment: new Map(environment.map(([name, token]) => [name, Redacted.make(token)])),
+        caBundleFile: Option.none(),
+        proxy: Option.none(),
+        settings: {},
+      })
+      yield* Stream.runDrain(
+        git.signIn(
+          "pat",
+          { token: Redacted.make("fake-typed-token-0001") },
+          { pins: { provider, host }, requirements: [] },
+        ),
+      )
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        served(standIn.url.origin, (at) => new URL(githubEndpoints(at).api).pathname).pipe(
+          Layer.provide(files),
+        ),
+      ),
+    )
+  sent.length = 0
+  const github = await Effect.runPromiseExit(signIn("github", "ghes.typed.example"))
+  const gitlab = await Effect.runPromiseExit(signIn("gitlab", "https://gitlab.typed.example"))
+  const bearer = "Bearer fake-typed-token-0001"
+  expect(sent).toEqual([
+    ["/github/ghes.typed.example/api/v3/user", bearer],
+    ["/gitlab/gitlab.typed.example/api/v4/user", bearer],
+    ["/gitlab/gitlab.typed.example/oauth/token/info", bearer],
+    ["/gitlab/gitlab.typed.example/api/v4/personal_access_tokens/self", bearer],
+  ])
+  expect([github, gitlab].map(Exit.isSuccess)).toEqual([true, true])
 })

@@ -147,6 +147,9 @@ describe("a run whose folder is already there", () => {
           expect(rb.seen.get("clone")?.answer).toEqual(Option.some(choice))
           expect(yield* fs.exists(marker)).toBe(choice === "use")
           expect(yield* questionsOf(rb)).toEqual([{ subject: folder, origin: "person" }, undefined])
+          yield* rb.reset("clone")
+          yield* marked(fs, folder)
+          expect(yield* rb.ask("clone")).toEqual(asked(folder))
         }),
       )
   })

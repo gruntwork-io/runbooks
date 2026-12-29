@@ -52,6 +52,24 @@ describe("reading the generated folder on disk", () => {
     expect(JSON.stringify(generated)).not.toContain("key")
   })
 
+  it("fails naming the folder when it, or a folder in it, can't be listed, and reads it once opened again", async () => {
+    if (process.getuid?.() === 0) return
+    for (const locked of [at("generated", "vpc"), at("generated")]) {
+      nodeFs.chmodSync(locked, 0o000)
+      try {
+        expect(await read(at("generated")).catch((error: unknown) => error)).toMatchObject({
+          _tag: "GeneratedFolderUnreadable",
+          folder: at("generated"),
+          message: expect.stringContaining("could not be listed"),
+        })
+      } finally {
+        nodeFs.chmodSync(locked, 0o755)
+      }
+      const { files } = await read(at("generated"))
+      expect(files.map((file) => file.path)).toEqual(["main.tf", "vpc/vpc.tf"])
+    }
+  })
+
   it("is empty while the folder is not there", async () => {
     expect(await read(at("not-yet"))).toEqual({ folder: at("not-yet"), files: [] })
   })

@@ -76,6 +76,10 @@ describe("the settings store", () => {
       problems: [],
     })
     expect(file.replaced).toEqual([])
+    expect(DEFAULT_SETTINGS).toMatchObject({
+      contentsWithChapters: true,
+      contentsWithoutChapters: false,
+    })
   })
 
   it("applies the settings the file holds, and the defaults for the rest", async () => {
@@ -577,5 +581,9 @@ describe("the settings store hiding a key in a runbook", () => {
     const answer = await withStore(file, (store) => store.hide(A, "welcome"))
     expect(answer).toEqual({ _tag: "ReadOnly", problem: { _tag: "Newer", version: 2 } })
     expect(file.replaced).toEqual([])
+    const empty = memorySettingsFile(fileOf({}, 99))
+    const refused = await withStore(empty, (store) => store.hide(A, "welcome"))
+    expect(refused).toEqual({ _tag: "ReadOnly", problem: { _tag: "Newer", version: 99 } })
+    expect(empty.replaced).toEqual([])
   })
 })

@@ -801,6 +801,25 @@ describe("a session's watcher", () => {
     expect(watching.calls).toHaveLength(2)
   })
 
+  it("in `runbook`, keeps each named file at the text the session holds through a save that changes nothing in the runbook", async () => {
+    const { result, watching } = await withWatch(
+      Effect.gen(function* () {
+        const rb = yield* opened("runbook")
+        yield* rb.trust
+        yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+        yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+        yield* tick(DEBOUNCE)
+        const ran = ranWith(asTask((yield* rb.run("deploy")).block))
+        const deploy = (yield* rb.block("deploy")).filesOnDisk
+        yield* rb.close
+        return { ran, deploy }
+      }),
+    )
+    expect(watching.runbookReads).toBe(2)
+    expect(result.ran).toEqual({ _tag: "Shown", value: "echo deploy\n" })
+    expect(result.deploy?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+  })
+
   const savedAsOpened = (watch: WatchMode, file: string, text?: string) =>
     withWatch(
       Effect.gen(function* () {

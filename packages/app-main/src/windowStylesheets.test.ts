@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
-import postcss, { type AtRule, type Node } from "postcss"
+import postcss, { type AtRule, type Node, type Rule } from "postcss"
 import { contentSecurityPolicy } from "./contentSecurityPolicy.ts"
 
 const ROOT = path.resolve(import.meta.dirname, "../../..")
@@ -156,6 +156,24 @@ describe("the window's stylesheets, under the window's CSP", () => {
     expect(held).toContain("packages/app-renderer/src/app.css")
     expect(held.filter((file) => !found.sheets.includes(file))).toEqual([])
     expect(found.scanned).toEqual(expect.arrayContaining(["packages/app-renderer/src", "blocks"]))
+  })
+
+  it("set a color scheme only for the page, light and dark, and for a document with a theme of its own, so what is drawn over the page takes the chosen one", () => {
+    const declared: string[] = []
+    for (const sheet of found.sheets)
+      postcss
+        .parse(readFileSync(path.join(ROOT, sheet), "utf8"))
+        .walkDecls("color-scheme", (decl) => {
+          const selector = (decl.parent as Rule).selector.replace(/\s+/g, " ")
+          declared.push(`${sheet} ${selector} ${decl.value}`)
+        })
+    const markdown = "packages/app-renderer/src/github-markdown.css"
+    expect(declared.sort()).toEqual([
+      `${markdown} html.dark .markdown-body, .markdown-body[data-theme="dark"] dark`,
+      `${markdown} html:not(.dark) .markdown-body:not([data-theme="dark"]), .markdown-body[data-theme="light"] light`,
+      "packages/ui/src/theme.css :root light",
+      "packages/ui/src/theme.css :root.dark dark",
+    ])
   })
 
   it("load nothing by url() that the policy contentSecurityPolicy() gives refuses, each judged by its own directive", () => {

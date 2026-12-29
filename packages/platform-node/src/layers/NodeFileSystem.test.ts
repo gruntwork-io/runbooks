@@ -439,6 +439,26 @@ describe("rm of a tree made read-only", () => {
   const bitsOf = (at: string) => nodeFs.statSync(at).mode & 0o777
 
   it.skipIf(process.getuid?.() === 0)(
+    "refuses with the system's own reason a file in a folder that can't be written",
+    async () => {
+      const locked = nodePath.join(root, "locked")
+      nodeFs.mkdirSync(locked)
+      nodeFs.writeFileSync(nodePath.join(locked, "kept.txt"), "kept")
+      nodeFs.chmodSync(locked, 0o500)
+      try {
+        const refused = await remove(nodePath.join(locked, "kept.txt"), false)
+        const why = Result.isFailure(refused) ? refused.failure : undefined
+        expect([why?._tag, String(why?.cause)]).toEqual([
+          "FileWriteError",
+          expect.stringMatching(/^Error: EACCES/),
+        ])
+      } finally {
+        nodeFs.chmodSync(locked, 0o700)
+      }
+    },
+  )
+
+  it.skipIf(process.getuid?.() === 0)(
     "deletes it only with `evenReadOnly`, leaving alone what a link in it leads to",
     async () => {
       const tree = nodePath.join(root, "tree")

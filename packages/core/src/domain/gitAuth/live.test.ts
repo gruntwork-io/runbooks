@@ -690,6 +690,34 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
     return { provider, checked, asked }
   }
 
+  it("offers gitlab.com and each host in glab's config, starting on the one glab starts on, and reads the file again at each ask", async () => {
+    const at = "/home/person/.config/glab-cli/config.yml"
+    const files: Record<string, string> = { ...GLAB_CONFIG }
+    const provider = await opened({}, { HOME: "/home/person" }, glab({}), files)
+    const listed = async () => {
+      const hosts = await Effect.runPromise(
+        provider.targets("host", Option.some("gitlab"), Option.none()),
+      )
+      return hosts.map((host) => [host.name, host.foundIn ?? [], host.default === true])
+    }
+    expect(await listed()).toEqual([
+      ["gitlab.com", ["glab"], true],
+      ["gitlab.corp.example", ["glab"], false],
+    ])
+    const only = "hosts:\n    gitlab.corp.example:\n        api_protocol: https\n"
+    files[at] = only
+    expect(await listed()).toEqual([
+      ["gitlab.com", [], false],
+      ["gitlab.corp.example", ["glab"], true],
+    ])
+    files[at] = `${only}    127.0.0.1:8443:\n        api_protocol: https\n`
+    expect(await listed()).toEqual([
+      ["gitlab.com", [], false],
+      ["gitlab.corp.example", ["glab"], true],
+      ["127.0.0.1:8443", ["glab"], false],
+    ])
+  })
+
   const detectAt = (
     provider: Awaited<ReturnType<typeof opened>>,
     pins: { readonly [level: string]: string },

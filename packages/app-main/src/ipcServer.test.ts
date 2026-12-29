@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Deferred, Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option, Queue, Schema, type Scope, Stream } from "effect"
 import { type Rpc, RpcClient, type RpcMessage, RpcSerialization, type RpcServer } from "effect/rpc"
 import * as registry from "@runbooks/blocks"
 import { blocksOf } from "@runbooks/blocks-core/registry"
@@ -16,6 +16,7 @@ import {
   EngineProtocol,
   fileIn,
   Forbidden,
+  recentSessionsOf,
   RunbookUnreadable,
   SessionBusy,
   SessionId,
@@ -660,6 +661,38 @@ const withNoPage = (launches: Launches): Launches => {
   return launches
 }
 
+const asPerson = <A, E>(
+  first: Launch,
+  use: (
+    person: EngineClient,
+    app: {
+      readonly later: Queue.Queue<Launch>
+      readonly launches: Launches
+      readonly shown: string[]
+    },
+  ) => Effect.Effect<A, E, Effect.Services<ReturnType<typeof makeInProcessClient>>>,
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const protocol = yield* makeIpcServerProtocol({
+          contents,
+          page: PAGE,
+          log: (line) => logged.push(line),
+        })
+        contents.navigate()
+        const later = yield* makeLaterLaunches()
+        const shown: string[] = []
+        const launches = launchesOf(first, later, shown)
+        return yield* Effect.gen(function* () {
+          yield* Effect.forkScoped(serveLaunch(protocol, launches))
+          const person = yield* makeInProcessClient("person")
+          return yield* use(person, { later, launches, shown })
+        }).pipe(Effect.provide(launchEngine(undefined, { firstLaunch: launches.notices.service })))
+      }),
+    ).pipe(Effect.timeout("5 seconds")),
+  )
+
 describe("a runbook the launch names", () => {
   const listFirst = (
     argument: string,
@@ -866,6 +899,42 @@ describe("a runbook the launch names", () => {
     expect(taken).toEqual([kept[0]!, kept[0]!, null])
   })
 
+  it("takes the notice back and tells the window, once the runbook on screen is mended and opened again", async () => {
+    const file = path.join(folder, "launch-me.mdx")
+    const broken = "# Broken\n\n[click](javascript:alert(1))\n"
+    const mended = "# Launch me\n"
+    writeFileSync(file, mended)
+    await asPerson({ argument: file, startedIn: folder }, (person, { later, launches, shown }) =>
+      Effect.gen(function* () {
+        while ((yield* person.ListSessions()).length === 0) yield* Effect.sleep(5)
+        const commands = yield* person.WatchWindowCommands(undefined, { asQueue: true })
+        for (;;) {
+          yield* person.SendWindowCommand({ command: "find" })
+          const first = Queue.take(commands).pipe(Effect.timeoutOption("100 millis"))
+          if (Option.isSome(yield* first)) break
+        }
+        const open = () => waitToOpen(later, { argument: file, startedIn: folder }, launches.log)
+        const asked = Effect.fnUntraced(function* (there: boolean) {
+          for (;;) {
+            const { command } = yield* Queue.take(commands)
+            if (command !== "launchNotice") continue
+            const notice = yield* person.GetLaunchNotice()
+            if ((notice !== null) === there) return notice
+          }
+        })
+        for (const mend of [() => launches.notices.retry(), open]) {
+          writeFileSync(file, broken)
+          open()
+          expect(yield* asked(true)).toMatchObject({ name: "launch-me.mdx" })
+          writeFileSync(file, mended)
+          mend()
+          expect(yield* asked(false)).toBeNull()
+        }
+        expect(shown).toEqual([])
+      }),
+    )
+  })
+
   it("tells the window the engine's errors, and the file their places are told against", async () => {
     const runbook = path.join(folder, "refused.mdx")
     writeFileSync(runbook, "# Refused\n\n[click](javascript:alert(1))\n")
@@ -1016,69 +1085,40 @@ describe("a runbook a later launch names", () => {
     const one = path.join(folder, "one.mdx")
     writeFileSync(agents, "# The agent's\n")
     writeFileSync(one, "# One\n")
-    const sessions = await Effect.runPromise(
-      Effect.scoped(
+    const sessions = await asPerson(
+      { argument: FIXTURE, startedIn: folder },
+      (person, { later, launches, shown }) =>
         Effect.gen(function* () {
-          const protocol = yield* makeIpcServerProtocol({
-            contents,
-            page: PAGE,
-            log: (line) => logged.push(line),
-          })
-          contents.navigate()
-          const waiting = yield* makeLaterLaunches()
-          const shown: string[] = []
-          const launches = launchesOf({ argument: FIXTURE, startedIn: folder }, waiting, shown)
-          return yield* Effect.gen(function* () {
-            yield* Effect.forkScoped(serveLaunch(protocol, launches))
-            const person = yield* makeInProcessClient("person")
-            const listed = Effect.map(person.ListSessions(), (all) => all.map((s) => s.path))
-            while ((yield* listed).length === 0) yield* Effect.sleep(5)
-            yield* person.ChangeSettings({ changes: { agentAccess: true } })
-            yield* (yield* makeInProcessClient("agent")).OpenSession({ path: agents })
-            waitToOpen(waiting, { argument: one, startedIn: folder, inPlace: true }, launches.log)
-            yield* until(() => shown.length === 1)
-            yield* settle
-            return yield* listed
-          }).pipe(Effect.provide(launchEngine()))
+          const listed = Effect.map(person.ListSessions(), (all) => all.map((s) => s.path))
+          while ((yield* listed).length === 0) yield* Effect.sleep(5)
+          yield* person.ChangeSettings({ changes: { agentAccess: true } })
+          yield* (yield* makeInProcessClient("agent")).OpenSession({ path: agents })
+          waitToOpen(later, { argument: one, startedIn: folder, inPlace: true }, launches.log)
+          yield* until(() => shown.length === 1)
+          yield* settle
+          return yield* listed
         }),
-      ).pipe(Effect.timeout("5 seconds")),
     )
     expect(sessions).toEqual([agents, one])
     expect(logged).toEqual([])
   })
 
   const resumeSaved = (resume: (saved: SessionId) => Launch) =>
-    Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const protocol = yield* makeIpcServerProtocol({
-            contents,
-            page: PAGE,
-            log: (line) => logged.push(line),
-          })
-          contents.navigate()
-          const waiting = yield* makeLaterLaunches()
-          const shown: string[] = []
-          const launches = withNoPage(
-            launchesOf({ argument: FIXTURE, startedIn: folder }, waiting, shown),
-          )
-          return yield* Effect.gen(function* () {
-            yield* Effect.forkScoped(serveLaunch(protocol, launches))
-            const person = yield* makeInProcessClient("person")
-            const listed = Effect.map(person.ListSessions(), (all) => all.map((s) => s.path))
-            while ((yield* listed).length === 0) yield* Effect.sleep(5)
-            const other = path.join(folder, "other.mdx")
-            writeFileSync(other, "# Other\n")
-            const opened = yield* person.OpenSession({ path: other })
-            if (opened._tag !== "Opened") throw new Error("The runbook did not open.")
-            yield* person.CloseSession({ session: opened.session.session })
-            waitToOpen(waiting, resume(opened.session.session), launches.log)
-            yield* until(() => shown.length === 1 || told.length === 1)
-            yield* settle
-            return { sessions: yield* listed, shown: [...shown] }
-          }).pipe(Effect.provide(launchEngine()))
-        }),
-      ).pipe(Effect.timeout("5 seconds")),
+    asPerson({ argument: FIXTURE, startedIn: folder }, (person, { later, launches, shown }) =>
+      Effect.gen(function* () {
+        withNoPage(launches)
+        const listed = Effect.map(person.ListSessions(), (all) => all.map((s) => s.path))
+        while ((yield* listed).length === 0) yield* Effect.sleep(5)
+        const other = path.join(folder, "other.mdx")
+        writeFileSync(other, "# Other\n")
+        const opened = yield* person.OpenSession({ path: other })
+        if (opened._tag !== "Opened") throw new Error("The runbook did not open.")
+        yield* person.CloseSession({ session: opened.session.session })
+        waitToOpen(later, resume(opened.session.session), launches.log)
+        yield* until(() => shown.length === 1 || told.length === 1)
+        yield* settle
+        return { sessions: yield* listed, shown: [...shown] }
+      }),
     )
 
   it("resumes the saved session a launch names, in place of the runbook shown, which closes", async () => {
@@ -1090,6 +1130,28 @@ describe("a runbook a later launch names", () => {
     expect(sessions).toEqual([path.join(folder, "other.mdx")])
     expect(shown).toEqual(["shown"])
     expect(logged).toEqual([])
+  })
+
+  it("keeps the runbook shown, and one notice of the errors, when the saved session's runbook has one by now", async () => {
+    const saved = path.join(folder, "other.mdx")
+    const { sessions, shown } = await resumeSaved((id) => {
+      writeFileSync(saved, "# Other\n\n[click](javascript:alert(1))\n")
+      return {
+        session: { id, name: "brave-badger", path: saved },
+        startedIn: undefined,
+        inPlace: true,
+      }
+    })
+    expect(sessions).toEqual([path.join(FIXTURE, "runbook.mdx")])
+    expect(shown).toEqual([])
+    expect(kept).toMatchObject([
+      {
+        name: "other.mdx",
+        runbook: saved,
+        reason: { _tag: "Invalid", count: 1 },
+        retry: "offered",
+      },
+    ])
   })
 
   it("says in a box that a session it names is no longer saved, and keeps the runbook shown", async () => {
@@ -1238,7 +1300,11 @@ describe("a runbook a later launch names", () => {
   it.each([
     ["list items", `# T\n\n${"- a\n".repeat(5_001)}`, "Split the runbook"],
     ["link, emphasis and table characters", `# T\n\n${"*a ".repeat(3_001)}`, "Split the runbook"],
-    ["expressions", `<Run id="a" args={[\n${"1,\n".repeat(16_000)}1]} />\n`, "Move the values"],
+    [
+      "expressions",
+      `<Run id="a" args={[\n${"1,\n".repeat(16_000)}1]} />\n`,
+      "Move the values of the `{...}` expressions up to here into a file a block names.",
+    ],
     ["levels of quotes", `# T\n\n${"> ".repeat(101)}x\n`, "Flatten the runbook"],
     [
       "levels of brackets in an expression",
@@ -1369,10 +1435,22 @@ describe("a runbook a later launch names", () => {
   it("says in a box, too, why the file the app starts with isn't a runbook", async () => {
     const notes = path.join(folder, "todo.txt")
     writeFileSync(notes, "# Todo\n")
-    const { sessions } = await serveLater(notes, [], () => told.length === 1)
+    const empty = path.join(folder, "empty")
+    mkdirSync(empty)
+    const other = path.join(folder, "notes.txt")
+    writeFileSync(other, "# Notes\n")
+    const { sessions } = await serveLater(
+      notes,
+      [empty, other].map((argument) => ({ argument, startedIn: folder, launchedFrom: folder })),
+      () => told.length === 3,
+    )
     expect(sessions).toEqual([])
-    expect(told).toEqual([refusal(notes)])
-    expect(kept[0]).toMatchObject({ reason: { _tag: "NotARunbook" }, retry: "none" })
+    expect(told).toEqual([refusal(notes), expect.anything(), refusal(other)])
+    expect(kept).toMatchObject([
+      { name: "todo.txt", from: notes, reason: { _tag: "NotARunbook" }, retry: "none" },
+      { name: "empty", reason: { _tag: "NoRunbookInFolder" } },
+      { name: "notes.txt" },
+    ])
   })
 
   it("refuses the first of several dropped files that isn't a runbook, and says only that one was tried", async () => {
@@ -1486,6 +1564,7 @@ describe("a runbook a later launch names", () => {
           "There is no file or folder there.\nRunbooks opens one runbook at a time, so it tried only the first of the 2 files dropped.",
       },
     ])
+    expect(kept.at(-1)).toMatchObject({ dropped: 2 })
   })
 
   it("is refused past the launches already waiting, and main says so without its credentials", async () => {
@@ -1564,11 +1643,59 @@ describe("the session a launch shows", () => {
     expect(logged).toEqual([])
   })
 
+  it("still opens a saved session of a file that isn't named as a runbook, however it is asked for", async () => {
+    const todo = path.join(folder, "todo.txt")
+    writeFileSync(todo, "# Water the plants\n")
+    const saved = await asPerson({ startedIn: folder, launchedFrom: "/work/elsewhere" }, (person) =>
+      Effect.gen(function* () {
+        yield* person.LaunchRunbook({ path: todo, launchedFrom: folder, watch: "notice" })
+        return (yield* person.ListSavedSessions({})).sessions
+      }),
+    )
+    expect(saved).toMatchObject([{ path: todo, runbookFound: true }])
+    expect(recentSessionsOf(saved)).toEqual(saved)
+    const { session, name } = saved[0]!
+    for (const launch of [
+      { startedIn: folder, launchedFrom: folder },
+      { session: { id: session, name, path: todo }, startedIn: undefined },
+    ])
+      expect((await startApp(launch)).sessions).toEqual([{ session, file: todo }])
+    const again = await asPerson({ startedIn: folder, launchedFrom: "/work/elsewhere" }, (person) =>
+      Effect.gen(function* () {
+        const resumed = yield* person.ResumeSession({ session })
+        const reset = yield* person.ResetSession({ session })
+        return { resumed, reset, open: yield* person.ListSessions() }
+      }),
+    )
+    expect(again.resumed._tag).toBe("Opened")
+    expect(again.reset._tag).toBe("Opened")
+    expect(again.open.map(({ path: file }) => file)).toEqual([todo])
+    expect(again.open[0]?.session).not.toBe(session)
+    expect([told, logged, kept]).toEqual([[], [], []])
+  })
+
   it("shows the welcome screen, and says nothing, when no session was launched from its folder", async () => {
     await startApp({ argument: FIXTURE, startedIn: folder, launchedFrom: "/work/infra" })
     const { sessions } = await startApp({ startedIn: folder, launchedFrom: "/work/elsewhere" })
     expect(sessions).toEqual([])
     expect(logged).toEqual([])
+  })
+
+  it("opens no session, and says why, when the runbook of the one launched from its folder has an error by now", async () => {
+    const file = one()
+    await startApp({ argument: file, startedIn: folder, launchedFrom: "/work/infra" })
+    writeFileSync(file, "# One\n\n[click](javascript:alert(1))\n")
+    const { sessions } = await startApp({ startedIn: folder, launchedFrom: "/work/infra" })
+    expect(sessions).toEqual([])
+    expect(kept).toMatchObject([
+      {
+        name: "one.mdx",
+        from: file,
+        runbook: file,
+        reason: { _tag: "Invalid", count: 1 },
+        retry: "offered",
+      },
+    ])
   })
 
   it("resumes, for a later launch, the session launched from its folder and shows it, and leaves one already open as it is", async () => {

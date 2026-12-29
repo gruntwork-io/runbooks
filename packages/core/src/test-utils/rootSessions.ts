@@ -55,7 +55,7 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       }),
       children: { kind: "none" },
       references: { repository: "repository" },
-      effects: ["files"],
+      effects: ["files", "process"],
       outputs: () => ({}),
       paths: (p) => ({ target: { root: p.root, path: p.path } }),
       run: (p, input) => note(p.label)(input),

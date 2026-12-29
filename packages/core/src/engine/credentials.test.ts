@@ -5420,6 +5420,17 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
     expect(argsOf("git", "targets")).toEqual([["host", Option.none(), Option.none()]])
   })
 
+  it("lists the form's targets in a block that looks in no source, which offers to sign in and says nothing of finding none", async () => {
+    await withCloud('<GitLogin id="git" form />', { git: formGit() }, (rb) =>
+      Effect.gen(function* () {
+        const signedOut = yield* rb.until("git", "SignedOut")
+        expect(signedOut).toMatchObject({ choices: [{ level: FORM_HOST, options: HOSTS }] })
+        expect(signedOut).not.toHaveProperty("nothingFound")
+        expect((yield* credentialOf(rb, "git")).credentialActions).toEqual(["SignIn"])
+      }),
+    )
+  })
+
   it("asks no level in the form that the block pins or gives no look for, that is chosen after sign-in, or that follows a level it does not pin", async () => {
     const cases: ReadonlyArray<readonly [string, ReadonlyArray<Level>]> = [
       ['<GitLogin id="git" detect form host="gitlab.com" />', [FORM_HOST]],
@@ -6021,11 +6032,9 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
             _tag: "Accepted",
           })
           yield* rb.until("git", "Detecting")
-          expect(hostsOf(yield* rb.until("git", "SignedOut"))).toEqual([
-            "github.com",
-            "gitlab.com",
-            LATER.id,
-          ])
+          const again = yield* rb.until("git", "SignedOut")
+          expect(again).toMatchObject({ nothingFound: true })
+          expect(hostsOf(again)).toEqual(["github.com", "gitlab.com", LATER.id])
         }),
       )
       expect(pinsOfDetect()).toEqual([{}, {}])

@@ -642,9 +642,12 @@ describe("a task's next files", () => {
         yield* TestClock.adjust(249)
         yield* settle
         const justBefore = renders()
+        yield* rb.set({ main: "four" })
+        yield* settle
         yield* TestClock.adjust(1)
         yield* settle
         expect([atOnce, justBefore, renders()]).toEqual([1, 1, 2])
+        expect((yield* rb.state)?._tag).toBe("Rendered")
       }),
       {},
       undefined,
@@ -3360,6 +3363,7 @@ describe("auto-accept", () => {
       Effect.gen(function* () {
         const rb = yield* opened()
         const next = yield* settled(rb)
+        yield* Effect.sleep("300 millis")
         expect([yield* rb.read("main.txt"), next.total, yield* rb.runs]).toEqual(["one\n", 1, 0])
         yield* rb.set({ extra: "e" })
         const after = yield* settled(rb, yield* rb.state)
@@ -4474,6 +4478,23 @@ describe("auto-accept", () => {
             ["mine\n", "g\n", 3],
             [[["main.txt", "changed", "kept"]], undefined, 1, undefined],
           ])
+          yield* rb.write("extra.txt", "mine too\n")
+          yield* rb.write("main.txt", "mine again\n")
+          yield* rb.set({ extra: "h" })
+          const both = yield* settled(rb, yield* rb.state)
+          yield* rb.keep(both.version, ["main.txt"])
+          expect([marks(yield* settled(rb)), yield* rb.read("extra.txt")]).toEqual([
+            [
+              [
+                ["extra.txt", "changed", "held"],
+                ["main.txt", "changed", "kept"],
+              ],
+              1,
+              1,
+              undefined,
+            ],
+            "mine too\n",
+          ])
         }),
         ON,
       )
@@ -5010,6 +5031,31 @@ describe("auto-accept", () => {
         )
       },
     )
+
+    it("writes a file a person deleted again on their Accept, with the new input, and then nothing waits", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.set({ extra: "e" })
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          yield* rb.remove("extra.txt")
+          yield* rb.set({ extra: "edge" })
+          const held = yield* settled(rb, yield* rb.state)
+          expect(marks(held)).toEqual([[["extra.txt", "deleted", "held"]], 1, undefined, undefined])
+          expect((yield* rb.accept(held.version, ["extra.txt"]))._tag).toBe("Started")
+          yield* rb.wait
+          const after = yield* rb.rendered()
+          expect([yield* rb.read("extra.txt"), marks(after)]).toEqual([
+            "edge\n",
+            [[], undefined, undefined, undefined],
+          ])
+        }),
+        { autoAccept: true, editedFiles: "ask" },
+      )
+    })
 
     it("lists every file as a plain create once the whole output folder is gone, holding none, and the files the block wrote in a removed folder inside it as deleted", async () => {
       await withEngine(

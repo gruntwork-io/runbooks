@@ -753,13 +753,14 @@ describe("a run's env values", () => {
   it("fill in each {{ }} from the forms the block reads and the outputs it names", async () => {
     const runbook = [
       CONFIG,
-      `<Script id="s" label="s" writesOutput={["k=it's"]} declares={["k"]} />`,
+      `<Script id="s" label="s" writesOutput={["k=it's", "t={{ .inputs.region }}"]} declares={["k", "t"]} />`,
       [
         '<Run id="c" command="c" inputsId={["config"]} env={{',
         '  REGION: "{{ .inputs.region }}",',
         '  COUNT: "{{ .inputs.count }}",',
         '  ENV: "{{ .inputs.tags.env }}",',
         '  URL: "s3://{{ .outputs.s.k }}/logs",',
+        '  TEXT: "{{ .outputs.s.t }}",',
         "  FORMAT: '{{ \"{{\" }}.Names}}',",
         '  TRIMMED: "a  {{- .inputs.count -}}  b",',
         "}} />",
@@ -774,6 +775,7 @@ describe("a run's env values", () => {
           COUNT: "3",
           ENV: "prod",
           URL: "s3://it's/logs",
+          TEXT: "{{ .inputs.region }}",
           FORMAT: "{{.Names}}",
           TRIMMED: "a3b",
         })

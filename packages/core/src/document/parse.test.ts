@@ -612,6 +612,8 @@ describe("parseRunbook", () => {
       props: { open: true },
     })
     expect(JSON.stringify(details)).toContain('"value":"and more"')
+    const [own] = parsed('{"An expression, shown as its text."}').tree.children ?? []
+    expect(own).toEqual({ type: "text", value: "An expression, shown as its text." })
     expect(JSON.stringify(doc.tree)).not.toContain("position")
   })
 
@@ -751,6 +753,9 @@ describe("parseRunbook", () => {
       const [bad] = errors('<Run id="c" args="x" />')
       expect(bad?.location).toMatchObject({ block: { tag: "Run", id: "c" }, prop: "args" })
       expect(bad?.received).toBe("text")
+
+      const [left] = errors('<Clone id="g" />')
+      expect(left?.location).toMatchObject({ block: { tag: "Clone", id: "g" }, prop: "url" })
     })
 
     it("refuses an id, a reference or an *AuthId that is not letters, digits, `-` and `_`", () => {
@@ -3791,11 +3796,11 @@ describe("parseRunbook", () => {
     })
 
     it("names the sign-in as it is written, when it is an alias or in front of the block", () => {
-      const [warning] = unnamed(`${CLONE}\n\n<GitHubLogin id="gh_auth" />`)
+      const [warning] = unnamed(`${CLONE}\n\n<GitHubLogin id="gh-auth" />`)
       expect(warning?.location.span.start.line).toBe(1)
-      expect(warning?.message).toContain('<GitHubLogin id="gh_auth">')
+      expect(warning?.message).toContain('<GitHubLogin id="gh-auth">')
       expect(warning?.message).toContain(
-        'Add gitAuthId="gh_auth" to name it; the block then waits for it to sign in.',
+        'Add gitAuthId="gh-auth" to name it; the block then waits for it to sign in.',
       )
     })
 

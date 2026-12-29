@@ -121,4 +121,9 @@ describe("placeBeforeShow elsewhere", () => {
       expect(window.bounds).toEqual({ ...INSIDE, x: 0 })
       expect(window.minimum).toEqual([MINIMUM.width, MINIMUM.height])
     })
+
+  it("makes a window saved under the minimum size the least size, where it was", () => {
+    const { window } = placedWindow("linux", { x: 100, y: 100, width: 500, height: 300 })
+    expect(window.bounds).toEqual({ x: 100, y: 100, width: 1024, height: 600 })
+  })
 })

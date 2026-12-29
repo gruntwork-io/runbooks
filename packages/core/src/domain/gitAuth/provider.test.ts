@@ -905,16 +905,16 @@ describe("the git provider's detection", () => {
 describe("the git provider's sign-in", () => {
   it("signs in with a token at the host it is pinned to, and env gives the token, the user and the host", async () => {
     const { provider, seen } = await open()
-    const at = pins({ provider: "github", host: "ghes.example.com" })
+    const at = pins({ provider: "github", host: "ghes.example.com:8443" })
     expect(await kindOf(signInWith(provider, "pat", { token: " fake-ghes-token-0001 " }, at))).toBe(
       "succeeded",
     )
-    expect(seen.checks).toEqual([["github", "ghes.example.com", "fake-ghes-token-0001"]])
+    expect(seen.checks).toEqual([["github", "ghes.example.com:8443", "fake-ghes-token-0001"]])
     expect(await envOf(provider)).toEqual({
       GITHUB_TOKEN: ["fake-ghes-token-0001", "sensitive", "env"],
       GITHUB_USER: ["hubber", "shown", "env+output"],
-      GITHUB_HOST: ["ghes.example.com", "shown", "env+output"],
-      GH_HOST: ["ghes.example.com", "shown", "env"],
+      GITHUB_HOST: ["ghes.example.com:8443", "shown", "env+output"],
+      GH_HOST: ["ghes.example.com:8443", "shown", "env"],
       GH_ENTERPRISE_TOKEN: ["fake-ghes-token-0001", "sensitive", "env"],
       GIT_PROVIDER: ["github", "shown", "output"],
     })
@@ -1479,6 +1479,9 @@ describe("a host typed at the host level", () => {
     expect(await found(provider, [CLI], pins({ provider: "gitlab" }))).toMatchObject({
       host: "https://gitlab.com",
     })
+    expect(await signedInAt(provider, "gitlab", "gitlab.com", "fake-scoped-token-0001")).toBe(
+      "succeeded",
+    )
     expect(await signedInAt(provider, "gitlab", "gitlab.acme.dev", "fake-scoped-token-0001")).toBe(
       "succeeded",
     )
@@ -1488,6 +1491,7 @@ describe("a host typed at the host level", () => {
     expect(seen.cli).toEqual([["gitlab", "gitlab.com"]])
     expect(seen.checks).toEqual([
       ["gitlab", "https://gitlab.com", "fake-gitlab-token-0001"],
+      ["gitlab", "https://gitlab.com", "fake-scoped-token-0001"],
       ["gitlab", "https://gitlab.acme.dev", "fake-scoped-token-0001"],
       ["github", "ghes.acme.dev", "fake-ghes-token-0001"],
     ])

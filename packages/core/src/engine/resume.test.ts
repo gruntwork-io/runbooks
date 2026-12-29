@@ -929,6 +929,10 @@ describe("resuming a session", () => {
           opened: yield* engine.openSession({ path: RUNBOOK }),
           resumed: yield* engine.resumeSession({ session: first }),
           saved: (yield* engine.listSavedSessions({})).sessions.map(({ session }) => session),
+          mended: yield* Effect.suspend(() => {
+            on.files[RUNBOOK] = FORM_AND_DEPLOY
+            return engine.resumeSession({ session: first })
+          }),
         }
       }),
     )
@@ -944,6 +948,7 @@ describe("resuming a session", () => {
     expect(after.opened).toMatchObject(refused)
     expect(after.resumed).toMatchObject(refused)
     expect(after.saved).toEqual([first])
+    expect(after.mended._tag).toBe("Opened")
     expect(on.database.sessions()).toHaveLength(1)
   })
 
@@ -3629,6 +3634,19 @@ describe("a launch", () => {
       open: 2,
     })
     expect(foldersOf(on)).toEqual({ [infra]: "/work/infra", [app]: "/work/app" })
+  })
+
+  it("opens the runbook a launch names, though its folder last launched another, which keeps its session", async () => {
+    const on = machine(FORM, { [OTHER_RUNBOOK]: FORM })
+    const from = (path: string) =>
+      start(
+        on,
+        Effect.map(launched({ path, launchedFrom: "/work/infra" }), (view) => view.session),
+      )
+    const first = await from(RUNBOOK)
+    const other = await from(OTHER_RUNBOOK)
+    expect(on.database.sessions().find(({ id }) => id === other)?.runbook).toBe(OTHER_RUNBOOK)
+    expect(await from(RUNBOOK)).toBe(first)
   })
 
   it("with no runbook, shows the folder's session when it is open behind others", async () => {
@@ -6400,14 +6418,22 @@ describe("retention", () => {
   })
 
   it("answers RowKept when the database can't delete the row, and deletes it when asked again", async () => {
-    const on = machine(FORM)
-    const row = await leftAlone(on)
+    const on = machine(FORM_AND_DEPLOY)
+    const id = await start(on, fillAndDeploy)
     const trash = trashOn(on)
     on.database.failing.add("deleteSession")
-    expect(await deleting(on, row.id, trash.layer)).toEqual({ _tag: "RowKept" })
-    expect(on.database.sessions().map(({ id }) => id)).toEqual([row.id])
+    expect(await deleting(on, id, trash.layer)).toEqual({ _tag: "RowKept" })
+    expect(on.database.sessions().map((row) => row.id)).toEqual([id])
     on.database.failing.clear()
-    expect(await deleting(on, row.id, trash.layer)).toEqual({ _tag: "Deleted" })
+    const broughtBack = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return [rb.view.session, (yield* rb.task("deploy")).status?._tag]
+      }),
+    )
+    expect(broughtBack).toEqual([id, "Done"])
+    expect(await deleting(on, id, trash.layer)).toEqual({ _tag: "Deleted" })
     expect(on.database.sessions()).toEqual([])
   })
 
@@ -8336,6 +8362,9 @@ describe("what a session the app cannot encrypt deletes", () => {
     ])
     expect(locked.view.resumed?.unsaved).toBeUndefined()
     expect(rows(on)).toEqual(EVERY)
+    const fresh = machine(STEPS)
+    const untrusted = await start(fresh, open, LOCKED)
+    expect(untrusted.view.notSaved?.unencrypted).toBe(true)
 
     const after = await reopened(on)
     expect(after.notSaved).toBeUndefined()
@@ -8358,6 +8387,38 @@ describe("what a session the app cannot encrypt deletes", () => {
     expect(after.other.status?._tag).toBe("Done")
     expect(after.form.status?._tag).toBe("Done")
     expect((await reopened(on)).resumed?.unsaved).toBeUndefined()
+  })
+
+  it("keeps a step done while progress isn't saved on a session that goes behind another and comes back", async () => {
+    const other = "/rb/other/runbook.mdx"
+    const on = machine(STEPS, { [other]: FORM })
+    await start(
+      on,
+      Effect.flatMap(open, (rb) => Effect.andThen(rb.trust, rb.run("deploy"))),
+    )
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("deploy")
+        yield* engine.openSession({ path: other })
+        const { session } = rb.view
+        const back = yield* engine.resumeSession({ session })
+        const asked = yield* engine.getSession({ session })
+        const deploy = yield* rb.task("deploy")
+        return {
+          deploy: [deploy.status?._tag, deploy.log?.lines.map(({ text }) => text)],
+          notSaved: [
+            back._tag === "Opened" ? back.session.notSaved?.unencrypted : back._tag,
+            asked.notSaved?.unencrypted,
+          ],
+        }
+      }),
+      LOCKED,
+    )
+    expect(found).toEqual({ deploy: ["Done", ["deploying"]], notSaved: [true, true] })
   })
 
   it("still tells a person why a step was reset after an agent opened the session first", async () => {
@@ -9311,6 +9372,59 @@ describe("what a list of saved sessions shows of each", () => {
     expect(inClear(on.database, "Launch")).toBe(false)
     expect(await closedList(on)).toEqual(atFirst.after)
     expect(await start(on, listed(false))).toEqual([{}])
+  })
+
+  it("counts in a part only while it is shown, never a step that can't run as done, and starts over with the session", async () => {
+    const pick = [
+      '<Publisher id="pick" outputs={{ show: "show" }}>',
+      "```yaml",
+      "- name: show",
+      "  type: string",
+      "  default: shown",
+      "```",
+      "</Publisher>",
+    ].join("\n")
+    const part = '<Run id="one" command="deploy" />\n\n<Run id="two" command="deploy" />'
+    const on = machine(
+      [
+        FORM,
+        pick,
+        `<When of="pick" key="show" is={["shown"]} whenUnknown="hide">\n\n${part}\n\n</When>`,
+        '<Run id="gone" path="gone.sh" />',
+      ].join("\n\n"),
+    )
+    const counts = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const now = Effect.andThen(
+          settle,
+          Effect.map(listed(false), (sessions) => {
+            const { done, total, cantRun } = sessions.find((each) => each.progress)?.progress ?? {}
+            return [done, total, cantRun]
+          }),
+        )
+        const untrusted = yield* now
+        yield* rb.trust
+        const atFirst = yield* now
+        for (const block of ["form", "pick", "one"]) yield* rb.run(block)
+        const shown = yield* now
+        yield* rb.set("pick", { show: "no" })
+        yield* rb.run("pick")
+        const hidden = yield* now
+        yield* engine.resetSession({ session: rb.view.session })
+        const reset = yield* now
+        return { untrusted, atFirst, shown, hidden, reset }
+      }),
+    )
+    expect(counts).toEqual({
+      untrusted: [0, 3, 1],
+      atFirst: [0, 3, 1],
+      shown: [3, 5, 1],
+      hidden: [2, 3, 1],
+      reset: [0, 3, 1],
+    })
   })
 
   it("is written again only when it has changed", async () => {
