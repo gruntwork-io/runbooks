@@ -256,7 +256,7 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "starts a rerun after a cancel mid-run with a log of its own: none of the cancelled run's lines",
   ),
   of(["ShowWhen"])(["window"], "e2e/links.spec.ts", "follow the parts as they show and hide"),
-  of(["DirPicker", "Template", "GitLabMergeRequest"])(
+  of(["DirPicker", "Template", "GitLabMergeRequest", "GitHubPullRequest"])(
     ["window"],
     "e2e/template-inline.spec.ts",
     "renders each file once trusted, again as the form's values change, and writes one only on Generate",

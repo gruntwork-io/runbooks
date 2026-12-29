@@ -31,6 +31,8 @@ Shown until the side is another one.
 <GitPullRequest id="pr" title="Open a pull request" repository="infra" />
 
 <GitLabMergeRequest id="mr" title="Open a merge request" repository="infra" />
+
+<GitHubPullRequest id="ghpr" title="Open a GitHub pull request" repository="infra" />
 `
 
 test.describe("TemplateInline in the window", () => {
@@ -50,6 +52,11 @@ test.describe("TemplateInline in the window", () => {
       ).toBeVisible()
       await expect(drawn("pr").getByRole("textbox", { name: "PR Title" })).toBeVisible()
       await expect(drawn("mr").getByRole("textbox", { name: "MR Title" })).toBeVisible()
+      await expect(
+        page
+          .getByRole("region", { name: "<GitHubPullRequest> block" })
+          .getByRole("textbox", { name: "PR Title" }),
+      ).toBeVisible()
       await expect(page.getByText("Shown until the side is another one.")).toBeVisible()
       const [shown, generated] = [
         page.locator(".template-inline").first(),
@@ -101,6 +108,9 @@ test.describe("TemplateInline in the window", () => {
       expect(fs.readFileSync(path.join(userDataDir, module), "utf8")).toContain(
         'Name        = "main"',
       )
+
+      await drawn("folder").getByRole("combobox", { name: "Folder" }).selectOption("templates")
+      await expect(drawn("folder").getByRole("textbox", { name: "Path" })).toHaveValue("templates")
     },
   )
 })

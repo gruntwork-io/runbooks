@@ -90,7 +90,10 @@ export const INTERACTION_TEXT: {
   chapters: { head: "Chapters", means: "It works inside a chapter, or is the chapter." },
   cli: { head: "CLI", means: "`runbooks test` runs it in a fixture." },
   mcp: { head: "MCP", means: "An agent drives it through `runbooks mcp` in a fixture." },
-  window: { head: "Window", means: "The window drives it in a fixture, or an e2e spec does." },
+  window: {
+    head: "Window",
+    means: "The window drives it in a fixture, or an e2e spec drives or draws it.",
+  },
 }
 
 const referenceCapabilities = (block: AnyBlock): ReadonlyArray<unknown> =>

@@ -137,7 +137,6 @@ const ONLY_BY_TOY_OR_ALIAS: Readonly<Record<string, ReadonlyArray<Interaction>>>
     "chapters",
     "cli",
     "mcp",
-    "window",
   ],
   GitLabAuth: ["reads", "waits", "resetRerun", "reloadEdit", "trust"],
   GitLabMergeRequest: [
@@ -275,7 +274,7 @@ describe("the block coverage matrix's cells", () => {
   })
 
   it("lists no cell it did not list before: a fixture or ledger entry lost cannot be silenced by adding its cell", () => {
-    shrinkOnly(Object.values(ONLY_BY_TOY_OR_ALIAS).flat(), 50)
+    shrinkOnly(Object.values(ONLY_BY_TOY_OR_ALIAS).flat(), 49)
   })
 
   it("covers an alias's cell as the block it names, whatever order the tags sort in, and by its own test where it has one", () => {
