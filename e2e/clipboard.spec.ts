@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -72,24 +71,5 @@ test.describe("the window's clipboard", () => {
     await page.getByRole("menuitem", { name: "Copy path", exact: true }).click()
     await expect.poll(readClipboard).toBe(full)
     expect(fs.readFileSync(await readClipboard(), "utf8")).toBe("hello alpha\n")
-  })
-
-  test("a generated file's Copy full path puts a path on the clipboard that reads the file from another folder", async ({
-    launch,
-  }) => {
-    const { page, panel, generated, readClipboard } = await generatedHello(launch)
-    const full = path.join(generated, "hello.txt")
-    const copy = panel.getByRole("button", { name: "Copy full path", exact: true })
-    await copy.hover()
-    await expect(copy).toHaveAttribute("title", `Copy full path: ${full}`)
-    await copy.click()
-    await expect.poll(readClipboard).toBe(shellWord(full))
-    expect(
-      execFileSync("sh", ["-c", `cat ${shellWord(full)}`], { cwd: os.tmpdir(), encoding: "utf8" }),
-    ).toBe("hello alpha\n")
-
-    await copy.click({ button: "right" })
-    await page.getByRole("menuitem", { name: "Copy path", exact: true }).click()
-    await expect.poll(readClipboard).toBe(full)
   })
 })

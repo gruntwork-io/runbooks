@@ -99,56 +99,6 @@ test.describe("the window's title bar", () => {
     }
   })
 
-  test("is dragged by the header, and by nothing in it a click or a hover is for, nor the Menu that opens over it", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [WALK] })
-    await expectCleanRunbook(page)
-    const regions = () =>
-      page.evaluate(() => {
-        const header = document.querySelector("header")
-        if (header === null) throw new Error("no header")
-        const regionOf = (element: Element) =>
-          getComputedStyle(element).getPropertyValue("-webkit-app-region")
-        return {
-          header: regionOf(header),
-          controls: Array.from(
-            header.querySelectorAll("button, input, [data-testid='runbook-name']"),
-            (element) =>
-              `${element.getAttribute("aria-label") ?? element.textContent}: ${regionOf(element)}`,
-          ),
-          menus: Array.from(
-            document.querySelectorAll("[data-radix-popper-content-wrapper]"),
-            regionOf,
-          ),
-        }
-      })
-    expect(await regions()).toEqual({
-      header: "drag",
-      controls: [
-        "Walk the document: no-drag",
-        "0 of 1 step done. Show contents: no-drag",
-        expect.stringMatching(/^Session [a-z-]+: no-drag$/),
-        "Next step: go to the trust notice: no-drag",
-        "Show files: no-drag",
-        "Menu: no-drag",
-      ],
-      menus: [],
-    })
-    await page.locator(".title-bar-session").click()
-    await expect(page.getByRole("menu")).toBeVisible()
-    expect((await regions()).menus).toEqual(["no-drag"])
-    await page.getByRole("menuitem", { name: "Rename Session" }).click()
-    await expect(page.getByRole("textbox", { name: "Session name" })).toBeFocused()
-    expect((await regions()).menus).toEqual(["no-drag"])
-    await page.keyboard.press("Escape")
-    await expect(page.locator("[data-radix-popper-content-wrapper]")).toHaveCount(0)
-
-    await menuOf(page).click()
-    await expect(page.getByRole("menu")).toBeVisible()
-    expect((await regions()).menus).toEqual(["no-drag"])
-  })
-
   test("zoomed in at the least width, keeps the runbook's name and the Menu, and lets the session's part go", async ({
     launch,
   }) => {

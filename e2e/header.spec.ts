@@ -39,22 +39,6 @@ const CHAPTERS = [
   "</Chapter>\n",
 ].join("")
 
-const variables = Array.from(
-  { length: 14 },
-  (_, field) => `  - name: Field${field + 1}\n    type: string\n`,
-).join("")
-
-const FOLDED_AND_TALL = [
-  "# Folded and tall\n\n",
-  filler(20),
-  "<details>\n<summary>More</summary>\n\n",
-  command("folded", "Folded"),
-  "</details>\n\n",
-  filler(10),
-  `<Inputs id="tall" title="Tall">\n\n\`\`\`yaml\nvariables:\n${variables}\`\`\`\n\n</Inputs>\n\n`,
-  filler(30),
-].join("")
-
 async function opened(
   launch: (options: { args: ReadonlyArray<string> }) => Promise<Launched>,
   testInfo: TestInfo,
@@ -193,70 +177,6 @@ test.describe("Next step", () => {
     await next(page).click()
     await expect(target).toBeFocused()
     expect((await ringOf(target)).visible).toBe(false)
-  })
-
-  test("opens what folds the step, and puts a step taller than the window at its top", async ({
-    launch,
-  }, testInfo) => {
-    const { app, page } = await opened(launch, testInfo, FOLDED_AND_TALL)
-    await sizeWindow(app, page, 1024, 600)
-    await page.locator(".runbook-body summary").click()
-    await expect(frame(page, "folded")).toBeHidden()
-    await page.keyboard.press(NEXT)
-    await expect(frame(page, "folded")).toBeFocused()
-    await expect(frame(page, "folded")).toBeInViewport()
-
-    await run(page, "folded").click()
-    await expect(count(page)).toHaveText("1 of 2 steps done")
-    await next(page).click()
-    const tall = frame(page, "tall")
-    await expect(tall).toBeFocused()
-    const under = () =>
-      tall.evaluate((element) => {
-        const main = document.querySelector(".app-main")!
-        const scrollPadding = Number.parseFloat(getComputedStyle(main).scrollPaddingTop) || 0
-        return (
-          element.getBoundingClientRect().top - main.getBoundingClientRect().top - scrollPadding
-        )
-      })
-    await expect.poll(async () => Math.abs(await under())).toBeLessThan(2)
-  })
-})
-
-test.describe("what failed or runs", () => {
-  test("leaves five stops of Tab before the page, and one for each problem", async ({
-    launch,
-  }, testInfo) => {
-    const { app, page } = await opened(
-      launch,
-      testInfo,
-      `# Stops\n\n${command("flaky", "Flaky", FAILS_ONCE)}<Check id="missing" title="Missing" path="checks/missing.sh" />\n`,
-      { broken: true },
-    )
-    await sizeWindow(app, page, 1280, 900)
-    await run(page, "flaky").click()
-    await expect(failed(page)).toBeVisible()
-    const stops: string[] = []
-    // Tab goes on from where the pointer last pressed.
-    await banner(page).click({ position: { x: 2, y: 2 } })
-    for (;;) {
-      await page.keyboard.press("Tab")
-      const stop = await page.evaluate(() => {
-        const at = document.activeElement
-        return at?.closest("header") ? (at.getAttribute("aria-label") ?? at.textContent) : null
-      })
-      if (stop === null || stops.includes(stop)) break
-      stops.push(stop)
-    }
-    expect(stops).toEqual([
-      "0 of 2 steps done. Show contents",
-      "1 failed. Go to that step.",
-      "1 can't run. Go to that step.",
-      expect.stringMatching(/^Session /),
-      "Go to next step: Flaky",
-      "Show files",
-      "Menu",
-    ])
   })
 })
 

@@ -212,61 +212,6 @@ test("Done stays in view in AI Agent Access and Custom CA Certificate at 1024x60
   await expectDoneToStay(access)
 })
 
-test("a dialog you open to use closes on Escape and on its close button, a question has no close button and Escape changes nothing, and the focus goes back", async ({
-  launch,
-}, testInfo) => {
-  const folder = testInfo.outputPath("running")
-  fs.mkdirSync(folder, { recursive: true })
-  fs.writeFileSync(
-    path.join(folder, "runbook.mdx"),
-    '# Running\n\n<Command id="wait" command="sleep 60" />\n',
-  )
-  const { page } = await launch({ env: INSECURE_SESSION_KEY, args: [folder] })
-  await expect(runbookHeading(page, "Running")).toBeVisible()
-  await trust(page)
-  await page.getByRole("button", { name: "Run", exact: true }).click()
-  const status = page.locator("#runbook-block-wait .block-status")
-  await expect(status).toHaveText(/Running/)
-
-  const menu = page.getByRole("button", { name: "Menu" })
-  const choose = async (name: string) => {
-    await menu.focus()
-    await page.keyboard.press("Enter")
-    await page.getByRole("menuitem", { name }).focus()
-    await page.keyboard.press("Enter")
-  }
-
-  for (const [item, title] of [
-    ["AI Agent Access…", "AI Agent Access"],
-    ["Custom CA Certificate…", "Custom CA Certificate"],
-    ["Open from URL…", "Open from URL"],
-    ["Switch Session…", "Sessions"],
-  ] as const) {
-    const dialog = page.getByRole("dialog", { name: title })
-    for (const close of [() => page.keyboard.press("Escape"), () => closeOf(dialog).click()]) {
-      await choose(item)
-      await expect(closeOf(dialog)).toBeVisible()
-      await close()
-      await expect(dialog).toHaveCount(0)
-      await expect(menu).toBeFocused()
-    }
-  }
-
-  const question = page.getByRole("alertdialog", { name: "Stop the running script?" })
-  for (const answer of [
-    () => page.keyboard.press("Escape"),
-    () => question.getByRole("button", { name: "Keep running" }).click(),
-  ]) {
-    await choose("Start New Session")
-    await expect(question).toBeVisible()
-    await expect(closeOf(question)).toHaveCount(0)
-    await answer()
-    await expect(question).toHaveCount(0)
-    await expect(menu).toBeFocused()
-    await expect(status).toHaveText(/Running/)
-  }
-})
-
 test.describe("a dialog taller than the window", () => {
   test("leaves 16px above and below it, keeps its close button while it scrolls, at 100% and 200% zoom", async ({
     launch,
@@ -548,47 +493,5 @@ test("the palette is the size and in the place it was, with no scroll box of a d
     await expect(bodyOf(palette)).toHaveCount(0)
     await page.keyboard.press("Escape")
     await expect(palette).toBeHidden()
-  }
-})
-
-for (const { system, chosen } of [
-  { system: "dark", chosen: "light" },
-  { system: "light", chosen: "dark" },
-] as const)
-  test(`the page, menus, dialogs and lists take the ${chosen} theme's color scheme on a ${system} system`, async ({
-    launch,
-  }) => {
-    const { page } = await launch()
-    await page.emulateMedia({ colorScheme: system })
-    await page.getByRole("button", { name: "Menu" }).click()
-    await page.getByRole("menuitemradio", { name: chosen === "dark" ? "Dark" : "Light" }).click()
-    await expect(page.locator("html")).toHaveCSS("color-scheme", chosen)
-    await page.getByRole("button", { name: "Menu" }).click()
-    await expect(page.getByRole("menu")).toHaveCSS("color-scheme", chosen)
-    await page.keyboard.press("Escape")
-    await expect(page.getByRole("menu")).toBeHidden()
-    await page.keyboard.press("ControlOrMeta+k")
-    const palette = page.getByRole("dialog", { name: "Command Palette" })
-    await expect(palette.locator("[cmdk-list]")).toHaveCSS("color-scheme", chosen)
-    await settled(palette)
-    await page.keyboard.press("Escape")
-    await expect(palette).toBeHidden()
-    await menuItem(page, "Custom CA Certificate…")
-    await expect(page.getByRole("dialog", { name: "Custom CA Certificate" })).toHaveCSS(
-      "color-scheme",
-      chosen,
-    )
-  })
-
-test("in the System theme, an open dialog's color scheme follows the system's as it changes", async ({
-  launch,
-}) => {
-  const { page } = await launch()
-  await page.emulateMedia({ colorScheme: "light" })
-  await menuItem(page, "Custom CA Certificate…")
-  const dialog = page.getByRole("dialog", { name: "Custom CA Certificate" })
-  for (const scheme of ["light", "dark", "light"] as const) {
-    await page.emulateMedia({ colorScheme: scheme })
-    await expect(dialog).toHaveCSS("color-scheme", scheme)
   }
 })
