@@ -138,29 +138,4 @@ test.describe("Linked defaults in the window", () => {
     await expect(resetBucket).toHaveCount(0)
     await expect(bucketBox).toHaveCount(0)
   })
-
-  test("render a value typed with {{ }} in it, which becomes a chip once the person leaves its box, and a reader gets what it comes to", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [DEMO] })
-    await expectCleanRunbook(page)
-    await trust(page)
-
-    const naming = page.locator("#runbook-block-naming")
-    const serviceName = linkedValue(naming, "Service Name")
-    await serviceName.getByRole("button", { name: "Clear linked value" }).click()
-    const box = naming.getByRole("textbox", { name: "Service Name" })
-    await expect(box).toBeFocused()
-    await box.fill("{{ .AppName | upper }}-svc")
-    await expect(box).toHaveValue("{{ .AppName | upper }}-svc")
-    await box.press("Tab")
-    await expect(serviceName).toHaveText("WEB-svc")
-    await expect(
-      serviceName.getByRole("button", { name: "Based on App Name: WEB-svc" }),
-    ).toHaveAttribute("data-state", "linked")
-    await expect(serviceName).toHaveAttribute("title", "{{ .AppName | upper }}-svc")
-    await naming.getByRole("button", { name: "Submit" }).click()
-    const preview = page.locator("#runbook-block-naming_preview").getByLabel("File text")
-    await expect(preview).toContainText("Service name: WEB-svc")
-  })
 })

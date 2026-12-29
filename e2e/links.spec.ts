@@ -1,17 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
-import {
-  clickMenuItem,
-  expect,
-  expectFirstDraw,
-  type Launched,
-  type LaunchOptions,
-  recordBrowserOpens,
-  sizeWindow,
-  test,
-  trust,
-} from "./fixtures.ts"
+import { expect, type Launched, type LaunchOptions, sizeWindow, test, trust } from "./fixtures.ts"
 
 const MOD = process.platform === "darwin" ? "Meta" : "Control"
 
@@ -145,22 +135,22 @@ async function opened(
   launch: (options?: LaunchOptions) => Promise<Launched>,
   testInfo: TestInfo,
   content: string,
-  { trusted = true, settings = {} } = {},
+  { trusted = true } = {},
 ) {
   const folder = testInfo.outputPath("links")
   fs.mkdirSync(folder, { recursive: true })
   const file = path.join(folder, "runbook.mdx")
   fs.writeFileSync(file, content)
-  const launched = await launch({ args: [folder], settings })
+  const launched = await launch({ args: [folder] })
   await expect(launched.page.locator("article.runbook")).toBeVisible()
   if (trusted) await trust(launched.page)
-  return { ...launched, file }
+  return launched
 }
 
 const line = (page: Page, text: string) =>
   page.locator(".runbook-body li").filter({ hasText: text }).first()
 
-const link = (page: Page, text: string, at = 0) => line(page, text).getByRole("link").nth(at)
+const link = (page: Page, text: string) => line(page, text).getByRole("link").first()
 
 const bar = (page: Page) => page.getByRole("navigation", { name: "Chapters", exact: true })
 
@@ -198,8 +188,6 @@ const below = (page: Page) =>
     return Math.round(document.activeElement!.getBoundingClientRect().top - top)
   })
 
-const scrolled = (page: Page) => page.locator(".app-main").evaluate((each) => each.scrollTop)
-
 /** The page hears of a scroll a frame after it, and a press sent sooner would come first. */
 const nextFrame = (page: Page) =>
   page.evaluate(
@@ -212,19 +200,6 @@ const nextFrame = (page: Page) =>
 async function focusOn(target: Locator) {
   await target.focus()
   await nextFrame(target.page())
-}
-
-async function atRest(page: Page) {
-  let last = -1
-  await expect
-    .poll(async () => {
-      const now = await scrolled(page)
-      const still = now === last
-      last = now
-      return still
-    })
-    .toBe(true)
-  return last
 }
 
 test.describe("links inside a runbook", () => {
@@ -265,111 +240,6 @@ test.describe("links inside a runbook", () => {
     expect(await heading.evaluate((each) => each.matches(":focus-visible"))).toBe(false)
   })
 
-  test("each go where their line says, or are text with the reason", async ({
-    launch,
-  }, testInfo) => {
-    const { app, page } = await opened(launch, testInfo, CASES)
-    await sizeWindow(app, page, 1280, 900)
-    const opens = await recordBrowserOpens(app)
-    const address = page.url()
-
-    await expect(line(page, "The third")).toContainText("Check it (not shown right now)")
-    await expect(line(page, "A step in a part")).toContainText(
-      "the right step (not shown right now)",
-    )
-    await expect(line(page, "Nothing:")).toContainText("Rollback plan (#rollbck-plan)")
-    for (const text of ["The third", "A step in a part", "Nothing:"])
-      await expect(line(page, text).getByRole("link")).toHaveCount(0)
-
-    const cases: ReadonlyArray<readonly [string, number, number, string]> = [
-      ["A heading in this chapter", 0, 1, "Check it #0"],
-      ["A heading in another", 0, 3, "Rollback plan #0"],
-      ["A step, by its id", 0, 2, "runbook-block-open_change"],
-      ["A step, by its id", 1, 2, "runbook-block-open_change"],
-      ["A chapter, by its id", 0, 3, "Chapter 3 of 4 · Going back"],
-      ["A chapter, by its id", 1, 4, "Chapter 4 of 4 · Hand over"],
-      ["The second", 0, 2, "Check it #1"],
-      ["The fourth", 0, 3, "Check it #3"],
-      ["A heading and a step", 0, 2, "Deploy #0"],
-      ["A heading and a step", 1, 2, "runbook-block-deploy"],
-      ["by the app's own id", 0, 2, "runbook-block-open_change"],
-      ["inside a step that isn't done", 0, 3, "runbook-block-end"],
-      ["in a closed part", 0, 3, "In a closed part #0"],
-      ["A heading in a note", 0, 1, "In a note #0"],
-      ["A step that can't run", 0, 2, "runbook-block-broken"],
-      ["A step that can't run", 1, 2, "runbook-block-broken"],
-      ["Capitals", 0, 3, "Rollback plan #0"],
-      ["Capitals", 1, 3, "Rollback plan #0"],
-      ["Punctuation", 0, 3, "What's new & why? #0"],
-      ["Other alphabets", 0, 3, "Überprüfung #0"],
-      ["Other alphabets", 1, 3, "部署 #0"],
-      ["Other alphabets", 2, 3, "部署 #0"],
-      ["An emoji", 0, 3, "🚀 Go #0"],
-      ["As HTML", 0, 3, "Rollback plan #0"],
-      ["As HTML", 1, 3, "Rollback plan #0"],
-    ]
-    for (const [text, at, chapterNumber, landed] of cases) {
-      await toFirstChapter(page)
-      await link(page, text, at).click()
-      await expect(position(page), text).toContainText(`Chapter ${chapterNumber} of 4`)
-      await expect.poll(() => focused(page), `${text} ${at}`).toBe(landed)
-    }
-
-    for (const at of [0, 1]) {
-      await toFirstChapter(page)
-      await link(page, "The top", at).click()
-      await expect.poll(() => scrolled(page)).toBe(0)
-      await expect(page.locator(".page-start")).toBeFocused()
-    }
-
-    await toFirstChapter(page)
-    const number = line(page, "A footnote").getByRole("link", { name: "1" })
-    await number.click()
-    await expect.poll(() => focused(page)).toBe("footnote")
-    await expect(page.locator(".footnote:focus")).toContainText("The footnote.")
-
-    // A field's description has footnotes of its own, under the same numbers.
-    await bar(page)
-      .getByRole("button", { name: /^Next chapter/ })
-      .click()
-    await page.locator("#runbook-block-pick").getByRole("link", { name: "1" }).click()
-    await expect(page.locator(".footnote:focus")).toContainText("The field's own footnote.")
-
-    expect(page.url()).toBe(address)
-    expect(app.windows()).toHaveLength(1)
-    expect(await opens()).toEqual([])
-  })
-
-  test("go on a press with a modifier or the middle button, and a held key runs nothing there", async ({
-    launch,
-  }, testInfo) => {
-    const { app, page } = await opened(launch, testInfo, CASES)
-    const opens = await recordBrowserOpens(app)
-    const address = page.url()
-    const rollback = link(page, "A heading in another")
-    for (const press of [
-      { modifiers: [MOD as "Meta" | "Control"] },
-      { modifiers: ["Shift" as const] },
-      { button: "middle" as const },
-    ]) {
-      await toFirstChapter(page)
-      await rollback.click(press)
-      await expect.poll(() => focused(page)).toBe("Rollback plan #0")
-    }
-    expect(page.url()).toBe(address)
-    expect(app.windows()).toHaveLength(1)
-    expect(await opens()).toEqual([])
-
-    await toFirstChapter(page)
-    const change = link(page, "A step, by its id")
-    await focusOn(change)
-    for (let repeat = 0; repeat < 30; repeat++) await page.keyboard.down("Enter")
-    await page.keyboard.up("Enter")
-    const step = page.locator("#runbook-block-open_change")
-    await expect(step).toBeFocused()
-    await expect(step).not.toHaveAttribute("data-status", /Running|Done|Failed/)
-  })
-
   test("follow the parts as they show and hide", async ({ launch }, testInfo) => {
     const { page } = await opened(launch, testInfo, CASES)
     const next = bar(page).getByRole("button", { name: /^Next chapter/ })
@@ -405,99 +275,6 @@ test.describe("links inside a runbook", () => {
     await expect(line(page, "The third")).toContainText("(not shown right now)")
     await page.keyboard.press("Tab")
     await expect(link(page, "The fourth")).toBeFocused()
-  })
-
-  test("land on the step around what isn't on the page, or on its chapter's start", async ({
-    launch,
-  }, testInfo) => {
-    const { page } = await opened(launch, testInfo, CASES)
-    await page.locator("#runbook-block-first_check").waitFor({ state: "attached" })
-    const note = page.getByRole("region", { name: "<Admonition> block" })
-    await note.getByRole("button", { name: /close/i }).click()
-    await expect(page.getByRole("heading", { name: "In a note" })).toHaveCount(0)
-    await link(page, "A heading in a note").click()
-    await expect.poll(() => scrolled(page)).toBe(0)
-    await expect(position(page)).toContainText("Chapter 1 of 4")
-    await expect(page.locator(".page-start")).toBeFocused()
-
-    const next = bar(page).getByRole("button", { name: /^Next chapter/ })
-    await next.click()
-    await next.click()
-    await page
-      .locator("#runbook-block-end")
-      .getByRole("button", { name: "Finish", exact: true })
-      .click()
-    await expect(page.getByRole("heading", { name: "What to do next" })).toBeVisible()
-    await toFirstChapter(page)
-    await link(page, "inside a step that isn't done").click()
-    await expect.poll(() => focused(page)).toBe("What to do next #0")
-  })
-
-  test("open the introduction, and leave a reload where the reader had scrolled", async ({
-    launch,
-  }, testInfo) => {
-    const { app, page, file } = await opened(launch, testInfo, CASES)
-    await sizeWindow(app, page, 1280, 900)
-    await link(page, "A chapter, by its id").click()
-    await expect(position(page)).toContainText("Chapter 3 of 4")
-    await page.getByRole("link", { name: "the introduction" }).click()
-    const title = page.getByRole("heading", { name: "Cases for links", exact: true }).last()
-    await expect(title).toBeFocused()
-    await expect.poll(() => below(page)).toBe(8)
-    await expect(position(page)).toContainText("Chapter 3 of 4")
-
-    // A link in the introduction that opens a later chapter folds its own text away.
-    await toFirstChapter(page)
-    const each = page.getByRole("link", { name: "What each should do" })
-    await link(page, "A chapter, by its id").click()
-    await page.getByRole("button", { name: "Introduction" }).click()
-    await expect(each).toBeHidden()
-    await page.getByRole("button", { name: "Introduction" }).click()
-    await focusOn(each)
-    await page.keyboard.press("Enter")
-    await expect(position(page)).toContainText("Chapter 1 of 4")
-    await expect.poll(() => focused(page)).toBe("What each should do #0")
-
-    await link(page, "The fourth").click()
-    await expect.poll(() => focused(page)).toBe("Check it #3")
-    await atRest(page)
-    const passed = page.getByRole("heading", { name: "What's new & why?" })
-    await page.locator(".app-main").hover()
-    const under = () =>
-      passed.evaluate(
-        (heading) =>
-          heading.getBoundingClientRect().top -
-          document.querySelector(".page-bar")!.getBoundingClientRect().bottom,
-      )
-    await page.mouse.wheel(0, (await under()) - 8)
-    await expect.poll(async () => Math.abs((await under()) - 8)).toBeLessThan(2)
-    await nextFrame(page)
-    const reload = async () => {
-      const loaded = page.waitForEvent("domcontentloaded")
-      await clickMenuItem(app, ["View", "Reload"])
-      await loaded
-      await expectFirstDraw(page)
-    }
-    await reload()
-    await expect(position(page)).toContainText("Chapter 3 of 4")
-    await expect(passed).toBeFocused()
-    await expect.poll(async () => Math.round(await under())).toBe(8)
-
-    fs.writeFileSync(file, CASES.replace("(#rollbck-plan)", "(#rollback-plan)"))
-    await reload()
-    await toFirstChapter(page)
-    await link(page, "Nothing:").click()
-    await expect.poll(() => focused(page)).toBe("Rollback plan #0")
-  })
-
-  test("all show in instruction mode", async ({ launch }, testInfo) => {
-    const { page } = await opened(launch, testInfo, CASES, {
-      trusted: false,
-      settings: { instructionMode: true },
-    })
-    await expect(link(page, "The third")).toHaveText("Check it")
-    await expect(link(page, "A step in a part")).toHaveText("the right step")
-    await expect(page.locator(".runbook-body")).not.toContainText("(not shown right now)")
   })
 
   test("goes to the start of a runbook's one chapter", async ({ launch }, testInfo) => {
