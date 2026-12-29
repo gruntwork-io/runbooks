@@ -27,6 +27,7 @@ import {
   blockFolderOf,
   NOT_DRIVEN,
   type NotDriven,
+  notDrivenProblems,
   STEP_3_FIXTURES,
 } from "../step3.ts"
 import { LEDGER, type LedgerEntry, OPENS_EVERY_BLOCK } from "./coverageLedger.ts"
@@ -172,8 +173,7 @@ function fixtureSurfaces(gateRoot: string): ReadonlyMap<string, Surfaces> {
         block !== undefined &&
         (notDriven === undefined ||
           notDriven.opens.includes(path.basename(folder)) ||
-          Object.hasOwn(notDriven.openedBy ?? {}, path.basename(folder)) ||
-          Object.hasOwn(notDriven.played ?? {}, path.basename(folder))),
+          Object.hasOwn(notDriven.openedBy ?? {}, path.basename(folder))),
     })
   }
   for (const file of FIXTURES) {
@@ -459,7 +459,7 @@ export function notDrivenOpenProblems(
     const fixture = (name: string) => `blocks/${folder}/testdata/${name}`
     const bySpec = new Map<string, Array<string>>()
     for (const [file, name] of [
-      ...opens.map((each) => [spec, each] as const),
+      ...(spec === undefined ? [] : opens.map((each) => [spec, each] as const)),
       ...Object.entries(openedBy).map(([each, other]) => [other, each] as const),
     ])
       bySpec.set(file, [...(bySpec.get(file) ?? []), name])
@@ -592,6 +592,7 @@ export function coverageProblems(
   return [
     ...unread.map(({ folder, why }) => `${folder}: ${why}`),
     ...ledgerProblems(reg, files, ledger).map((problem) => `${LEDGER_FILE}: ${problem}`),
+    ...notDrivenProblems().map((problem) => `baseline/step3.ts: ${problem}`),
     ...notDrivenOpenProblems(files),
     ...emptyRows(matrix).map(emptyRowMessage),
     ...uncoveredCells(matrix).map(uncoveredMessage),

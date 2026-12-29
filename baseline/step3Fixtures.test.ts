@@ -131,7 +131,7 @@ describe("step 3's fixtures", () => {
       })
   })
 
-  it("name each fixture of a block in NOT_DRIVEN: opened by a spec, played by step 3's, or with why neither", () => {
+  it("name each fixture of a block in NOT_DRIVEN: opened by a spec, or with why none opens it", () => {
     expect(notDrivenProblems()).toEqual([])
   })
 
@@ -165,8 +165,7 @@ describe("step 3's fixtures", () => {
       ]),
     ).toEqual(
       ["a", "b", "c"].map(
-        (name) =>
-          `blocks/chapter/testdata/${name} is in none of opens, openedBy, played and unopened`,
+        (name) => `blocks/chapter/testdata/${name} is in none of opens, openedBy and unopened`,
       ),
     )
     expect(
@@ -183,6 +182,9 @@ describe("step 3's fixtures", () => {
         [...fixtures, "blocks/chapter/testdata/chapters/runbook_test.yml"],
       ),
     ).toEqual(["blocks/chapter/testdata/b is in openedBy and in opens or unopened"])
+    expect(
+      notDrivenProblems({ chapter: { opens: ["a"], unopened: { b: "why", c: "why" } } }, fixtures),
+    ).toEqual(["blocks/chapter/testdata/a is in opens, and its entry names no spec"])
   })
 
   it("name, for each fixture a spec opens, a spec that holds the fixture's name", () => {
@@ -229,7 +231,7 @@ describe("the specs NOT_DRIVEN says open each fixture, read as the ledger reads 
       spec: "chapter.spec.ts",
       opens: [],
       how: "",
-      openedBy: { [FIXTURE]: "check.spec.ts" },
+      openedBy: { [FIXTURE]: "command.spec.ts" },
     },
   }
 
@@ -263,7 +265,7 @@ describe("the specs NOT_DRIVEN says open each fixture, read as the ledger reads 
       problemsOf(spec([OPENS.replace("    await expect(page)", "    await page"), OPENS])),
     ).toEqual([])
     expect(
-      notDrivenOpenProblems(filesOf({ "e2e/check.spec.ts": spec([OPENS]) }), ELSEWHERE),
+      notDrivenOpenProblems(filesOf({ "e2e/command.spec.ts": spec([OPENS]) }), ELSEWHERE),
     ).toEqual([])
   })
 
@@ -325,7 +327,7 @@ describe("the specs NOT_DRIVEN says open each fixture, read as the ledger reads 
     ])
     expect(notDrivenOpenProblems(filesOf({}), ELSEWHERE)).toEqual([
       expect.stringMatching(
-        /^e2e\/check\.spec\.ts is not there, which NOT_DRIVEN's chapter entry names to open blocks\/chapter\/testdata\/chapters$/u,
+        /^e2e\/command\.spec\.ts is not there, which NOT_DRIVEN's chapter entry names to open blocks\/chapter\/testdata\/chapters$/u,
       ),
     ])
   })
@@ -339,25 +341,25 @@ describe("the specs NOT_DRIVEN says open each fixture, read as the ledger reads 
       expect.stringContaining("e2e/chapter.txt is not a spec Playwright runs"),
     ])
     expect(
-      notDrivenOpenProblems(filesOf({ "e2e/check.txt": text }), {
-        chapter: { ...ELSEWHERE["chapter"]!, openedBy: { [FIXTURE]: "check.txt" } },
+      notDrivenOpenProblems(filesOf({ "e2e/command.txt": text }), {
+        chapter: { ...ELSEWHERE["chapter"]!, openedBy: { [FIXTURE]: "command.txt" } },
       }),
-    ).toEqual([expect.stringContaining("e2e/check.txt is not a spec Playwright runs")])
+    ).toEqual([expect.stringContaining("e2e/command.txt is not a spec Playwright runs")])
   })
 
   it("holds the spec an openedBy names to the same rules", () => {
     expect(
       notDrivenOpenProblems(
-        filesOf({ "e2e/check.spec.ts": spec([OPENS.replace("test(", "test.skip(")]) }),
+        filesOf({ "e2e/command.spec.ts": spec([OPENS.replace("test(", "test.skip(")]) }),
         ELSEWHERE,
       ),
-    ).toEqual([expect.stringContaining(`e2e/check.spec.ts does not open ${OPENED}`)])
+    ).toEqual([expect.stringContaining(`e2e/command.spec.ts does not open ${OPENED}`)])
     expect(
       notDrivenOpenProblems(
-        filesOf({ "e2e/chapter.spec.ts": spec([OPENS]), "e2e/check.spec.ts": spec([ELSE]) }),
+        filesOf({ "e2e/chapter.spec.ts": spec([OPENS]), "e2e/command.spec.ts": spec([ELSE]) }),
         ELSEWHERE,
       ),
-    ).toEqual([expect.stringContaining(`e2e/check.spec.ts does not open ${OPENED}`)])
+    ).toEqual([expect.stringContaining(`e2e/command.spec.ts does not open ${OPENED}`)])
   })
 })
 

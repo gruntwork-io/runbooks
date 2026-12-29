@@ -11,7 +11,7 @@ const BLOCKS = fs
   )
   .map((entry) => entry.name)
 
-/** Opened by no spec: baseline/step3Fixtures.test.ts runs it through `runbooks test` and over MCP, and e2e/admonition.spec.ts opens the block's own fixtures. */
+/** Opened by no spec: baseline/step3Fixtures.test.ts runs it through `runbooks test` and over MCP, and e2e/admonition.spec.ts opens the block's `types` fixture. */
 const DEMOS = ["testdata/feature-demos/admonition"] as const
 
 export const LEFT_OUT: Readonly<Record<string, string>> = {
@@ -50,12 +50,10 @@ export const STEP_3_FIXTURES: ReadonlyArray<string> = [
 ].map((folder) => `${folder}/runbook_test.yml`)
 
 export interface NotDriven {
-  readonly spec: string
+  readonly spec?: string
   readonly opens: ReadonlyArray<string>
-  readonly how: string
+  readonly how?: string
   readonly openedBy?: Readonly<Record<string, string>>
-  /** Still played by e2e/step-3-fixtures.spec.ts, each with why, even if another spec opens it too. */
-  readonly played?: Readonly<Record<string, string>>
   readonly unopened?: Readonly<Record<string, string>>
 }
 
@@ -76,14 +74,20 @@ const FORMS = heldBy(
 const SIGN_INS = heldBy(
   "packages/app-renderer/src/authView.test.tsx holds how the window draws a sign-in",
 )
-const HIDDEN = "No unit test reads the stylesheet's rule that takes a hidden block off the page."
+const HIDES = heldBy(
+  "packages/app-renderer/src/frame.test.tsx holds that the window draws a block the engine hides with the hidden attribute, and that the stylesheet keeps an element with that attribute off the page, whatever other rule displays it",
+)
 
 export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   admonition: {
     spec: "admonition.spec.ts",
-    opens: ["misconfigured", "permanent-hide", "types"],
-    how: "each type drawn, and one hidden for good",
+    opens: ["types"],
+    how: "each type drawn",
     unopened: {
+      misconfigured: ERRORS,
+      "permanent-hide": heldBy(
+        "blocks/admonition/View.test.tsx holds that a note confirmed with its box ticked asks for its hide and goes, and that a hidden one draws nothing, and packages/app-renderer/src/hidden.test.ts that the window asks the engine for the hide and keeps it by runbook",
+      ),
       values: heldBy(
         "blocks/admonition/block.test.ts holds the values filled into its text, and packages/app-renderer/src/frame.test.tsx how the window draws filled text",
       ),
@@ -104,68 +108,65 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "azure-auth": {
     spec: "azure-auth.spec.ts",
-    opens: ["detect", "sign-in", "tenants"],
+    opens: ["service-principal-tenants", "sign-in"],
     how: "signed in by a person, and by a service principal",
-    played: {
-      "service-principal-tenants":
-        "No unit test looks for `Signed in.` on a service principal's block with a tenant it can't reach.",
-    },
     unopened: {
       cloud: SIGN_INS,
+      detect: SIGN_INS,
       methods: SIGN_INS,
       misconfigured: ERRORS,
+      tenants: SIGN_INS,
       values: SIGN_INS,
     },
   },
   chapter: {
     spec: "chapter.spec.ts",
-    opens: ["chapters", "misconfigured"],
+    opens: ["chapters"],
     how: "chapter by chapter",
-    unopened: { "sign-in": SIGN_INS },
+    unopened: { misconfigured: ERRORS, "sign-in": SIGN_INS },
   },
   check: {
-    spec: "check.spec.ts",
-    opens: ["end-to-end"],
-    how: "with the Check button",
-    unopened: { "runbook-source-files": RUNS, waits: RUNS },
+    opens: [],
+    unopened: { "end-to-end": RUNS, "runbook-source-files": RUNS, waits: RUNS },
   },
   command: {
-    spec: "command.spec.ts",
-    opens: ["terragrunt-plan"],
-    how: "with the Run button",
+    opens: [],
     openedBy: { "end-to-end": "launch.spec.ts" },
     unopened: {
       close: RUNS,
       "git-dir": RUNS,
       messages: RUNS,
       "runbook-source-files": RUNS,
+      "terragrunt-plan": heldBy(
+        "packages/app-renderer/src/frame.test.tsx holds where the window draws a run's plan, and packages/app-renderer/src/plan/viewPlan.test.tsx how it draws one",
+      ),
       trap: RUNS,
     },
   },
   "dir-picker": {
-    spec: "dir-picker.spec.ts",
-    opens: ["root-dir"],
-    how: "picking through the folder dropdowns",
+    opens: [],
     unopened: {
       links:
         "Its symbolic links are made by packages/cli/src/mcp.test.ts, which reads its folders through `runbooks mcp`: a repository can't hold a loop of links or a folder of mode 000.",
       misconfigured: ERRORS,
+      "root-dir": heldBy(
+        "blocks/dir-picker/View.test.tsx holds how the window draws a dropdown for each level and sends the path of each folder picked",
+      ),
     },
   },
   finish: {
-    spec: "finish.spec.ts",
-    opens: ["end-to-end"],
-    how: "with the Finish button, and the session it finishes",
-    unopened: { "runbook-source-files": RUNS },
+    opens: [],
+    unopened: {
+      "end-to-end": heldBy(
+        "packages/app-renderer/src/frame.test.tsx holds how the window shows a run and how it ended, and blocks/finish/View.test.tsx that its next steps show only once it passes",
+      ),
+      "runbook-source-files": RUNS,
+    },
   },
   "google-auth": {
     spec: "google-auth.spec.ts",
-    opens: ["configuration", "sign-in"],
+    opens: ["sign-in"],
     how: "signed in by a person",
-    played: {
-      methods:
-        "No unit test sees that a frame's id comes from the block's id, not from the id as written with dashes.",
-    },
     unopened: {
       detect: SIGN_INS,
       misconfigured: ERRORS,
@@ -174,8 +175,8 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "git-auth": {
     spec: "git-auth.spec.ts",
-    opens: ["detect", "misconfigured", "other-instance"],
-    how: "in the app's dev mode, where a person signs the blocks in, and other-instance outside it, at GitHub's stand-in",
+    opens: ["detect", "misconfigured"],
+    how: "in the app's dev mode, where a person signs the blocks in",
     unopened: {
       methods: NOT_OPENED_YET,
       prefixed: NOT_OPENED_YET,
@@ -185,8 +186,8 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "git-clone": {
     spec: "git-clone.spec.ts",
-    opens: ["end-to-end", "existing-folder", "untrusted-folders"],
-    how: "with a real git, and the trust prompt's words for a clone",
+    opens: ["end-to-end"],
+    how: "a checkout's folder picked with Browse…",
     openedBy: {
       browsers: "git-clone-browsers.spec.ts",
       "empty-repository": "git-clone-empty-repository.spec.ts",
@@ -198,6 +199,10 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
         "packages/app-main/src/engine.test.ts runs it across two starts of the app's engine, changing its checkouts in between.",
       "credential-helper":
         "It checks what git sends a host the run's token is not for, which the window does not show: blocks/git-clone/cli.test.ts runs it with a home whose git config names a credential helper that answers with GITHUB_TOKEN, and a host on 127.0.0.1 that answers 401 and keeps each Authorization header. What it checks, that git gets no token variable, is the block's run (blocks/git-clone/run.ts), which the app runs too.",
+      "existing-folder": heldBy(
+        "packages/app-renderer/src/frame.test.tsx holds how the window asks a block's question, a button for each choice, and sends each answer",
+      ),
+      "untrusted-folders": RUNS,
     },
   },
   "git-pull-request": {
@@ -217,22 +222,22 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   inputs: {
     spec: "inputs.spec.ts",
-    opens: ["all-types", "prefilled", "rules"],
+    opens: ["all-types", "rules"],
     how: "its fields typed in and submitted",
     openedBy: {
       "end-to-end": "saved-sessions.spec.ts",
       "suggest-from": "inputs-suggestions.spec.ts",
     },
-    played: {
-      embedded: "No unit test types in a form inside a Command that waits for its values.",
-      "out-of-memory":
-        "baseline/step3Fixtures.test.ts runs its case under Bun. Of the clients, only the app renders under Node, in Electron, where a default that runs Go out of memory must stay as written too.",
-    },
     unopened: {
       "derived-secrets": FORMS,
+      embedded: FORMS,
       merge: FORMS,
       misconfigured: ERRORS,
+      "out-of-memory": heldBy(
+        "packages/cli/src/mcp.test.ts holds that the default stays as written and that nothing Go says reaches stdout, and packages/platform-node/src/integration/layers/wasmLoadUnderNode.test.ts that a template which runs Go out of memory fails under Node, as the app runs it, and the next one renders",
+      ),
       path: FORMS,
+      prefilled: FORMS,
       "typed-values": FORMS,
     },
   },
@@ -247,17 +252,14 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     },
   },
   "show-when": {
-    spec: "show-when.spec.ts",
     opens: [],
-    how: "each step shown or hidden as the block it reads ends",
-    played: { "after-a-failure": HIDDEN, misconfigured: HIDDEN, providers: HIDDEN },
+    unopened: { "after-a-failure": HIDES, misconfigured: ERRORS, providers: HIDES },
   },
   template: {
-    spec: "template.spec.ts",
-    opens: ["generate"],
-    how: "its form filled in and Generate clicked",
+    opens: [],
     unopened: {
       cloned: ERRORS,
+      generate: FORMS,
       "sensitive-names": ERRORS,
       "sensitive-output-names": RUNS,
       "suggest-from": heldBy(
@@ -265,9 +267,9 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
       ),
       "float-values":
         "It checks the type a template sees for each number, which the window doesn't show: baseline/step3Fixtures.test.ts runs this fixture through `runbooks test` and over MCP.",
-      bits: "It checks the bytes and the executable bit of what Generate wrote, which the window doesn't show: its check script compares them, run through `runbooks test` and over MCP by baseline/step3Fixtures.test.ts. Generate's click is template.spec.ts's.",
+      bits: "It checks the bytes and the executable bit of what Generate wrote, which the window doesn't show: its check script compares them, run through `runbooks test` and over MCP by baseline/step3Fixtures.test.ts. Generate's click is template-inline.spec.ts's.",
       "linked-defaults":
-        "The window draws a field that holds a linked default as chips, and a field whose options wait as a line, and this spec types only into a text box: e2e/template-defaults.spec.ts and e2e/options-waiting.spec.ts drive each in a demo of its own, baseline/step3Fixtures.test.ts runs this fixture through `runbooks test` and over MCP.",
+        "The window draws a field that holds a linked default as chips, and a field whose options wait as a line: e2e/template-defaults.spec.ts drives the chips in a demo of its own, packages/app-renderer/src/formView.test.tsx holds the line, and baseline/step3Fixtures.test.ts runs this fixture through `runbooks test` and over MCP.",
     },
   },
   "template-inline": {
@@ -290,39 +292,30 @@ export function notDrivenProblems(
   fixtures: ReadonlyArray<string> = STEP_3_FIXTURES,
 ): ReadonlyArray<string> {
   return Object.entries(notDriven).flatMap(([folder, entry]) => {
-    const { opens, openedBy = {}, played = {}, unopened = {} } = entry
+    const { spec, opens, openedBy = {}, unopened = {} } = entry
     const at = (name: string) => `blocks/${folder}/testdata/${name}`
     const have = fixtures
       .filter((fixture) => blockFolderOf(fixture) === folder)
       .map((fixture) => path.basename(path.dirname(fixture)))
     const elsewhere = Object.keys(openedBy)
-    const named = [...opens, ...elsewhere, ...Object.keys(played), ...Object.keys(unopened)]
+    const named = [...opens, ...elsewhere, ...Object.keys(unopened)]
     return [
       ...(have.length === 0 ? [`blocks/${folder} has no fixture step 3 runs`] : []),
       ...have
         .filter((name) => !named.includes(name))
-        .map((name) => `${at(name)} is in none of opens, openedBy, played and unopened`),
+        .map((name) => `${at(name)} is in none of opens, openedBy and unopened`),
       ...opens
         .filter((name) => Object.hasOwn(unopened, name))
         .map((name) => `${at(name)} is in both opens and unopened`),
       ...elsewhere
         .filter((name) => opens.includes(name) || Object.hasOwn(unopened, name))
         .map((name) => `${at(name)} is in openedBy and in opens or unopened`),
-      ...Object.keys(played)
-        .filter((name) => Object.hasOwn(unopened, name))
-        .map((name) => `${at(name)} is in both played and unopened`),
-      ...Object.keys(played)
-        .filter((name) => opens.includes(name) || elsewhere.includes(name))
-        .map(
-          (name) =>
-            `${at(name)} is in played and in opens or openedBy: name it in one. Step 3 plays what is in played.`,
-        ),
+      ...(spec === undefined ? opens : []).map(
+        (name) => `${at(name)} is in opens, and its entry names no spec`,
+      ),
       ...[...new Set(named)]
         .filter((name) => !have.includes(name))
         .map((name) => `${at(name)} is named, and is no fixture step 3 runs`),
-      ...Object.entries(played)
-        .filter(([, why]) => why.trim() === "")
-        .map(([name]) => `${at(name)} is played with no why`),
       ...Object.entries(unopened)
         .filter(([, why]) => why.trim() === "")
         .map(([name]) => `${at(name)} is unopened with no why`),

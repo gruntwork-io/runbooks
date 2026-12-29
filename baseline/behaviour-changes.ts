@@ -183,7 +183,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A step that reads a form changed and never submitted runs with the values the form started with",
     after: "It waits, naming the form, until the form is submitted or changed back",
     unpinned:
-      "No baseline fixture or old e2e spec runs a step after typing in a form it reads with no Submit. packages/core/src/engine/unsubmittedForm.test.ts and e2e/inputs.spec.ts test the new behaviour.",
+      "No baseline fixture or old e2e spec runs a step after typing in a form it reads with no Submit. packages/core/src/engine/unsubmittedForm.test.ts tests the new behaviour.",
   },
   requiredTitle: {
     before: 'Thirteen blocks default their title, such as <Finish>\'s "Finish this runbook"',
@@ -249,7 +249,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "It asks to Delete & Clone, Use existing or Cancel; only the person deletes it, as an agent's delete is Forbidden; a runbook test's step that meets it fails unless its answer says delete or use",
     unpinned:
-      "No fixture clones into a folder already there, or into an empty one an earlier step made, and no old e2e spec has an agent clone. dual-clone's overwrite dialog (web/e2e/test-sample-runbooks.spec.ts:686) asks Delete & Clone or Cancel, which still do as they did: e2e/git-clone.spec.ts tests the three answers, as blocks/git-clone/testdata/existing-folder's runbook test and packages/core/src/engine/question.test.ts do the test CLI's and an agent's",
+      "No fixture clones into a folder already there, or into an empty one an earlier step made, and no old e2e spec has an agent clone. dual-clone's overwrite dialog (web/e2e/test-sample-runbooks.spec.ts:686) asks Delete & Clone or Cancel, which still do as they did: blocks/git-clone/block.test.ts tests the three answers, as blocks/git-clone/testdata/existing-folder's runbook test and packages/core/src/engine/question.test.ts do the test CLI's and an agent's",
   },
   plainHttpGitLab: {
     before:
@@ -265,7 +265,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "Run runs the run the block drew, or doesn't run and shows it again; a sensitive value shows by its name only",
     unpinned:
-      "No baseline fixture or old e2e spec clicks Run across a change to what the block reads, or reads a sensitive value from an env list: kitchen-sink.spec.ts checks only that its sensitive field is a password input. nextRun.test.tsx and approvalRequest.test.tsx test the new behaviour, and e2e/command.spec.ts's command preview test drives it.",
+      "No baseline fixture or old e2e spec clicks Run across a change to what the block reads, or reads a sensitive value from an env list: kitchen-sink.spec.ts checks only that its sensitive field is a password input. nextRun.test.tsx and approvalRequest.test.tsx test the new behaviour.",
   },
   waitingChipLinks: {
     before:
@@ -295,7 +295,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "The front matter's title, when it sets one, names it, with the folder's name and the file's path in its tooltip; a runbook with none is named by its folder, as before",
     unpinned:
-      "No baseline fixture or old e2e spec reads the runbook's name in the title bar. packages/app-renderer/src/titleBar.test.tsx tests the title and its tooltip, and e2e/runbook.spec.ts and launch.spec.ts read the walk runbook's title there.",
+      "No baseline fixture or old e2e spec reads the runbook's name in the title bar. packages/app-renderer/src/titleBar.test.tsx tests the title and its tooltip, and e2e/launch.spec.ts reads the walk runbook's title there.",
   },
   windowTitle: {
     before:
@@ -323,7 +323,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "They list them once the runbook is trusted, and the trust notice says it can list folders in the runbook's folder, or in a repository it uses; until then the block says so, with no dropdown, and the path can be typed",
     unpinned:
-      "No baseline fixture or old e2e spec reads DirPicker's dropdowns before trust: kitchen-sink.spec.ts checks only that its DirPicker shows its title and no error, which it still does. blocks/dir-picker/View.test.tsx, packages/core/src/engine/formViewData.test.ts and packages/app-renderer/src/trustPrompt.test.tsx test the new behaviour, and e2e/dir-picker.spec.ts drives it.",
+      "No baseline fixture or old e2e spec reads DirPicker's dropdowns before trust: kitchen-sink.spec.ts checks only that its DirPicker shows its title and no error, which it still does. blocks/dir-picker/View.test.tsx, packages/core/src/engine/formViewData.test.ts and packages/app-renderer/src/trustPrompt.test.tsx test the new behaviour.",
   },
   pathNotice: {
     before:
@@ -427,7 +427,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "A runbook file over 256 KiB, or one that would take seconds to read, doesn't open: a configuration error at the place it passes a limit, for its expressions together (more than an env of about 1,000 closing braces over 10 KB costs), more than 5,000 list items, more than 3,000 of the characters [, *, ~, | and _ that make links, emphasis and tables, or nesting past 100 levels of blocks, elements, quotes and lists, or of the [, { and ( of an expression",
     unpinned:
-      "No baseline fixture or old e2e spec has a runbook near one: the largest runbook under testdata/, blocks/ and e2e/ is 22 KB, the one with the most list items (kitchen-sink) has 50, and the deepest of the repository's 87 MDX files goes 17 levels (the comment of MAX_NESTING in mdx.ts). packages/core/src/document/parse.test.ts, mdx.test.ts, expressionWork.test.ts and markdownWork.test.ts test them, e2e/too-slow.spec.ts the window's refusal, and e2e/runbook.spec.ts a runbook nested as deep as may be.",
+      "No baseline fixture or old e2e spec has a runbook near one: the largest runbook under testdata/, blocks/ and e2e/ is 22 KB, the one with the most list items (kitchen-sink) has 50, and the deepest of the repository's 87 MDX files goes 17 levels (the comment of MAX_NESTING in mdx.ts). packages/core/src/document/parse.test.ts, mdx.test.ts, expressionWork.test.ts and markdownWork.test.ts test them, and e2e/runbook.spec.ts a runbook nested as deep as may be.",
   },
   longMarkdown: {
     before:
@@ -489,7 +489,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "It looks at that host alone and offers what it finds there to confirm with Use this login; nothing found leaves the form on the host picked. Switch host's form looks at none",
     unpinned:
-      "No baseline fixture can pick a host, and the old e2e spec that picks one (electron/e2e/vcs-auth.spec.ts:391's restart) checks only its recent badge, which recentHosts drops. packages/core/src/engine/credentials.test.ts and packages/app-renderer/src/authView.test.tsx test the new behaviour, and e2e/git-auth.spec.ts a host picked where nothing is found.",
+      "No baseline fixture can pick a host, and the old e2e spec that picks one (electron/e2e/vcs-auth.spec.ts:391's restart) checks only its recent badge, which recentHosts drops. packages/core/src/engine/credentials.test.ts and packages/app-renderer/src/authView.test.tsx test the new behaviour.",
   },
   sensitiveFileNames: {
     before:
