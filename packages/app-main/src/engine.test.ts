@@ -903,6 +903,26 @@ describe("the app's engine", () => {
     expect(readFileSync(v0Database)).toEqual(before)
   })
 
+  it("submits a form and runs its step with a sessions.db that is not a database, and leaves that file as it was", async () => {
+    const database = path.join(userData(), "v1", "sessions", "db", "sessions.db")
+    mkdirSync(path.dirname(database), { recursive: true })
+    writeFileSync(database, "not a database\n")
+
+    const status = await withClient((client) =>
+      Effect.gen(function* () {
+        const session = yield* openTrusted(client, INPUTS_FIXTURE)
+        const deploy = { session, block: Schema.decodeSync(BlockId)("deploy") }
+        yield* client.SetValues({ session, block: CONFIG, values: { Name: "web" } })
+        yield* client.RunBlock({ session, block: CONFIG })
+        yield* client.RunBlock(deploy)
+        return asTask((yield* client.WaitForBlock({ ...deploy, timeoutMillis: 10_000 })).block)
+          .status
+      }),
+    )
+    expect(status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(readFileSync(database, "utf8")).toBe("not a database\n")
+  })
+
   it("drops a session unused for MAX_SESSION_AGE_MILLIS, with its working folder, when the engine starts", async () => {
     const before = await withClient((client) =>
       Effect.gen(function* () {

@@ -887,6 +887,26 @@ describe("a command sent while an accept reads the folder", () => {
       }),
     )
   })
+
+  it("writes what a person types while the run auto-accept started is going, in one more run", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        const gate = yield* Deferred.make<void>()
+        gates.set("run", gate)
+        yield* rb.change({ autoAccept: true })
+        for (const main of ["m3", "m4", "m5"]) yield* rb.set({ main })
+        expect((yield* rb.status)._tag).toBe("Running")
+        expect(yield* rb.onDisk).toEqual(BEFORE)
+        yield* Deferred.succeed(gate, undefined)
+        yield* settle
+        expect(yield* rb.onDisk).toEqual(["m5", "e2", "one"])
+        expect(yield* rb.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect((yield* rb.engine.getNextFiles(rb.target("gen"))).files).toEqual([])
+        expect(yield* runs(rb)).toBe(3)
+      }),
+    )
+  })
 })
 
 describe("auto-accept starts no run", () => {

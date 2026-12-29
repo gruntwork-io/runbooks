@@ -16,6 +16,7 @@ import type { GitClientShape, StatusEntry } from "@runbooks/core/services/GitCli
 import type { GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClientShape } from "@runbooks/core/services/GitLabClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
+import { runWritingEnv } from "@runbooks/core/test-utils/envSessions"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
@@ -90,6 +91,8 @@ const REMOTES: Readonly<Record<string, string | undefined>> = {
   scpgh: "git@github.com:acme/infra.git",
 }
 
+type PageBlock = { tag?: string; repository: string; account?: Account; envFrom?: string }
+
 const PAGE = {
   "pr-gh": { repository: "infra", account: "gh" },
   "pr-ghe": { repository: "ghes", account: "ghe" },
@@ -97,7 +100,7 @@ const PAGE = {
   "pr-corp": { repository: "selfhosted", account: "corp" },
   "pr-corpurl": { repository: "selfhosted", account: "corpurl" },
   "pr-gheurl": { repository: "ghes", account: "gheurl" },
-  "pr-bare": { repository: "infra" },
+  "pr-bare": { repository: "infra", envFrom: "script" },
   "pr-other": { repository: "infra", account: "other" },
   "pr-locked": { tag: "GitHubPullRequest", repository: "infra", account: "gl" },
   "pr-elsewhere": { repository: "infra", account: "ghe" },
@@ -120,7 +123,7 @@ const PAGE = {
   "pr-sshevil": { repository: "sshevil", account: "gh" },
   "pr-sshevil22": { repository: "sshevil22", account: "gh" },
   "pr-scpelsewhere": { repository: "scpgh", account: "ghe" },
-} as const satisfies Record<string, { tag?: string; repository: string; account?: Account }>
+} as const satisfies Record<string, PageBlock>
 type Page = keyof typeof PAGE
 
 interface World {
@@ -169,17 +172,16 @@ interface Lookups {
 const runbook = (): string =>
   [
     ...(Object.keys(ACCOUNTS) as Array<Account>).map((id) => `<ForgeLogin id="${id}" />`),
+    `<Run id="script" args={["GITHUB_TOKEN=fake-script-token-5c"]} />`,
     ...Object.keys(REMOTES).map(
       (name) =>
         `<${name === "trunk" ? "Checkout" : "Clone"} id="${name}" url="https://github.com/acme/${name}" />`,
     ),
-    ...(
-      Object.entries(PAGE) as Array<[Page, { tag?: string; repository: string; account?: Account }]>
-    ).map(
-      ([id, { tag = "GitPullRequest", repository, account }]) =>
+    ...(Object.entries(PAGE) as Array<[Page, PageBlock]>).map(
+      ([id, { tag = "GitPullRequest", repository, account, envFrom }]) =>
         `<${tag} id="${id}" title="Open" repository="${repository}"${
           account === undefined ? "" : ` gitAuthId="${account}"`
-        } />`,
+        }${envFrom === undefined ? "" : ` envFrom={["${envFrom}"]}`} />`,
     ),
   ].join("\n\n")
 
@@ -316,6 +318,7 @@ const withLookups = <A>(
       ...TOY_REGISTRY,
       ForgeLogin: forgeLogin,
       Checkout: checkout,
+      Run: runWritingEnv,
       GitPullRequest: gitPullRequest,
       GitHubPullRequest: gitHubPullRequest,
     },
@@ -341,7 +344,7 @@ const withLookups = <A>(
         if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
         const { session, trust } = opened.session
         yield* person.TrustSession({ session, hash: trust.hash })
-        for (const name of Object.keys(REMOTES).filter((each) => each !== "late")) {
+        for (const name of ["script", ...Object.keys(REMOTES).filter((each) => each !== "late")]) {
           yield* person.RunBlock({ session, block: blockId(name) })
           yield* person.WaitForBlock({ session, block: blockId(name), timeoutMillis: 10_000 })
         }

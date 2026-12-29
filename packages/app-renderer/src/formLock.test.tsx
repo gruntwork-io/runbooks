@@ -816,6 +816,13 @@ describe("a form written inside a step while that step runs", () => {
     expect(box("Zone").value).toBe("a")
   })
 
+  it("stays open while the step waits for the values it asks for", async () => {
+    const engine = await embeddedIn()
+    const by = [{ _tag: "EmptyInput", block: "config", input: "zone" }]
+    await engine.show(at(2, { status: { _tag: "Blocked", by }, actions: [] }))
+    await expectZoneOpen(engine)
+  })
+
   it("stays open while another step that reads it runs", async () => {
     const engine = await page({
       views: [task({ block: "earlier" }), zone(), task()],

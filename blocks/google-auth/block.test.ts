@@ -2156,26 +2156,29 @@ describe("a project Google won't let the account read", () => {
 describe("gcloud Config, when gcloud's active configuration is gone", () => {
   const BLOCK =
     '<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} />'
+  const answeredByGcloud = (s: Opened, fields: Record<string, string> = {}) =>
+    Effect.gen(function* () {
+      yield* once(s, "google", "SignedOut")
+      yield* act(s, "google", {
+        _tag: "SignIn",
+        method: "gcloud",
+        fields: Object.fromEntries(
+          Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
+        ),
+      })
+      return yield* viewWhen(
+        s,
+        "google",
+        asCredential,
+        (view) => view.credential?._tag === "Ready" || view.credential?._tag === "ChoosingTarget",
+      )
+    })
   const throughGcloud = (fields: Record<string, string>, environment: Record<string, string>) =>
     trusted(
       BLOCK,
       (s) =>
         Effect.gen(function* () {
-          yield* once(s, "google", "SignedOut")
-          yield* act(s, "google", {
-            _tag: "SignIn",
-            method: "gcloud",
-            fields: Object.fromEntries(
-              Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
-            ),
-          })
-          const next = yield* viewWhen(
-            s,
-            "google",
-            asCredential,
-            (view) =>
-              view.credential?._tag === "Ready" || view.credential?._tag === "ChoosingTarget",
-          )
+          const next = yield* answeredByGcloud(s, fields)
           if (next.credential?._tag === "ChoosingTarget")
             yield* act(s, "google", {
               _tag: "ChooseTarget",
@@ -2196,6 +2199,18 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
       expect(identity?.principal).toBe("fake-adc@example.com")
       expect(identity?.warnings).toEqual([{ message: gone("gone") }])
     }
+  })
+
+  it("asks for the project of a gcloud sign-in whose active configuration is gone, offering the fake's, with the warning on the identity already", async () => {
+    const view = await trusted(BLOCK, (s) => answeredByGcloud(s), {
+      CLOUDSDK_ACTIVE_CONFIG_NAME: "gone",
+    })
+    expect(view.credential).toMatchObject({
+      _tag: "ChoosingTarget",
+      level: { name: "project" },
+      options: expect.arrayContaining([{ id: "fake-project-dev", name: "Fake Development" }]),
+      identity: { warnings: [{ message: gone("gone") }] },
+    })
   })
 
   const named = async (active: string) =>

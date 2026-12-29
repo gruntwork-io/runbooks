@@ -22,6 +22,7 @@ describe("the divider's widths", () => {
     const minimum = /\.files-panel \{[^}]*min-width: ([\d.]+)rem/.exec(APP_CSS)?.[1]
     expect(minimum).toBeDefined()
     expect(PANEL_ROOM).toBeGreaterThan(Number(minimum) * ROOT_PX)
+    expect(/\.files-panel \{[^}]*\}/.exec(APP_CSS)?.[0]).toContain("min-w-0 flex-1 ")
   })
 
   it("keeps the runbook at least 400px and leaves the panel its room, in whole pixels", () => {

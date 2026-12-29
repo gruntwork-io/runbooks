@@ -16,6 +16,7 @@ afterEach(cleanup)
 const click = (target: Element, detail: number) => {
   for (const send of [fireEvent.mouseDown, fireEvent.mouseUp, fireEvent.click])
     send(target, { detail })
+  if (detail === 2) fireEvent.doubleClick(target, { detail })
 }
 
 function Page({ children }: { readonly children: (close: () => void) => ReactNode }) {
@@ -94,6 +95,10 @@ describe("the second click of a double click", () => {
       click(run(), 2)
       click(run(), 3)
       expect(screen.getByText("Ran 0")).toBeDefined()
+      expect(fireEvent.mouseDown(run(), { detail: 2 })).toBe(false)
+      expect(fireEvent.mouseDown(run(), { detail: 3 })).toBe(false)
+      expect(fireEvent.click(run(), { detail: 3 })).toBe(false)
+      expect(fireEvent.mouseDown(run(), { detail: 1 })).toBe(true)
       click(run(), 1)
       expect(screen.getByText("Ran 1")).toBeDefined()
     })

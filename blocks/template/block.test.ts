@@ -1601,22 +1601,28 @@ describe("Template's Generate", () => {
   })
 
   it('writes into the repository `repository` names, with `target="worktree"`', async () => {
-    const [changes, text] = await withSession(
+    const [waiting, changes, text] = await withSession(
       [
         '<Clone id="infra" url="https://example.com/infra.git" />',
         '<Template id="vpc" path="templates/vpc" target="worktree" repository="infra" />',
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
+          const before = statusOf(yield* s.view("vpc"))
           yield* s.run("infra")
           yield* s.run("vpc")
           return [
+            before,
             asTask(yield* s.view("vpc")).files,
             yield* s.fs.readFile(`/work/${s.session}/infra/main.tf`),
           ] as const
         }),
       { files: VPC },
     )
+    expect(waiting).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("infra"), capability: "repository" }],
+    })
     expect(changes).toEqual([
       { path: expect.stringMatching(/\/infra\/main\.tf$/), change: "created" },
     ])
@@ -2335,6 +2341,7 @@ describe("Template's Update", () => {
           yield* s.set("t", { Name: "" })
           expect(statusOf(yield* s.view("t"))._tag).toBe("Done")
           expect(yield* shown).toBeUndefined()
+          expect((yield* s.view("t")).actions).not.toContain("run")
           yield* s.set("t", { Name: "api" })
           expect((yield* drafted).files).toHaveLength(1)
         }),

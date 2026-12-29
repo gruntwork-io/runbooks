@@ -362,6 +362,7 @@ describe("varFileContent", () => {
       BudgetStartDate: "2026-11-01T00:00:00Z",
       Answer: "yes",
       Code: "0123",
+      AccountId: "111222333444",
       AllowedLocations: ["eastus", "eastus2"],
       MonthlyBudgetAmount: 100,
       Enabled: true,

@@ -6,6 +6,7 @@ import type { FieldValue } from "./formView.tsx"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
 import { installDom, scrolledTo } from "./testDom.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -253,6 +254,7 @@ describe("a field with suggestions", () => {
     expect(sent).toEqual([{ Account: "222" }])
     expect(box("Account").value).toBe("222")
     expect(list()).toBeNull()
+    expect(secondClickArrives()).toBe(false)
     expect(document.activeElement).toBe(box("Account"))
     expect(left).toEqual([])
     await user.click(box("Account"))
@@ -296,6 +298,8 @@ describe("a field with suggestions", () => {
     await user.keyboard("{ArrowDown}")
     await rows()
     expect(active()).toBeUndefined()
+    await user.keyboard("{Escape}x")
+    await rows()
   })
 
   it("keeps what was typed on Enter and on Escape, which close the list, and goes on to the next control with Tab", async () => {
@@ -1099,8 +1103,11 @@ describe("what stands in place of suggestions", () => {
     const shown: unknown[] = []
     const show = (target: unknown) => {
       shown.push(target)
-      return true
+      return false
     }
+    const signIn = document.createElement("section")
+    signIn.id = "runbook-block-login"
+    document.body.append(signIn)
     render(
       <PagesContext value={{ show }}>
         <FormView
@@ -1123,8 +1130,10 @@ describe("what stands in place of suggestions", () => {
     await user.tab()
     expect(await rows()).toEqual([words])
     await user.keyboard("{ArrowDown}{Enter}")
+    expect(document.activeElement).toBe(signIn)
     expect(shown).toEqual(["runbook-block-login"])
     expect(list()).toBeNull()
+    signIn.remove()
   })
 
   it("shows nothing at all for a list the sign-in doesn't have, not even that it is reading it, and drops the role", async () => {

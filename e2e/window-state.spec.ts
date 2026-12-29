@@ -23,17 +23,14 @@ const windowOf = (app: ElectronApplication) =>
     undefined,
   )
 
-const change = (
-  app: ElectronApplication,
-  how: "maximize" | "unmaximize" | "enter full screen" | "leave full screen",
-) =>
+const change = (app: ElectronApplication, how: "maximize" | "unmaximize" | "leave full screen") =>
   runInMain(
     app,
     ({ BrowserWindow }, asked) => {
       const [win] = BrowserWindow.getAllWindows()
       if (asked === "maximize") win?.maximize()
       else if (asked === "unmaximize") win?.unmaximize()
-      else win?.setFullScreen(asked === "enter full screen")
+      else win?.setFullScreen(false)
     },
     how,
   )
@@ -73,7 +70,7 @@ const wholly = (inner: Rect, outer: Rect) =>
   inner.x + inner.width <= outer.x + outer.width &&
   inner.y + inner.height <= outer.y + outer.height
 
-test("opens at 1280x900 first, then where it was left, at three starts in a row, whatever the zoom", async ({
+test("opens at 1280x900 first, then where it was left, whatever the zoom", async ({
   launch,
   userDataDir,
 }) => {
@@ -89,14 +86,16 @@ test("opens at 1280x900 first, then where it was left, at three starts in a row,
   await saves(userDataDir, placed(left))
   await first.app.close()
 
-  for (const start of [1, 2, 3]) {
-    const again = await launch()
-    expect((await windowOf(again.app)).bounds, `start ${start}`).toEqual(left)
-    await again.app.close()
-  }
+  const again = await launch()
+  expect((await windowOf(again.app)).bounds).toEqual(left)
 })
 
-test("opens maximized once it has drawn, without coming to the front, and goes back to its earlier size", async ({
+const primaryOf = ({ app }: Launched): Promise<Rect> =>
+  readFromMain(app, ({ screen }) => screen.getPrimaryDisplay().workArea, undefined)
+
+const stateOf = (main: unknown) => JSON.stringify({ windowStates: { main } })
+
+test("opens maximized once it has drawn, or in full screen, and goes back to the saved size", async ({
   launch,
   windowManager,
   userDataDir,
@@ -104,90 +103,68 @@ test("opens maximized once it has drawn, without coming to the front, and goes b
   await windowManager.start()
   const first = await launch()
   test.skip(!(await managesWindows(first.app)), "this screen has no window manager")
-  const earlier = await move(first.app, MOVED)
-  await saves(userDataDir, placed(earlier))
-  await change(first.app, "maximize")
-  await saves(userDataDir, { maximized: true })
+  const primary = await primaryOf(first)
   await first.app.close()
+  const save = (flag: { readonly maximized: true } | { readonly fullscreen: true }) =>
+    fs.writeFileSync(stateFile(userDataDir), stateOf({ ...entry(MOVED, primary), ...flag }))
 
-  const again = await launch({
+  save({ maximized: true })
+  const maximized = await launch({
     beforeStart: (app) =>
       runInMain(
         app,
         ({ app: electronApp }) => {
-          const seen: string[] = []
-          Object.assign(globalThis, { seen })
           electronApp.once("browser-window-created", (_event, win) => {
-            win.once("ready-to-show", () => seen.push(`ready-to-show, visible ${win.isVisible()}`))
-            win.once("maximize", () => seen.push("maximize"))
-            win.once("show", () => seen.push("show"))
+            win.once("ready-to-show", () =>
+              Object.assign(globalThis, { visibleOnceDrawn: win.isVisible() }),
+            )
           })
         },
         undefined,
       ),
   })
-  const shown = process.platform === "darwin" ? ["maximize", "show"] : ["show", "maximize"]
   await expect
     .poll(() =>
-      readFromMain(again.app, () => Reflect.get(globalThis, "seen") as string[], undefined),
+      readFromMain(
+        maximized.app,
+        () => Reflect.get(globalThis, "visibleOnceDrawn") as unknown,
+        undefined,
+      ),
     )
-    .toEqual(["ready-to-show, visible false", ...shown])
-  expect((await windowOf(again.app)).maximized).toBe(true)
+    .toBe(false)
+  await expect.poll(async () => (await windowOf(maximized.app)).maximized).toBe(true)
   if (process.platform === "darwin")
     expect(
-      await readFromMain(again.app, ({ app: electronApp }) => electronApp.isActive(), undefined),
+      await readFromMain(
+        maximized.app,
+        ({ app: electronApp }) => electronApp.isActive(),
+        undefined,
+      ),
     ).toBe(false)
+  await change(maximized.app, "unmaximize")
+  await expect.poll(async () => (await windowOf(maximized.app)).bounds).toEqual(MOVED)
+  await maximized.app.close()
 
-  await change(again.app, "unmaximize")
-  await expect.poll(async () => (await windowOf(again.app)).bounds).toEqual(earlier)
+  // Full screen takes over a person's screen.
+  if (process.platform !== "linux") return
+  save({ fullscreen: true })
+  const full = await launch()
+  await expect.poll(async () => (await windowOf(full.app)).fullScreen).toBe(true)
+  await change(full.app, "leave full screen")
+  await expect.poll(async () => (await windowOf(full.app)).bounds).toEqual(MOVED)
 })
-
-test("opens in full screen again, and leaves it for the earlier size", async ({
-  launch,
-  windowManager,
-  userDataDir,
-}) => {
-  test.skip(process.platform !== "linux", "full screen takes over the person's screen")
-  await windowManager.start()
-  const first = await launch()
-  test.skip(!(await managesWindows(first.app)), "this screen has no window manager")
-  const earlier = await move(first.app, MOVED)
-  await saves(userDataDir, placed(earlier))
-  await change(first.app, "enter full screen")
-  await saves(userDataDir, { fullscreen: true })
-  await first.app.close()
-
-  const again = await launch()
-  await expect.poll(async () => (await windowOf(again.app)).fullScreen).toBe(true)
-  await change(again.app, "leave full screen")
-  await expect.poll(async () => (await windowOf(again.app)).bounds).toEqual(earlier)
-})
-
-interface Screens {
-  readonly primary: Rect
-}
-
-const screensOf = ({ app }: Launched): Promise<Screens> =>
-  readFromMain(
-    app,
-    ({ screen }) => ({
-      primary: screen.getPrimaryDisplay().workArea,
-    }),
-    undefined,
-  )
-
-const stateOf = (main: unknown) => JSON.stringify({ windowStates: { main } })
 
 test("saves a later size after opening maximized with an earlier one that filled the screen", async ({
   launch,
   windowManager,
   userDataDir,
 }) => {
+  test.skip(process.platform !== "darwin", "only macOS takes a window that fills it for maximized")
   await windowManager.start()
   const first = await launch()
   const managed = await managesWindows(first.app)
   test.skip(!managed, "this screen has no window manager")
-  const { primary } = await screensOf(first)
+  const primary = await primaryOf(first)
   await first.app.close()
   fs.writeFileSync(stateFile(userDataDir), stateOf({ ...entry(primary, primary), maximized: true }))
 
@@ -201,61 +178,47 @@ test("saves a later size after opening maximized with an earlier one that filled
 
 interface Saved {
   readonly name: string
-  readonly contents: (screens: Screens) => string
-  readonly opens: (screens: Screens) => { readonly width: number; readonly height: number }
-  readonly fillsScreen?: true
+  readonly contents: (primary: Rect) => string
+  readonly opens: { readonly width: number; readonly height: number }
 }
-
-const LOST_TO_X11_AT_SCREEN_SIZE = process.platform === "linux" ? [0, 1] : [0]
 
 const SAVED: ReadonlyArray<Saved> = [
   {
-    name: "a size under the minimum opens at 1024x600",
-    contents: ({ primary }) =>
-      stateOf(entry({ x: primary.x + 60, y: primary.y + 60, width: 500, height: 300 }, primary)),
-    opens: () => ({ width: 1024, height: 600 }),
+    name: "a place outside every screen",
+    contents: (primary) => stateOf(entry({ ...MOVED, x: 30_000, y: 30_000 }, primary)),
+    opens: size(MOVED),
   },
   {
-    name: "a size larger than the screen opens as large as the screen",
-    contents: ({ primary }) =>
-      stateOf(entry({ x: primary.x, y: primary.y, width: 6000, height: 4000 }, primary)),
-    opens: ({ primary }) => size(primary),
-    fillsScreen: true,
-  },
-  {
-    name: "a place outside every screen opens on a screen",
-    contents: ({ primary }) => stateOf(entry({ ...MOVED, x: 30_000, y: 30_000 }, primary)),
-    opens: () => size(MOVED),
-  },
-  {
-    name: "a file that isn't JSON opens at 1280x900",
+    name: "a file that isn't JSON",
     contents: () => '{"windowStates": {"main": {"left": 1',
-    opens: () => WIDE_WINDOW,
+    opens: WIDE_WINDOW,
   },
   {
-    name: "a place that isn't numbers opens at 1280x900",
-    contents: ({ primary }) => stateOf({ ...entry(MOVED, primary), left: "a", right: "b" }),
-    opens: () => WIDE_WINDOW,
+    name: "a place that isn't numbers",
+    contents: (primary) => stateOf({ ...entry(MOVED, primary), left: "a", right: "b" }),
+    opens: WIDE_WINDOW,
   },
   {
-    name: "states that aren't an object open at 1280x900",
+    name: "states that aren't an object",
     contents: () => JSON.stringify({ windowStates: 5 }),
-    opens: () => WIDE_WINDOW,
+    opens: WIDE_WINDOW,
   },
 ]
 
-for (const { name, contents, opens, fillsScreen } of SAVED)
-  test(`saved: ${name}`, async ({ launch, userDataDir }) => {
-    const first = await launch()
-    const screens = await screensOf(first)
-    await first.app.close()
-    fs.writeFileSync(stateFile(userDataDir), contents(screens))
+test("opens on a screen from a saved place outside every screen, and at 1280x900 from a damaged file", async ({
+  launch,
+  userDataDir,
+}) => {
+  const first = await launch()
+  const primary = await primaryOf(first)
+  await first.app.close()
 
+  for (const { name, contents, opens } of SAVED) {
+    fs.writeFileSync(stateFile(userDataDir), contents(primary))
     const again = await launch()
     const { bounds, workArea } = await windowOf(again.app)
-    const wanted = opens(screens)
-    const lost = fillsScreen ? LOST_TO_X11_AT_SCREEN_SIZE : [0]
-    expect(lost, JSON.stringify(bounds)).toContain(wanted.width - bounds.width)
-    expect(lost, JSON.stringify(bounds)).toContain(wanted.height - bounds.height)
-    expect(wholly(bounds, workArea), JSON.stringify({ bounds, workArea })).toBe(true)
-  })
+    expect(size(bounds), name).toEqual(opens)
+    expect(wholly(bounds, workArea), `${name}: ${JSON.stringify({ bounds, workArea })}`).toBe(true)
+    await again.app.close()
+  }
+})

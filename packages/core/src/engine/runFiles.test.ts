@@ -97,6 +97,8 @@ describe("parseBlockOutputs", () => {
 
   it("handles values containing equals signs", () => {
     expect(values("CONFIG=key=value=extra\n")).toEqual({ CONFIG: "key=value=extra" })
+    const shell = 'a"; echo $(touch b) `touch c`'
+    expect(values(`TITLE=${shell}\n`)).toEqual({ TITLE: shell })
   })
 
   it("accepts underscore-prefixed keys", () => {

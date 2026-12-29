@@ -35,6 +35,11 @@ export const SKIPPED_ON_LINUX: ReadonlyArray<Skip> = [
     why: ON_A_MAC,
   })),
   {
+    file: "e2e/window-state.spec.ts",
+    title: "saves a later size after opening maximized with an earlier one that filled the screen",
+    why: `${ON_A_MAC} Run it there when windowPlace.ts changes.`,
+  },
+  {
     file: "packages/app-main/src/system/cliInstall.test.ts",
     title: "survives osascript's do shell script with a hostile staging path",
     why: ON_A_MAC,

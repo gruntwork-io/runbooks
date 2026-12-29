@@ -91,7 +91,7 @@ describe("DirPicker's view", () => {
     ])
   })
 
-  it("takes no pick while it is locked, and says so on each dropdown", () => {
+  it("takes no pick while it is locked, and says so on each dropdown, and once it isn't, sends each pick's whole path, and none for Select", () => {
     const picked: unknown[] = []
     const view = (locked: boolean) => (
       <DirPickerView
@@ -103,7 +103,7 @@ describe("DirPicker's view", () => {
       />
     )
     const { rerender } = render(view(true))
-    const level = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Level 1" })
+    const level = (name = "Level 1") => screen.getByRole<HTMLSelectElement>("combobox", { name })
     fireEvent.change(level(), { target: { value: "dev" } })
     expect([level().value, level().getAttribute("aria-disabled"), picked]).toEqual([
       "prod",
@@ -111,8 +111,30 @@ describe("DirPicker's view", () => {
       [],
     ])
     rerender(view(false))
+    fireEvent.change(level("Level 2"), { target: { value: "us-west-2" } })
+    fireEvent.change(level(), { target: { value: "" } })
     fireEvent.change(level(), { target: { value: "dev" } })
-    expect([level().getAttribute("aria-disabled"), picked]).toEqual([null, [{ path: "dev" }]])
+    expect([level().getAttribute("aria-disabled"), picked]).toEqual([
+      null,
+      [{ path: "prod/us-west-2" }, { path: "" }, { path: "dev" }],
+    ])
+    cleanup()
+  })
+
+  it("shows a pick in its dropdown at once, the levels under it gone until the folder's listing comes", () => {
+    const view = (listing: Listing) => (
+      <DirPickerView props={{}} markdown={{}} viewData={read(listing)} act={() => {}} />
+    )
+    const { rerender } = render(view(PROD))
+    const shown = () => screen.getAllByRole<HTMLSelectElement>("combobox").map(({ value }) => value)
+    fireEvent.change(screen.getByRole("combobox", { name: "Level 1" }), {
+      target: { value: "dev" },
+    })
+    expect(shown()).toEqual(["dev"])
+    rerender(view({ path: "dev", levels: [listed("dev", "prod"), listed("us-west-2")] }))
+    expect(shown()).toEqual(["dev", ""])
+    rerender(view(PROD))
+    expect(shown()).toEqual(["prod", "us-east-1", ""])
     cleanup()
   })
 

@@ -1,9 +1,10 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Deferred, Effect, Schema } from "effect"
+import { DateTime, Deferred, Effect, Schema } from "effect"
 import { BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
 import { makeLiveStore } from "./live.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -108,13 +109,15 @@ describe("an agent's request in its block's frame", () => {
     const { answered, live } = page(viewOf(RUN))
     expect(request()?.textContent).toContain("An AI agent asks to run this block.")
     await user.click(screen.getByRole("button", { name: "Approve" }))
+    expect(secondClickArrives()).toBe(false)
     expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: true }])
     expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true)
     expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", true)
     act(() => live.set({ blocks: new Map([["deploy", viewOf(undefined)]]) }))
-    expect(request()).toBeNull()
+    expect(screen.queryByLabelText("An agent's request")).toBeNull()
     act(() => live.set({ blocks: new Map([["deploy", viewOf({ ...RUN, approval: "a-2" })]]) }))
     await user.click(screen.getByRole("button", { name: "Deny" }))
+    expect(secondClickArrives()).toBe(false)
     expect(answered.at(-1)).toEqual({ block: "deploy", approval: "a-2", approve: false })
   })
 
@@ -447,14 +450,21 @@ describe("an agent's request in its block's frame", () => {
     })
 
     it("leaves the next run to the body for a request that names no version", () => {
-      page(viewOf(RUN), { block: SCRIPTED, shown: nextRunAt(ASKED, "Ada") })
-      expect(drawnIn()).toEqual(["body"])
-      const approve = screen.getByRole("button", { name: "Approve" })
-      expect(approve).toHaveProperty("disabled", false)
-      expect([
-        approve.getAttribute("aria-disabled"),
-        approve.getAttribute("aria-describedby"),
-      ]).toEqual([null, null])
+      const line = { stream: "stdout", text: "started", at: DateTime.makeUnsafe(0) }
+      const log = { run: "run-1", offset: 0, total: 1, lines: [line] }
+      const running = { status: { _tag: "Running" }, actions: ["cancel", "reset"], log }
+      const stop = viewOf({ approval: "a-1", action: "cancel" }, running)
+      for (const view of [viewOf(RUN), stop]) {
+        page(view, { block: SCRIPTED, shown: nextRunAt(ASKED, "Ada") })
+        expect(drawnIn()).toEqual(["body"])
+        const approve = screen.getByRole("button", { name: "Approve" })
+        expect(approve).toHaveProperty("disabled", false)
+        expect([
+          approve.getAttribute("aria-disabled"),
+          approve.getAttribute("aria-describedby"),
+        ]).toEqual([null, null])
+        cleanup()
+      }
     })
   })
 })

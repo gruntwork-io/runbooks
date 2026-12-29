@@ -252,6 +252,7 @@ describe("the Sessions dialog", () => {
     await open()
     await user.click(row("calm-cedar"))
     const confirm = await screen.findByRole("alertdialog")
+    expect(secondClickArrives()).toBe(false)
     expect(confirm.textContent).toContain("Stop the running script?")
     expect(confirm.textContent).toContain("A script is still running. Switching sessions stops it.")
     expect(
@@ -686,6 +687,8 @@ describe("the Sessions dialog", () => {
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("dialog")).toBeNull()
     await open()
+    fireEvent.pointerDown(within(dialog()).getByRole("button", { name: "Close" }))
+    expect(dialog()).toBeDefined()
     await user.click(within(dialog()).getByRole("button", { name: "Close" }))
     expect(screen.queryByRole("dialog")).toBeNull()
     await open()
@@ -694,6 +697,7 @@ describe("the Sessions dialog", () => {
     expect(screen.queryByTestId("sessions-backdrop")).toBeNull()
     await act(() => Bun.sleep(100))
     expect(asked(main, "ListSavedSessions")).toHaveLength(3)
+    expect([...asked(main, "ResetSession"), ...asked(main, "ResumeSession")]).toEqual([])
   })
 
   it("takes the focus as it opens, and gives it back to what had it, closed each way", async () => {
@@ -868,7 +872,7 @@ describe("what the Sessions dialog says of each runbook and session", () => {
           title: TITLE,
           progress: progressing(4, 0, "Staging manifests"),
         }),
-        saved(OTHER, "calm-cedar", DEPLOY, { title: TITLE, progress: progressing(9, 2, "Verify") }),
+        saved(OTHER, "calm-cedar", DEPLOY, { title: TITLE, progress: progressing(9, 1, "Verify") }),
         saved(OLDER, "quiet-otter", DEPLOY, { title: TITLE, progress: progressing(15, 0) }),
       ]),
     )
@@ -883,7 +887,7 @@ describe("what the Sessions dialog says of each runbook and session", () => {
 
   it.each([
     ["brave-badger", "4 of 15 steps done · next: Staging manifests"],
-    ["calm-cedar", "9 of 15 steps done · 2 can't run"],
+    ["calm-cedar", "9 of 15 steps done · 1 can't run"],
     ["quiet-otter", "15 of 15 steps done"],
   ])("leads the row of %s with its progress, over its name", async (name, line) => {
     const { open } = await named()
@@ -1225,6 +1229,11 @@ describe("Start New Session", () => {
     )
     expect(asked(main, "ResetSession")).toEqual([])
     await user.click(within(confirm).getByRole("button", { name: "Keep running" }))
+    expect(asked(main, "ResetSession")).toEqual([])
+    act(() => requests.resetSession())
+    await screen.findByRole("alertdialog")
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("alertdialog")).toBeNull()
     expect(asked(main, "ResetSession")).toEqual([])
     act(() => requests.resetSession())
     await user.click(

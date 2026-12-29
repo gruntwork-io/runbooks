@@ -62,20 +62,25 @@ test.describe("quitting the app", () => {
   })
 
   for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
-    test(`leaves no script running when ${signal} comes twice, the second during the script's grace`, async ({
+    test(`leaves no script running when ${signal} comes, and all three signals again during the script's grace`, async ({
       launch,
     }) => {
       const { app, probe } = await running(launch, IGNORES_TERM)
       const script = Number(fs.readFileSync(path.join(probe, "started"), "utf8"))
       const main = app.process()
-      const exited = new Promise<number | null>((resolve) => {
-        main.once("exit", (code) => resolve(code))
-      })
       try {
         main.kill(signal)
         await expect.poll(() => fs.existsSync(path.join(probe, "stopping"))).toBe(true)
-        main.kill(signal)
-        expect(await exited).toBe(0)
+        await expect
+          .poll(
+            () => {
+              if (alive(script))
+                for (const again of ["SIGTERM", "SIGHUP", "SIGINT"] as const) main.kill(again)
+              return main.signalCode ?? main.exitCode
+            },
+            { timeout: 15_000 },
+          )
+          .toBe(0)
         await expect.poll(() => alive(script)).toBe(false)
       } finally {
         if (alive(script)) process.kill(script, "SIGKILL")

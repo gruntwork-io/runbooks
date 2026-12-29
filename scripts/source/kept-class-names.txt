@@ -10,6 +10,7 @@ packages/app-renderer/src/files/filesPanel.test.tsx block-frame
 packages/app-renderer/src/files/filesPanel.test.tsx block-frame
 packages/app-renderer/src/files/filesPanel.test.tsx page-bar
 packages/app-renderer/src/files/filesPanel.test.tsx page-bar
+packages/app-renderer/src/files/filesPanel.test.tsx runbook-body
 packages/app-renderer/src/find/closing.test.ts app-main
 packages/app-renderer/src/find/closing.test.ts page-start
 packages/app-renderer/src/find/closing.test.ts runbook-body
@@ -54,8 +55,11 @@ blocks/git-clone/browsers.test.tsx block-frame
 packages/app-renderer/src/agentAccess/agentAccess.test.tsx block-frame
 packages/app-renderer/src/fieldSlots.test.tsx form-section-slot
 packages/app-renderer/src/fieldSlots.test.tsx form-section-slot
+packages/app-renderer/src/frame.test.tsx block-command
 packages/app-renderer/src/frame.test.tsx block-frame
 packages/app-renderer/src/frame.test.tsx block-frame
+packages/app-renderer/src/nextRun.test.tsx block-frame
+packages/app-renderer/src/nextRun.test.tsx next-run-code
 
 # `expectCleanRunbook` (e2e/fixtures.ts) finds the part by this class, so under another name its check would pass on nothing.
 packages/app-renderer/src/runbook.test.tsx unknown-parts

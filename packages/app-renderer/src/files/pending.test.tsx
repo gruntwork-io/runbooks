@@ -14,6 +14,7 @@ import { makeSettingsStore } from "../settings.ts"
 import { fakeFollowing } from "../test-utils/fakeFollowing.ts"
 import { installDom } from "../testDom.ts"
 import { partIn, partsIn } from "../test-utils/parts.ts"
+import { secondClickArrives } from "../test-utils/secondClick.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { PendingContext } from "./pendingStore.ts"
 import type { PendingGroup } from "./pendingText.ts"
@@ -180,6 +181,7 @@ describe("the Pending tab", () => {
     ])
     expect(buttonsOf("prod.tfvars")).toEqual(["Accept"])
     await user.click(within(entry("prod.tfvars")).getByRole("button", { name: "Accept" }))
+    expect(secondClickArrives()).toBe(false)
     await user.click(within(group()).getByRole("button", { name: "Accept all" }))
     expect(asked).toEqual([
       { _tag: "AcceptNextFiles", nextFilesVersion: V1, files: ["prod.tfvars"] },
@@ -211,7 +213,9 @@ describe("the Pending tab", () => {
     ])
     expect(buttonsOf("main.tf")).toEqual(["Keep my file", "Use the template's file"])
     await user.click(screen.getByRole("button", { name: "Keep my file" }))
+    expect(secondClickArrives()).toBe(false)
     await user.click(screen.getByRole("button", { name: "Use the template's file" }))
+    expect(secondClickArrives()).toBe(false)
     expect(asked).toEqual([
       { _tag: "KeepNextFiles", nextFilesVersion: V1, files: ["main.tf"] },
       { _tag: "AcceptNextFiles", nextFilesVersion: V1, files: ["main.tf"] },

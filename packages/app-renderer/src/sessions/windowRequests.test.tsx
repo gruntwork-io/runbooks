@@ -110,6 +110,13 @@ describe("the window's session requests", () => {
     expect(await screen.findByText("No saved sessions yet.")).toBeDefined()
   })
 
+  it("leave the start screen with no contents panel, and no button that would show one", async () => {
+    render(<Window engine={await engineOf(welcomeMain())} />)
+    await screen.findByRole("heading", { name: "Open a runbook to get started." })
+    expect(screen.queryByRole("navigation", { name: "Contents" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Show contents" })).toBeNull()
+  })
+
   it("open the Sessions dialog on File > Switch Session… with a runbook open", async () => {
     const main = runbookMain()
     render(<Window engine={await engineOf(main)} />)
@@ -191,6 +198,14 @@ describe("the Header menu's session items", () => {
     ])
     await user.click(screen.getByRole("menuitem", { name: "Rename Session" }))
     // The menu gives the focus back to its button as it closes: the field takes it after.
+    await waitFor(() =>
+      expect(globalThis.document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Session name" }),
+      ),
+    )
+    await user.keyboard("{Escape}")
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    await user.click(screen.getByRole("menuitem", { name: "Rename Session" }))
     await waitFor(() =>
       expect(globalThis.document.activeElement).toBe(
         screen.getByRole("textbox", { name: "Session name" }),

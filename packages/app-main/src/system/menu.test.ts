@@ -575,7 +575,9 @@ describe("the runbook the window shows", () => {
         const reloads = yield* RunbookReloads
         yield* person.ChangeSettings({ changes: { agentAccess: true } })
         const agent = yield* makeInProcessClient("agent")
-        const runbookOf = (name: string) => path.join(folder, name, "runbook.mdx")
+        const runbookOf = (name: string) =>
+          path.join(folder, name, name === "first" ? "todo.txt" : "runbook.mdx")
+        writeFileSync(runbookOf("first"), "# The first runbook\n")
         const first = yield* person.OpenSession({ path: runbookOf("first") })
         const second = yield* agent.OpenSession({ path: runbookOf("second") })
         if (first._tag !== "Opened" || second._tag !== "Opened") throw new Error("did not open")
@@ -672,11 +674,13 @@ describe("the runbook the window shows", () => {
         const { session, trust } = opened.session
         yield* person.TrustSession({ session, hash: trust.hash })
         yield* reread
+        const after = yield* person.GetSession({ session })
         return {
           none,
           reloaded,
           logged,
-          trust: (yield* person.GetSession({ session })).trust,
+          resumed: after.resumed,
+          trust: after.trust,
           held: trust.hash,
         }
       }),
@@ -684,6 +688,7 @@ describe("the runbook the window shows", () => {
     expect(read).toEqual({
       none: 1,
       reloaded: 2,
+      resumed: undefined,
       logged: [],
       trust: { trusted: true, hash: read.held },
       held: read.held,

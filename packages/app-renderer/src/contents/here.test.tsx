@@ -25,7 +25,7 @@ const rect = window.Element.prototype.getBoundingClientRect
 beforeEach(() => {
   scrollTop = 0
   window.Element.prototype.getBoundingClientRect = function (this: Element) {
-    const top = this.getAttribute("data-top")
+    const top = this.closest("[hidden]") === null ? this.getAttribute("data-top") : null
     return { top: top === null ? 0 : Number(top) - scrollTop, height: 0 } as DOMRect
   }
   Object.defineProperty(window.Element.prototype, "checkVisibility", {
@@ -239,6 +239,16 @@ describe("the row the reader is at", () => {
   it("is the chapter on screen where nothing is above the line", async () => {
     await open([chapterRow(0, true)])
     expect(read()).toBe("chapter-0")
+  })
+
+  it("is the chapter on screen while the page is out of sight, and the step gone to once back", async () => {
+    const pane = await open()
+    scrollTo(pane, 420)
+    act(() => tellJumped(frame(1)))
+    pane.hidden = true
+    expect(read()).toBe("chapter-0")
+    pane.hidden = false
+    expect(read()).toBe("step-1")
   })
 
   it("is the place gone to last, or the row above one that has none, until the reader scrolls", async () => {

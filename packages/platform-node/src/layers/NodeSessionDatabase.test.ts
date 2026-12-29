@@ -287,9 +287,12 @@ describe("the sessions database file", () => {
     nodeFs.writeFileSync(file, "not a database, ".repeat(512))
     const before = nodeFs.readFileSync(file)
 
-    expect(
-      await run((db) => Effect.andThen(db.putSession(session), db.latest("/rb/a.mdx"))),
-    ).toEqual(Option.some(session))
+    const { result, warnings } = await runWarned((db) =>
+      Effect.andThen(db.putSession(session), db.latest("/rb/a.mdx")),
+    )
+    expect(result).toEqual(Option.some(session))
+    expect(warnings).toEqual([expect.stringContaining(file)])
+    expect(warnings[0]).toContain("sessions are not kept after this run")
     expect(nodeFs.readFileSync(file)).toEqual(before)
   })
 })
@@ -369,6 +372,25 @@ describe("the sessions database with a second Runbooks", () => {
     await other.exited
     expect(warnings).toEqual([])
     expect(inFile(file)).toEqual([{ id: "s1" }])
+  })
+})
+
+describe("a sessions database that refuses a delete", () => {
+  it("fails it with its own error and keeps the row, and deletes it once the refusal is gone", async () => {
+    await run((db) => db.putSession(session))
+    const exec = (sql: string) => {
+      const other = new DatabaseSync(file)
+      other.exec(sql)
+      other.close()
+    }
+    exec("CREATE TRIGGER keep BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'kept'); END")
+    expect(await run((db) => Effect.flip(db.deleteSession("s1")))).toMatchObject({
+      _tag: "SessionDatabaseError",
+    })
+    expect(inFile(file)).toHaveLength(1)
+    exec("DROP TRIGGER keep")
+    await run((db) => db.deleteSession("s1"))
+    expect(inFile(file)).toEqual([])
   })
 })
 

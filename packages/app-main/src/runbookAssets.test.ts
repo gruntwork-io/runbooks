@@ -88,6 +88,11 @@ describe("runbookAsset", () => {
     expect(await resolve("leak.png")).toBeUndefined()
   })
 
+  it("refuses a link in assets/ to a file beside it in the runbook directory", async () => {
+    fs.symlinkSync("../runbook.mdx", path.join(work, "assets", "beside.mdx"))
+    expect(await resolve("beside.mdx")).toBeUndefined()
+  })
+
   it("refuses an outside symlink named with percent-encoding", async () => {
     // Checking the still-encoded "leak%20x.png", which does not exist, would pass; the decoded one is a symlink out.
     expect(await resolve("leak%20x.png")).toBeUndefined()
@@ -95,6 +100,7 @@ describe("runbookAsset", () => {
 
   it("refuses traversal, including percent-encoded separators", async () => {
     expect(await resolve("..%2Frunbook.mdx")).toBeUndefined()
+    expect(await resolve("%2e%2e%2Frunbook.mdx")).toBeUndefined()
     expect(await resolve("..%2F..%2Foutside%2Fsecret.txt")).toBeUndefined()
     expect(await resolve("..%2Flink%2Fsecret.txt")).toBeUndefined()
   })

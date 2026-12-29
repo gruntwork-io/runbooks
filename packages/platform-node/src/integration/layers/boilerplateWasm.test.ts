@@ -53,6 +53,13 @@ const succeeds = async (template: string, variables: Record<string, unknown> = {
   return result.success
 }
 
+const previews = (template: string, variables: Record<string, unknown>) =>
+  vendored.runPromise(
+    Effect.flatMap(BoilerplateRenderer, (renderer) =>
+      renderer.renderPreview(template, variables, { timeLimitMillis: 10_000, maxChars: 10_000 }),
+    ).pipe(Effect.map(({ text }) => text)),
+  )
+
 const roots: string[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
@@ -115,6 +122,51 @@ describe("the boilerplate WASM in the folder it is given", () => {
     const expected = names.map((name) => `field ${name}|field ${name}|output ${name}`).join("\n")
     for (const variables of [run, viewTemplateVariables({ values, outputs })])
       expect(await succeeds(template, variables)).toBe(expected)
+  })
+
+  it("goes through a list and a map an output gives as JSON text, keys in order and indented", async () => {
+    const outputs = new Map([
+      [
+        blockId("data"),
+        new Map([
+          ["users", '["alice","bob"]'],
+          [
+            "teams",
+            '{"product":{"lead":"diana","members":["eve"]},"engineering":{"lead":"alice","members":["bob","charlie"]}}',
+          ],
+        ]),
+      ],
+    ])
+    const variables = viewTemplateVariables({ values: new Map(), outputs })
+    const users = "users:\n{{- range fromJson .outputs.data.users }}\n- {{ . }}\n{{- end }}\n"
+    expect(await previews(users, variables)).toBe("users:\n- alice\n- bob\n")
+    const teams = [
+      "teams:",
+      "{{- range $name, $team := (fromJson .outputs.data.teams) }}",
+      "  {{ $name }}:",
+      "    lead: {{ $team.lead }}",
+      "    members:",
+      "    {{- range $team.members }}",
+      "      - {{ . }}",
+      "    {{- end }}",
+      "{{- end }}",
+      "",
+    ].join("\n")
+    expect(await previews(teams, variables)).toBe(
+      [
+        "teams:",
+        "  engineering:",
+        "    lead: alice",
+        "    members:",
+        "      - bob",
+        "      - charlie",
+        "  product:",
+        "    lead: diana",
+        "    members:",
+        "      - eve",
+        "",
+      ].join("\n"),
+    )
   })
 
   it("decides an `if` on each value as isTemplateTrue does", async () => {

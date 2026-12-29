@@ -755,8 +755,8 @@ describe("Engine", () => {
   it("publishes outputs only when a run ends well, and hides sensitive ones", async () => {
     const gate = makeGate()
     const emits = gated(gate, [
-      { _tag: "Output", key: "region", value: "us-east-1" },
       { _tag: "Output", key: "secret_token", value: "s3cr3t-value" },
+      { _tag: "Output", key: "region", value: "us-east-1" },
     ])
     const shown = {
       region: { _tag: "Shown", value: "us-east-1" },
@@ -780,6 +780,7 @@ describe("Engine", () => {
         const view = yield* rb.task("a")
         expect(outputs).toEqual({ a: shown })
         expect(view.outputs).toEqual(shown)
+        expect(Object.keys(view.outputs ?? {})).toEqual(["secret_token", "region"])
 
         yield* rb.close
         const events = yield* Fiber.join(recording)
@@ -882,7 +883,7 @@ describe("Engine", () => {
           : [],
       )
 
-    it("of a done block is Cancelled, and keeps that run's outputs: a block that reads them runs with them, and one that names it in dependsOn or envFrom waits", async () => {
+    it("of a done block is Cancelled, and keeps that run's outputs: a block that reads them runs with them and gives none of them as its own, and one that names it in dependsOn or envFrom waits", async () => {
       const again = makeGate()
       const reads = reader()
       const writes = inTurn(
@@ -931,6 +932,7 @@ describe("Engine", () => {
           ]).toEqual([readersWaiting, { _tag: "Idle" }, envWaiting, readersWaiting])
           yield* rb.run("c")
           yield* rb.wait("c")
+          expect((yield* rb.task("c")).outputs).toEqual({})
           expect(reads.read).toEqual(["us-east-1"])
 
           yield* rb.close
@@ -1187,6 +1189,31 @@ describe("Engine", () => {
         expect(hang.state.interrupted).toBe(true)
         expect(failedWith(yield* rb.status("a"))).toBe("TaskCancelled")
         expect(yield* rb.cancel("a")).toBe("notRunning")
+      }),
+    )
+  })
+
+  it("cancels one of two runs going at once, and the other goes on to its end", async () => {
+    const hang = hanging()
+    const gate = makeGate()
+    await withEngine(
+      '<Run id="a" command="hang" />\n\n<Run id="b" command="wait" />',
+      { hang: hang.script, wait: gated(gate) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect((yield* rb.run("a"))._tag).toBe("Started")
+        expect((yield* rb.run("b"))._tag).toBe("Started")
+        yield* hang.started
+        yield* Deferred.await(gate.taken)
+        expect(yield* rb.cancel("a")).toBe("cancelled")
+        expect(hang.state.interrupted).toBe(true)
+        expect(failedWith(yield* rb.status("a"))).toBe("TaskCancelled")
+        expect((yield* rb.status("b"))?._tag).toBe("Running")
+        yield* Deferred.succeed(gate.open, undefined)
+        const settled = yield* rb.wait("b")
+        expect(statusOf(settled.block)).toEqual({ _tag: "Done", outcome: "success" })
+        expect(failedWith(yield* rb.status("a"))).toBe("TaskCancelled")
       }),
     )
   })
@@ -3391,6 +3418,7 @@ describe("Engine values", () => {
           by: [{ _tag: "WaitingFor", block: blockId("nested"), capability: "values" }],
         })
         expect(yield* held("deploy")).toBeUndefined()
+        expect((yield* rb.block("deploy")).actions).toEqual([])
         yield* rb.set("nested", { region: "eu-west-1" })
         expect(yield* held("nested")).toBeUndefined()
         expect((yield* rb.run("deploy"))._tag).toBe("Started")

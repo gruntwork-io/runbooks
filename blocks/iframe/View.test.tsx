@@ -151,6 +151,20 @@ describe("Iframe's view", () => {
     return { sent, ready, asks }
   }
 
+  it("draws the page in another webview on Reload, and drops what the page was refused for", () => {
+    const { container } = render(frameWith(undefined))
+    loadedPage(container)
+    const first = container.querySelector("webview")
+    const args = [{ type: "runbooks:set-outputs", outputs: { region: "eu" } }]
+    const event = new Event("ipc-message")
+    fireEvent(first!, Object.assign(event, { channel: PAGE_MESSAGE_CHANNEL, args }))
+    expect(screen.getByRole("alert").textContent).toContain("outputs prop lists none")
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }))
+    expect(container.querySelector("webview")).not.toBe(first)
+    expect(container.querySelector("webview")).not.toBeNull()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
   it("sends a page loaded before its values came the values once, again when they change, and not when the same come anew", () => {
     const { container, rerender } = render(frameWith(undefined))
     const page = loadedPage(container)

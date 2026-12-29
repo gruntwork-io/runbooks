@@ -5,6 +5,7 @@ import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fakeMain, SETTINGS_VIEW } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
+import { secondClickArrives } from "../test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -162,19 +163,23 @@ describe("a dialog opened from the Header menu", () => {
   ] as const
 
   it.each(DIALOGS)(
-    "from %s, gives the focus back to the Menu button when it closes",
+    "from %s, gives the focus back to the Menu button when it closes, on Escape and on its Close button",
     async (item, dialog) => {
       const user = userEvent.setup()
       await app()
       const menu = screen.getByRole("button", { name: "Menu" })
-      await user.click(menu)
-      await user.click(screen.getByRole("menuitem", { name: item }))
-      await screen.findByRole("dialog", { name: dialog })
-      await settle()
-      await user.keyboard("{Escape}")
-      await settle()
-      expect(screen.queryByRole("dialog")).toBeNull()
-      expect(globalThis.document.activeElement === menu).toBe(true)
+      // The palette has no Close button.
+      for (const way of dialog === "Command Palette" ? ["Escape"] : ["Escape", "Close"]) {
+        await user.click(menu)
+        await user.click(screen.getByRole("menuitem", { name: item }))
+        await screen.findByRole("dialog", { name: dialog })
+        await settle()
+        if (way === "Escape") await user.keyboard("{Escape}")
+        else await user.click(screen.getByRole("button", { name: way }))
+        await settle()
+        expect(screen.queryByRole("dialog"), way).toBeNull()
+        expect(globalThis.document.activeElement === menu, way).toBe(true)
+      }
     },
   )
 
@@ -241,6 +246,8 @@ describe("the Header menu", () => {
       "separator",
     ])
     expect(items().slice(8, 11)).toEqual(["Switch Session…", "Rename Session", "Start New Session"])
+    await user.click(screen.getByRole("menuitem", { name: "Find in Runbook…Ctrl+F" }))
+    expect(secondClickArrives()).toBe(false)
   })
 
   it("has the theme as a group named Theme, and says under Instruction mode, as its description only, what it does", async () => {

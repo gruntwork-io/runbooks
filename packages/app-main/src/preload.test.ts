@@ -1,4 +1,4 @@
-import { expect, it, mock } from "bun:test"
+import { afterAll, expect, it, mock } from "bun:test"
 import { BRIDGE, FROM_PAGE } from "./bridge.ts"
 
 const sent: Array<readonly [channel: string, message: unknown]> = []
@@ -18,6 +18,8 @@ void mock.module("electron", () => ({
   webUtils: { getPathForFile: () => "" },
 }))
 Reflect.set(globalThis, "window", { addEventListener: () => {} })
+Reflect.set(process, "contextIsolated", true)
+afterAll(() => void Reflect.deleteProperty(process, "contextIsolated"))
 await import("./preload.ts")
 
 it("gives the page the engine's send and listener and the zoom's level, and nothing else of Electron's", () => {

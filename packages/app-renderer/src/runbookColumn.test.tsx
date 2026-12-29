@@ -66,7 +66,8 @@ beforeEach(() => {
     removeEventListener: (_: string, changed: () => void) => lowChanged.delete(changed),
   }))
   Element.prototype.getBoundingClientRect = function (this: Element) {
-    if (this.matches("main")) return DOMRect.fromRect({ y: above(this) })
+    if (this.matches("main"))
+      return DOMRect.fromRect(this.hasAttribute("data-undrawn") ? {} : { y: above(this) })
     if (this.firstElementChild?.matches('[data-testid="notice"]'))
       return DOMRect.fromRect({ height: tall(this) })
     return DOMRect.fromRect()
@@ -114,7 +115,7 @@ function setUp(noticeTall?: number) {
         configurable: true,
         get: () => Math.max(0, Math.min(scrollTop, content - height())),
         set: (next: number) => {
-          scrollTop = Math.max(0, Math.min(next, content - height()))
+          if (drawn) scrollTop = Math.max(0, Math.min(next, content - height()))
         },
       },
     })
@@ -131,6 +132,7 @@ function setUp(noticeTall?: number) {
       act(() => observers.forEach((observed, notify) => observed.some(which) && notify())),
     draw: (is: boolean) => {
       drawn = is
+      page().toggleAttribute("data-undrawn", !is)
     },
     /** The browser moves the scroll for what grows above the view, before it tells of a scroll. */
     grow: (where: "above" | "below", by: number) => {
@@ -309,6 +311,17 @@ describe("the page's scroll as what stands above it gets taller or lower", () =>
     column.draw(true)
     column.resized()
     expect(column.scrolled()).toBe(300 + ROW)
+  })
+
+  it("follows a notice that went while the page wasn't drawn, once it is", () => {
+    const column = setUp(40)
+    column.resized()
+    column.scrollTo(300)
+    column.draw(false)
+    column.show(undefined)
+    column.draw(true)
+    column.resized()
+    expect(column.scrolled()).toBe(260)
   })
 
   it("keeps a held element where it is on the screen, not where it is in the page", async () => {

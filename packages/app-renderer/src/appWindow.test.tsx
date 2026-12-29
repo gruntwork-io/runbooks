@@ -3,16 +3,20 @@ import { Effect, Exit, Scope } from "effect"
 import { makeEngineClient } from "./engine.ts"
 import { fakeMain, type FakeMain, SETTINGS_VIEW } from "./fakeMain.ts"
 import { installDom } from "./testDom.ts"
+import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { App } = await import("./app.tsx")
 const { agentAccessOf } = await import("./agentAccess/control.ts")
 const { pageSources } = await import("./pageSources.ts")
 const { makeWindowCommands } = await import("./palette/windowCommands.ts")
 const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
+const { secondClickArrives } = await import("./test-utils/secondClick.ts")
+quickTimers()
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -94,36 +98,61 @@ describe("a runbook that changed on disk", () => {
   })
 })
 
+const openable = (session: string, name: string) => ({
+  summary: { session, name, path: PATH, blocks: 0, openedBy: "person" },
+  view: {
+    ...summary,
+    session,
+    name,
+    trust: { trusted: true, hash: HASH },
+    blocks: [],
+    shown: [],
+    warnings: [],
+  },
+  saved: {
+    session,
+    name,
+    path: PATH,
+    createdAt: "2026-12-01T12:00:00.000Z",
+    usedAt: "2026-12-01T12:00:00.000Z",
+    runbookFound: true,
+  },
+})
+
+const NEEDLES = {
+  hash: HASH,
+  tree: {
+    type: "root",
+    children: [
+      { type: "heading", depth: 1, children: [{ type: "text", value: "Haystack" }] },
+      { type: "paragraph", children: [{ type: "text", value: "needle, needle and needle" }] },
+    ],
+  },
+  blocks: [],
+  warnings: [],
+}
+
+type Openable = ReturnType<typeof openable>
+
+const answersOf = (listed: Openable | undefined, saved = listed) => {
+  let shown = listed
+  return (tag: string) => {
+    if (tag === "ListSessions") return shown === undefined ? [] : [shown.summary]
+    if (tag === "GetDocument") return NEEDLES
+    if (tag === "GetSettings") return SETTINGS_VIEW
+    if (tag === "GetSession") return shown?.view
+    if (tag === "ListSavedSessions") return { sessions: [saved?.saved], more: false }
+    if (tag === "ResumeSession") {
+      shown = saved
+      return { _tag: "Opened", session: saved?.view }
+    }
+    return undefined
+  }
+}
+
 describe("a session that closed while on screen", () => {
   it("can be chosen with Switch Session, and then follows the runbook again", async () => {
-    const view = {
-      ...summary,
-      trust: { trusted: true, hash: HASH },
-      blocks: [],
-      shown: [],
-      warnings: [],
-    }
-    const answers: Record<string, unknown> = {
-      ListSessions: [{ ...summary, openedBy: "person" }],
-      GetDocument: { hash: HASH, tree: { type: "root", children: [] }, blocks: [], warnings: [] },
-      GetSettings: SETTINGS_VIEW,
-      GetSession: view,
-      ResumeSession: { _tag: "Opened", session: view },
-      ListSavedSessions: {
-        sessions: [
-          {
-            session: SESSION,
-            name: "brave-badger",
-            path: PATH,
-            createdAt: "2026-12-01T12:00:00.000Z",
-            usedAt: "2026-12-01T12:00:00.000Z",
-            runbookFound: true,
-          },
-        ],
-        more: false,
-      },
-    }
-    const main = fakeMain((tag) => answers[tag], STREAMS)
+    const main = fakeMain(answersOf(openable(SESSION, "brave-badger")), STREAMS)
     const commands = windowOn(main)
     const ended = () => document.querySelector("article > p")
     await waitFor(() => expect(main.asked.some(({ tag }) => tag === "Events")).toBe(true))
@@ -147,5 +176,62 @@ describe("a session that closed while on screen", () => {
 
     await waitFor(() => expect(ended() === null).toBe(true))
     expect(main.asked.filter(({ tag }) => tag === "ResumeSession")).toHaveLength(1)
+  })
+})
+
+describe("Find across sessions", () => {
+  it("is closed by another session, and opens there with the same words, selected", async () => {
+    const left = openable(SESSION, "brave-badger")
+    const next = openable("0199a5c2-7e3b-7c4d-9a1f-000000000002", "calm-crane")
+    const main = fakeMain(answersOf(left, next), STREAMS)
+    const commands = windowOn(main)
+    const user = userEvent.setup()
+    const field = () => screen.queryByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
+    const count = () => screen.getByTestId("find-status").textContent
+    await screen.findByRole("heading", { name: "Haystack" })
+    await user.keyboard("{Control>}f{/Control}")
+    await user.keyboard("needle")
+    await waitFor(() => expect(count()).toBe("1 of 3"))
+
+    act(() => commands.sessions.switchSession())
+    await user.click(
+      await within(await screen.findByRole("dialog")).findByRole("button", { name: /^calm-crane/ }),
+    )
+    await waitFor(() => expect(screen.queryByRole("search")).toBeNull())
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await screen.findByRole("heading", { name: "Haystack" })
+
+    await user.keyboard("{Control>}f{/Control}")
+    expect(field()?.value).toBe("needle")
+    expect([field()?.selectionStart, field()?.selectionEnd]).toEqual([0, 6])
+    await waitFor(() => expect(count()).toBe("1 of 3"))
+  })
+})
+
+describe("the second press of a double click that opens a session", () => {
+  const session = openable(SESSION, "brave-badger")
+  const firstPress = () => fireEvent.mouseDown(document.body, { detail: 1 })
+
+  it.each([
+    [
+      "pressed in Recent sessions",
+      async () => {
+        const main: FakeMain = fakeMain(answersOf(undefined, session), STREAMS)
+        windowOn(main)
+        const recent = await screen.findByRole("region", { name: "Recent sessions" })
+        await userEvent.setup().click(within(recent).getByRole("button"))
+      },
+    ],
+    [
+      "that the window starts with, as after Open Runbook…",
+      async () => {
+        windowOn(fakeMain(answersOf(session), STREAMS))
+      },
+    ],
+  ])("presses nothing in the session %s", async (_, open) => {
+    firstPress()
+    await open()
+    await screen.findByRole("heading", { name: "Haystack" })
+    expect(secondClickArrives()).toBe(false)
   })
 })

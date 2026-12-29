@@ -126,6 +126,7 @@ describe("reading the generated folder", () => {
       `f${String(LIMITS.maxGeneratedFiles - 1).padStart(4, "0")}`,
     )
     expect(generated.truncated).toBe(true)
+    expect(LIMITS.maxGeneratedFiles).toBe(500)
 
     const all = await read(
       Object.fromEntries(Object.entries(many).slice(0, LIMITS.maxGeneratedFiles)),

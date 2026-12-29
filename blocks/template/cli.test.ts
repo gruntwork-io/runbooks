@@ -258,9 +258,20 @@ describe("runbooks test, on a runbook with a template", () => {
     "templates/config/boilerplate.yml":
       "variables:\n  - name: Env\n    type: string\n    default: prod\n",
     "templates/config/b.txt": "env={{ .Env }}\n",
-    "templates/net/boilerplate.yml":
-      "variables:\n  - name: Env\n    type: string\n    default: dev\n",
+    "templates/net/boilerplate.yml": [
+      "variables:",
+      "  - name: Env",
+      "    type: string",
+      "    default: dev",
+      "  - name: Accounts",
+      "    type: map",
+      '    default: { dev-account: { email: dev@example.com, id: "111222333444" } }',
+      "",
+    ].join("\n"),
     "templates/net/a.txt": "env={{ .Env }}\n",
+    "templates/net/.gitignore": "{{ .Env }}.tfstate\n",
+    "templates/net/accounts.yml":
+      '{{ range $name, $account := .Accounts }}{{ $name }}:\n{{ range $key, $value := $account }}  {{ $key }}: "{{ $value }}"\n{{ end }}{{ end }}',
     "runbook_test.yml": [
       "version: 1",
       "tests:",
@@ -284,10 +295,16 @@ describe("runbooks test, on a runbook with a template", () => {
       "          - type: file_equals",
       "            path: a.txt",
       '            value: "env=staging\\n"',
+      "          - type: file_equals",
+      "            path: .gitignore",
+      '            value: "staging.tfstate\\n"',
+      "          - type: file_equals",
+      "            path: accounts.yml",
+      `            value: ${JSON.stringify('dev-account:\n  email: "dev@example.com"\n  id: "111222333444"\n')}`,
       "",
     ].join("\n"),
   })
-  it("fails a test's input for a Template variable a form its inputsId names has too, saying it is read-only", () => {
+  it("fails a test's input for a Template variable a form its inputsId names has too, saying it is read-only, and renders a dotfile and a range over a map of maps with the form's value", () => {
     const { out, cases } = testSaid.of(inherited)
     expect(cases).toEqual(["✗ sets it on the template", "✓ sets it on the form"])
     expect(out).toContain('inputs net.Env: "Env" is read-only')

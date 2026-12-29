@@ -44,10 +44,27 @@ describe("the warnings at load, on each fixture and sample", () => {
     })
   })
 
-  it("name no unused sign-in in the samples, and a script with no repository only in three", async () => {
-    expect(await warned("testdata", ["unusedSignIn", "unnamedRepository"])).toEqual({
+  it("are, on the samples, only the ones listed here", async () => {
+    expect(await warned("testdata")).toEqual({
+      "testdata/feature-demos/aws-auth/runbook.mdx deprecatedProp": 5,
+      "testdata/feature-demos/aws-auth/runbook.mdx unknownProp": 2,
+      "testdata/feature-demos/azure-auth/runbook.mdx deprecatedProp": 3,
+      "testdata/feature-demos/block-id-collisions/runbook.mdx unknownProp": 6,
+      "testdata/feature-demos/git-auth/runbook.mdx deprecatedProp": 1,
+      "testdata/feature-demos/git-clone/runbook.mdx unnamedGitCredential": 2,
+      "testdata/feature-demos/github-auth/runbook.mdx deprecatedProp": 2,
       "testdata/feature-demos/github-pull-request/runbook.mdx unnamedRepository": 1,
+      "testdata/feature-demos/google-auth/runbook.mdx deprecatedProp": 6,
+      "testdata/feature-demos/pseudo-tty/runbook.mdx unknownProp": 2,
+      "testdata/feature-demos/runbook-testing/runbook.mdx unknownProp": 1,
+      "testdata/kitchen-sink/runbook.mdx deprecatedProp": 3,
+      "testdata/kitchen-sink/runbook.mdx unnamedGitCredential": 1,
+      "testdata/sample-runbooks/error-scenarios/runbook.mdx unknownField": 2,
+      "testdata/sample-runbooks/lambda/runbook.mdx deprecatedProp": 3,
+      "testdata/sample-runbooks/new-infra-live-repo/runbook.mdx deprecatedProp": 4,
+      "testdata/sample-runbooks/next-app/runbook.mdx deprecatedProp": 1,
       "testdata/sample-runbooks/next-app/runbook.mdx unnamedRepository": 1,
+      "testdata/sample-runbooks/openclaw/runbook.mdx deprecatedProp": 9,
       "testdata/sample-runbooks/openclaw/runbook.mdx unnamedRepository": 5,
     })
   })

@@ -452,6 +452,18 @@ describe("makeFileLaunches", () => {
     })
   })
 
+  it("hands on a folder and a file of any name as they are given, before the first launch is taken and after", () => {
+    const given = ["folder", "NOTES.MD", "todo.txt"].map((name) =>
+      path.join(os.tmpdir(), "given", name),
+    )
+    const asGiven = (argument: string): Launch => ({ argument, startedIn: undefined })
+    expect(hear(resuming, given, given)).toEqual({
+      first: asGiven(given[0]!),
+      waiting: [...given.slice(1), ...given].map(asGiven),
+      lines: [],
+    })
+  })
+
   it("opens nothing for a path that is not absolute: a relative path, a remote source, an empty path", () => {
     expect(
       hear(resuming, ["runbook.mdx", "github.com/acme/runbooks//vpc", ""], ["./runbook.mdx"]),

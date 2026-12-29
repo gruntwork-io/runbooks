@@ -1324,6 +1324,9 @@ describe("reloading a session's runbook", () => {
         const ran = asTask((yield* rb.run("added")).block)
         expect(ran.status).toEqual(DONE)
         expect(ran.log?.lines.map(({ text }) => text)).toEqual(["kept ran"])
+        yield* rb.save(AFTER.replace('id="added" command="kept"', 'id="added" command="changed"'))
+        const again = asTask((yield* rb.run("added")).block)
+        expect(again.log?.lines.map(({ text }) => text)).toEqual(["changed ran"])
       }),
       { scripts: SCRIPTS },
     ))

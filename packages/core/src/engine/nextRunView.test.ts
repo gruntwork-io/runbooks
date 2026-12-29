@@ -392,7 +392,15 @@ describe("a task's next run", () => {
         yield* rb.run("cfg")
         yield* rb.run("src")
         yield* rb.run("mint")
-        return { typed, submitted: yield* rb.nextRun }
+        return {
+          typed,
+          submitted: yield* rb.nextRun,
+          told: (yield* rb.events)
+            .flatMap((e) =>
+              e._tag === "ShownChanged" && e.shown.index === 4 ? [e.shown.nextRun] : [],
+            )
+            .at(-1),
+        }
       }),
     )
     expect(statesOf(result.typed)).toEqual({
@@ -407,6 +415,7 @@ describe("a task's next run", () => {
       MINTED: [{ _tag: "Shown", value: "minted" }],
       GONE: [{ _tag: "Missing" }],
     })
+    expect(result.told).toEqual(result.submitted)
   })
 
   it("shows the outputs a cancelled rerun kept, as a run started now reads them, and Waiting while the rerun runs", async () => {

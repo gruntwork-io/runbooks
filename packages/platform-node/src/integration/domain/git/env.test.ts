@@ -424,6 +424,7 @@ describe("git's variables from the program that started Runbooks (real git)", ()
     const config = { GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='echo ran > fsmonitor-ran; false'" }
     const started = { ...parent, ...config }
     const ran = () => fs.existsSync(path.join(repo, "fsmonitor-ran"))
+    gitAsParent(repo, ["config", "core.fsmonitor", "echo ran > fsmonitor-ran; false"])
 
     await withClient(started, (client) =>
       Effect.gen(function* () {
@@ -439,6 +440,7 @@ describe("git's variables from the program that started Runbooks (real git)", ()
     )
     expect(ran()).toBe(false)
 
+    gitAsParent(repo, ["config", "--unset", "core.fsmonitor"])
     gitAsParent(repo, ["status", "--porcelain"], config)
     expect(ran()).toBe(true)
   })

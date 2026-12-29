@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Schema } from "effect"
 import type { View } from "@runbooks/blocks/viewMap"
 import {
@@ -573,6 +574,10 @@ describe("a runbook's pages", () => {
   it("draws a runbook with one page, or none, whole, with no bar and no links", () => {
     page(documentOf([at(0, at(1)), p(text("After."))]))
     expect(screen.queryByRole("navigation")).toBeNull()
+    expect(start() === null).toBe(true)
+    const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
+    const unbarred = ".app-main:has(> .runbook):not(:has(> .runbook > .page-bar))"
+    expect(css).toContain(`${unbarred} {\n    scroll-padding-top: 0.5rem;`)
     expect(pages()).toEqual([])
     expect(screen.getByRole("region", { name: "One" })).toBeDefined()
   })
@@ -680,10 +685,11 @@ describe("a runbook's pages", () => {
     }
   })
 
-  it("shows the page a link in the text to a step goes to, then scrolls the step to the middle and focuses it", async () => {
+  it("shows the page a link in the text to a step goes to, then scrolls the step to the middle and focuses it, and drops the second click of a double click", async () => {
     page()
     const link = screen.getByRole("link", { name: "To third" })
     const asked = await scrolls(() => {
+      fireEvent.mouseDown(link, { detail: 1 })
       fireEvent.click(link)
     })
     expect(position()).toBe("Part 3 of 3 · Three")
@@ -691,6 +697,133 @@ describe("a runbook's pages", () => {
     const middle = ["runbook-block-third", { behavior: "smooth", block: "center" }] as const
     expect(asked).toEqual([middle, middle])
     expect(inFocus()?.id).toBe("runbook-block-third")
+    expect(secondClickArrives()).toBe(false)
+  })
+
+  const heading = (value: string): TreeNode => ({
+    type: "heading",
+    depth: 2,
+    children: [text(value)],
+  })
+  const to = (name: string, url: string): TreeNode => ({
+    type: "link",
+    url,
+    children: [text(name)],
+  })
+  const note = (type: string, ...children: TreeNode[]): TreeNode => ({
+    type,
+    identifier: "1",
+    label: "1",
+    children,
+  })
+  const hiding = (index: number, step: boolean) => ({
+    ...task(index, step ? "end" : "gone", step ? {} : { class: "display", step: false, props: {} }),
+    tag: "Hides",
+    block: "Hides",
+  })
+  const LINKING = [
+    part(0, "One"),
+    hiding(1, true),
+    { ...task(2, "broken"), _tag: "Misconfigured", errors: [BAD_PROP] },
+    part(3, "Two"),
+    { ...part(4, "Three"), id: "third" },
+    hiding(5, false),
+    part(6, "Hand over"),
+  ]
+  const linking = (links: ReadonlyArray<TreeNode>, added: ReadonlyArray<unknown> = []) =>
+    documentOf(
+      [
+        at(
+          0,
+          heading("First part"),
+          heading("Check it"),
+          p({ type: "footnoteReference", identifier: "1", label: "1" }),
+          note("footnoteDefinition", p(text("The footnote."))),
+          at(1, heading("What to do next")),
+          at(2, heading("Inside broken")),
+        ),
+        at(3, p(...links)),
+        at(4, heading("Check it"), heading("Rollback plan"), at(5, heading("A closed note"))),
+        at(6, ...added.map((_, index) => at(LINKING.length + index))),
+      ],
+      [...LINKING, ...added],
+    )
+  const HIDES = { Hides: () => null }
+  const fromTwo = async (document: DocumentView, into?: HTMLElement) => {
+    const live = page(document, IDLE, new Map(), HIDES, into)
+    await userEvent.setup().click(screen.getByRole("button", { name: "Next part: Two" }))
+    return live
+  }
+  const linkTo = (name: string) => screen.getByRole("link", { name })
+  const landed = () => {
+    const focused = inFocus()
+    if (focused?.id.startsWith("runbook-block-")) return [position(), focused.id]
+    if (focused !== null && focused === start()) return [position(), "the page's start"]
+    return [position(), focused?.getAttribute("aria-label") ?? focused?.textContent]
+  }
+  const ONE = "Part 1 of 4 · One"
+  const THIRD = "Part 3 of 4 · Three"
+  const LAST = "Part 4 of 4 · Hand over"
+
+  it.each([
+    ["a heading of the chapter before", "#first-part", ONE, "First part"],
+    ["a heading in another chapter", "#rollback-plan", THIRD, "Rollback plan"],
+    ["the second heading of a name", "#check-it-1", THIRD, "Check it"],
+    ["a chapter by its id", "#third", THIRD, THIRD],
+    ["a chapter by its title", "#hand-over", LAST, LAST],
+    ["the top", "#", "Part 2 of 4 · Two", "the page's start"],
+    ["a footnote", "#user-content-fn-1", ONE, "1The footnote."],
+    ["a heading its step does not draw", "#what-to-do-next", ONE, "runbook-block-end"],
+    ["a step that cannot run", "#inside-broken", ONE, "runbook-block-broken"],
+    ["a heading no view draws", "#a-closed-note", THIRD, THIRD],
+  ])(
+    "lands a link to %s in its chapter, with the focus there",
+    async (name, url, shownPart, focus) => {
+      await fromTwo(linking([to(name, url)]))
+      fireEvent.click(linkTo(name))
+      expect(landed()).toEqual([shownPart, focus])
+    },
+  )
+
+  it.each([
+    ["the top", "#"],
+    ["a heading no view draws", "#a-closed-note"],
+  ])("scrolls to the very top for a link to %s", async (name, url) => {
+    const pane = globalThis.document.createElement("main")
+    pane.style.overflowY = "auto"
+    globalThis.document.body.append(pane)
+    await fromTwo(linking([to(name, url)]), pane)
+    pane.scrollTop = 500
+    fireEvent.click(linkTo(name))
+    expect(pane.scrollTop).toBe(0)
+  })
+
+  it.each([
+    ["the middle button", "auxclick", { button: 1 }],
+    ["Cmd held", "click", { metaKey: true }],
+    ["Ctrl held", "click", { ctrlKey: true }],
+    ["Shift held", "click", { shiftKey: true }],
+  ])("lands a link pressed with %s where a plain press does", async (_, type, init) => {
+    await fromTwo(linking([to("there", "#rollback-plan")]))
+    const link = linkTo("there")
+    fireEvent(link, new MouseEvent(type, { bubbles: true, cancelable: true, ...init }))
+    expect(landed()).toEqual([THIRD, "Rollback plan"])
+  })
+
+  it("makes a link of a mended address once the runbook is read again", async () => {
+    const live = await fromTwo(linking([to("there", "#rollbck-plan")]))
+    expect(screen.queryByRole("link", { name: "there", hidden: true })).toBeNull()
+    const mended = linking([to("there", "#later")], [task(7, "later")])
+    act(() => live.set({ ...live.get(), document: mended }))
+    fireEvent.click(linkTo("there"))
+    expect(landed()).toEqual([LAST, "runbook-block-later"])
+  })
+
+  it("gives the chapter's frame the focus for a link to a runbook's one chapter", async () => {
+    const one = documentOf([p(to("the work", "#work")), at(0)], [{ ...part(0, "One"), id: "work" }])
+    page(one)
+    fireEvent.click(screen.getByRole("link", { name: "the work" }))
+    expect(inFocus()?.id).toBe("runbook-block-work")
   })
 
   it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle and focuses it, as the link's own page is hidden now", async () => {

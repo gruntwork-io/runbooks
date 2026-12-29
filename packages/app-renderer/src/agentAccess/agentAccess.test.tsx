@@ -93,7 +93,8 @@ describe("the AI Agent Access dialog", () => {
     expect(confirming().checked).toBe(true)
     expect(indicator()).toBeNull()
 
-    await userEvent.setup().click(enabled())
+    act(() => enabled().focus())
+    await userEvent.setup().keyboard(" ")
     await act(() => Bun.sleep(100))
     expect(changesAsked(main)).toEqual([{ changes: { agentAccess: true } }])
     await waitFor(() => expect(enabled().disabled).toBe(true))

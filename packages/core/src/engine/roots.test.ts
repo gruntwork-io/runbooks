@@ -16,6 +16,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { revealed } from "../test-utils/envSessions.ts"
 import { statusOf } from "../test-utils/views.ts"
 import { Caller } from "./protocol.ts"
 import { Engine } from "./engine.ts"
@@ -425,6 +426,7 @@ describe("a clone's target", () => {
       '<Clone id="shown" label="shown" localPath="infra" />',
       '<Clone id="helper" label="helper" localPath="helper" listed={false} />',
       '<Touch id="read" label="read" root="repository" path="README.md" repository="helper" />',
+      '<Clone id="again" label="again" localPath="helper" />',
     ].join("\n\n")
     await withSession(runbook, (rb) =>
       Effect.gen(function* () {
@@ -447,6 +449,12 @@ describe("a clone's target", () => {
           branch: Option.none(),
           unlisted: true,
         })
+        expect(revealed(rb.seen.get("read")?.env ?? {}).REPO_FILES).toBe(`${rb.working}/helper`)
+        expect(yield* rb.run("again")).toEqual(done)
+        expect(yield* engine.getRepositories({ session })).toEqual([
+          { block: blockId("shown"), folder: `${rb.working}/infra` },
+          { block: blockId("again"), folder: `${rb.working}/helper` },
+        ])
       }),
     )
   })

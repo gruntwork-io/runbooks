@@ -314,6 +314,11 @@ const APP = [
   "</Form>",
 ].join("\n")
 
+const PER_NAME_FILE = inline(
+  'id="gen" inputsId="app" outputPath="config/{{ .inputs.Name }}.yaml" generateFile',
+  "name: {{ .inputs.Name }}",
+)
+
 const generatedOf = (s: Session) => `/work/${s.session}/generated`
 
 describe("TemplateInline's contract", () => {
@@ -507,23 +512,28 @@ describe("TemplateInline's rendered file", () => {
     expect(after).toEqual([sent, undefined])
   })
 
+  const drawn = (s: Session, index: number, text: string) =>
+    Effect.gen(function* () {
+      for (let tries = 0; tries < 2000; tries++) {
+        const got = yield* s.viewData(index)
+        if (got?._tag === "Read" && JSON.stringify(got.data).includes(text)) return got
+        yield* Effect.sleep("1 millis")
+      }
+      return yield* s.viewData(index)
+    })
+
   it("in instruction mode, renders with each value typed in its form, though the mode refuses the form's Submit", async () => {
-    const shown = await withSession(
-      PREVIEW,
+    const [shown, generated] = await withSession(
+      [PREVIEW, PER_NAME_FILE].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
-          yield* s.settled(1)
           yield* s.client.SetValues({
             session: s.session,
             block: blockId("app"),
             values: { Name: "core" },
           })
-          for (let tries = 0; tries < 2000; tries++) {
-            const got = yield* s.viewData(1)
-            if (got?._tag === "Read" && got.data.file === "core/app.yaml") return got
-            yield* Effect.sleep("1 millis")
-          }
-          return yield* s.viewData(1)
+          const preview = yield* drawn(s, 1, "core/app.yaml")
+          return [preview, yield* drawn(s, 2, "config/core.yaml")] as const
         }),
       { settings: { instructionMode: true } },
     )
@@ -534,6 +544,9 @@ describe("TemplateInline's rendered file", () => {
         text: "name: core\nport: 8080\npassword: <redacted>\n",
       }),
     )
+    expect(generated).toEqual(
+      read({ _tag: "Rendered", file: "config/core.yaml", text: "name: core\n" }),
+    )
   })
 
   it("renders again as a value it reads changes", async () => {
@@ -541,12 +554,7 @@ describe("TemplateInline's rendered file", () => {
       Effect.gen(function* () {
         yield* s.settled(1)
         yield* s.enter("app", { Name: "core" })
-        for (let tries = 0; tries < 5000; tries++) {
-          const got = yield* s.viewData(1)
-          if (got?._tag === "Read" && got.data.file === "core/app.yaml") return got
-          yield* Effect.sleep("1 millis")
-        }
-        return yield* s.viewData(1)
+        return yield* drawn(s, 1, "core/app.yaml")
       }),
     )
     expect(after).toEqual(
@@ -556,6 +564,54 @@ describe("TemplateInline's rendered file", () => {
         text: "name: core\nport: 8080\npassword: <redacted>\n",
       }),
     )
+  })
+
+  it("renders again as a value is entered in a form inside another block, with no Submit", async () => {
+    const runbook = [
+      '<Run id="deploy">',
+      APP,
+      "</Run>",
+      inline('inputsId="app"', "name: {{ .inputs.Name }}"),
+    ].join("\n\n")
+    const after = await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        yield* s.settled(2)
+        yield* s.client.SetValues({
+          session: s.session,
+          block: blockId("app"),
+          values: { Name: "core" },
+        })
+        return yield* drawn(s, 2, "name: core")
+      }),
+    )
+    expect(after).toEqual(read({ _tag: "Rendered", file: DEFAULT_FILE, text: "name: core\n" }))
+  })
+
+  it("renders what a task it waits for gave, once that task has run, and says so with nothing else done", async () => {
+    const runbook = [
+      '<Publish id="account" />',
+      inline("", "account: {{ .outputs.account.account }}\ntoken: {{ .outputs.account.token }}"),
+    ].join("\n\n")
+    const [before, told] = await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        const waiting = yield* s.settled(1)
+        yield* s.run("account")
+        yield* drawn(s, 1, "account: 1234")
+        const { events } = yield* s.client.ReadEvents({ session: s.session, after: 0, limit: 1000 })
+        const heard = events.flatMap(({ event }) =>
+          event._tag === "ShownChanged" && event.shown.index === 1 ? [event.shown.viewData] : [],
+        )
+        return [waiting, heard.at(-1)] as const
+      }),
+    )
+    expect(before).toEqual({
+      _tag: "Waiting",
+      by: [{ _tag: "WaitingFor", block: blockId("account"), capability: "run" }],
+    })
+    expect(told).toMatchObject({
+      _tag: "Read",
+      data: { _tag: "Rendered", text: "account: 1234\ntoken: <redacted>\n" },
+    })
   })
 
   it("waits while a field it reads is empty, and holds up nothing else: a display block's reads hold nothing", async () => {
@@ -1433,6 +1489,23 @@ describe("TemplateInline's instruction", () => {
         code: "name: {{ .inputs.Name }}\npassword: {{ .inputs.Password }}",
       },
     ])
+  })
+
+  it("reads no file and waits for trust in a session nobody trusted, in instruction mode too", async () => {
+    const [data, view] = await withSession(
+      [APP, inline('inputsId="app"', "name: {{ .inputs.Name }}"), PER_NAME_FILE].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const drawnFiles = [yield* s.viewData(1), yield* s.viewData(2)]
+          return [drawnFiles, yield* s.view("gen")] as const
+        }),
+      { trust: false, settings: { instructionMode: true } },
+    )
+    expect(data).toEqual([undefined, undefined])
+    expect(statusOf(view)).toMatchObject({
+      _tag: "Blocked",
+      by: expect.arrayContaining([{ _tag: "Untrusted" }]),
+    })
   })
 })
 

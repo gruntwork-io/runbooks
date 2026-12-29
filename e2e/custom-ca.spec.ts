@@ -65,13 +65,15 @@ test("trusts a custom CA chosen from the menu, keeps it across a relaunch, and r
 }, testInfo) => {
   const bundle = path.join(userDataDir, "custom-ca-bundle.pem")
   const { folder, file } = reporting(testInfo)
+  const copy = testInfo.outputPath("corp-ca.pem")
+  fs.copyFileSync(CA_FILE, copy)
 
   const first = await launch({ env: ENV, args: [folder] })
   await trust(first.page)
   expect(await trusted(first.app)).toBe(false)
   expect(await gitCaInfo(first.page, file)).toBe("unset")
 
-  await dialogPicks(first.app, CA_FILE)
+  await dialogPicks(first.app, copy)
 
   await first.page.getByRole("button", { name: "Menu" }).click()
   await first.page.getByRole("menuitem", { name: "Custom CA Certificate…" }).click()
@@ -80,12 +82,19 @@ test("trusts a custom CA chosen from the menu, keeps it across a relaunch, and r
 
   await chosen.getByRole("button", { name: "Choose File…" }).click()
   await expect(chosen.getByText(CA_NAME)).toBeVisible()
-  await expect(chosen.getByTitle(CA_FILE)).toBeVisible()
+  await expect(chosen.getByTitle(copy)).toBeVisible()
 
   await expect.poll(() => trusted(first.app)).toBe(true)
   await chosen.getByRole("button", { name: "Done" }).click()
+  await expect(chosen).toBeHidden()
   expect(await gitCaInfo(first.page, file)).toBe(bundle)
   expect(fs.readFileSync(bundle, "utf8")).toContain(CA_PEM)
+  fs.rmSync(copy)
+  await openFromMenu(first.app)
+  await expect(chosen.getByText(CA_NAME), "listed once its file is removed").toBeVisible()
+  await expect(chosen.getByText(/^Not trusted/)).toHaveCount(0)
+  await chosen.getByRole("button", { name: "Done" }).click()
+  fs.copyFileSync(CA_FILE, copy)
   await first.app.close()
 
   const second = await launch({ env: ENV, args: [folder] })

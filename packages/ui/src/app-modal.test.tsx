@@ -135,8 +135,23 @@ describe("the window's dialog", () => {
     expect(dialog()).not.toBeNull()
     await user.click(screen.getByTestId(BACKDROP))
     expect(dialog()).toBeNull()
+    expect(fireEvent.mouseDown(button("Elsewhere"), { detail: 2 })).toBe(false)
     await settle()
     expect(document.activeElement).toBe(button("Open"))
+  })
+
+  it("stays through the second press of a double click beside it and a key's press in it after, and closes on a press of its own", async () => {
+    const user = await opened()
+    await settle()
+    const backdrop = screen.getByTestId(BACKDROP)
+    const { pointerDown, mouseDown, mouseUp, click } = fireEvent
+    for (const send of [pointerDown, mouseDown, mouseUp, click])
+      send(backdrop, { button: 0, detail: 2 })
+    click(button("First"), { detail: 0 })
+    await settle()
+    expect(dialog()).not.toBeNull()
+    await user.click(backdrop)
+    expect(dialog()).toBeNull()
   })
 
   it("takes Tab from its last control to its first, and Shift+Tab back", async () => {

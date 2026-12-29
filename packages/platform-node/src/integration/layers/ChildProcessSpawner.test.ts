@@ -115,6 +115,29 @@ describe("the spawner, on real processes", () => {
     expect(await stopsWithin([pid], STOP_WAIT_MS)).toBe(true)
   })
 
+  it("leaves another process of the same spawner running when one is killed", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "spawner-kills-one-"))
+    try {
+      const file = path.join(dir, "go-on")
+      const code = await Effect.runPromise(
+        Effect.gen(function* () {
+          const spawner = yield* ProcessSpawner
+          const killed = yield* spawner.spawn("/bin/sh", ["-c", "exec sleep 60"])
+          const other = yield* spawner.spawn("/bin/sh", [
+            "-c",
+            `until [ -e "${file}" ]; do sleep 0.01; done; exit 7`,
+          ])
+          yield* killed.kill
+          writeFileSync(file, "")
+          return yield* other.exitCode
+        }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+      )
+      expect(code).toBe(7)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("leaves running a background job that a process which has ended started", async () => {
     const job = await firstNumber("sleep 60 </dev/null >/dev/null 2>&1 & echo $!", "exit")
     const stopped = await stopsWithin([job], 300)

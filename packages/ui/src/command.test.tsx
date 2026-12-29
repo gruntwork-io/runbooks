@@ -46,6 +46,9 @@ describe("the shared list's pointer", () => {
       </CommandRoot>,
     )
     const second = screen.getByRole("option", { name: "Two" })
+    fireEvent.wheel(second)
+    fireEvent.pointerEnter(second)
+    fireEvent.mouseEnter(second)
     pointerMove(second, 0)
     expect([second.dataset["selected"], told]).toEqual(["false", 1])
     pointerMove(second, 1)

@@ -139,6 +139,33 @@ describe("what a real script writes", () => {
     )
   })
 
+  it("shows a plan of the units a script copied into $RUNBOOK_PLAN_DIR, and none for one that wrote nothing there", async () => {
+    const plans = nodePath.resolve(
+      import.meta.dir,
+      "../../../../../testdata/test-fixtures/terragrunt-plans",
+    )
+    await withShells(
+      [
+        shell("plan", `cp -R "${plans}/report.json" "${plans}/subscriptions" "$RUNBOOK_PLAN_DIR/"`),
+        shell("quiet", "true"),
+      ],
+      { PATH: "/usr/bin:/bin" },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("plan")).toEqual(done)
+          expect(yield* rb.run("quiet")).toEqual(done)
+          const summary = asTask(yield* rb.view("plan")).plan?.summary
+          expect(summary?.totals).toMatchObject({ destroy: 2, replace: 1, change: 3 })
+          expect(summary?.units.map(({ name }) => name)).toEqual([
+            "subscriptions/dev",
+            "subscriptions/prod",
+            "subscriptions/staging",
+          ])
+          expect(asTask(yield* rb.view("quiet")).plan).toBeUndefined()
+        }),
+    )
+  })
+
   it("is kept when the script exits 2, a warning, and the blocks after it run", async () => {
     await withShells(
       [

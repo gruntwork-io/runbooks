@@ -11,6 +11,7 @@ const { bindFindShortcuts, find, findInPage, onFindCommand, takeFindCommands } =
   await import("./commands.ts")
 const { FIND_ACTIVE_HIGHLIGHT, FIND_MATCH_HIGHLIGHT } = await import("./matches.ts")
 quickTimers()
+const { userEvent } = await import("@testing-library/user-event")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 afterEach(async () => {
@@ -500,6 +501,43 @@ describe("where closing the find bar leaves the focus", () => {
     })
   })
 
+  it.each([
+    ["Enter", "{Enter>4}", "{/Enter}", "{Enter}", false],
+    ["Space", "[Space>4]", "[/Space]", "[Space]", true],
+  ])(
+    "closed by a held %s on its close button, presses nothing on the match until a new press",
+    async (_, hold, release, anew, closesOnRelease) => {
+      const user = userEvent.setup()
+      let clicks = 0
+      render(
+        <>
+          <button type="button" onClick={() => clicks++}>
+            Run
+          </button>
+          <FindBar />
+        </>,
+      )
+      await ask("open")
+      await user.keyboard("Run")
+      expect(status()).toBe("1 of 1")
+      await user.tab()
+      await user.tab()
+      await user.tab()
+      expect(document.activeElement).toBe(button("Close find bar"))
+
+      await user.keyboard(hold)
+      const drawnWhileHeld = barDrawn()
+      await user.keyboard(release)
+      expect(clicks).toBe(0)
+      expect(drawnWhileHeld).toBe(closesOnRelease)
+      expect(barDrawn()).toBe(false)
+      expect(document.activeElement).toBe(button("Run"))
+
+      await user.keyboard(anew)
+      expect(clicks).toBe(1)
+    },
+  )
+
   it("stays open on an Escape that is composing text", async () => {
     renderPlaces()
     await ask("open")
@@ -958,6 +996,7 @@ describe("an Enter held on the find bar's field", () => {
     await ask("open")
     type("alpha")
     expect(enter(true)).toBe(false)
+    expect(status()).toBe("1 of 2")
     enter(true)
     expect(status()).toBe("1 of 2")
     enter(false)

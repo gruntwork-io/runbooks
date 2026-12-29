@@ -14,6 +14,7 @@ import {
 import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { installDom } from "./testDom.ts"
 import { quickTimers, realTimers } from "./test-utils/quickTimers.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -610,6 +611,7 @@ describe("the common auth view", () => {
     await user.type(search(), "oregon")
     await user.click(screen.getByRole("option", { name: "us-west-2 US West (Oregon)" }))
     expect(screen.queryByRole("dialog")).toBeNull()
+    expect(secondClickArrives()).toBe(false)
     await user.click(picker)
     expect([search().value, rows()]).toEqual(["", 3])
   })
@@ -937,6 +939,15 @@ describe("the common auth view", () => {
       expect(await found("configuration")).toEqual(["No configuration"])
       expect(await found("nowhere")).toEqual([])
       expect(screen.getByRole("dialog").textContent).toContain("Nothing matches.")
+    })
+
+    it("checks the first row alone in a list opened with nothing typed and nothing picked", async () => {
+      drawn({ _tag: "SignedOut", methods: [gcloud(DETAILED)], defaultMethod: "gcloud" })
+      await userEvent.setup().click(list())
+      const rows = screen.getAllByRole("option")
+      expect(rows.map((row) => row.getAttribute("aria-checked"))).toEqual(
+        rows.map((_, at) => String(at === 0)),
+      )
     })
 
     it("finds a row by its value where its label doesn't hold it", async () => {
@@ -1289,6 +1300,28 @@ describe("the common auth view", () => {
         expect(field.textContent).toBe(text)
       },
     )
+
+    it("ranks the rows afresh for a search replaced whole at once, and Enter picks the first", async () => {
+      const choices = [
+        { value: "eu-central-1", label: "Europe (Frankfurt)" },
+        { value: "ap-south-1", label: "Asia Pacific (Mumbai), peered with eu-west" },
+        { value: "eu-west-1", label: "Europe (Ireland)" },
+      ]
+      const look = { help: [], fields: { defaultRegion: { picker: { ...PICKER, choices } } } }
+      drawn({ _tag: "SignedOut", methods: [{ ...CREDENTIALS, defaults: {}, look }] })
+      const field = screen.getByRole("combobox", { name: /^Default Region/ })
+      const user = userEvent.setup()
+      await user.click(field)
+      await user.type(searching(), "frank")
+      await inReact(async () => {
+        fireEvent.change(searching(), { target: { value: "eu-west" } })
+      })
+      const [first] = screen.getAllByRole("option")
+      expect(first?.getAttribute("aria-label")).toBe("eu-west-1 Europe (Ireland)")
+      expect(first?.getAttribute("aria-selected")).toBe("true")
+      await user.keyboard("{Enter}")
+      expect(field.textContent).toBe("eu-west-1Europe (Ireland)")
+    })
 
     it.each(["picker", "choices"] as const)(
       "%s says that nothing matches in a status line that is there from the start",
@@ -1848,6 +1881,7 @@ describe("the common auth view", () => {
     expect(screen.getByText(/^Give one of:/).textContent).toBe(
       "Give one of: Client Secret, Certificate (PEM file path), Federated Token.",
     )
+    expect(screen.getByLabelText(/^Client Secret/)).toHaveProperty("type", "password")
   })
 
   it("names each role it lacks at its scope, and a role with no scope by its name", () => {
@@ -2358,6 +2392,17 @@ describe("the common auth view", () => {
       expect(actions(sent)).toEqual([
         "ChooseTarget host gitlab.acme.dev",
         "ChooseTarget host gitlab.acme.dev",
+      ])
+    })
+
+    it("offers None at an optional one after its targets, and before its typed label", () => {
+      const level = { ...HOST.level, optional: true, typed: { label: "Other project…" } }
+      drawn({ ...HOST, level })
+      const picker = screen.getByRole("group", { name: "Choose the Host" })
+      expect(Array.from(picker.querySelectorAll("button"), (b) => b.textContent)).toEqual([
+        "gitlab.com (https://gitlab.com)",
+        "None",
+        "Other project…",
       ])
     })
 
@@ -3011,7 +3056,7 @@ describe("a block after a sign-in to one more tenant", () => {
     drawn({
       _tag: "Ready",
       identity: IDENTITY,
-      source: "env",
+      source: "service_principal",
       reach: [
         { role: "landing zone", id: "t-1", status: "reachable" },
         ROW({ status: "reachable" }),
@@ -3253,7 +3298,11 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       },
     ])
     expect(screen.getByRole("alert").textContent).toBe(refusal)
+    expect(screen.getByLabelText(/^Token/)).toHaveProperty("value", "")
     expect(field.getAttribute("aria-invalid")).toBe("true")
+    expect(field.getAttribute("aria-describedby")?.split(" ")).toContain(
+      screen.getByRole("alert").id,
+    )
     await user.type(field, "x")
     expect(screen.queryByRole("alert")).toBeNull()
   })
@@ -3531,6 +3580,18 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       expect(sentTo(sent)).toEqual([["glpat-FOR-TWO", undefined, { host: "gitlab.two.example" }]])
     })
 
+    it("goes when a host typed under Other instance… changes too, with nothing sent", async () => {
+      const { sent } = lived(GITHUB)
+      const user = userEvent.setup()
+      await user.selectOptions(picker("GitHub host:"), "Other instance…")
+      const host = screen.getByLabelText("GitHub host")
+      await user.type(host, "ghe.one.example")
+      await user.type(token(), "ghp_FOR_ONE")
+      await user.type(host, "x")
+      expect(token().value).toBe("")
+      expect(sent).toEqual([])
+    })
+
     it("stays while the URL changes only by the blanks around it", async () => {
       const { sent } = lived(GITLAB)
       const user = userEvent.setup()
@@ -3758,6 +3819,8 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
         "gitlab.corp.example",
       )
       expect(screen.getByLabelText(/^Token/)).toHaveProperty("value", "")
+      move(READY)
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Switch host" }))
     })
 
     it("starts a switch on the host the block has, not on one picked before it was signed in", async () => {
@@ -3791,6 +3854,7 @@ describe("the tenant rows of a service principal", () => {
 
   it("offers no sign-in to a tenant, which has no user to sign in, and says why", () => {
     drawn({ _tag: "Ready", identity: SERVICE_PRINCIPAL, source: "env", reach: ROWS })
+    expect(screen.getByText("Signed in.")).toBeDefined()
     expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
     expect(screen.getByText(HINT)).toBeDefined()
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
@@ -3867,6 +3931,7 @@ describe("names and words a provider gives, drawn in the card", () => {
       options: [TENANT],
       chosen: {},
       identity: IDENTITY_OF,
+      current: "00000000-0000-0000-0000-0000000c0501",
       needsSignIn: { ...TENANT, message: "It wants you." },
     })
     marked(7)

@@ -85,6 +85,22 @@ describe("where closing Find puts the keyboard", () => {
     expect(focused()).toBe("before")
   })
 
+  it("goes back to a field or a button that clips what is in it, and leaves the field's caret", () => {
+    mount()
+    document.querySelector("#chapter-1 section")!.innerHTML = `
+      <input id="region" value="staging" style="overflow-y: clip">
+      <button id="copy" style="overflow-y: clip">Copy code</button>`
+    const field = document.querySelector("input")!
+    field.setSelectionRange(7, 7)
+    for (const back of [field, document.querySelector("button")!]) {
+      Object.defineProperty(back, "clientTop", { value: 1 })
+      back.getBoundingClientRect = () => DOMRect.fromRect({ y: 100, width: 80, height: 24 })
+      focusOnClosing(undefined, false, back)
+      expect(focused()).toBe(back.id)
+    }
+    expect([field.selectionStart, field.selectionEnd]).toEqual([7, 7])
+  })
+
   it("goes to the chapter shown when the place before is not on screen", () => {
     const { text, before } = mount()
     before.closest<HTMLElement>(".runbook-body")!.append(before)

@@ -1320,7 +1320,7 @@ describe("Inputs", () => {
     ])
   })
 
-  it("gives its readers its starting values until its first Submit, then each change, live", async () => {
+  it("gives its readers its starting values until its first Submit, then each change, live, and after Undo Submit and a new Submit the changed value", async () => {
     const runbook = [CONFIG, '<Echo id="deploy" inputsId="config" />'].join("\n\n")
     const runs = await withSession(runbook, (s) =>
       Effect.gen(function* () {
@@ -1336,12 +1336,17 @@ describe("Inputs", () => {
         yield* s.set("config", { Region: "ap-south-1" })
         expect(yield* s.shown("deploy")).toBe("Region=ap-south-1 Count=3")
         yield* s.run("deploy")
+        yield* s.client.ResetBlock({ session: s.session, block: blockId("config") })
+        yield* s.set("config", { Region: "eu-north-1" })
+        yield* s.submit("config")
+        yield* s.run("deploy")
         return s.runs
       }),
     )
     expect(runs).toEqual([
       { Region: "us-east-1", Count: 3 },
       { Region: "ap-south-1", Count: 3 },
+      { Region: "eu-north-1", Count: 3 },
     ])
   })
 

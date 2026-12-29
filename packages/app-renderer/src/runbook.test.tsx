@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
+import type { View } from "@runbooks/blocks/viewMap"
 import { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
@@ -9,12 +10,14 @@ import { type Live, makeLiveStore } from "./live.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import type { WindowCommands } from "./palette/windowCommands.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
+const { ViewsContext } = await import("./frame.tsx")
 const { WindowCommandsContext } = await import("./palette/windowCommands.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
@@ -76,6 +79,44 @@ describe("the runbook page", () => {
     )
     expect(shown).not.toContain("Deploy the VPC")
     expect(shown).not.toContain("<h1")
+  })
+
+  it("has the body's own first heading as the page's one h1, and the front matter's title nowhere", () => {
+    const heading = {
+      type: "heading",
+      depth: 1,
+      children: [{ type: "text", value: "Set up the network" }],
+    }
+    const tree = { type: "root", children: [heading, paragraph("Body.")] }
+    const shown = page({ title: "Deploy the VPC", tree })
+    expect(shown.match(/<h1[ >]/g)).toHaveLength(1)
+    expect(shown).toMatch(/<h1[^>]*>Set up the network<\/h1>/)
+    expect(shown).not.toContain("Deploy the VPC")
+  })
+
+  it("gives a view what the person hid in the runbook at the session's path", () => {
+    const Hides: View<Schema.Json, Schema.Json, Schema.Json> = ({ hidden }) => (
+      <p>{`welcome hidden: ${hidden.has("welcome")}`}</p>
+    )
+    const note = { ...taskAt(0, "welcome"), class: "display", step: false, props: {} }
+    const settings = makeSettingsStore({
+      ...SETTINGS,
+      hiddenInRunbooks: [{ runbook: RUNBOOK, keys: ["welcome"] }],
+    })
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Example: Hides }}>
+        <FollowingContext value={fakeFollowing({ settings })}>
+          <Runbook
+            session={session}
+            document={document({
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [note],
+            })}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    expect(shown).toContain("welcome hidden: true")
   })
 
   it("keeps its warnings outside the body's box", () => {
@@ -383,6 +424,7 @@ describe("Turn off in Instruction mode's banner", () => {
   it("keeps the banner and the focus while the setting is not saved", async () => {
     const { button, user } = inInstructionMode(false)
     await user.click(button)
+    expect(secondClickArrives()).toBe(false)
     await act(() => Bun.sleep(10))
     expect(screen.getByRole("button", { name: "Turn off Instruction mode" }) === button).toBe(true)
     expect(globalThis.document.activeElement === button).toBe(true)

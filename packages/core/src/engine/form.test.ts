@@ -1472,6 +1472,19 @@ describe("a value typed with `{{ }}` in it", () => {
     expect(viewOf(typed({ Tier: "{{ .Name | upper }}" }), "Replicas")).toBeUndefined()
     const premium = typed({ Name: "premium", Tier: "{{ .Name | upper }}" })
     expect(viewOf(premium, "Replicas")?.value).toEqual({ _tag: "Shown", value: "3" })
+    const svc = typed({ Greeting: "{{ .Name | upper }}-svc" })
+    expect(viewOf(svc, "Greeting")?.parts).toMatchObject([
+      {
+        value: [
+          {
+            _tag: "Part",
+            label: "Based on Name",
+            written: "{{ .Name | upper }}-svc",
+            state: { _tag: "Ready", value: { _tag: "Shown", value: "WORLD-svc" } },
+          },
+        ],
+      },
+    ])
   })
 
   it("stays as typed, with no error, when it can't render, or comes to text that still holds a `{{ }}`", () => {
@@ -2474,6 +2487,7 @@ describe("what a run started now reads of a field (`inputReader`)", () => {
         field("note"),
         field("key", { sensitive: true, required: true }),
         field("tags", { type: "map", default: { env: "prod" } }),
+        field("pin", { sensitive: true }),
       ]),
     )
     const read = inputReader(form, NONE)
@@ -2482,9 +2496,10 @@ describe("what a run started now reads of a field (`inputReader`)", () => {
     expect(read(["note"])).toEqual({ _tag: "Waiting", sensitive: false })
     expect(read(["key"])).toEqual({ _tag: "Waiting", sensitive: true })
     expect(read(["tags", "team"])).toEqual({ _tag: "Waiting", sensitive: false })
-    expect(["region", "alias", "note", "tags.team"].map(inputsIn(form, NONE))).toEqual([
+    expect(["region", "alias", "note", "pin", "tags.team"].map(inputsIn(form, NONE))).toEqual([
       "ready",
       "ready",
+      "empty",
       "empty",
       "empty",
     ])

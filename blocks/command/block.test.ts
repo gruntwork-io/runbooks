@@ -369,12 +369,12 @@ describe("its environment", () => {
           expect(yield* s.run("c")).toEqual(success)
           return s.spawns[1]!
         }),
-      { does: ({ script }) => (script.endsWith("source") ? { outputs: ["k=it's"] } : {}) },
+      { does: ({ script }) => (script.endsWith("source") ? { outputs: [`k=it's "so"`] } : {}) },
     )
     expect(spawn.script).toEndWith('; echo "$REGION" "$K"')
     expect(spawn.env).toMatchObject({
       REGION: "us-east-1; $(touch pwned)",
-      K: "it's",
+      K: `it's "so"`,
       PORT: "8080",
     })
   })
@@ -661,6 +661,7 @@ describe("running alone", () => {
 
           yield* s.start("build")
           yield* spawned(2)
+          expect(yield* s.status("lint")).toEqual(idle)
           const whileBuilding = yield* s.client.RunBlock(target("migrate"))
           yield* s.start("lint")
           yield* spawned(3)
@@ -993,8 +994,9 @@ describe("in instruction mode", () => {
           yield* s.start("config")
           expect(yield* s.run("source")).toEqual(success)
           const filled = yield* s.view("c")
+          expect(yield* s.run("c")).toEqual(success)
           const session = yield* s.client.GetSession({ session: s.session })
-          return [empty, filled, JSON.stringify([filled, session])] as const
+          return [empty, filled, JSON.stringify([filled, yield* s.view("c"), session])] as const
         }),
       {
         does: ({ script }) =>

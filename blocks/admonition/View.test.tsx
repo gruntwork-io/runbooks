@@ -148,12 +148,16 @@ describe("Admonition's view", () => {
       '<p role="status" class="mt-3">Runbooks could not keep this note hidden, so it shows again next time. Disk full.</p>',
     )
     expect(drawn(forGood, undefined, hidden("billing"))).not.toContain("could not keep")
+    expect(drawn({ ...forGood, description: "It costs." }, undefined, hidden("welcome"))).toContain(
+      "<div>It costs.</div>",
+    )
   })
 })
 
 describe("Admonition's view as a confirmed note fades", () => {
   const WELCOME = {
     type: "info",
+    title: "Welcome!",
     confirmationText: "Got it",
     allowPermanentHide: true,
     storageKey: "welcome",
@@ -166,19 +170,23 @@ describe("Admonition's view as a confirmed note fades", () => {
   const note = () => screen.queryByRole("note")
   const faded = () => note()?.classList.contains("opacity-0")
 
-  const confirmed = (hidden: Parameters<typeof AdmonitionView>[0]["hidden"]) => {
+  const confirmed = (hidden: Parameters<typeof AdmonitionView>[0]["hidden"], ticked = true) => {
     render(
       <AdmonitionView props={WELCOME} markdown={{}} hidden={hidden}>
         {null}
       </AdmonitionView>,
     )
-    act(() => void fireEvent.click(screen.getByRole("checkbox")))
+    if (ticked) act(() => void fireEvent.click(screen.getByRole("checkbox")))
     act(() => void fireEvent.click(screen.getByRole("button", { name: "Got it" })))
   }
 
   it("waits a quarter of a second, fades for a second, and is then gone, its hide kept", () => {
     const asked: string[] = []
-    confirmed({ ...NOTHING_HIDDEN, hide: (key) => void asked.push(key) })
+    confirmed({
+      ...NOTHING_HIDDEN,
+      hide: (key) => void asked.push(key),
+      has: (key) => asked.includes(key),
+    })
     expect(asked).toEqual(["welcome"])
     wait(249)
     expect(faded()).toBe(false)
@@ -188,6 +196,38 @@ describe("Admonition's view as a confirmed note fades", () => {
     expect(note()).not.toBeNull()
     wait(1)
     expect(note()).toBeNull()
+  })
+
+  it("fades a closed note at once, and it is gone a second later, the other staying and no hide asked for", () => {
+    const asked: string[] = []
+    const hidden = { ...NOTHING_HIDDEN, hide: (key: string) => void asked.push(key) }
+    for (const title of ["Closed", "Left"])
+      render(
+        <AdmonitionView
+          props={{ type: "warning", title, closable: true, storageKey: title }}
+          markdown={{}}
+          hidden={hidden}
+        />,
+      )
+    act(() => void fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]!))
+    const [closed, left] = screen.getAllByRole("note")
+    expect(closed!.classList.contains("opacity-0")).toBe(true)
+    wait(1000)
+    expect(screen.queryByText("Closed")).toBeNull()
+    expect(screen.getAllByRole("note")).toHaveLength(1)
+    expect(left!.classList.contains("opacity-0")).toBe(false)
+    expect(asked).toEqual([])
+  })
+
+  it("lets a note be confirmed with its box not ticked: the button turns off, the note goes, and no hide is asked for", () => {
+    const asked: string[] = []
+    const hidden = { ...NOTHING_HIDDEN, hide: (key: string) => void asked.push(key) }
+    confirmed(hidden, false)
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Got it" }).disabled).toBe(true)
+    wait(250)
+    wait(1000)
+    expect(note()).toBeNull()
+    expect(asked).toEqual([])
   })
 
   it("stays drawn, not faded, long after it would have faded, when its hide was not kept", () => {

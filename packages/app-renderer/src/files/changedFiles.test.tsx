@@ -117,6 +117,10 @@ describe("a repository's changed files", () => {
     expect(card("main.tf").dataset.selected).toBe("")
     expect(card("old.txt").dataset.selected).toBeUndefined()
     expect(rows("main.tf")).toHaveLength(4)
+    await userEvent.click(header)
+    expect(rows("main.tf")).toEqual([])
+    await userEvent.click(header)
+    expect(rows("main.tf")).toHaveLength(4)
 
     const old = screen.getByRole("treeitem", { name: "old.txt" })
     old.focus()

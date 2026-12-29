@@ -53,6 +53,7 @@ describe("the launch notice main keeps", () => {
     expect(told()).toBe(0)
     expect(notice()).toEqual(failure("a").notice)
     notices.close()
+    expect(told()).toBe(1)
     expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 2 })
     notices.close()
     expect(notice()).toBeNull()
@@ -178,6 +179,7 @@ describe("the launch notice main keeps", () => {
 
     notices.retry()
     const [again] = queued()
+    expect(again).toMatchObject(second)
     notices.failed(first, failure("a"))
     expect(notice()).toEqual({ ...now.notice, retry: "running" })
     notices.failed(again!, failure("a"))

@@ -58,6 +58,22 @@ it("starts a form's highlighted choice, and no other, with a 2 px bar of the rin
   )
 })
 
+it("edges a new file's card in green and a changed one's in amber, and scrolls the tree and the cards, whose text can be selected", () => {
+  expect(utilitiesOf(".files-card")).toContain("border-border")
+  expect(utilitiesOf('.files-card[data-change="Added"]')).toContain("border-success")
+  expect(utilitiesOf('.files-card[data-change="Modified"]')).toContain("border-warning")
+  for (const selector of [
+    ".files-viewer-scroll",
+    ".files-card",
+    ".files-card > pre",
+    ".files-card > pre > code",
+    ".files-card > pre > code > .files-text",
+  ])
+    expect(utilitiesOf(selector)).not.toContain("select-none")
+  for (const selector of [".files-tree-scroll", ".files-viewer-scroll"])
+    expect(utilitiesOf(selector)).toEqual(expect.arrayContaining(["min-h-0", "overflow-y-auto"]))
+})
+
 it("draws the focus ring on a block's ID that is open, as the keyboard opens it", () => {
   expect(utilitiesOf('.block-id[data-open="true"]')).toEqual(
     expect.arrayContaining(["focus-visible:ring-2", "focus-visible:ring-ring"]),

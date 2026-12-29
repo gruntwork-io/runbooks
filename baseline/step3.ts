@@ -112,9 +112,6 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     },
     unopened: {
       cloud: SIGN_INS,
-      "earlier-run": heldBy(
-        "packages/app-renderer/src/frame.test.tsx and formView.test.tsx hold where the window says an output is from an earlier run",
-      ),
       methods: SIGN_INS,
       misconfigured: ERRORS,
       values: SIGN_INS,
@@ -159,7 +156,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "finish.spec.ts",
     opens: ["end-to-end"],
     how: "with the Finish button, and the session it finishes",
-    unopened: { "runbook-source-files": RUNS, waits: RUNS },
+    unopened: { "runbook-source-files": RUNS },
   },
   "google-auth": {
     spec: "google-auth.spec.ts",

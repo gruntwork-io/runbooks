@@ -254,6 +254,8 @@ describe("the window's zoom", () => {
       Effect.gen(function* () {
         for (let i = 0; i < 4; i++) zoom.actions.zoomIn()
         yield* until(() => savedZoom() === 2)
+        for (let i = 0; i < 11; i++) zoom.actions.zoomOut()
+        yield* until(() => savedZoom() === -3.5)
         zoom.actions.actualSize()
         yield* until(() => savedZoom() === 0)
       }),

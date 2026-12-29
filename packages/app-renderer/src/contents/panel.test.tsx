@@ -17,7 +17,6 @@ const { AgentAccess } = await import("../agentAccess/agentAccess.tsx")
 const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { onMac } = await import("../palette/shortcut.ts")
-const { find: findCommand } = await import("../find/commands.ts")
 const { tellJumped } = await import("../jumps.ts")
 quickTimers()
 
@@ -153,15 +152,44 @@ const FILES = {
   files: [{ path: "a.txt", size: 1, content: { _tag: "Text", text: "a" } }],
 }
 
+const HIDABLE = {
+  ...CHAPTERS,
+  tree: {
+    type: "root",
+    children: [
+      CHAPTERS.tree.children[0],
+      {
+        type: "block",
+        index: 2,
+        children: [
+          heading("Roll back"),
+          { type: "block", index: 3, children: [heading("Only on the left")] },
+        ],
+      },
+    ],
+  },
+  blocks: [
+    ...CHAPTERS.blocks,
+    { ...step(3, "left", "Left"), class: "display", step: false, effects: [] },
+  ],
+}
+
 const NO_LIST = { ...SHORT, tree: { type: "root", children: [heading("Alone")] } }
 
 interface Given {
-  readonly document?: typeof CHAPTERS | typeof SHORT
+  readonly document?: {
+    readonly hash: string
+    readonly tree: object
+    readonly blocks: ReadonlyArray<object>
+  }
   readonly settings?: Partial<Settings>
   readonly generated?: unknown
   readonly change?: unknown
   /** Holds back the read of the session until it resolves. */
   readonly read?: Promise<void>
+  /** What the engine answers for the step as the test changes it. */
+  readonly view?: () => object
+  readonly shown?: ReadonlyArray<object>
 }
 
 async function opened(given: Given = {}) {
@@ -195,9 +223,9 @@ async function opened(given: Given = {}) {
         case "GetSession":
           return (given.read ?? Promise.resolve()).then(() => ({
             ...summary,
-            blocks: document === CHAPTERS ? [FIRST_VIEW] : [],
+            blocks: document === CHAPTERS || given.view !== undefined ? [FIRST_VIEW] : [],
             trust: { trusted: true, hash: HASH },
-            shown: [],
+            shown: given.shown ?? [],
             warnings: [],
           }))
         case "ResetSession":
@@ -212,7 +240,7 @@ async function opened(given: Given = {}) {
             },
           }
         case "GetBlock":
-          return FIRST_VIEW
+          return given.view?.() ?? FIRST_VIEW
         case "GetGeneratedFiles":
           return given.generated ?? { folder: FOLDER, files: [] }
         case "GetRepositories":
@@ -453,6 +481,22 @@ describe("Files and the panel", () => {
     expect(panel()).not.toBeNull()
   })
 
+  it("opens Files for a file made while the focus is in the panel, which folds to its icon", async () => {
+    width = 1280
+    let status: object = { _tag: "Idle" }
+    const given: { view: () => object; generated?: unknown } = {
+      view: () => ({ ...FIRST_VIEW, status }),
+    }
+    const { tell } = await opened(given)
+    act(() => row("Roll back").focus())
+    given.generated = FILES
+    status = { _tag: "Running" }
+    await tell({ _tag: "BlockStatusChanged", block: "first", status })
+    expect(split().dataset.files).toBe("shown")
+    expect(panel()).toBeNull()
+    expect(active()).toBe(icon()!)
+  })
+
   it.each([
     { name: "the panel isn't wanted", wide: 1280, settings: { contentsWithChapters: false } },
     { name: "there is room for both", wide: 1600, settings: {} },
@@ -521,7 +565,17 @@ describe("opening and closing it", () => {
     expect(active()).toBe(icon()!)
 
     for (const button of [barButton, icon]) {
-      await user.click(button()!)
+      const pressed = button()!
+      const heard: Array<EventTarget | null> = []
+      const hear = ({ target }: FocusEvent) => void heard.push(target)
+      act(() => active().blur())
+      globalThis.document.addEventListener("focusin", hear)
+      await user.click(pressed)
+      globalThis.document.removeEventListener("focusin", hear)
+      expect(heard.map((each) => (each === pressed ? "button" : each === active()))).toEqual([
+        "button",
+        true,
+      ])
       expect(rows()).toContain(active())
       expect(isOver()).toBe(false)
       expect(button()).toBeNull()
@@ -616,15 +670,32 @@ describe("opening and closing it", () => {
     expect(rows()).toContain(active())
   })
 
+  const click = (target: Element, detail: number) => {
+    fireEvent.pointerDown(target)
+    const moves = fireEvent.mouseDown(target, { detail })
+    fireEvent.click(target, { detail })
+    return moves
+  }
+
+  it.each([1100, 1280])(
+    "opens once for a double click on the header's Contents at %i px, and hears the next click",
+    async (wide) => {
+      width = wide
+      await opened({ document: SHORT })
+      const contents = screen.getByRole("button", { name: "Contents" })
+      expect(click(contents, 1)).toBe(true)
+      const at = active()
+      for (const detail of [2, 3]) expect(click(contents, detail)).toBe(false)
+      expect(panel()).not.toBeNull()
+      expect(active()).toBe(at)
+      expect(click(row("Roll back"), 1)).toBe(true)
+      expect(active()).toBe(screen.getByRole("heading", { name: "Roll back" }))
+    },
+  )
+
   it("does one thing for a double or triple click, and hears the next click and every key", async () => {
     width = 1100
     const { user } = await opened()
-    const click = (target: Element, detail: number) => {
-      fireEvent.pointerDown(target)
-      const moves = fireEvent.mouseDown(target, { detail })
-      fireEvent.click(target, { detail })
-      return moves
-    }
     for (const opener of [icon, barButton, count]) {
       for (const under of [() => rows().at(-1)!, hide, count, split]) {
         expect(click(opener()!, 1)).toBe(true)
@@ -700,6 +771,14 @@ describe("opening and closing it", () => {
     await resize(1100)
     await resize(1280)
     expect(active()).toBe(place)
+
+    await resize(1600)
+    await user.click(filesButton())
+    await user.click(row("Hand over"))
+    const beside = active()
+    await resize(1599)
+    await resize(1600)
+    expect(active()).toBe(beside)
   })
 })
 
@@ -839,7 +918,7 @@ describe("over the page", () => {
   })
 
   it("closes on a press beside it, which does what it presses, and stays on one on the count or the bar's button", async () => {
-    const { user } = await roomless(ROOMLESS[0]!)
+    const { user, tell } = await roomless(ROOMLESS[0]!)
     await commandB()
     const first = panel()
     for (const button of [count, () => barButton()!]) {
@@ -857,8 +936,14 @@ describe("over the page", () => {
     expect(screen.queryByRole("button", { name: "Previous chapter: Plan" })).not.toBeNull()
 
     await user.click(count())
+    await tell({ _tag: "ReloadHeldChanged", held: { _tag: "Running", blocks: ["first"] } })
+    const held = () => globalThis.document.querySelector('[data-notice="file"]')
+    expect(held()).not.toBeNull()
     await user.click(filesButton())
     expect(panel()).toBeNull()
+    expect(split().dataset.narrow).toBe("files")
+    await tell({ _tag: "ReloadHeldChanged" })
+    expect(held()).toBeNull()
     expect(split().dataset.narrow).toBe("files")
     await user.click(count())
     expect(isOver()).toBe(true)
@@ -965,8 +1050,9 @@ describe("the focus once Find or a dialog has been over the panel", () => {
 
   it("goes to Find's field as Find goes on to a match, and the panel closes, but not without a match", async () => {
     width = 1200
-    const { user } = await opened()
+    const { user, commands } = await opened()
     const field = () => screen.getByRole("textbox", { name: "Find in runbook" })
+    const counted = () => screen.getByTestId("find-status").textContent
     for (const [words, closes] of [
       ["nowhere", false],
       ["o", true],
@@ -977,11 +1063,35 @@ describe("the focus once Find or a dialog has been over the panel", () => {
       await commandB()
       expect(isOver()).toBe(true)
       expect(rows()).toContain(active())
-      act(() => findCommand("next"))
+      const [, of] = /^1 of (\d+)/.exec(counted()) ?? []
+      act(() => void commands.run("findNext"))
+      if (closes) expect(counted()).toStartWith(`2 of ${of}`)
       expect(panel() === null).toBe(closes)
       if (closes) expect(active()).toBe(field())
       else await commandB()
     }
+  })
+
+  it("opens on the row of the text Find went to by itself, once Find has closed", async () => {
+    width = 1100
+    const { user } = await opened()
+    await commandB()
+    await user.click(row("Hand over"))
+    await user.keyboard(withKey("f"))
+    await user.type(screen.getByRole("textbox", { name: "Find in runbook" }), "Roll back")
+    await later(400)
+    await user.keyboard("{Escape}")
+    await commandB()
+    expect(active()).toBe(row("Roll back"))
+  })
+
+  it("leaves the panel's rows out of what Find counts", async () => {
+    width = 1280
+    const { user } = await opened()
+    expect(row("Hand over")).toBeDefined()
+    await user.keyboard(withKey("f"))
+    await user.type(screen.getByRole("textbox", { name: "Find in runbook" }), "Hand over")
+    expect(screen.getByTestId("find-status").textContent).toBe("1 of 1 · Ship")
   })
 
   it.each([
@@ -1070,6 +1180,8 @@ describe("the panel's rows", () => {
     await user.keyboard("{ArrowDown}{ArrowDown}")
     expect(active()).toBe(rows()[2]!)
     expect(stops()).toEqual([names[2]!])
+    await user.keyboard("{ArrowUp}")
+    expect(active()).toBe(rows()[1]!)
     await user.keyboard("{End}")
     expect(active()).toBe(rows().at(-1)!)
     await user.keyboard("roll")
@@ -1112,6 +1224,37 @@ describe("the panel's rows", () => {
     await commandB()
     await commandB()
     expect(active()).toBe(row("Hand over"))
+  })
+
+  it("keeps up with a step and a part while it is open, and the focus on its row or the one above", async () => {
+    width = 1280
+    let status: object = { _tag: "Idle" }
+    const [part, hidden] = [{ index: 3 }, { index: 3, hidden: true }]
+    const { tell } = await opened({
+      document: HIDABLE,
+      shown: [hidden],
+      view: () => ({ ...FIRST_VIEW, status }),
+    })
+    const tells = async (next: object) => {
+      status = next
+      await tell({ _tag: "BlockStatusChanged", block: "first", status })
+    }
+    await tells({ _tag: "Running" })
+    const last = rows().at(-1)!
+    act(() => last.focus())
+    expect(active()).toBe(last)
+    expect(row("First step").getAttribute("aria-label")).toStartWith("First step, running")
+    expect(thePanel().textContent).not.toContain("Only on the left")
+
+    await tells({ _tag: "Done", outcome: "success" })
+    await tell({ _tag: "ShownChanged", shown: part })
+    expect(row("First step").getAttribute("aria-label")).toStartWith("First step, done")
+    expect(active()).toBe(last)
+
+    act(() => row("Only on the left").focus())
+    await tell({ _tag: "ShownChanged", shown: hidden })
+    expect(thePanel().textContent).not.toContain("Only on the left")
+    expect(active()).toBe(last)
   })
 
   it("marks a row of the same chapter, and scrolls to it, but not under the focus or the pointer", async () => {
@@ -1186,6 +1329,12 @@ describe("the AI agent notice", () => {
     await waitFor(() => expect(notice()).toBeDefined())
     expect(thePanel().contains(notice())).toBe(true)
     await user.click(within(thePanel()).getByRole("button", { name: "Hide contents" }))
+    expect(notice().classList.contains("fixed")).toBe(true)
+    await resize(1100)
+    await user.click(count())
+    expect(isOver()).toBe(true)
+    expect(thePanel().contains(notice())).toBe(true)
+    await user.click(hide())
     expect(notice().classList.contains("fixed")).toBe(true)
   })
 })
