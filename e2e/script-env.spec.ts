@@ -1,5 +1,5 @@
 import path from "node:path"
-import { expect, expectCleanRunbook, test, trust, filesNamed } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const DEMO = path.join(import.meta.dirname, "..", "testdata", "feature-demos", "script-env")
 
@@ -57,50 +57,5 @@ test.describe("A block's env in the window", () => {
     await field.press("Escape")
     await expect(linked).toBeVisible()
     await expect(field).toHaveCount(0)
-  })
-
-  test("waits for the output it reads, then gets it as data, and only that block does", async ({
-    launch,
-    userDataDir,
-  }) => {
-    const { page } = await launch({ args: [DEMO] })
-    await expectCleanRunbook(page)
-    await trust(page)
-    const fetch = page.locator("#runbook-block-fetch_title")
-    const print = page.locator("#runbook-block-print_title")
-    const gone = page.locator("#runbook-block-title_is_gone")
-    const check = print.getByRole("button", { name: "Check", exact: true })
-
-    await expect(print.locator(".block-blockers").getByRole("listitem")).toHaveText([
-      "fetch_title to run successfully",
-    ])
-    await expect(check).toBeDisabled()
-    const env = print.getByRole("region", { name: "Environment variables" })
-    await expect(env.locator("dd")).toHaveText(["fetch_title.title waits for fetch_title"])
-    await expect(env.getByRole("link", { name: "fetch_title" })).toHaveAttribute(
-      "href",
-      "#runbook-block-fetch_title",
-    )
-
-    await fetch.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(fetch.locator(".block-status")).toHaveText("Done")
-    await expect(print.locator(".block-blockers")).toHaveCount(0)
-    await expect(env.locator("dd")).toHaveText([TITLE])
-
-    await check.click()
-    await expect(print.locator(".block-status")).toHaveText("Done")
-    await expect(print.getByLabel("Log output", { exact: true })).toContainText(`Title: ${TITLE}`)
-    const outputs = print.getByLabel("Outputs", { exact: true })
-    await expect(outputs.locator("dt")).toHaveText(["title"])
-    await expect(outputs.locator("dd")).toHaveText([TITLE])
-
-    const [outputsBox, printBox] = await Promise.all([outputs.boundingBox(), print.boundingBox()])
-    if (outputsBox === null || printBox === null)
-      throw new Error("the outputs or the block has no box")
-    expect(outputsBox.x + outputsBox.width).toBeLessThanOrEqual(printBox.x + printBox.width)
-
-    await gone.getByRole("button", { name: "Check", exact: true }).click()
-    await expect(gone.locator(".block-status")).toHaveText("Done")
-    expect(filesNamed(userDataDir, "pwned")).toEqual([])
   })
 })

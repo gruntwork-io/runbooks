@@ -14,7 +14,7 @@ variables:
 ```
 </Inputs>
 
-`google` reads the form. It pins the form's project, so a login that comes with it needs no confirmation, and one that can't reach it is refused. A run gets the form's region.
+`google` reads the form. It pins the form's project, so a login that comes with it needs no confirmation, and one that can't reach it is refused. A run gets the form's region and that region's zone `b`. `oauthClientId` and `oauthClientSecret` fill in the OAuth client on the **Google Sign-In** tab.
 
 <GoogleAuth
   id="google"
@@ -23,14 +23,17 @@ variables:
   detectCredentials={["env"]}
   project="{{ .inputs.Project }}"
   defaultRegion="{{ .inputs.Region }}"
+  defaultZone="{{ .inputs.Region }}-b"
+  oauthClientId="fake-client.apps.example"
+  oauthClientSecret="fake-not-a-secret"
 />
 
-`deploy` gets `google`'s account, project and region through `envFrom`, the region under each of the plugin's three names, and the gcloud configuration the source names beside the key. The key the test's environment holds as `GOOGLE_CREDENTIALS` is not in its run: the plugin reads that variable and never sets it.
+`deploy` gets `google`'s account, project, region and zone through `envFrom`, the region under each of the plugin's three names, the zone under each of its two, and the gcloud configuration the source names beside the key. The key the test's environment holds as `GOOGLE_CREDENTIALS` is not in its run: the plugin reads that variable and never sets it.
 
 <Command
   id="deploy"
   envFrom={["google"]}
-  command={`test "$CLOUDSDK_CORE_ACCOUNT" = fake-deployer@fake-project-prod.iam.gserviceaccount.com && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod && test "$GOOGLE_CLOUD_REGION" = europe-west1 && test "$CLOUDSDK_COMPUTE_REGION" = europe-west1 && test "$GOOGLE_REGION" = europe-west1 && test "$CLOUDSDK_ACTIVE_CONFIG_NAME" = dev && test -z "$GOOGLE_CREDENTIALS" || exit 7`}
+  command={`test "$CLOUDSDK_CORE_ACCOUNT" = fake-deployer@fake-project-prod.iam.gserviceaccount.com && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod && test "$GOOGLE_CLOUD_REGION" = europe-west1 && test "$CLOUDSDK_COMPUTE_REGION" = europe-west1 && test "$GOOGLE_REGION" = europe-west1 && test "$CLOUDSDK_COMPUTE_ZONE" = europe-west1-b && test "$GOOGLE_ZONE" = europe-west1-b && test "$CLOUDSDK_ACTIVE_CONFIG_NAME" = dev && test -z "$GOOGLE_CREDENTIALS" || exit 7`}
 />
 
 `bearer` finds a bearer token in the variables under the `TOKEN_` prefix and pins the form's project, which a token can reach. Its run gets the token under both names the plugin gives a bearer token, and no credentials file.
