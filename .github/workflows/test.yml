@@ -556,6 +556,7 @@ jobs:
       - name: Run runbook tests
         env:
           RUNBOOKS_GITHUB_TOKEN: ${{ secrets.RUNBOOKS_GITHUB_TOKEN }}
+          RUNBOOKS_MAX_PARALLEL: "4"
         run: bun baseline/gate/fixtures.ts
 
   test-runbooks-app-token:
