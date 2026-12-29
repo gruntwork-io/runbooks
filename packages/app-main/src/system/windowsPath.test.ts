@@ -1,9 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it, jest, setDefaultTimeout } from "bun:test"
-import { spawnSync } from "node:child_process"
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+  setDefaultTimeout,
+} from "bun:test"
+import { spawn, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { once } from "node:events"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
+import { createInterface } from "node:readline"
 import { untilInRealTime } from "../test-utils/untilInRealTime.ts"
 import { editWindowsPath, PathNotEdited } from "./windowsPath.ts"
 
@@ -174,10 +185,9 @@ printf '%s|' "$@" > "$OUT/args"`,
 
 const encoded = (text: string) => Buffer.from(text, "utf16le").toString("base64")
 
-const decoded = (name: string) =>
-  `[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($env:${name}))`
+const decoded = (text: string) => Buffer.from(text, "base64").toString("utf16le")
 
-function runPowershell(script: string, values: Record<string, string> = {}) {
+function commandFor(script: string, values: Record<string, string> = {}) {
   const env: NodeJS.ProcessEnv = { ...process.env, ...values }
   // PowerShell 7's module path can stop Windows PowerShell loading Add-Type.
   for (const name of Object.keys(env)) {
@@ -190,69 +200,18 @@ function runPowershell(script: string, values: Record<string, string> = {}) {
     "v1.0",
     "powershell.exe",
   )
-  return spawnSync(
-    exe,
-    ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'\n${script}`],
-    { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] },
-  )
+  const args = [
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    `$ErrorActionPreference = 'Stop'\n${script}`,
+  ]
+  return { exe, args, env }
 }
 
-function powershell(script: string, values: Record<string, string> = {}): string {
-  const result = runPowershell(script, values)
-  if (result.status !== 0) {
-    throw new Error(
-      `PowerShell ended with ${result.status}: ${result.error?.message ?? result.stderr}`,
-    )
-  }
-  return result.stdout
-}
-
-type Kind = "String" | "ExpandString" | "DWord" | "Binary" | "MultiString"
-
-const VALUES: Record<Kind, string> = {
-  String: decoded("TEST_VALUE"),
-  ExpandString: decoded("TEST_VALUE"),
-  DWord: "[int]1",
-  Binary: "[byte[]](1, 2, 3)",
-  MultiString: "[string[]]('a', 'b')",
-}
-
-function createKey(key: string): void {
-  powershell("$null = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($env:TEST_KEY)", {
-    TEST_KEY: key,
-  })
-}
-
-function writePath(key: string, kind: Kind, value = "", name = "Path"): void {
-  powershell(
-    `$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($env:TEST_KEY)
-$key.SetValue($env:TEST_NAME, ${VALUES[kind]}, [Microsoft.Win32.RegistryValueKind]::${kind})`,
-    { TEST_KEY: key, TEST_NAME: name, TEST_VALUE: encoded(value) },
-  )
-}
-
-/** The raw value and its kind, or nothing when the key has no Path. */
-function readPath(key: string): { kind: string; value: string } | undefined {
-  const output = powershell(
-    `$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:TEST_KEY)
-if ($key.GetValueNames() -contains 'Path') {
-  $kind = $key.GetValueKind('Path').ToString()
-  $value = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-  if (@('Binary', 'MultiString') -contains $kind) { $value = $value -join ',' }
-  [Console]::Out.Write($kind + ' ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes([string]$value)))
-}`,
-    { TEST_KEY: key },
-  )
-  if (output === "") return undefined
-  const [kind = "", value = ""] = output.split(" ")
-  return { kind, value: Buffer.from(value, "base64").toString("utf16le") }
-}
-
-function keyExists(key: string): string {
-  return powershell(
-    "[Console]::Out.Write($null -ne [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:TEST_KEY))",
-    { TEST_KEY: key },
-  )
+function runPowershell(script: string, values: Record<string, string>) {
+  const { exe, args, env } = commandFor(script, values)
+  return spawnSync(exe, args, { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] })
 }
 
 const KEY_TIME_SOURCE = `
@@ -268,16 +227,128 @@ public static class RunbooksKeyTime {
 }
 `
 
-function lastWriteTime(key: string): string {
+const ANSWER_LIMIT_MS = 20_000
+
+/** Answers each line of stdin with a line. Base64 lets a NUL or a line end through. */
+// `'' +`, as `[string]` of a script that puts out nothing is null, which GetBytes refuses.
+const LOOP = `function Decode($text) { [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($text)) }
+Add-Type -TypeDefinition (Decode '${encoded(KEY_TIME_SOURCE)}')
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $fields = @($line.Split(' ') | ForEach-Object { Decode $_ })
+  $values = @($fields | Select-Object -Skip 1)
+  try {
+    $output = '' + (& ([scriptblock]::Create($fields[0])) @values)
+    $word = 'ok'
+  } catch {
+    $output = $_ | Out-String
+    $word = 'failed'
+  }
+  [Console]::Out.WriteLine($word + ' ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($output)))
+}`
+
+function openShell() {
+  const { exe, args, env } = commandFor(LOOP)
+  const child = spawn(exe, args, { env, windowsHide: true })
+  const stderr: string[] = []
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => stderr.push(chunk))
+  // A write fails when the shell has ended, and `ended` says how.
+  child.stdin.on("error", () => {})
+  const ended = new Promise<Error>((resolve) => {
+    child.on("error", resolve)
+    child.on("close", (code, signal) => {
+      resolve(new Error(`PowerShell ended with ${signal ?? code}`))
+    })
+  })
+  const reader = createInterface({ input: child.stdout, crlfDelay: Infinity })
+  return { child, stderr, ended, lines: reader[Symbol.asyncIterator]() }
+}
+
+let shell: ReturnType<typeof openShell> | undefined
+
+async function powershell(script: string, ...values: string[]): Promise<string> {
+  const { child, stderr, ended, lines } = (shell ??= openShell())
+  child.stdin.write(`${[script, ...values].map(encoded).join(" ")}\n`)
+  const line = lines.next().then<string | Error>(({ value }) => value ?? ended)
+  const late = once(AbortSignal.timeout(ANSWER_LIMIT_MS), "abort").then(
+    () => new Error(`PowerShell gave no answer within ${ANSWER_LIMIT_MS / 1000} seconds`),
+  )
+  const answer = await Promise.race([line, ended, late])
+  if (answer instanceof Error) {
+    shell = undefined
+    child.kill("SIGKILL")
+    throw new Error(`${answer.message}: ${stderr.join("")}\n${script}`)
+  }
+  const [word, output = ""] = answer.split(" ")
+  if (word !== "ok") throw new Error(`PowerShell failed: ${decoded(output)}`)
+  return decoded(output)
+}
+
+type Kind = "String" | "ExpandString" | "DWord" | "Binary" | "MultiString"
+
+const VALUES: Record<Kind, string> = {
+  String: "[string]$value",
+  ExpandString: "[string]$value",
+  DWord: "[int]1",
+  Binary: "[byte[]](1, 2, 3)",
+  MultiString: "[string[]]('a', 'b')",
+}
+
+async function createKey(key: string): Promise<void> {
+  await powershell(
+    "param($path) [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path).Close()",
+    key,
+  )
+}
+
+async function writePath(key: string, kind: Kind, value = "", name = "Path"): Promise<void> {
+  await powershell(
+    `param($path, $name, $value)
+$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path)
+$key.SetValue($name, ${VALUES[kind]}, [Microsoft.Win32.RegistryValueKind]::${kind})
+$key.Close()`,
+    key,
+    name,
+    value,
+  )
+}
+
+/** The raw value and its kind, or nothing when the key has no Path. */
+async function readPath(key: string): Promise<{ kind: string; value: string } | undefined> {
+  const output = await powershell(
+    `param($path)
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path)
+if ($key.GetValueNames() -contains 'Path') {
+  $kind = $key.GetValueKind('Path').ToString()
+  $value = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  if (@('Binary', 'MultiString') -contains $kind) { $value = $value -join ',' }
+  $kind + ' ' + $value
+}
+$key.Close()`,
+    key,
+  )
+  if (output === "") return undefined
+  const space = output.indexOf(" ")
+  return { kind: output.slice(0, space), value: output.slice(space + 1) }
+}
+
+function keyExists(key: string): Promise<string> {
   return powershell(
-    `Add-Type -TypeDefinition $env:TEST_SOURCE
-$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:TEST_KEY)
+    "param($path) $null -ne [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path)",
+    key,
+  )
+}
+
+function lastWriteTime(key: string): Promise<string> {
+  return powershell(
+    `param($path)
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path)
 $zero = [IntPtr]::Zero
 $time = [long]0
 $status = [RunbooksKeyTime]::RegQueryInfoKey($key.Handle, $zero, $zero, $zero, $zero, $zero, $zero, $zero, $zero, $zero, $zero, [ref]$time)
+$key.Close()
 if ($status -ne 0) { throw ('RegQueryInfoKey gave ' + $status) }
-[Console]::Out.Write($time)`,
-    { TEST_KEY: key, TEST_SOURCE: KEY_TIME_SOURCE },
+$time`,
+    key,
   )
 }
 
@@ -291,85 +362,89 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
     return key
   }
 
-  const keyHolding = (kind: Kind, value: string) => {
+  const keyHolding = async (kind: Kind, value: string) => {
     const key = newKey()
-    writePath(key, kind, value)
-    expect(readPath(key)).toEqual({ kind, value })
+    await writePath(key, kind, value)
+    expect(await readPath(key)).toEqual({ kind, value })
     return key
   }
 
   const edit = (action: "add" | "remove", key: string, of = folder) =>
     editWindowsPath(action, of, process.env, key)
 
-  afterEach(() => {
-    for (const key of keys.splice(0)) {
-      powershell(
-        "[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($env:TEST_KEY, $false)",
-        { TEST_KEY: key },
+  afterEach(async () => {
+    while (keys.length > 0) {
+      await powershell(
+        "param($path) [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($path, $false)",
+        keys.pop()!,
       )
     }
+  })
+
+  afterAll(() => {
+    shell?.child.kill("SIGKILL")
   })
 
   it.each(["String", "ExpandString"] as const)(
     "keeps entries outside ASCII and a %s value's kind, adding and removing",
     async (kind) => {
       const before = "C:\\Users\\José\\bin;C:\\Users\\Łódź\\bin"
-      const key = keyHolding(kind, before)
+      const key = await keyHolding(kind, before)
 
       await edit("add", key)
-      expect(readPath(key)).toEqual({
+      expect(await readPath(key)).toEqual({
         kind,
         value: "C:\\Users\\José\\bin;C:\\Users\\Łódź\\bin;C:\\Runbooks-test\\Runbooks\\bin",
       })
 
       await edit("remove", key)
-      expect(readPath(key)).toEqual({ kind, value: before })
+      expect(await readPath(key)).toEqual({ kind, value: before })
     },
   )
 
   it("leaves %USERPROFILE% unexpanded", async () => {
-    const key = keyHolding("ExpandString", "%USERPROFILE%\\bin")
+    const key = await keyHolding("ExpandString", "%USERPROFILE%\\bin")
 
     await edit("add", key)
-    expect(readPath(key)).toEqual({
+    expect(await readPath(key)).toEqual({
       kind: "ExpandString",
       value: "%USERPROFILE%\\bin;C:\\Runbooks-test\\Runbooks\\bin",
     })
 
     await edit("remove", key)
-    expect(readPath(key)).toEqual({ kind: "ExpandString", value: "%USERPROFILE%\\bin" })
+    expect(await readPath(key)).toEqual({ kind: "ExpandString", value: "%USERPROFILE%\\bin" })
   })
 
   it("keeps order, empty entries and quoted entries", async () => {
     const before = ';C:\\z;;"C:\\with space";C:\\a;'
-    const key = keyHolding("ExpandString", before)
+    const key = await keyHolding("ExpandString", before)
 
     await edit("add", key)
-    expect(readPath(key)?.value).toBe(
+    expect((await readPath(key))?.value).toBe(
       ';C:\\z;;"C:\\with space";C:\\a;C:\\Runbooks-test\\Runbooks\\bin',
     )
 
     await edit("remove", key)
-    expect(readPath(key)?.value).toBe(';C:\\z;;"C:\\with space";C:\\a')
+    expect((await readPath(key))?.value).toBe(';C:\\z;;"C:\\with space";C:\\a')
   })
 
   it("adds a folder whose own path is outside ASCII, and takes it out", async () => {
-    const key = keyHolding("ExpandString", "C:\\a")
+    const key = await keyHolding("ExpandString", "C:\\a")
 
     await edit("add", key, "C:\\Users\\Łódź José\\bin")
-    expect(readPath(key)?.value).toBe("C:\\a;C:\\Users\\Łódź José\\bin")
+    expect((await readPath(key))?.value).toBe("C:\\a;C:\\Users\\Łódź José\\bin")
 
     await edit("remove", key, "C:\\Users\\Łódź José\\bin")
-    expect(readPath(key)?.value).toBe("C:\\a")
+    expect((await readPath(key))?.value).toBe("C:\\a")
   })
 
   it("keeps the entries of a value named PATH", async () => {
     const key = newKey()
-    writePath(key, "String", "C:\\a;C:\\b", "PATH")
-    expect(readPath(key)).toEqual({ kind: "String", value: "C:\\a;C:\\b" })
+    await writePath(key, "String", "C:\\a;C:\\b", "PATH")
+    expect(await readPath(key)).toEqual({ kind: "String", value: "C:\\a;C:\\b" })
 
     await edit("add", key)
-    expect(readPath(key)).toEqual({
+    expect(await readPath(key)).toEqual({
       kind: "String",
       value: "C:\\a;C:\\b;C:\\Runbooks-test\\Runbooks\\bin",
     })
@@ -377,24 +452,24 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
 
   it("takes a folder's quote, dollar and brackets as they are, not as PowerShell's", async () => {
     const odd = "C:\\Users\\O'Neil $HOME [ab]\\bin"
-    const key = keyHolding("ExpandString", "C:\\Users\\O'Neil $HOME a\\bin")
+    const key = await keyHolding("ExpandString", "C:\\Users\\O'Neil $HOME a\\bin")
 
     await edit("add", key, odd)
-    expect(readPath(key)?.value).toBe(
+    expect((await readPath(key))?.value).toBe(
       "C:\\Users\\O'Neil $HOME a\\bin;C:\\Users\\O'Neil $HOME [ab]\\bin",
     )
 
     await edit("remove", key, odd)
-    expect(readPath(key)?.value).toBe("C:\\Users\\O'Neil $HOME a\\bin")
+    expect((await readPath(key))?.value).toBe("C:\\Users\\O'Neil $HOME a\\bin")
   })
 
   it("makes a Path that expands, holding only the folder, when there is none", async () => {
     const key = newKey()
-    createKey(key)
-    expect(readPath(key)).toBeUndefined()
+    await createKey(key)
+    expect(await readPath(key)).toBeUndefined()
 
     await edit("add", key)
-    expect(readPath(key)).toEqual({
+    expect(await readPath(key)).toEqual({
       kind: "ExpandString",
       value: "C:\\Runbooks-test\\Runbooks\\bin",
     })
@@ -402,37 +477,39 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
 
   it("writes no Path when removing and there is none", async () => {
     const key = newKey()
-    createKey(key)
-    const written = lastWriteTime(key)
+    await createKey(key)
+    const written = await lastWriteTime(key)
 
     await edit("remove", key)
-    expect(readPath(key)).toBeUndefined()
-    expect(lastWriteTime(key)).toBe(written)
+    expect(await readPath(key)).toBeUndefined()
+    expect(await lastWriteTime(key)).toBe(written)
   })
 
   it("stops a PowerShell that runs past its time limit, and says so", async () => {
-    const key = keyHolding("ExpandString", "C:\\a")
+    const key = await keyHolding("ExpandString", "C:\\a")
 
     expect(await failureFrom(editWindowsPath("add", folder, process.env, key, 1))).toEqual({
       reason: "PowerShell didn't finish within 0.001 seconds, so Runbooks stopped it",
       pathUnchanged: false,
     })
-    expect(readPath(key)).toEqual({ kind: "ExpandString", value: "C:\\a" })
+    // Starting another PowerShell gives an edit that was not stopped the time to write.
+    expect(runPowershell("", {}).status).toBe(0)
+    expect(await readPath(key)).toEqual({ kind: "ExpandString", value: "C:\\a" })
   })
 
   it("leaves an empty value when it removes the only entry", async () => {
-    const key = keyHolding("String", "C:\\Runbooks-test\\Runbooks\\bin")
+    const key = await keyHolding("String", "C:\\Runbooks-test\\Runbooks\\bin")
 
     await edit("remove", key)
-    expect(readPath(key)).toEqual({ kind: "String", value: "" })
+    expect(await readPath(key)).toEqual({ kind: "String", value: "" })
   })
 
   it("moves the key's last write time when it adds the folder", async () => {
-    const key = keyHolding("ExpandString", "C:\\a")
-    const written = lastWriteTime(key)
+    const key = await keyHolding("ExpandString", "C:\\a")
+    const written = await lastWriteTime(key)
 
     await edit("add", key)
-    expect(lastWriteTime(key)).not.toBe(written)
+    expect(await lastWriteTime(key)).not.toBe(written)
   })
 
   it.each([
@@ -441,46 +518,46 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
     'C:\\a;"C:\\Runbooks-test\\Runbooks\\bin\\"',
     "C:\\a; C:\\Runbooks-test\\Runbooks\\bin ;C:\\b",
   ])("writes nothing when %s holds the folder already", async (before) => {
-    const key = keyHolding("ExpandString", before)
-    const written = lastWriteTime(key)
+    const key = await keyHolding("ExpandString", before)
+    const written = await lastWriteTime(key)
 
     await edit("add", key)
-    expect(readPath(key)).toEqual({ kind: "ExpandString", value: before })
-    expect(lastWriteTime(key)).toBe(written)
+    expect(await readPath(key)).toEqual({ kind: "ExpandString", value: before })
+    expect(await lastWriteTime(key)).toBe(written)
   })
 
   it("knows the folder written with %LOCALAPPDATA%", async () => {
     const installed = `${process.env.LOCALAPPDATA}\\Runbooks\\bin`
-    const key = keyHolding("ExpandString", "C:\\a;%LOCALAPPDATA%\\Runbooks\\bin")
-    const written = lastWriteTime(key)
+    const key = await keyHolding("ExpandString", "C:\\a;%LOCALAPPDATA%\\Runbooks\\bin")
+    const written = await lastWriteTime(key)
 
     await edit("add", key, installed)
-    expect(readPath(key)?.value).toBe("C:\\a;%LOCALAPPDATA%\\Runbooks\\bin")
-    expect(lastWriteTime(key)).toBe(written)
+    expect((await readPath(key))?.value).toBe("C:\\a;%LOCALAPPDATA%\\Runbooks\\bin")
+    expect(await lastWriteTime(key)).toBe(written)
 
     await edit("remove", key, installed)
-    expect(readPath(key)?.value).toBe("C:\\a")
+    expect((await readPath(key))?.value).toBe("C:\\a")
   })
 
   it("removes every entry for the folder and no other", async () => {
-    const key = keyHolding(
+    const key = await keyHolding(
       "ExpandString",
       'C:\\Runbooks-test\\Runbooks\\bin;C:\\Runbooks-test\\Runbooks\\bin2;c:\\runbooks-test\\RUNBOOKS\\bin\\;C:\\Runbooks-test\\Runbooks;"C:\\Runbooks-test\\Runbooks\\bin"',
     )
 
     await edit("remove", key)
-    expect(readPath(key)?.value).toBe(
+    expect((await readPath(key))?.value).toBe(
       "C:\\Runbooks-test\\Runbooks\\bin2;C:\\Runbooks-test\\Runbooks",
     )
   })
 
   it("writes nothing when removing a folder that is not there", async () => {
-    const key = keyHolding("ExpandString", "C:\\a;;C:\\b;")
-    const written = lastWriteTime(key)
+    const key = await keyHolding("ExpandString", "C:\\a;;C:\\b;")
+    const written = await lastWriteTime(key)
 
     await edit("remove", key)
-    expect(readPath(key)?.value).toBe("C:\\a;;C:\\b;")
-    expect(lastWriteTime(key)).toBe(written)
+    expect((await readPath(key))?.value).toBe("C:\\a;;C:\\b;")
+    expect(await lastWriteTime(key)).toBe(written)
   })
 
   it.each([
@@ -489,28 +566,28 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
     ["MultiString", "a,b"],
   ] as const)("fails on a %s Path and leaves it", async (kind, value) => {
     const key = newKey()
-    writePath(key, kind)
-    expect(readPath(key)).toEqual({ kind, value })
-    const written = lastWriteTime(key)
+    await writePath(key, kind)
+    expect(await readPath(key)).toEqual({ kind, value })
+    const written = await lastWriteTime(key)
 
     for (const action of ["add", "remove"] as const) {
       expect(await reasonFrom(edit(action, key))).toBe(`Its Path is a ${kind} value, not text`)
     }
-    expect(readPath(key)).toEqual({ kind, value })
-    expect(lastWriteTime(key)).toBe(written)
+    expect(await readPath(key)).toEqual({ kind, value })
+    expect(await lastWriteTime(key)).toBe(written)
   })
 
   it.each(["C:\\a\0", "C:\\a\0;C:\\b"])(
     "fails on a Path with a NUL, %j, and leaves it",
     async (value) => {
-      const key = keyHolding("ExpandString", value)
-      const written = lastWriteTime(key)
+      const key = await keyHolding("ExpandString", value)
+      const written = await lastWriteTime(key)
 
       for (const action of ["add", "remove"] as const) {
         expect(await reasonFrom(edit(action, key))).toBe("Its Path holds a NUL character")
       }
-      expect(readPath(key)).toEqual({ kind: "ExpandString", value })
-      expect(lastWriteTime(key)).toBe(written)
+      expect(await readPath(key)).toEqual({ kind: "ExpandString", value })
+      expect(await lastWriteTime(key)).toBe(written)
     },
   )
 
@@ -519,9 +596,9 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
     ["remove", "C:\\a;C:\\Runbooks-test\\Runbooks\\bin"],
   ] as const)(
     "ends with 3 in constrained language and leaves the value, to %s",
-    (action, value) => {
-      const key = keyHolding("ExpandString", value)
-      const written = lastWriteTime(key)
+    async (action, value) => {
+      const key = await keyHolding("ExpandString", value)
+      const written = await lastWriteTime(key)
 
       const result = runPowershell(
         `$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
@@ -534,8 +611,8 @@ ${fs.readFileSync(SCRIPT, "utf8")}`,
       )
 
       expect(result.status).toBe(3)
-      expect(readPath(key)).toEqual({ kind: "ExpandString", value })
-      expect(lastWriteTime(key)).toBe(written)
+      expect(await readPath(key)).toEqual({ kind: "ExpandString", value })
+      expect(await lastWriteTime(key)).toBe(written)
     },
   )
 
@@ -545,7 +622,7 @@ ${fs.readFileSync(SCRIPT, "utf8")}`,
     for (const action of ["add", "remove"] as const) {
       expect(await reasonFrom(edit(action, key))).toBe(`HKEY_CURRENT_USER\\${key} is not there`)
     }
-    expect(keyExists(key)).toBe("False")
+    expect(await keyExists(key)).toBe("False")
   })
 
   it("gives a reason outside ASCII as it is", async () => {
@@ -554,7 +631,7 @@ ${fs.readFileSync(SCRIPT, "utf8")}`,
     expect(await reasonFrom(edit("add", key))).toBe(`HKEY_CURRENT_USER\\${key} is not there`)
   })
 
-  it("announces the change without leaving a variable behind", () => {
+  it("announces the change without leaving a variable behind", async () => {
     const line = fs
       .readFileSync(SCRIPT, "utf8")
       .split(/\r?\n/)
@@ -565,10 +642,10 @@ ${fs.readFileSync(SCRIPT, "utf8")}`,
       .replace(/ \} catch \{ \}$/, "")
     expect(statement).toStartWith("[Environment]::SetEnvironmentVariable(")
 
-    powershell(statement ?? "")
+    await powershell(statement ?? "")
     expect(
-      powershell(
-        "[Console]::Out.Write([Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValueNames() -contains 'RUNBOOKS_PATH_CHANGED')",
+      await powershell(
+        "[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValueNames() -contains 'RUNBOOKS_PATH_CHANGED'",
       ),
     ).toBe("False")
   })

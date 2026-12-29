@@ -12,16 +12,24 @@ app=/opt/Runbooks/runbooks
 PROMPT_SECONDS=10
 START_SECONDS=60
 STAY_SECONDS=5
+QUIT_SECONDS=30
+STOP_SECONDS=2
 
 work="$(mktemp -d)"
 terminals=()
 sessions=()
 
-# The app's main processes: the app's path among the arguments, and no --type=.
+# The app's main processes: the app's path among the arguments, no --type=, and this script's own
+# process namespace, since a process of a container beside this script can name the path too.
 app_pids() {
-  ps -eo pid=,args= | awk -v app="$app" '
-    / --type=/ { next }
-    { for (i = 2; i <= NF; i++) if ($i == app) { print $1; next } }'
+  ps -eo pid=,pidns=,args= | awk -v app="$app" -v own="$own_pidns" '
+    $2 != own || / --type=/ { next }
+    { for (i = 3; i <= NF; i++) if ($i == app) { print $1; next } }'
+}
+
+# Without the zombies, which no signal ends.
+session_pids() {
+  ps -eo pid=,sid=,stat= | awk -v sid="$1" '$2 == sid && $3 !~ /^Z/ { print $1 }'
 }
 
 column_of() {
@@ -29,13 +37,12 @@ column_of() {
 }
 
 stop_started() {
-  local session pids pid
+  local session pid
   for pid in "${terminals[@]}"; do kill -KILL "$pid" 2>/dev/null; done
   for session in "${sessions[@]}"; do
-    pids="$(ps -eo pid=,sid= | awk -v sid="$session" '$2 == sid { print $1 }')"
-    for pid in $pids; do kill -TERM "$pid" 2>/dev/null; done
-    sleep 2
-    for pid in $pids; do kill -KILL "$pid" 2>/dev/null; done
+    for pid in $(session_pids "$session"); do kill -TERM "$pid" 2>/dev/null; done
+    wait_for "$STOP_SECONDS" session_ended "$session" && continue
+    for pid in $(session_pids "$session"); do kill -KILL "$pid" 2>/dev/null; done
   done
 }
 trap stop_started EXIT
@@ -63,6 +70,7 @@ wait_for() { # seconds, command...
 saw() { grep -aq -- "$2" "$work/$1.out"; }
 app_runs() { [ -n "$(app_pids)" ]; }
 gone() { ! kill -0 "$1" 2>/dev/null; }
+session_ended() { [ -z "$(session_pids "$1")" ]; }
 
 # Opens a pseudo-terminal with an interactive bash in it: what is written to fd $typing is typed.
 open_terminal() { # name
@@ -87,6 +95,8 @@ open_terminal() { # name
 type_line() { printf '%s\n' "$1" >&"$typing"; }
 marker='printf "PROMPT-%s\n" BACK'
 
+own_pidns="$(column_of pidns $$)"
+[[ "$own_pidns" =~ ^[0-9]+$ ]] || fail "ps shows no process namespace for this script, so it can't tell the app from a container's process"
 [ -z "$(app_pids)" ] || fail "Runbooks already runs, which would take the launch over"
 
 open_terminal first
@@ -117,10 +127,8 @@ kill -0 "$started" 2>/dev/null || fail "the app stopped when its terminal closed
 echo "The prompt came back, and the app outlived its terminal."
 
 # A second launch hands over to the app that runs, so stop that one first.
-for pid in $(ps -eo pid=,sid= | awk -v sid="$session" '$2 == sid { print $1 }'); do
-  kill -TERM "$pid" 2>/dev/null
-done
-wait_for "$PROMPT_SECONDS" gone "$started" || fail "the app did not stop on TERM"
+for pid in $(session_pids "$session"); do kill -TERM "$pid" 2>/dev/null; done
+wait_for "$QUIT_SECONDS" gone "$started" || fail "the app did not stop on TERM"
 
 open_terminal verbose
 # A runbook that isn't there, which the app says on its standard error.

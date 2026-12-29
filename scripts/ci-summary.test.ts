@@ -205,6 +205,7 @@ describe("Packaged E2E Tests in test.yml", () => {
     expect(after.map((step) => String(at(step, "run") ?? at(step, "uses")))).toEqual(
       expect.arrayContaining([
         expect.stringMatching(/^just check-packaged-cli /u),
+        expect.stringMatching(/wait-for-containers\.sh /u),
         expect.stringMatching(/^actions\/upload-artifact@/u),
       ]),
     )

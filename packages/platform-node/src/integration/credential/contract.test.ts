@@ -68,27 +68,30 @@ const subject =
     }
   }
 
-credentialProviderContract("the fake, as a process", {
-  scenarios: FAKE_SCENARIOS,
-  open: subject("fake", (binDir) => installFake(binDir), {
-    settings: { fakeScript: JSON.stringify(FAKE_SCRIPT) },
-  }),
-})
+// A pinned run leaves these to the unit tests, which CI runs on the same system.
+if (!PINNED) {
+  credentialProviderContract("the fake, as a process", {
+    scenarios: FAKE_SCENARIOS,
+    open: subject("fake", (binDir) => installFake(binDir), {
+      settings: { fakeScript: JSON.stringify(FAKE_SCRIPT) },
+    }),
+  })
 
-const REACHING: FakeScript = {
-  ...FAKE_SCRIPT,
-  reach: { level: "account", refused: { "222222222222": "needsMfa" }, idPattern: "^[0-9]{12}$" },
+  const REACHING: FakeScript = {
+    ...FAKE_SCRIPT,
+    reach: { level: "account", refused: { "222222222222": "needsMfa" }, idPattern: "^[0-9]{12}$" },
+  }
+
+  credentialProviderContract("the fake with a level that checks targets, as a process", {
+    scenarios: {
+      ...FAKE_SCENARIOS,
+      reach: { level: "account", id: "111111111111", notAnId: "not an account id" },
+    },
+    open: subject("fake", (binDir) => installFake(binDir), {
+      settings: { fakeScript: JSON.stringify(REACHING) },
+    }),
+  })
 }
-
-credentialProviderContract("the fake with a level that checks targets, as a process", {
-  scenarios: {
-    ...FAKE_SCENARIOS,
-    reach: { level: "account", id: "111111111111", notAnId: "not an account id" },
-  },
-  open: subject("fake", (binDir) => installFake(binDir), {
-    settings: { fakeScript: JSON.stringify(REACHING) },
-  }),
-})
 
 const ScenariosFile = Schema.Struct({
   ...ContractScenarios.fields,
