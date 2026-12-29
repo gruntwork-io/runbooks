@@ -15,6 +15,7 @@ import { loadRunbook } from "@runbooks/core/document/load"
 import { writtenProps } from "@runbooks/core/document/parse"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { TOY_FOLDERS_VARIABLE, TOYS_FOLDER } from "../../baseline/gate/toyBlock.ts"
 
 export const INVISIBLE = "\u202E\u200B\u200D\u2066\u{E0041}\uFEFF\uFE0E\u3164\uFE0F"
 
@@ -55,6 +56,20 @@ export function blocksIn(registry: Registry): ReadonlyArray<AnyBlock> {
   for (const [tag, entry] of Object.entries(registry))
     if (!isAlias(entry)) for (const block of blocksOf(registry, tag)) found.set(block.name, block)
   return [...found.values()]
+}
+
+function onlyToysIn(registry: Registry): ReadonlyArray<AnyBlock> | undefined {
+  const folders = process.env[TOY_FOLDERS_VARIABLE]
+  if (folders === undefined) return undefined
+  const toys = blocksIn(registry).filter(({ name }) =>
+    existsSync(path.join(TOYS_FOLDER, `${folderOf(name)}.patch`)),
+  )
+  const inTree = toys.map(({ name }) => folderOf(name)).sort()
+  if (toys.length === 0 || folders.split(",").sort().join() !== inTree.join())
+    throw new Error(
+      `${TOY_FOLDERS_VARIABLE} is ${JSON.stringify(folders)}, and the toys in the tree are ${JSON.stringify(inTree.join())}. Set it to all of those, or leave it unset for every block. \`just gate-toy-block-put <name>\` puts a toy into the tree.`,
+    )
+  return toys
 }
 
 const filesUnder = (folder: string) =>
@@ -253,12 +268,14 @@ const applied = (source: string, edits: ReadonlyArray<Edit>): string =>
 interface HostileDocuments {
   readonly documents: ReadonlyArray<HostileDocument>
   readonly unusable: ReadonlyArray<string>
+  readonly only: ReadonlyArray<string> | undefined
 }
 
 export async function hostileDocuments(registry: Registry): Promise<HostileDocuments> {
+  const toys = onlyToysIn(registry)
   const documents: HostileDocument[] = []
   const unusable: string[] = []
-  for (const block of blocksIn(registry)) {
+  for (const block of toys ?? blocksIn(registry)) {
     const testdata = testdataOf(block)
     if (!existsSync(testdata)) {
       unusable.push(`${block.name}: no testdata folder`)
@@ -348,5 +365,5 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
     if (best === undefined) unusable.push(`${block.name}: no fixture opens`)
     else documents.push(best)
   }
-  return { documents, unusable }
+  return { documents, unusable, only: toys?.map(({ name }) => name) }
 }
