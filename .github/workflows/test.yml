@@ -301,24 +301,10 @@ jobs:
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
 
-      - name: Get Playwright version
-        id: pw-version
-        run: echo "version=$(bunx playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ steps.pw-version.outputs.version }}
-
-      - name: Install Playwright system deps
+      # The runner's own package lists are old, and Ubuntu's archive drops a version once a newer one replaces it.
+      - name: Update the package lists
         timeout-minutes: 10
-        run: .github/scripts/ci/apt-tries.sh bunx playwright install-deps chromium
-
-      - name: Install Playwright browsers
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: bunx playwright install chromium
+        run: .github/scripts/ci/apt-tries.sh apt-get update
 
       - name: Install Xvfb and a window manager
         timeout-minutes: 10
@@ -379,9 +365,10 @@ jobs:
           sudo chown root:root out/linux-unpacked/chrome-sandbox
           sudo chmod 4755 out/linux-unpacked/chrome-sandbox
 
-      - name: Install Playwright system deps
+      # The runner's own package lists are old, and Ubuntu's archive drops a version once a newer one replaces it.
+      - name: Update the package lists
         timeout-minutes: 10
-        run: .github/scripts/ci/apt-tries.sh bunx playwright install-deps chromium
+        run: .github/scripts/ci/apt-tries.sh apt-get update
 
       - name: Install Xvfb and FUSE
         timeout-minutes: 10
