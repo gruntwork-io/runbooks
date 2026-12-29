@@ -400,23 +400,15 @@ jobs:
         run: mise x node -- npx electron-builder --linux deb AppImage --x64 --prepackaged out/linux-unpacked --publish never -c.deb.compression=zst
 
       # Ubuntu 22.04 and 24.04 name some of the app's libraries differently.
-      - name: Install the .deb in bare Ubuntu containers
+      - name: Start the .deb's checks in bare Ubuntu containers
         if: ${{ !cancelled() }}
-        timeout-minutes: 18
+        timeout-minutes: 5
         run: |
           debs=("$PWD"/out/*.deb)
-          declare -A installs
-          for release in 22.04 24.04; do
-            docker run --rm -e APT_TRY_SECONDS=300 -v "$PWD/.github/scripts/ci:/ci:ro" -v "${debs[0]}:/deb/runbooks.deb:ro" \
-              "ubuntu:$release" /ci/deb-in-container.sh /deb/runbooks.deb >"$RUNNER_TEMP/deb-$release.log" 2>&1 &
-            installs[$release]=$!
-          done
           failed=0
           for release in 22.04 24.04; do
-            wait "${installs[$release]}" || { echo "::error::The .deb failed its checks on Ubuntu $release."; failed=1; }
-            echo "::group::Ubuntu $release"
-            cat "$RUNNER_TEMP/deb-$release.log"
-            echo "::endgroup::"
+            docker run --detach --name "deb-$release" -e APT_TRY_SECONDS=300 -v "$PWD/.github/scripts/ci:/ci:ro" -v "${debs[0]}:/deb/runbooks.deb:ro" \
+              "ubuntu:$release" /ci/deb-in-container.sh /deb/runbooks.deb || failed=1
           done
           exit "$failed"
 
@@ -439,6 +431,13 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: just check-installed-command out/*.AppImage
+
+      - name: Wait for the .deb's checks in bare Ubuntu containers
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: |
+          mapfile -t containers < <(docker ps --all --filter name=^deb- --format '{{.Names}}')
+          .github/scripts/ci/wait-for-containers.sh "${containers[@]}"
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
