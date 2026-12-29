@@ -337,7 +337,7 @@ describe("the welcome screen's recent sessions", () => {
     await userEvent.setup().click(row)
     const said = await screen.findByRole("alert")
     expect(said.textContent).toBe("An agent has brave-badger open, so it can't be opened here.")
-    expect(row.compareDocumentPosition(said)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(row.closest("ul")!.compareDocumentPosition(said)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   it("clears an earlier alert when another session is tried", async () => {

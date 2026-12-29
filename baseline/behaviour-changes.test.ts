@@ -100,7 +100,7 @@ describe("the behaviour changes, against the tree", () => {
     expect(unnamed).toEqual([])
   })
 
-  it("opens the patched kitchen-sink with every block in the order written", async () => {
+  it("opens the patched kitchen-sink with no configuration error, and each block that has an id in the order written", async () => {
     const whole = [...new Bun.Glob("testdata/kitchen-sink/**").scanSync(ROOT)]
     const { dir } = apply("kitchen", ["kitchen-sink.patch"], whole)
     const file = path.join(dir, "testdata/kitchen-sink/runbook.mdx")

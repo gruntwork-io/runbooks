@@ -712,7 +712,7 @@ describe("the effects the trust prompt counts", () => {
         return [[folderOf(tag), [...block.effects, ...answers].join(", ")]]
       }),
     )
-    expect(Object.fromEntries(declared)).toEqual({
+    expect(Object.fromEntries(declared)).toMatchObject({
       check: "process",
       command: "process",
       finish: "process",

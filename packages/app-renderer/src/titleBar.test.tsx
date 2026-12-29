@@ -296,7 +296,7 @@ describe("the title bar", () => {
     ).toEqual(["Menu"])
   })
 
-  it("is dragged by its header, but not by its controls, the runbook's name or what opens over it", async () => {
+  it("is dragged by its header, but not by its controls, the runbook's name, the session menu, the rename box or the Menu", async () => {
     const css = readFileSync(new URL("./app.css", import.meta.url), "utf8").replace(
       /\/\*[\s\S]*?\*\//g,
       "",

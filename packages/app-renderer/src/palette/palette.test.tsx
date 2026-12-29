@@ -1771,6 +1771,7 @@ describe("the rows the palette lists for what is typed", () => {
     await user.keyboard("jump{Enter}")
     expect(options()).toEqual(["Uninstall the app for every shell", "Rollback plan"])
     expect(highlighted()).toEqual(["Uninstall the app for every shell"])
+    expect(fieldNames()).toBe("Uninstall the app for every shell")
     await user.keyboard("roll")
     expect(options()).toEqual(["Rollback plan"])
     expect(highlighted()).toEqual(["Rollback plan"])

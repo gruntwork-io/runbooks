@@ -1233,6 +1233,7 @@ describe("Start New Session", () => {
     act(() => requests.resetSession())
     await screen.findByRole("alertdialog")
     await user.keyboard("{Escape}")
+    expect(screen.queryByRole("alertdialog")).toBeNull()
     expect(asked(main, "ResetSession")).toEqual([])
     act(() => requests.resetSession())
     await user.click(
