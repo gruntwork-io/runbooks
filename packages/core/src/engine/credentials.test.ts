@@ -5881,11 +5881,12 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
 
   describe("a host the person picks in the signed-out form (CheckAgain's `targets`)", () => {
     const DEPLOY_GIT = '<Run id="deploy" command="deploy" envFrom={["git"]} />'
+    const PINNED_BLOCK = '<GitLogin id="git" detect form provider="gitlab" />'
     const loginAt = (host: string): Identity => ({
       principal: "tanuki",
       kind: "user",
       method: "token",
-      targets: { host: { id: host, name: host } },
+      targets: { provider: { id: "gitlab", name: "GitLab" }, host: { id: host, name: host } },
     })
     const lookAt = (host: string) => ({ _tag: "CheckAgain", targets: { host } }) as const
     const atGitLab = (): ScriptedProvider => {
@@ -5903,7 +5904,7 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
           pins["host"] === "gitlab.com"
             ? Effect.sync(() => {
                 held = "glpat-FOUND"
-                return Option.some({ identity: loginAt("gitlab.com"), source: "env" })
+                return Option.some({ identity: loginAt("gitlab.com"), source: "cli" })
               })
             : Effect.succeed(Option.none()),
         env: Effect.suspend(() =>
@@ -5928,14 +5929,14 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
       argsOf("git", "detect").map((args) => (args[1] as { readonly pins: unknown }).pins)
 
     it("looks at the host picked alone, on a provider of its own, and offers what it finds there to confirm: Use this login gives runs the token found", async () => {
-      await withCloud(runbookOf(FORM_BLOCK, DEPLOY_GIT), { git: atGitLab }, (rb) =>
+      await withCloud(runbookOf(PINNED_BLOCK, DEPLOY_GIT), { git: atGitLab }, (rb) =>
         Effect.gen(function* () {
           expect(yield* rb.until("git", "SignedOut")).toMatchObject({ nothingFound: true })
           expect(yield* rb.act("git", lookAt("gitlab.com"))).toEqual({ _tag: "Accepted" })
           expect(yield* rb.until("git", "Found")).toEqual({
             _tag: "Found",
             identity: loginAt("gitlab.com"),
-            source: "env",
+            source: "cli",
           })
           expect(yield* rb.status("deploy")).toEqual({
             _tag: "Blocked",
@@ -5948,7 +5949,10 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
           expect(rb.envOf("deploy")).toMatchObject({ GITLAB_TOKEN: "glpat-FOUND" })
         }),
       )
-      expect(pinsOfDetect()).toEqual([{}, { host: "gitlab.com" }])
+      expect(pinsOfDetect()).toEqual([
+        { provider: "gitlab" },
+        { provider: "gitlab", host: "gitlab.com" },
+      ])
       expect(argsOf("git", "open")).toHaveLength(2)
       expect(movesOf("git")).toEqual([
         "Detecting",
@@ -6830,7 +6834,7 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
             expect(yield* open(1)).toBe(1)
             expect(counts.opened).toBe(6)
             yield* rb.act("git", { _tag: "CheckAgain", targets: { host: "github.com" } })
-            yield* rb.until("git", "Found")
+            expect(yield* rb.until("git", "Found")).toMatchObject({ source: "env" })
             expect(yield* open(1)).toBe(1)
             expect(counts.opened).toBe(7)
             yield* rb.act("git", { _tag: "Confirm" })

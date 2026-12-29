@@ -3819,6 +3819,8 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
         "gitlab.corp.example",
       )
       expect(screen.getByLabelText(/^Token/)).toHaveProperty("value", "")
+      move(READY)
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Switch host" }))
     })
 
     it("starts a switch on the host the block has, not on one picked before it was signed in", async () => {
@@ -3929,6 +3931,7 @@ describe("names and words a provider gives, drawn in the card", () => {
       options: [TENANT],
       chosen: {},
       identity: IDENTITY_OF,
+      current: "00000000-0000-0000-0000-0000000c0501",
       needsSignIn: { ...TENANT, message: "It wants you." },
     })
     marked(7)

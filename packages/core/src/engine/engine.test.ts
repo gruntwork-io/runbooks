@@ -3418,6 +3418,7 @@ describe("Engine values", () => {
           by: [{ _tag: "WaitingFor", block: blockId("nested"), capability: "values" }],
         })
         expect(yield* held("deploy")).toBeUndefined()
+        expect((yield* rb.block("deploy")).actions).toEqual([])
         yield* rb.set("nested", { region: "eu-west-1" })
         expect(yield* held("nested")).toBeUndefined()
         expect((yield* rb.run("deploy"))._tag).toBe("Started")

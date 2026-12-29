@@ -5053,6 +5053,7 @@ describe("a block's frame, following the engine", () => {
           yield* Effect.promise(async () => {
             await user.click(screen.getByRole("textbox", { name: /^region/i }))
             await user.paste("eu-west-1")
+            expect(document.activeElement).toHaveProperty("readOnly", false)
             await user.click(screen.getByRole("button", { name: "Submit" }))
           })
           const before = asked()

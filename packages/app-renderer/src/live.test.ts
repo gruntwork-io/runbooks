@@ -627,6 +627,7 @@ describe("the window following a session", () => {
           { index: 0, title: "Hi Ada", props: { title: "Hi Ada" } },
         ])
         main.stream("Events", [
+          event({ _tag: "BlockStatusChanged", block: "greet", status: { _tag: "Idle" } }),
           event({ _tag: "ShownChanged", shown: { index: 0, title: "Hi Grace" } }),
           event({ _tag: "ShownChanged", shown: { index: 2, title: "Ship /out" } }),
           event({ _tag: "ShownChanged", shown: { index: 0, title: "Hi Lin" } }),
