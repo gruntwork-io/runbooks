@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { Fragment, type ReactNode, useContext } from "react"
@@ -9,9 +9,11 @@ import {
   LIMITS,
   MAX_MARKS,
   markedOneLine,
+  NextFiles,
   type NextFilesState,
   NextFilesVersion,
   SessionId,
+  SessionSummary,
   Settings,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
@@ -22,6 +24,7 @@ import type { WindowCommands } from "../palette/windowCommands.ts"
 import type { GeneratedFilesShown } from "./commands.ts"
 import { type Following, FollowingContext, followingOf, OpeningContext } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
+import type { FilesKept } from "../place.ts"
 import { type OpeningStore, SETTLED } from "../opening.ts"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
@@ -42,6 +45,8 @@ const { ColourerContext, makeWindowColourer } = await import("./syntax.tsx")
 const { NextFilesView } = await import("../nextFilesView.tsx")
 const { lineCount } = await import("./fileCard.tsx")
 const { sizeText } = await import("./words.ts")
+const { RunbookFileNotice } = await import("../fileNotice.tsx")
+const { find } = await import("../find/commands.ts")
 const { tellJumped } = await import("../jumps.ts")
 const { WindowCommandsContext } = await import("../palette/windowCommands.ts")
 const { keepHeight } = await import("../keptHeight.ts")
@@ -75,6 +80,24 @@ const OPENED = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
+const ownMatchMedia = window.matchMedia
+const narrow = () => {
+  window.matchMedia = () =>
+    ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as MediaQueryList
+}
+
+const SUMMARY = Schema.decodeUnknownSync(SessionSummary)({
+  session: SESSION,
+  name: "demo",
+  path: "/work/demo/runbook.mdx",
+  blocks: 0,
+  openedBy: "person",
+})
+
 const windowColourer = makeWindowColourer()
 /** For tests that aren't about a card's colours, which come from another thread at no fixed time. */
 const NO_COLOURS: Colourer = { colour: () => () => {} }
@@ -82,6 +105,7 @@ const NO_COLOURS: Colourer = { colour: () => () => {} }
 const scopes: Scope.Closeable[] = []
 const stops: Array<() => void> = []
 afterEach(async () => {
+  window.matchMedia = ownMatchMedia
   cleanup()
   for (const stop of stops.splice(0)) stop()
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
@@ -102,6 +126,9 @@ interface Main {
   runbook?: ReactNode
   palette?: (files: GeneratedFilesShown) => void
   opening?: OpeningStore
+  kept?: FilesKept
+  /** Draws the notice about the runbook's file around the split, as the app does. */
+  fileNotice?: boolean
 }
 
 const shown = async (given: Main = {}) => {
@@ -160,6 +187,13 @@ const shown = async (given: Main = {}) => {
       if (files !== undefined) given.palette?.(files)
     },
   } as unknown as WindowCommands
+  const columns = (notice?: ReactNode) => (
+    <FilesSplit engine={engine} session={SESSION} document={OPENED} kept={given.kept}>
+      <RunbookColumn findWords={makeStore("")} notice={notice}>
+        The runbook{given.runbook}
+      </RunbookColumn>
+    </FilesSplit>
+  )
   const { container } = render(
     <PathCopyingContext value={pathCopying("linux")}>
       <FollowingContext value={following}>
@@ -167,9 +201,13 @@ const shown = async (given: Main = {}) => {
           <WindowCommandsContext value={commands}>
             <FilesButton commands={commands} />
             <OpeningContext value={given.opening ?? SETTLED}>
-              <FilesSplit engine={engine} session={SESSION} document={OPENED}>
-                <RunbookColumn findWords={makeStore("")}>The runbook{given.runbook}</RunbookColumn>
-              </FilesSplit>
+              {given.fileNotice === true ? (
+                <RunbookFileNotice document={OPENED} session={SUMMARY}>
+                  {columns}
+                </RunbookFileNotice>
+              ) : (
+                columns()
+              )}
             </OpeningContext>
           </WindowCommandsContext>
         </ColourerContext>
@@ -199,6 +237,26 @@ const hideIcon = () =>
   within(screen.getByRole("complementary", { name: "Files" })).getByRole("button", {
     name: "Hide files",
   })
+const tab = (name: RegExp) =>
+  within(screen.getByRole("complementary", { name: "Files" })).getByRole("button", { name })
+const fileOf = (path: string, state?: "kept" | "held") => ({
+  path,
+  change: "modified",
+  additions: 1,
+  deletions: 0,
+  diff: { _tag: "Lines", lines: [{ kind: "addition", text: "x" }] },
+  ...(state === undefined ? {} : { edited: "changed", state }),
+})
+const blockOf = (next: unknown, state: NextFilesState) => (
+  <NextFilesView
+    block={"vpc" as BlockId}
+    written={undefined}
+    state={state}
+    shown={{ _tag: "Read", next: Schema.decodeUnknownSync(NextFiles)(next) }}
+    act={() => {}}
+  />
+)
+
 const APPEAR = "No files. Files that steps make, and repositories they clone, show here."
 
 const fileText = (path: string) => partIn(screen.getByTestId(`code-file-${path}`), "files-text")
@@ -283,11 +341,12 @@ describe("the Files panel", () => {
     expect(written).toEqual([`${FOLDER}/README.md`])
     expect(card.querySelector("header")?.textContent).toContain("3 lines")
 
+    const words = card.querySelector("pre")!.textContent
     await userEvent.click(fold)
     expect(fold.getAttribute("aria-expanded")).toBe("false")
     expect(card.querySelector("pre")).toBeNull()
     await userEvent.click(fold)
-    expect(card.querySelector("pre")).not.toBeNull()
+    expect(card.querySelector("pre")?.textContent).toBe(words)
   })
 
   it("draws a file's text with each hidden character in it as a mark, and says why a file can't be shown in words that hold none", async () => {
@@ -505,26 +564,68 @@ describe("the Files panel", () => {
   })
 
   it("shows the runbook or its files, one at a time, when narrow", async () => {
-    const matchMedia = window.matchMedia
-    window.matchMedia = () =>
-      ({
-        matches: false,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      }) as unknown as MediaQueryList
-    try {
-      const { split } = await shown()
-      expect(split.dataset.narrow).toBe("runbook")
-      await userEvent.click(headerButton())
-      expect(split.dataset.narrow).toBe("files")
-      expect(headerButton().getAttribute("aria-label")).toBe("Hide files")
-      expect(screen.queryByRole("button", { name: "Hide files", description: "" })).toBe(
-        headerButton(),
-      )
-      await userEvent.click(screen.getByRole("button", { name: "Back to runbook" }))
-      expect(split.dataset.narrow).toBe("runbook")
-    } finally {
-      window.matchMedia = matchMedia
+    narrow()
+    const { split } = await shown()
+    expect(split.dataset.narrow).toBe("runbook")
+    await userEvent.click(headerButton())
+    expect(split.dataset.narrow).toBe("files")
+    expect(headerButton().getAttribute("aria-label")).toBe("Hide files")
+    expect(screen.queryByRole("button", { name: "Hide files", description: "" })).toBe(
+      headerButton(),
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Back to runbook" }))
+    expect(split.dataset.narrow).toBe("runbook")
+    expect(secondClickArrives()).toBe(false)
+  })
+
+  it("goes from the runbook's match to one in Files, names Files in the count, and closes on the file's text", async () => {
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [
+          { ...text("config.txt", "port 8080\n"), review: { _tag: "Added" }, hash: hashOf("a") },
+        ],
+      },
+      colourer: NO_COLOURS,
+      runbook: (
+        <div className="runbook-body">
+          <p>port 8080</p>
+        </div>
+      ),
+    })
+    const card = await screen.findByTestId("code-file-config.txt")
+    await act(async () => find("open"))
+    const field = screen.getByRole("textbox", { name: "Find in runbook" })
+    const count = () => screen.getByTestId("find-status").textContent
+    fireEvent.change(field, { target: { value: "port 8080" } })
+    await waitFor(() => expect(count()).toBe("1 of 2"))
+    fireEvent.keyDown(field, { key: "Enter" })
+    expect(count()).toBe("2 of 2 · Files")
+    fireEvent.keyDown(field, { key: "Escape" })
+    const body = card.querySelector("pre")!
+    expect(document.activeElement).toBe(body)
+    await userEvent.tab({ shift: true })
+    expect(document.activeElement).toBe(
+      within(card).getByRole("button", { name: "Mark as reviewed: config.txt" }),
+    )
+    expect(body.hasAttribute("tabindex")).toBe(false)
+  })
+
+  it("has a change of the runbook's file heard while Files covers the runbook, each time it comes", async () => {
+    narrow()
+    const { split, live } = await shown({ fileNotice: true })
+    await userEvent.click(headerButton())
+    expect(split.dataset.narrow).toBe("files")
+    const column = split.querySelector("main")!.parentElement!
+    const heard = () =>
+      screen.queryAllByRole("status").filter((one) => one.textContent.startsWith("Runbook changed"))
+    for (const letter of ["a", "b"]) {
+      const hash = DocumentView.fields.hash.make(`sha256:${letter.repeat(64)}`)
+      act(() => live.set({ ...live.get(), runbookOnDisk: { _tag: "Changed", hash } }))
+      await waitFor(() => expect(heard()).toHaveLength(1))
+      expect(column.contains(heard()[0]!)).toBe(false)
+      act(() => live.set({ blocks: new Map() }))
+      await waitFor(() => expect(heard()).toHaveLength(0))
     }
   })
 
@@ -1061,6 +1162,13 @@ describe("the Files panel as the generated folder is read again", () => {
       const { split, live, reads } = await shown(given)
       await screen.findByText("3 files generated")
       await arrange()
+      const scrollers = () => [
+        partIn(split, "files-viewer-scroll")!,
+        screen.getByRole("tree", { name: "Generated files" }).parentElement!,
+      ]
+      const [cardsBox, treeBox] = scrollers()
+      cardsBox!.scrollTop = 70
+      treeBox!.scrollTop = 50
       const hide = hideIcon()
       hide.focus()
       given.generated = away
@@ -1070,6 +1178,7 @@ describe("the Files panel as the generated folder is read again", () => {
       given.generated = BACK
       await readAgain(live, reads)
       asArranged()
+      expect(scrollers().map((box) => box.scrollTop)).toEqual([70, 50])
       expect(split.dataset.files).toBe("shown")
       expect(document.activeElement).toBe(hide)
     },
@@ -1177,6 +1286,7 @@ describe("the Files panel as the generated folder is read again", () => {
     await readAgain(live, reads)
     expect(split.dataset.files).toBe("shown")
     expect(screen.getByRole("alert").textContent).toBe(UNREADABLE)
+    expect(headerButton().getAttribute("aria-label")).toBe("Hide files. 3 files")
     given.generated = { folder: FOLDER, files: TEMPLATE }
     await readAgain(live, reads)
     expect(screen.getByText("3 files generated")).toBeDefined()
@@ -1303,17 +1413,32 @@ describe("the Files panel as the generated folder is read again", () => {
         generated: { folder: FOLDER, files: TEMPLATE },
         repositories: [INFRA],
         changes: { folder: INFRA.folder, files: [], total: 0 },
+        colourer: NO_COLOURS,
       }
       const { reads } = await shown(given)
       await screen.findByRole("button", { name: "Generated files 3" })
       expect(pressed(/^Repository$/)).toBe("true")
       expect(every).toHaveLength(2)
+      await userEvent.click(screen.getByRole("button", { name: "Generated files 3" }))
+      const list = screen.getByRole("tree", { name: "Generated files" })
+      act(() => every.forEach(({ turn }) => turn()))
+      expect(screen.queryByRole("tree", { name: "Generated files" })).toBe(list)
+      await act(() => Effect.runPromise(Effect.sleep("20 millis")))
+      await userEvent.click(screen.getByRole("button", { name: /^Repository$/ }))
       given.generated = { folder: FOLDER, files: [...TEMPLATE, text("new.txt", "new\n")] }
       act(() => every.forEach(({ turn }) => turn()))
       await screen.findByRole("button", { name: "Generated files 4" })
+      await userEvent.click(hideIcon())
+      given.generated = {
+        folder: FOLDER,
+        files: [...TEMPLATE, text("new.txt", "new\n"), text("later.txt", "later\n")],
+      }
+      act(() => void jest.advanceTimersByTime(3000))
+      await screen.findByRole("button", { name: "Generated files 5" })
+      expect(screen.getByTestId("files-split").dataset.files).toBe("hidden")
       cleanup()
       expect(every.map(({ timer }) => cleared.has(timer))).toEqual([true, true])
-      expect(reads()).toBe(2)
+      expect(reads()).toBe(4)
     } finally {
       setting.mockRestore()
       clearing.mockRestore()
@@ -1347,6 +1472,7 @@ describe("the generated files' review marks", () => {
     ])
 
     await userEvent.click(screen.getByRole("button", { name: "Mark all as reviewed" }))
+    expect(screen.getByTestId("code-file-README.md").dataset.change).toBeUndefined()
     expect(reviews()).toEqual([
       [
         { path: "README.md", hash: hashOf("a") },
@@ -1425,6 +1551,10 @@ describe("the generated files' review marks", () => {
     expect(marks(card("config/app.yaml"))).toEqual({ changed: ["2-2"], removedBefore: ["3", "4"] })
     expect(marks(card("README.md"))).toEqual({ changed: [], removedBefore: [] })
 
+    const tick = within(card("README.md"))
+      .getByRole("button", { name: "Mark as reviewed: README.md" })
+      .querySelector("svg")
+    expect(tick?.classList.contains("size-3")).toBe(true)
     await userEvent.click(
       within(card("README.md")).getByRole("button", { name: "Mark as reviewed: README.md" }),
     )
@@ -1524,14 +1654,6 @@ describe("the Generated files header's count of files kept as the person changed
     step: true,
     effects: ["files"],
   }
-  const fileOf = (path: string, kept: boolean) => ({
-    path,
-    change: "modified",
-    additions: 1,
-    deletions: 0,
-    diff: { _tag: "Lines", lines: [{ kind: "addition", text: "x" }] },
-    ...(kept ? { edited: "changed", state: "kept" } : {}),
-  })
   const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
     ...Schema.encodeSync(DocumentView)(OPENED),
     blocks: [BLOCK],
@@ -1549,8 +1671,8 @@ describe("the Generated files header's count of files kept as the person changed
     [2, " · 2 kept as you changed them"],
   ])("says, for %i kept, %j, before how many changed", async (kept, said) => {
     const files = [
-      fileOf("plain.tf", false),
-      ...["a.tf", "b.tf"].slice(0, kept).map((path) => fileOf(path, true)),
+      fileOf("plain.tf"),
+      ...["a.tf", "b.tf"].slice(0, kept).map((path) => fileOf(path, "kept")),
     ]
     const { live } = await shown({
       generated: reviewing(),
@@ -1570,7 +1692,7 @@ describe("the Generated files header's count of files kept as the person changed
   })
 
   it("keeps the count while the block renders again, and drops it once the block is reset", async () => {
-    const files = [fileOf("a.tf", true), fileOf("b.tf", true)]
+    const files = [fileOf("a.tf", "kept"), fileOf("b.tf", "kept")]
     const { live } = await shown({
       generated: reviewing(),
       next: { version: V1, folder: FOLDER, files, total: 2, edited: 2, kept: 2 },
@@ -1585,6 +1707,32 @@ describe("the Generated files header's count of files kept as the person changed
       "3 files generated · 2 kept as you changed them · 2 not reviewedMark all as reviewed",
       "3 files generated · 2 not reviewedMark all as reviewed",
     ])
+  })
+
+  it("lists a kept file under its block in Generated files, where See them goes from Pending", async () => {
+    const next = { version: V1, folder: FOLDER, files: [fileOf("a.tf", "kept")], total: 1 }
+    const { live } = await shown({
+      generated: reviewing(),
+      next: { ...next, edited: 1, kept: 1 },
+      settings: { editedFiles: "mine" },
+      runbook: blockOf({ ...next, edited: 1, kept: 1 }, { _tag: "Rendered", version: V1 }),
+    })
+    act(() => live.set(showing({ _tag: "Rendered", version: V1 })))
+    await screen.findByText("1 kept as you changed it")
+    await userEvent.click(tab(/^Pending/))
+    expect(screen.queryByTestId("pending-file-vpc-a.tf")).toBeNull()
+    const scrolled = await scrolledTo(() =>
+      userEvent.click(screen.getByRole("button", { name: "See them" })),
+    )
+    expect(scrolled).toEqual(["kept-group-vpc"])
+    expect(tab(/^Generated files/).getAttribute("aria-pressed")).toBe("true")
+    expect(document.querySelectorAll('[id="kept-group-vpc"]')).toHaveLength(1)
+    const file = within(screen.getByTestId("filetree-generated")).getByTestId(
+      "pending-file-vpc-a.tf",
+    )
+    expect(partIn(file, "pending-file-note")?.textContent).toBe(
+      "Yours stays. The template's, not written:",
+    )
   })
 })
 
@@ -3387,26 +3535,16 @@ describe("where a step's Changed files link opens", () => {
   })
 
   it("leaves a narrow window on the runbook when the person went back before the answer", async () => {
-    const matchMedia = window.matchMedia
-    window.matchMedia = () =>
-      ({
-        matches: false,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      }) as unknown as MediaQueryList
-    try {
-      const { given, split } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
-      const next = held()
-      given.repositories = next.promise
-      await follow()
-      expect(split.dataset.narrow).toBe("files")
-      await userEvent.click(screen.getByRole("button", { name: "Back to runbook" }))
-      await next.answer([INFRA, INFRA_2])
-      expect(split.dataset.narrow).toBe("runbook")
-      expect(place()).toBe(inRepository("infra"))
-    } finally {
-      window.matchMedia = matchMedia
-    }
+    narrow()
+    const { given, split } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    expect(split.dataset.narrow).toBe("files")
+    await userEvent.click(screen.getByRole("button", { name: "Back to runbook" }))
+    await next.answer([INFRA, INFRA_2])
+    expect(split.dataset.narrow).toBe("runbook")
+    expect(place()).toBe(inRepository("infra"))
   })
 
   it("leaves a choice made during the first reads", async () => {
@@ -3863,6 +4001,20 @@ describe("what the person used last in the runbook, as the Files panel comes and
     expect(topOf(check())).toBeCloseTo(before)
   })
 
+  it("shows Files at once after a reload that left it open, and keeps the page where it is as the files come", async () => {
+    const listing = Promise.withResolvers<unknown>()
+    const { split: drawn } = await shown({
+      generated: listing.promise,
+      kept: { session: SESSION, open: true, opens: "held" },
+    })
+    expect(drawn.dataset.files).toBe("shown")
+    const runbook = drawn.querySelector("main")!
+    Object.defineProperty(runbook, "scrollTop", { value: 400, writable: true, configurable: true })
+    await act(async () => listing.resolve({ folder: FOLDER, files: TEMPLATE }))
+    await screen.findByText("3 files generated")
+    expect([drawn.dataset.files, runbook.scrollTop]).toEqual(["shown", 400])
+  })
+
   it("stays at its height as the palette shows and hides Files", async () => {
     let palette: GeneratedFilesShown | undefined
     const { runbook } = await opened({ palette: (published) => (palette = published) })
@@ -4092,6 +4244,8 @@ describe("hiding the Files panel", () => {
       expect(document.activeElement).toBe(heading())
       await click(way === "back" ? back() : headerButton())
       expect(document.activeElement).toBe(button("Show in Files"))
+      await press("Show in Files")
+      expect(split.dataset.narrow).toBe("files")
     },
   )
 
@@ -4196,6 +4350,14 @@ describe("hiding the Files panel", () => {
     await click(headerButton())
     back().focus()
     resize("wide")
+    expect(document.activeElement).toBe(headerButton())
+  })
+
+  it("gives the Files button the keyboard when Hide files goes with the width", async () => {
+    const { split } = await opened()
+    hideIcon().focus()
+    resize("narrow")
+    expect(split.dataset.narrow).toBe("runbook")
     expect(document.activeElement).toBe(headerButton())
   })
 
@@ -4329,8 +4491,6 @@ describe("the Files button's badge, and where it opens Files", () => {
   const said = () => headerButton().getAttribute("aria-label")
   const badge = () => headerButton().querySelector<HTMLElement>("span + span")
   const drawn = () => [badge()?.textContent, badge()?.dataset.tone]
-  const tab = (name: RegExp) =>
-    within(screen.getByRole("complementary", { name: "Files" })).getByRole("button", { name })
   const hidden = async (given: Main) => {
     const panel = await shown(given)
     await screen.findByText("3 files generated")
@@ -4349,6 +4509,13 @@ describe("the Files button's badge, and where it opens Files", () => {
     expect(said()).toBe("Hide files. 3 files")
   })
 
+  it("says the button's own words in its tooltip", async () => {
+    await shown({ generated: UNREVIEWED })
+    await screen.findByText("3 not reviewed")
+    await userEvent.hover(headerButton())
+    expect((await screen.findByRole("tooltip")).textContent).toBe(said()!)
+  })
+
   it("says there are more files than it read, and stays blue once those are reviewed", async () => {
     await shown({ generated: { ...UNREVIEWED, truncated: true } })
     await screen.findByText("3 not reviewed")
@@ -4365,6 +4532,62 @@ describe("the Files button's badge, and where it opens Files", () => {
     await waitFor(() => expect(said()).toBe("Show files. 1 change waits"))
     act(() => live.set(template({ _tag: "Rendering" })))
     expect(drawn()).toEqual(["1", "pending"])
+    await userEvent.click(headerButton())
+    expect(tab(/^Pending/).getAttribute("aria-pressed")).toBe("true")
+  })
+
+  const HELD = {
+    version: V1,
+    folder: FOLDER,
+    files: [fileOf("main.tf", "held")],
+    total: 1,
+    edited: 1,
+    held: 1,
+  }
+
+  it.each([
+    ["a change that waits", WAITING, {}, null, null],
+    ["a file held", HELD, { editedFiles: "ask" }, "held", "1 held"],
+  ])(
+    "gives the Pending tab the Files button's number for %s",
+    async (_, next, settings, tone, title) => {
+      const { live } = await hidden({ generated: UNREVIEWED, next, settings })
+      act(() => live.set(template(RENDERED)))
+      await waitFor(() => expect(drawn()).toEqual(["1", tone ?? "pending"]))
+      await userEvent.click(headerButton())
+      const number = tab(/^Pending/).querySelector("span")
+      expect([
+        number?.textContent,
+        number?.getAttribute("data-tone"),
+        number?.getAttribute("title"),
+      ]).toEqual(["1", tone, title])
+      act(() => live.set(template()))
+      const panel = within(screen.getByRole("complementary", { name: "Files" }))
+      expect(panel.getByRole("status").textContent).toBe(
+        "Nothing waits. Changes a block has not written yet, and files held for you, appear here.",
+      )
+      expect(tab(/^Pending/).getAttribute("aria-pressed")).toBe("true")
+    },
+  )
+
+  it("opens Files at Pending from the block's Review in Pending, over the runbook when narrow, and from the Files button", async () => {
+    narrow()
+    const { split, live } = await shown({
+      generated: UNREVIEWED,
+      next: HELD,
+      settings: { editedFiles: "ask" },
+      runbook: blockOf(HELD, RENDERED),
+    })
+    act(() => live.set(template(RENDERED)))
+    await waitFor(() => expect(drawn()).toEqual(["1", "held"]))
+    await userEvent.click(screen.getByRole("button", { name: "Review in Pending" }))
+    expect(secondClickArrives()).toBe(false)
+    expect(split.dataset.narrow).toBe("files")
+    expect(tab(/^Pending/).getAttribute("aria-pressed")).toBe("true")
+    expect(screen.getByTestId("pending-file-vpc-main.tf")).toBeDefined()
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Files" }))
+    await userEvent.click(tab(/^Generated files/))
+    await userEvent.click(screen.getByRole("button", { name: "Back to runbook" }))
     await userEvent.click(headerButton())
     expect(tab(/^Pending/).getAttribute("aria-pressed")).toBe("true")
   })

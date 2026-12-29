@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Exit, Schema, Scope } from "effect"
 import {
   BlockView,
@@ -293,6 +294,40 @@ describe("the title bar", () => {
         .getAllByRole("button")
         .map((each) => each.textContent),
     ).toEqual(["Menu"])
+  })
+
+  it("is dragged by its header, but not by its controls, the runbook's name or what opens over it", async () => {
+    const css = readFileSync(new URL("./app.css", import.meta.url), "utf8").replace(
+      /\/\*[\s\S]*?\*\//g,
+      "",
+    )
+    const selectorFor = (region: string) =>
+      new RegExp(`([^{};]+)\\{[^{}]*-webkit-app-region: ${region};`).exec(css)![1]!.trim()
+    const noDrag = selectorFor("no-drag")
+    await barOf(renaming(), { name: "brave-badger" })
+    const user = userEvent.setup()
+    const banner = screen.getByRole("banner")
+    expect(banner.matches(selectorFor("drag"))).toBe(true)
+    const controls = [...banner.querySelectorAll("button, input, [data-testid='runbook-name']")]
+    expect(controls.length).toBeGreaterThan(2)
+    expect(
+      controls.filter((each) => !each.matches(noDrag)).map((each) => each.textContent),
+    ).toEqual([])
+    const floating = () =>
+      Array.from(document.querySelectorAll("[data-radix-popper-content-wrapper]"), (each) =>
+        each.matches(noDrag),
+      )
+    expect(floating()).toEqual([])
+    await openMenu(user)
+    expect(floating()).toEqual([true])
+    await user.click(screen.getByRole("menuitem", { name: "Rename Session" }))
+    await waitFor(() => expect(document.activeElement).toBe(field()))
+    expect(floating()).toEqual([true])
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(floating()).toEqual([]))
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    await screen.findByRole("menu")
+    expect(floating()).toEqual([true])
   })
 })
 
@@ -1332,6 +1367,9 @@ describe("the step count and the progress bar", () => {
     expect(spinner()?.getAttribute("aria-hidden")).toBe("true")
     expect(document.querySelectorAll(".lucide-loader-circle")).toHaveLength(1)
     expect(count()).toBe("0 of 7 steps done, 1 running")
+    expect(screen.getByTestId("runbook-progress-count").getAttribute("aria-label")).toBe(
+      "0 of 7 steps done, 1 running. Show contents",
+    )
     expect(failedButton()).toBeNull()
   })
 

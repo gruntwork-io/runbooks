@@ -69,6 +69,29 @@ const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
+const broken = {
+  _tag: "Misconfigured",
+  index: 2,
+  tag: "Step",
+  block: "Step",
+  class: "task",
+  id: "three",
+  step: true,
+  span: SPAN,
+  errors: [
+    {
+      _tag: "ConfigError",
+      code: "badProp",
+      message: "broken",
+      location: { file: RUNBOOK, span: SPAN },
+    },
+  ],
+}
+const withBroken = Schema.decodeUnknownSync(DocumentView)({
+  ...Schema.encodeSync(DocumentView)(DOCUMENT),
+  blocks: [...Schema.encodeSync(DocumentView)(DOCUMENT).blocks.slice(0, 2), broken],
+})
+
 const DONE = { _tag: "Done", outcome: "success" }
 const FAILED = { _tag: "Failed", error: { _tag: "TaskFailed", message: "Exit 1.", exitCode: 1 } }
 const WAITS = {
@@ -96,10 +119,10 @@ const Drawn: View<Schema.Json, Schema.Json, Schema.Json> = () => <button type="b
 
 const READ: Partial<Live> = { shown: new Map<number, ShownView>(), trust: TRUSTED }
 
-async function page(live: Partial<Live> = READ, fresh = false) {
+async function page(live: Partial<Live> = READ, fresh = false, drawn = DOCUMENT) {
   const store = makeLiveStore()
   const opening = fresh ? makeOpening({ live: store, place: undefined }) : SETTLED
-  store.set({ blocks: viewsOf(), document: DOCUMENT, ...live })
+  store.set({ blocks: viewsOf(), document: drawn, ...live })
   const following = fakeFollowing({ live: store })
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
@@ -122,11 +145,11 @@ async function page(live: Partial<Live> = READ, fresh = false) {
             commands={commands}
             engine={engine}
             session={session}
-            document={DOCUMENT}
+            document={drawn}
             requests={makeSessionRequests()}
           />
           <ViewsContext value={{ Step: Drawn }}>
-            <Runbook session={session} document={DOCUMENT} />
+            <Runbook session={session} document={drawn} />
           </ViewsContext>
           <CommandPalette commands={commands} />
         </OpeningContext>
@@ -166,39 +189,55 @@ describe("Next step", () => {
     await waitFor(() => expect(said()).toEqual(["At step 2 of 3: Second[U+200B]"]))
   })
 
+  it("names and goes to a step that stands in a closed <details>, not past it", async () => {
+    const encoded = Schema.encodeSync(DocumentView)(DOCUMENT)
+    const [first, second, third] = encoded.tree.children!
+    const fold = { type: "mdxJsxFlowElement", name: "details", props: {}, children: [second!] }
+    const tree = { type: "root", children: [first!, fold, third!] }
+    const { set } = await page(
+      READ,
+      false,
+      Schema.decodeUnknownSync(DocumentView)({ ...encoded, tree }),
+    )
+    frame("two").closest("details")!.open = false
+    set({ blocks: viewsOf({ one: DONE }) })
+    expect(next()!.getAttribute("aria-label")).toBe("Go to next step: Second[U+200B]")
+    await userEvent.setup().click(next()!)
+    expect(focused()).toBe(frame("two"))
+  })
+
   it("stands beside a button that goes to the step that failed, not to the first", async () => {
     await page({ ...READ, blocks: viewsOf({ two: FAILED }) })
+    expect(screen.queryByRole("button", { name: /can't run/ })).toBeNull()
     await userEvent.setup().click(screen.getByRole("button", { name: /^1 failed/ }))
     expect(focused()).toBe(frame("two"))
   })
 
-  it("leaves a stop of Tab for each button of the header", async () => {
-    await page({ ...READ, blocks: viewsOf({ one: FAILED }) })
+  it("stops Tab in order at each button of the header, Next step before Menu, where one step failed and another can't run", async () => {
+    const { commands } = await page({
+      ...READ,
+      document: withBroken,
+      blocks: viewsOf({ one: FAILED }),
+    })
+    const files = { shown: false, press: () => undefined, badge: undefined }
+    act(() => commands.publish("files", { ...files, revealRunbook: () => undefined }))
     const user = userEvent.setup()
-    const nameOf = (at: Element | null) => at?.getAttribute("aria-label") ?? at?.textContent
-    const buttons = [...document.querySelectorAll("header button")].map(nameOf)
-    const stops: typeof buttons = []
-    for (const _ of buttons) {
+    const stops: Array<string | null | undefined> = []
+    for (const _ of document.querySelectorAll("header button")) {
       await user.tab()
-      stops.push(nameOf(focused()))
+      stops.push(focused()?.getAttribute("aria-label") ?? focused()?.textContent)
     }
-    expect(stops).toEqual(buttons)
-    expect(stops).toContain("Go to next step: First")
-  })
-
-  it("stands before Menu, after the runbook's name, the count, what failed and the session", async () => {
-    await page({ ...READ, blocks: viewsOf({ one: FAILED }) })
-    const header = document.querySelector("header")!
-    const names = [...header.querySelectorAll("button")].map(
-      (button) => button.getAttribute("aria-label") ?? button.textContent,
-    )
-    expect(names).toEqual([
+    expect(stops).toEqual([
       "0 of 3 steps done. Show contents",
       "1 failed. Go to that step.",
+      "1 can't run. Go to that step.",
       "Session steps",
       "Go to next step: First",
+      "Show files",
       "Menu",
     ])
+    await user.tab()
+    expect(document.querySelector("header")!.contains(focused())).toBe(false)
   })
 
   it.each([
@@ -299,20 +338,43 @@ describe("Next step", () => {
   })
 
   it.each([
-    ["the session has ended", { ended: "This session is closed." }, ["done", "notDone", "notDone"]],
+    [
+      "the session has ended",
+      { ended: "This session is closed." },
+      ["done", "notDone", "notDone"],
+      undefined,
+    ],
     [
       "every step is done",
       { blocks: viewsOf({ one: DONE, two: DONE, three: DONE }) },
       ["done", "done", "done"],
+      undefined,
+    ],
+    [
+      "the session ended with a step warned, one stopped and one waiting",
+      {
+        ended: "This session is closed.",
+        blocks: viewsOf({
+          one: { _tag: "Done", outcome: "warning" },
+          two: { _tag: "Failed", error: { _tag: "TaskCancelled" } },
+          three: {
+            _tag: "Blocked",
+            by: [{ _tag: "WaitingFor", block: "one", capability: "values" }],
+          },
+        }),
+      },
+      ["warnings", "cancelled", "waiting"],
+      "Waits for First",
     ],
   ])(
     "leaves Contents each step's state and no next step when %s, its button still there",
-    async (_, live, signs) => {
+    async (_, live, signs, why) => {
       const { commands } = await page({ ...READ, blocks: viewsOf({ one: DONE }), ...live })
       const rows = commands.published.get().contents!.rows.filter((row) => row.kind === "step")
       expect(rows.map((row) => [row.sign, row.next])).toEqual<unknown>(
         signs.map((sign) => [sign, false]),
       )
+      expect(rows.at(-1)!.why).toBe(why)
       expect(screen.getByRole("button", { name: /Show contents$/ })).not.toBeNull()
     },
   )
@@ -415,28 +477,6 @@ describe("a button of the header that goes away with the focus", () => {
   const button = (name: RegExp) => screen.getByRole("button", { name })
 
   it("hands it to the one after it: failed, what can't run, the session, then Next step and Menu", async () => {
-    const broken = {
-      _tag: "Misconfigured",
-      index: 2,
-      tag: "Step",
-      block: "Step",
-      class: "task",
-      id: "three",
-      step: true,
-      span: SPAN,
-      errors: [
-        {
-          _tag: "ConfigError",
-          code: "badProp",
-          message: "broken",
-          location: { file: RUNBOOK, span: SPAN },
-        },
-      ],
-    }
-    const withBroken = Schema.decodeUnknownSync(DocumentView)({
-      ...Schema.encodeSync(DocumentView)(DOCUMENT),
-      blocks: [...Schema.encodeSync(DocumentView)(DOCUMENT).blocks.slice(0, 2), broken],
-    })
     const { set } = await page({ ...READ, document: withBroken, blocks: viewsOf({ one: FAILED }) })
     act(() => button(/^1 failed/).focus())
     set({ blocks: viewsOf() })

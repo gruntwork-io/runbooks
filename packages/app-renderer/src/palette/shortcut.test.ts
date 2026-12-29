@@ -41,4 +41,15 @@ describe("useShortcut", () => {
     expect([press({ isComposing: true }), runs]).toEqual([false, 1])
     cleanup()
   })
+
+  it("is Command on macOS, and Control is left alone there", () => {
+    onMac()
+    let runs = 0
+    renderHook(() => useShortcut("K", () => runs++))
+    const press = (more: KeyboardEventInit) =>
+      !fireEvent.keyDown(document.body, { key: "k", ...more })
+    expect([press({ metaKey: true }), runs]).toEqual([true, 1])
+    expect([press({ ctrlKey: true }), runs]).toEqual([false, 1])
+    cleanup()
+  })
 })

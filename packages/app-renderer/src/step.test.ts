@@ -57,6 +57,11 @@ describe("landing on a step", () => {
   it("gives the runbook back, shows the chapter, opens what folds the step, then moves, flashes and says where", () => {
     watched(STEP)
     const step = document.querySelector("section")!
+    let shutAsScrolled: number | undefined
+    step.scrollIntoView = () => {
+      shutAsScrolled = document.querySelectorAll("details:not([open])").length
+      log.push("scrolled")
+    }
     const jumped: Element[] = []
     const stop = onJumped((landed) => {
       jumped.push(landed)
@@ -72,6 +77,7 @@ describe("landing on a step", () => {
       "said",
     ])
     expect([...document.querySelectorAll("details")].map((each) => each.open)).toEqual([true, true])
+    expect(shutAsScrolled).toBe(0)
     expect(document.activeElement).toBe(step)
     expect(jumped).toHaveLength(1)
     expect(jumped[0]).toBe(step)
@@ -134,9 +140,11 @@ describe("landing on a heading", () => {
   }
 
   it("opens what folds it, puts it at the top with the focus and a flash, and says where", () => {
-    watched(`<details><details><h2 id="h">Here</h2></details></details>`)
+    watched(
+      `<section data-block-index="1"><details><details><h2 id="h">Here</h2></details></details></section>`,
+    )
     const heading = scrolls()
-    const jumped = told(() => landOnHeading(published(), section))
+    const jumped = told(() => landOnHeading(published(), { ...section, steps: [1] }))
     expect(log).toEqual([
       "runbook back",
       "chapter h start false",

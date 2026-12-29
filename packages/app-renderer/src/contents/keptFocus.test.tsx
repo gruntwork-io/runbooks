@@ -60,6 +60,9 @@ describe("the focus in the contents", () => {
     expect(focused()).toBe("Charlie, not done")
     publish([BRAVO])
     expect(focused()).toBe("Bravo, not done")
+    publish([CHARLIE, ZULU, ALPHA, BRAVO])
+    publish([CHARLIE, ZULU])
+    expect(focused()).toBe("Zulu, not done")
   })
 
   it("goes to the nearest row above after the rest of a double click beside the rows, and nowhere after a press there", () => {

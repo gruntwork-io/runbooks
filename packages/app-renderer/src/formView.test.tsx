@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, jest } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Schema } from "effect"
 import { useState, useSyncExternalStore } from "react"
 import {
@@ -1239,6 +1240,18 @@ describe("FormView's Write and Preview", () => {
     }
   })
 
+  it("says there is nothing to preview in italics", async () => {
+    const user = userEvent.setup()
+    lateEngine([description({})]).page()
+    await user.click(tab("Preview"))
+    const drawnWith = [...screen.getByText("Nothing to preview").classList]
+    const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
+    const applied = Array.from(css.matchAll(/([^{};]+)\{([^{}]*)\}/g), ([, selector, body]) =>
+      drawnWith.some((name) => selector!.trim() === `.${name}`) ? body!.split(/[\s;]+/) : [],
+    )
+    expect(applied.flat()).toContain("italic")
+  })
+
   it("says why a text is not previewed, in the engine's words, and why no preview came", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([description({ value: shown(TEXT) })])
@@ -1491,6 +1504,13 @@ describe("FormView's lists and maps", () => {
       ["Ireland", "false"],
       ["✓ap-south-1", "true"],
     ])
+    const ireland = screen.getByRole("option", { name: "Ireland" })
+    fireEvent.click(ireland, { detail: 1 })
+    expect(ireland.getAttribute("aria-checked")).toBe("true")
+    fireEvent.click(ireland, { detail: 2 })
+    expect(ireland.getAttribute("aria-checked")).toBe("false")
+    expect(screen.getByRole("dialog", { name: "Allowed Regions" })).toBeDefined()
+    expect(sent().at(-1)).toEqual(["us-east-1", "ap-south-1"])
   })
 
   it("opens the options from the keyboard, and chooses one with the arrow keys and Enter", async () => {
@@ -2814,6 +2834,7 @@ describe("FormView's templates as chips", () => {
     expect(box("Greeting").value).toBe(typed)
     await user.tab()
     expect(group("Greeting").textContent).toBe("Hello WORLD")
+    expect(group("Greeting").title).toBe(typed)
     expect(chips("Greeting")).toEqual([["linked", "Hello WORLD"]])
     await user.click(inside(group("Greeting")).getByRole("button", { name: "Clear linked value" }))
     expect(engine.sent.at(-1)).toEqual({ Greeting: "" })

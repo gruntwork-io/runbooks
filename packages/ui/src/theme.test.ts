@@ -121,6 +121,12 @@ describe("the theme's text colours", () => {
     })
 })
 
+it("draws its muted, info, warning and destructive tints as four colours, light and dark", () => {
+  const tints = ["muted", "info-muted", "warning-muted", "destructive-muted"]
+  for (const theme of [LIGHT, DARK])
+    expect(new Set(tints.map((tint) => colourOf(theme, tint).join())).size).toBe(4)
+})
+
 const THEMES = [
   ["light", LIGHT],
   ["dark", DARK],

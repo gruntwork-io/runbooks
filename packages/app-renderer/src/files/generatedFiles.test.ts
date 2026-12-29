@@ -548,8 +548,8 @@ const changing = (at: number, fields: Record<string, unknown>) =>
   holding(...BASE.files.map((file, i) => (i === at ? { ...(file as object), ...fields } : file)))
 
 describe("an answer beside the one shown", () => {
-  const afterReading = (next: unknown) => {
-    let answer: unknown = BASE
+  const afterReading = (next: unknown, from: unknown = BASE) => {
+    let answer: unknown = from
     let same = false
     return following(
       () => answer,
@@ -567,8 +567,10 @@ describe("an answer beside the one shown", () => {
     ).then(() => same)
   }
 
-  it("is the same one when it says the same", async () => {
+  it("is the same one when it says the same, and another one when only a file's name changed", async () => {
     expect(await afterReading(structuredClone(BASE))).toBe(true)
+    const named = (path: string) => holding({ ...(BASE.files[0] as object), path })
+    expect(await afterReading(named("b.txt"), named("a.txt"))).toBe(false)
   })
 
   it.each([

@@ -15,6 +15,7 @@ import { makeLiveStore } from "./live.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore, type Trusting } from "./trust.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 import { installDom } from "./testDom.ts"
 import { unstyled } from "./test-utils/parts.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
@@ -253,6 +254,7 @@ describe("the trust prompt", () => {
     )
     await user.dblClick(screen.getByRole("button", { name: "I trust this runbook" }))
     expect(asked).toBe(1)
+    expect(secondClickArrives()).toBe(false)
   })
 
   it("trusts no changed runbook for an Enter that is held since before the engine said it changed", async () => {
@@ -361,6 +363,8 @@ describe("the trust prompt", () => {
       "and 2 more files",
     ])
     expect(listedIn(shown)).toEqual([`${COMMANDS} (1 step)`])
+    expect(shown).toContain('type="checkbox"')
+    expect(shown).not.toContain('checked=""')
   })
 
   it(`draws each path the engine names as it names it, marks and all, and takes none longer than ${LIMITS.maxTrustChangePathChars} characters`, () => {
@@ -779,7 +783,7 @@ describe("the trust prompt", () => {
   })
 
   it.each([
-    ["the session is trusted", [COMMAND], { trust: { trusted: true } }],
+    ["the session is trusted", [COMMAND, BROKEN], { trust: { trusted: true } }],
     ["instruction mode is on, where nothing runs", [COMMAND], { instructionMode: true }],
     [
       "the window stopped following the session",

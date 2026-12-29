@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "bun:test"
 import type confetti from "canvas-confetti"
-import { celebration, type Stage } from "./celebrate.ts"
+import { celebrate as celebrateHere, celebration, type Stage } from "./celebrate.ts"
+import { installDom } from "./test-utils/test-dom.ts"
 
 interface Fake {
   readonly stage: Stage
@@ -90,6 +91,28 @@ describe("the celebration", () => {
     page.reduced = true
     celebrate()
     expect(page.bursts).toHaveLength(2)
+  })
+
+  it("draws one canvas in the page's body, for the person who lets it move, until Escape", async () => {
+    const uninstall = installDom()
+    try {
+      let reduced = true
+      Reflect.set(window, "matchMedia", (query: string) => ({
+        matches: reduced && query === "(prefers-reduced-motion: reduce)",
+      }))
+      const context = new Proxy({}, { get: () => () => {} })
+      Reflect.set(window.HTMLCanvasElement.prototype, "getContext", () => context)
+      const canvases = () => document.querySelectorAll("body > canvas").length
+      celebrateHere()
+      expect(canvases()).toBe(0)
+      reduced = false
+      celebrateHere()
+      expect(canvases()).toBe(1)
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }))
+      expect(canvases()).toBe(0)
+    } finally {
+      await uninstall()
+    }
   })
 
   it("clears the confetti on Escape, and on no other key", () => {

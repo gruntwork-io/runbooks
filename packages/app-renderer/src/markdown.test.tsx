@@ -188,6 +188,14 @@ describe("the walk", () => {
     }
   })
 
+  it("leaves a click on an http link to the browser, a mouse's and the Enter key's alike", () => {
+    const tree = p({ type: "link", url: "https://example.com/guide", children: [text("go")] })
+    render(<RunbookMarkdown document={{ tree, blocks: [] }} runbook={RUNBOOK} session={SESSION} />)
+    const link = screen.getByRole("link", { name: "go" })
+    expect(link.getAttribute("href")).toBe("https://example.com/guide")
+    expect([0, 1].map((detail) => fireEvent.click(link, { detail }))).toEqual([true, true])
+  })
+
   it("resolves a reference link through its definition, which shows nothing itself", () => {
     const shown = html(
       root(p({ type: "linkReference", identifier: "docs", children: [text("the docs")] }), {
@@ -976,9 +984,9 @@ describe("a link to a place in the runbook", () => {
   const TREE = root(heading("Rollback plan"), {
     type: "block",
     index: 0,
-    children: [heading("Only here")],
+    children: [heading("Only here"), { type: "block", index: 1, children: [] }],
   })
-  const DOCUMENT = { tree: TREE, blocks: [part] }
+  const DOCUMENT = { tree: TREE, blocks: [part, block({ id: "right-step", index: 1 })] }
 
   function within(children: ReactNode, document = DOCUMENT) {
     const live = makeLiveStore()
@@ -997,7 +1005,8 @@ describe("a link to a place in the runbook", () => {
       act(() =>
         live.set({ ...live.get(), shown: new Map(hidden ? [[0, { index: 0, hidden }]] : []) }),
       )
-    return { ...shown, hide }
+    const instruct = () => act(() => live.set({ ...live.get(), instructionMode: true }))
+    return { ...shown, hide, instruct }
   }
   const drawn = (tree: TreeNode) => (
     <Markdown document={{ tree, blocks: [] }} runbook={RUNBOOK} session={SESSION} />
@@ -1020,18 +1029,31 @@ describe("a link to a place in the runbook", () => {
       </>,
     )
     expect(links()).toEqual(["#rollback-plan", "#Rollback-Plan", "#top", "#", "#only-here"])
+    expect(screen.getAllByRole("link").map((each) => fireEvent.click(each))).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+    ])
   })
 
-  it("is text with its reason where nothing has the name, or a part hides the place, and a link once the part shows", () => {
-    const { container, hide } = within(
-      drawn(root(p(link("#rollbck-plan", "Plan")), p(link("#only-here", "Here")))),
+  it("is text with its reason where nothing has the name, or a part hides the place, and a link once the part shows or in instruction mode", () => {
+    const { container, hide, instruct } = within(
+      drawn(root(p(link("#rollbck-plan", "Plan")), p(link("#only-here")), p(link("#right-step")))),
     )
-    expect(container.textContent).toBe("Plan (#rollbck-plan)Here")
+    expect(container.textContent).toBe("Plan (#rollbck-plan)gogo")
     hide(true)
-    expect(container.textContent).toBe("Plan (#rollbck-plan)Here (not shown right now)")
+    expect(container.textContent).toBe(
+      "Plan (#rollbck-plan)go (not shown right now)go (not shown right now)",
+    )
     expect(links()).toEqual([])
     hide(false)
-    expect(links()).toEqual(["#only-here"])
+    expect(links()).toEqual(["#only-here", "#right-step"])
+    hide(true)
+    instruct()
+    expect(container.textContent).toBe("Plan (#rollbck-plan)gogo")
+    expect(links()).toEqual(["#only-here", "#right-step"])
   })
 
   it("is plain text, as a footnote's number, while a part hides its note, but not in a text with that note of its own", () => {
@@ -1103,6 +1125,7 @@ describe("linkTarget", () => {
     ["HTTP://EXAMPLE.COM/a", "http://example.com/a"],
     ["mailto:a@example.com", "mailto:a@example.com"],
     ["#section", "#section"],
+    ["#Rollback plan", "#Rollback plan"],
     [" https://example.com", "https://example.com/"],
     ["java\tscript:alert(1)", undefined],
     ["javascript:alert(1)", undefined],

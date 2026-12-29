@@ -15,6 +15,7 @@ import { makeStore } from "../store.ts"
 import type { SessionRequests } from "./requests.ts"
 import { fakeFollowing } from "../test-utils/fakeFollowing.ts"
 import { partIn } from "../test-utils/parts.ts"
+import { secondClickArrives } from "../test-utils/secondClick.ts"
 import { installDom } from "../testDom.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
 
@@ -421,6 +422,7 @@ describe("the notice of how the session opened", () => {
     const dismiss = screen.getByRole("button", { name: "Dismiss" })
     expect(dismiss.getAttribute("title")).toBe("Dismiss")
     await user.click(dismiss)
+    expect(secondClickArrives()).toBe(false)
     expect(notice()).toBeNull()
     expect(spoken()).toBe("")
   })

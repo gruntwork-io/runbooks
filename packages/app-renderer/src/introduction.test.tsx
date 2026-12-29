@@ -390,6 +390,7 @@ describe("the introduction of a runbook with chapters", () => {
     expect(folded()).toEqual([true, true])
     await waitFor(() => expect(folded()).toEqual([false, false]))
     expect(screen.getByText("Part 2 of 2")).toBeDefined()
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Find in runbook" }))
   })
 
   it("is not searched by the words of its line, but by the title where the title is all there is", async () => {

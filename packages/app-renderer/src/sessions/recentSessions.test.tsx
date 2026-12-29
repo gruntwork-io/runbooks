@@ -225,13 +225,16 @@ describe("the welcome screen's recent sessions", () => {
     const answers: unknown[] = [
       invalid(problem(3, "No `a`."), problem(3, "No `a`."), problem(7, "No `b`.")),
       invalid(problem(7, "No `b`.")),
-      { _tag: "Opened", session: view(id(1)) },
+      { _tag: "Opened", session: view(id(2)) },
     ]
-    const main = listOf([saved(1, "brave-badger", PATH)], () => answers.shift())
+    const first = saved(1, "calm-crane", "/work/network/runbook.mdx")
+    const titled = saved(2, "brave-badger", PATH, { title: "Launch a service" })
+    const main = listOf([first, titled], () => answers.shift())
     let opened = 0
     await draw(main, () => opened++)
     const user = userEvent.setup()
-    await user.click(await firstRow())
+    await firstRow()
+    await user.click(sessionRows()[1]!)
     const dialog = await cannotOpen()
     expect(dialog.textContent).toContain(
       "This runbook has 2 errors. Fix them and save, then try again.",
@@ -257,9 +260,9 @@ describe("the welcome screen's recent sessions", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     await act(() => Bun.sleep(100))
     expect(resumes(main).map(({ payload }) => payload)).toEqual([
-      { session: id(1) },
-      { session: id(1) },
-      { session: id(1) },
+      { session: id(2) },
+      { session: id(2) },
+      { session: id(2) },
     ])
   })
 
@@ -325,15 +328,16 @@ describe("the welcome screen's recent sessions", () => {
     expect((await cannotOpen()).textContent).toContain("runbook.mdx, line 12No `d`.")
   })
 
-  it("says an agent has the session open when it does", async () => {
+  it("says an agent has the session open when it does, under the list, after the session's row", async () => {
     const main = listOf([saved(1, "brave-badger", "/work/deploy/runbook.mdx")], () => ({
       _tag: "SessionOpen",
     }))
     await draw(main)
-    await userEvent.setup().click(await screen.findByRole("button", { name: /brave-badger/ }))
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "An agent has brave-badger open, so it can't be opened here.",
-    )
+    const row = await screen.findByRole("button", { name: /brave-badger/ })
+    await userEvent.setup().click(row)
+    const said = await screen.findByRole("alert")
+    expect(said.textContent).toBe("An agent has brave-badger open, so it can't be opened here.")
+    expect(row.compareDocumentPosition(said)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   it("clears an earlier alert when another session is tried", async () => {

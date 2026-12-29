@@ -105,6 +105,12 @@ describe("a card's syntax colours", () => {
       expect(punctuation).toHaveLength(1)
     })
 
+    it(`gives a number a colour other than the text's, ${name}`, () => {
+      const number = coloursOf(selector).filter(([rule]) => classesAlone(rule).includes("number"))
+      expect(number).toHaveLength(1)
+      expect(rgbOf(number[0]![1])).not.toEqual(rgbOf(tokens.get("foreground") ?? ""))
+    })
+
     it(`draws each token at 4.5:1 or more on the card, ${name}`, () => {
       const colours = coloursOf(selector)
       expect(colours.length).toBeGreaterThan(5)

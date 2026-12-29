@@ -25,6 +25,7 @@ const { onJumped, onSaid, tellJumped, tellWaiting } = await import("./jumps.ts")
 const { find, findInPage } = await import("./find/commands.ts")
 const { landOnTrust } = await import("./step.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
+const { secondClickArrives } = await import("./test-utils/secondClick.ts")
 quickTimers()
 type Place = NonNullable<ReturnType<typeof takePlace>>
 
@@ -534,6 +535,15 @@ describe("what changed meanwhile", () => {
   })
 
   const parted = documentOf(at(8, heading("In the part")), first!)
+  const folded = documentOf(
+    {
+      type: "mdxJsxFlowElement",
+      name: "details",
+      props: {},
+      children: [heading("Folded away")],
+    },
+    first!,
+  )
   const inPart = inChapter(titled("In the part"))
   const hiddenPart = new Map<number, ShownView>([[8, { index: 8, hidden: true }]])
 
@@ -553,19 +563,24 @@ describe("what changed meanwhile", () => {
   })
 
   it("opens a closed <details> around the heading it comes back to", () => {
-    const folded = documentOf(
-      {
-        type: "mdxJsxFlowElement",
-        name: "details",
-        props: {},
-        children: [heading("Folded away")],
-      },
-      first!,
-    )
     offsets.set("runbook-section-0", 700)
     open({ document: folded, place: inChapter(titled("Folded away")) })
     expect(pane.querySelector("details")?.open).toBe(true)
     expect([scrollTop, focused()]).toEqual([700 - 8, "runbook-section-0"])
+  })
+
+  it.each([
+    ["a part shows", "In the part", "runbook-section-part-0", parted],
+    ["a <details> folds", "Folded away", "runbook-section-0", folded],
+  ])("keeps a heading that %s as the place, and comes back to it", (_, title, id, document) => {
+    offsets.set(id, 700)
+    const live = { trust: trusted, shown: new Map<number, ShownView>() }
+    open({ document, live })
+    const details = pane.querySelector("details")
+    if (details !== null) details.open = true
+    scroll(700 - 8)
+    expect(reload({ document, live }).place).toEqual(inChapter(titled(title)))
+    expect([scrollTop, focused()]).toEqual([700 - 8, id])
   })
 
   it("gives the page's top when the chapters are gone altogether", () => {
@@ -1004,6 +1019,31 @@ describe("a notice that goes while a field has the focus", () => {
   })
 })
 
+describe("a runbook drawn anew under a held reload's notice", () => {
+  it("keeps its field and the focus in it as the notice goes, and leaves the page at its top", () => {
+    const item = { type: "listItem", checked: false, children: [text("Noted")] }
+    const list = { type: "list", children: [item] }
+    const document = documentOf(list, ...THREE.tree.children!)
+    const change = open({
+      document,
+      place: inChapter(step("second")),
+      live: { document, trust: trusted, reloadHeld: HELD },
+      low: true,
+    })
+    const typing = inRunbook().querySelector("input")!
+    pointer(typing)
+    typing.focus()
+    scroll(0)
+    change({
+      reloadHeld: undefined,
+      document: { ...document, hash: DocumentView.fields.hash.make(`sha256:${"1".repeat(64)}`) },
+    })
+    expect(inRunbook().querySelector("input") === typing).toBe(true)
+    expect(globalThis.document.activeElement === typing).toBe(true)
+    expect(scrollTop).toBe(0)
+  })
+})
+
 describe("two elements with one id", () => {
   it("takes the first in the page, so one in the introduction hides a step below", () => {
     height = 2150
@@ -1240,6 +1280,7 @@ describe("after you trust", () => {
     )
     scroll(700)
     await userEvent.setup().click(linkOf("first"))
+    expect(secondClickArrives()).toBe(false)
     expect(globalThis.document.activeElement?.getAttribute("aria-label")).toBe("Trust this runbook")
     expect(landed).toEqual([])
   })

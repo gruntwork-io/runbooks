@@ -136,6 +136,8 @@ const variablesIn = (id: string) => {
 }
 
 const READY = { _tag: "Idle" }
+const TITLE =
+  'Fix typo $(touch "$GENERATED_FILES/pwned") `touch "$GENERATED_FILES/pwned"` "; touch "$GENERATED_FILES/pwned"; echo "'
 const GREET = placed({ id: "greet", props: { command: 'echo "Hello, $NAME"' } })
 
 describe("a task's next run, in its frame", () => {
@@ -166,6 +168,10 @@ describe("a task's next run, in its frame", () => {
                 name: "ZONE",
                 parts: [reference(input("Config", "zone"), { _tag: "Shown", value: "b" })],
               },
+              {
+                name: "TITLE",
+                parts: [reference(output("fetch", "title"), { _tag: "Shown", value: TITLE })],
+              },
             ],
           }),
         ],
@@ -179,6 +185,7 @@ describe("a task's next run, in its frame", () => {
       ["NOTE", "(empty)"],
       ["BLANK", "(empty)"],
       ["ZONE", "b"],
+      ["TITLE", TITLE],
     ])
     const chips = Array.from(frameOf("greet").querySelectorAll("dd span[data-state]"), (chip) => [
       chip.getAttribute("data-state"),
@@ -581,6 +588,7 @@ describe("a task's next run, in its frame", () => {
     )
     const script = screen.getByLabelText("Script")
     expect(script.textContent).toBe('echo "{{ .inputs.Name }}"\nexit 0')
+    expect(script.matches(".block-frame .next-run-code")).toBe(true)
     expect(script.querySelector("code")?.className).toBe("language-bash")
     expect(frameOf("greet").querySelector("dl")).toBeNull()
     expect(screen.queryByRole("region", { name: "Environment variables" })).toBeNull()

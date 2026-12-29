@@ -177,6 +177,12 @@ describe("where Find counts from", () => {
     expect(at("needle intro")).toBe("needle intro")
     // At the top of the page, above the chapter shown, the chapters before it are behind.
     expect(at("needle intro", { chapter: 2 })).toBe("needle intro")
+    mount(
+      "<p>above</p>" +
+        chapter(0, "One", "<p>needle one</p>", false) +
+        chapter(1, "Two", "<p>needle two</p>", true),
+    )
+    expect(at("above")).toBe("needle two")
   })
 
   it("has the chapter's title until its start is above the view", () => {

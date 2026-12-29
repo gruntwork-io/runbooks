@@ -133,7 +133,7 @@ const following = (
   }: {
     readonly settings?: SettingsStore
     readonly shown?: (live: Live) => void
-    readonly celebrating?: () => void
+    readonly celebrating?: (() => void) | "its own"
   } = {},
 ) => {
   sequence = VIEW_SEQUENCE
@@ -152,7 +152,7 @@ const following = (
               Queue.offerUnsafe(shown, live)
               onShow(live)
             },
-            celebrating,
+            celebrating === "its own" ? undefined : celebrating,
           ),
         )
         yield* test(Queue.take(shown))
@@ -468,6 +468,33 @@ describe("the window following a session", () => {
           expect(bursts()).toBe(1)
         }),
       ))
+
+    it("bursts with its own confetti where none is given, which asks whether to move", async () => {
+      const queries: string[] = []
+      const window: unknown = Reflect.get(globalThis, "window")
+      const matchMedia = (query: string) => {
+        queries.push(query)
+        return { matches: true }
+      }
+      Reflect.set(globalThis, "window", { matchMedia })
+      try {
+        const main = fakeMain(answering({ done: task("done") }))
+        await following(
+          main,
+          (next) =>
+            Effect.gen(function* () {
+              yield* next
+              expect(queries).toEqual([])
+              main.stream("Events", [finishing()])
+              yield* next
+              expect(queries).toEqual(["(prefers-reduced-motion: reduce)"])
+            }),
+          { celebrating: "its own" },
+        )
+      } finally {
+        Reflect.set(globalThis, "window", window)
+      }
+    })
 
     it("bursts for no session with every step done while a saved login is checked again, nor once it fails", async () => {
       let bursts = 0
@@ -870,28 +897,33 @@ describe("the window following a session", () => {
     )
   })
 
-  it("re-reads a block whose notices changed, and shows them", async () => {
-    const engine: Engine = { checks: task("checks"), other: task("other") }
+  it.each([
+    {
+      what: "whose notices changed, and shows them",
+      field: "notices",
+      changed: "NoticesChanged",
+      value: [{ heading: "The run used the PATH from before", message: "zsh exited." }],
+    },
+    {
+      what: "marked done or no longer so, and shows the mark",
+      field: "markedDone",
+      changed: "MarkedDoneChanged",
+      value: true,
+    },
+  ] as const)("re-reads a block $what", async ({ field, changed, value }) => {
+    const engine: Engine = { build: task("build"), other: task("other") }
     const main = fakeMain(answering(engine))
-    const notices = [
-      { heading: "The run used the PATH from before", message: "zsh exited." },
-    ] as const
     await following(main, (next) =>
       Effect.gen(function* () {
-        expect(viewIn(yield* next, "checks", "task")?.notices).toBeUndefined()
-        engine.checks = task("checks", { notices })
-        main.stream("Events", [event({ _tag: "NoticesChanged", block: "checks" })])
-        expect(viewIn(yield* next, "checks", "task")?.notices).toEqual(notices)
-        engine.checks = task("checks")
-        main.stream("Events", [event({ _tag: "NoticesChanged", block: "checks" })])
-        expect(viewIn(yield* next, "checks", "task")?.notices).toBeUndefined()
-        const reads = main.asked.filter(({ tag }) => tag === "GetBlock")
-        expect(reads.map(({ payload }) => (payload as { block: string }).block)).toEqual([
-          "checks",
-          "other",
-          "checks",
-          "checks",
-        ])
+        const shown = () => next.pipe(Effect.map((live) => viewIn(live, "build", "task")?.[field]))
+        expect(yield* shown()).toBeUndefined()
+        engine.build = task("build", { [field]: value })
+        main.stream("Events", [event({ _tag: changed, block: "build" })])
+        expect(yield* shown()).toEqual(value)
+        engine.build = task("build")
+        main.stream("Events", [event({ _tag: changed, block: "build" })])
+        expect(yield* shown()).toBeUndefined()
+        expect(blocksRead(main)).toEqual(["build", "other", "build", "build"])
       }),
     )
   })
@@ -1343,7 +1375,8 @@ describe("the window following a session", () => {
   it("shows what is at the runbook's path now, as its view gives it, then as each RunbookOnDiskChanged says, until one clears it", async () => {
     const gone = { _tag: "Gone", path: "/rb/runbook.mdx" } as const
     const changed = { _tag: "Changed", hash: HASH } as const
-    let session: Record<string, unknown> = { runbookOnDisk: gone }
+    const untrusted = { trusted: false, hash: HASH }
+    let session: Record<string, unknown> = { runbookOnDisk: gone, trust: untrusted }
     const main = fakeMain((tag, payload) =>
       answering({ greet: task("greet") }, session)(tag, payload),
     )
@@ -1354,7 +1387,10 @@ describe("the window following a session", () => {
         main.stream("Events", [event({ _tag: "RunbookOnDiskChanged", runbookOnDisk: changed })])
         expect(yield* next).toMatchObject({ runbookOnDisk: changed })
         main.stream("Events", [trusted()])
-        expect(yield* next).toMatchObject({ runbookOnDisk: changed })
+        expect(yield* next).toMatchObject({
+          runbookOnDisk: changed,
+          trust: { trusted: true, hash: HASH },
+        })
         main.stream("Events", [event({ _tag: "RunbookOnDiskChanged" })])
         expect(yield* next).not.toHaveProperty("runbookOnDisk")
         session = { sequence: 9, runbookOnDisk: changed }

@@ -4,6 +4,7 @@ import { BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
 import { makeLiveStore } from "./live.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -108,13 +109,15 @@ describe("an agent's request in its block's frame", () => {
     const { answered, live } = page(viewOf(RUN))
     expect(request()?.textContent).toContain("An AI agent asks to run this block.")
     await user.click(screen.getByRole("button", { name: "Approve" }))
+    expect(secondClickArrives()).toBe(false)
     expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: true }])
     expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true)
     expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", true)
     act(() => live.set({ blocks: new Map([["deploy", viewOf(undefined)]]) }))
-    expect(request()).toBeNull()
+    expect(screen.queryByLabelText("An agent's request")).toBeNull()
     act(() => live.set({ blocks: new Map([["deploy", viewOf({ ...RUN, approval: "a-2" })]]) }))
     await user.click(screen.getByRole("button", { name: "Deny" }))
+    expect(secondClickArrives()).toBe(false)
     expect(answered.at(-1)).toEqual({ block: "deploy", approval: "a-2", approve: false })
   })
 

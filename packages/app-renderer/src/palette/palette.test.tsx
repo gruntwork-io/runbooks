@@ -256,6 +256,24 @@ describe("the palette's dialog", () => {
     await waitFor(() => expect(globalThis.document.activeElement).toBe(menu))
   })
 
+  it("leaves the focus to a dialog that opens over a match Find is on", async () => {
+    const user = userEvent.setup()
+    const { commands } = await chaptersCommanded()
+    await user.keyboard("{Control>}f{/Control}")
+    await user.keyboard("deploy the app")
+    await waitFor(() => expect(findStatus()).toBe("1 of 1 · Deploy"))
+    runBy(commands, "openFromUrl")
+    const url = await screen.findByRole<HTMLInputElement>("textbox", { name: "Runbook URL" })
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(url))
+    // Past Find's recount of a page that changed.
+    await settled(200)
+    await user.keyboard("github.com/org/repo")
+    expect(url.value).toBe("github.com/org/repo")
+    expect(screen.queryByDisplayValue("deploy the app")).not.toBeNull()
+    expect(globalThis.document.activeElement === url).toBe(true)
+    expect(globalThis.document.querySelectorAll("article :is(p, h2)[tabindex]")).toHaveLength(0)
+  })
+
   it("gives the focus back to the Menu button when the Header menu opened it", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
@@ -810,6 +828,13 @@ describe("a package's commands in the Header menu", () => {
 })
 
 type TreeNode = DocumentView["tree"]
+const settled = (millis = 30) =>
+  act(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, millis)
+      }),
+  )
 const SPAN = { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } }
 const text = (value: string): TreeNode => ({ type: "text", value })
 const heading = (depth: number, value: string): TreeNode => ({
@@ -933,6 +958,17 @@ const FOLDED = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
+const noteAt = (index: number) => ({
+  _tag: "Configured",
+  index,
+  tag: "Note",
+  block: "Note",
+  class: "display",
+  span: SPAN,
+  step: false,
+  effects: [],
+  props: {},
+})
 const PARTED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"2".repeat(64)}`,
   tree: {
@@ -942,18 +978,23 @@ const PARTED = Schema.decodeUnknownSync(DocumentView)({
       { type: "block", index: 0, children: [heading(2, "In the note")] },
     ],
   },
+  blocks: [noteAt(0)],
+  warnings: [],
+})
+
+const STEPPED = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"5".repeat(64)}`,
+  tree: {
+    type: "root",
+    children: [
+      { type: "block", index: 0, children: [heading(2, "Name it")] },
+      { type: "block", index: 1, children: [{ type: "block", index: 2, children: [] }] },
+    ],
+  },
   blocks: [
-    {
-      _tag: "Configured",
-      index: 0,
-      tag: "Note",
-      block: "Note",
-      class: "display",
-      span: SPAN,
-      step: false,
-      effects: [],
-      props: {},
-    },
+    part(0, "One"),
+    part(1, "Two"),
+    { ...noteAt(2), id: "smoke", class: "task", step: true, title: "Run the smoke test" },
   ],
   warnings: [],
 })
@@ -1107,6 +1148,14 @@ describe("the palette in the window, over a runbook in chapters", () => {
       await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
       expect(findBox().value).toBe("chapters")
       await waitFor(() => expect(findStatus()).toBe("1 of 1"))
+
+      expect(shownPages()).toEqual([true, false, false])
+      await user.keyboard("{Control>}k{/Control}")
+      await focused()
+      await user.keyboard("check the deployment{End}{Enter}")
+      await fadeOut()
+      await waitFor(() => expect(shownPages()).toEqual([false, false, true]))
+      await waitFor(() => expect(findStatus()).toBe("1 of 1 · Verify"))
     })
   })
 
@@ -1263,14 +1312,6 @@ describe("the palette opened over what closes", () => {
 })
 
 describe("what takes the focus from the open palette", () => {
-  const settled = () =>
-    act(
-      () =>
-        new Promise<void>((resolve) => {
-          setTimeout(resolve, 30)
-        }),
-    )
-
   it("keeps it in Find, which then gives it back to what had it before the palette", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
@@ -1376,6 +1417,26 @@ describe("the palette's places in a runbook", () => {
     expect(ids).toEqual(["runbook-section-4"])
   })
 
+  it("highlights the first command back from a list on Backspace, which the field names and Enter runs", async () => {
+    const user = userEvent.setup()
+    const main = await chaptersWindow()
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("go to chapter{Enter}")
+    const field = screen.getByRole("combobox")
+    expect(field.getAttribute("placeholder")).toBe("Go to Chapter…")
+    await user.keyboard("{Backspace}")
+    expect(field.getAttribute("placeholder")).toBe("Type a command, chapter, section or step")
+    await waitFor(() => expect(highlighted()).toEqual(["Open Runbook…Ctrl+O"]))
+    expect(fieldNames()).toBe("Open Runbook…Ctrl+O")
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(palette()).toBeNull())
+    expect(
+      main.asked.filter(({ tag }) => tag === "SendAppCommand").map(({ payload }) => payload),
+    ).toEqual([{ command: "openRunbook" }])
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
   it("goes to the part chosen, marking the one shown, and keeps every part's sections listed", async () => {
     const user = userEvent.setup()
     const commands = makeWindowCommands(engineOf(welcomeMain()))
@@ -1416,6 +1477,39 @@ describe("the palette's places in a runbook", () => {
       await user.keyboard("{/Enter}")
     })
   })
+
+  it.each([
+    ["a step in another part", "smoke", "Run the smoke test", [false, true]],
+    ["a heading of the part shown", "name it", "Name it", [true, false]],
+  ])(
+    "goes from the Menu button's place to %s, which keeps the focus",
+    async (_, typed, name, pages) => {
+      const user = userEvent.setup()
+      const commands = makeWindowCommands(engineOf(welcomeMain()))
+      runbookIn(commands, STEPPED)
+      const menu = globalThis.document.body.appendChild(globalThis.document.createElement("button"))
+      onTestFinished(() => menu.remove())
+      const target = () =>
+        typed === "smoke"
+          ? globalThis.document.getElementById("runbook-block-smoke")
+          : screen.getByRole("heading", { name: "Name it" })
+      await drawnAsChromium(() =>
+        closingAnimated(async () => {
+          menu.focus()
+          await openBy(commands)
+          await user.keyboard(typed)
+          expect(highlighted()[0]).toStartWith(name)
+          expect(options().filter((option) => option?.startsWith(name))).toHaveLength(1)
+          await user.keyboard("{Enter}")
+          await fadeOut()
+          await waitFor(() => expect(globalThis.document.activeElement).toBe(target()))
+          await settled()
+          expect(globalThis.document.activeElement === target()).toBe(true)
+          expect(shownPages()).toEqual(pages)
+        }),
+      )
+    },
+  )
 
   it("lists a heading of a part only while the part shows, or in instruction mode", async () => {
     const user = userEvent.setup()
@@ -1757,6 +1851,47 @@ describe("an Enter held down from the start on a row in view", () => {
   })
 })
 
+describe("Enter on a highlighted row that is out of view", () => {
+  it.each([
+    ["held, and not by its repeats", "{Enter>4}"],
+    ["pressed once", "{Enter}"],
+  ])("brings the row into view when %s, and runs it on a new press", async (_, press) => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, PUNCTUATED)
+    await openBy(commands)
+    await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+    await nextFrame()
+    expect(highlighted()).toEqual([rowsOf("Navigate")[0]!])
+    const list = screen.getByRole("listbox")
+    const row = screen.getByRole("option", { selected: true })
+    Object.defineProperty(list, "scrollTop", { writable: true, value: 0 })
+    list.getBoundingClientRect = () => DOMRect.fromRect({ y: 0, height: 100 })
+    row.getBoundingClientRect = () => DOMRect.fromRect({ y: 200 - list.scrollTop, height: 20 })
+    row.scrollIntoView = () => {
+      list.scrollTop = 120
+    }
+    const placeholder = () => screen.getByRole("combobox").getAttribute("placeholder")
+
+    await user.keyboard(press)
+    expect(list.scrollTop).toBe(120)
+    expect(placeholder()).toBe("Type a command, chapter, section or step")
+    expect(screen.getByRole("option", { selected: true })).toBe(row)
+
+    await user.keyboard("{/Enter}")
+    await user.keyboard("{Enter}")
+    expect(placeholder()).toBe("Jump to Section or Step…")
+  })
+})
+
+const nextFrame = () =>
+  act(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve())
+      }),
+  )
+
 describe("the palette's highlighted row, when rows change and the text doesn't", () => {
   it("stays on the same command, or goes to the first row once that command is gone", async () => {
     const user = userEvent.setup()
@@ -1796,24 +1931,101 @@ describe("the palette's highlighted row, when rows change and the text doesn't",
 describe("the field of the palette", () => {
   const named = () => expect(fieldNames()).toBe(highlighted()[0])
 
-  it("names the highlighted row when it opens, after each letter typed or deleted, and in a list and back", async () => {
+  it("has its list at the top and names the first row when it opens, after each letter typed or deleted, and in a list and back", async () => {
     const user = userEvent.setup()
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands, HEADINGS)
     await openBy(commands)
-    named()
-    for (const key of ["r", "o", "l", "l", "{Backspace}", "{Backspace}"]) {
-      await user.keyboard(key)
+    const list = screen.getByRole("listbox")
+    Object.defineProperty(list, "scrollTop", { writable: true, value: 0 })
+    const atTheTop = async (change: () => Promise<void>) => {
+      list.scrollTop = 500
+      await change()
+      await nextFrame()
+      expect(list.scrollTop).toBe(0)
+      const first = screen
+        .getAllByRole("option")
+        .find((option) => option.getAttribute("aria-disabled") !== "true")!
+      expect(highlighted()).toEqual([first.textContent])
       named()
     }
-    await user.clear(screen.getByRole("combobox"))
+
     named()
-    await user.keyboard("jump{Enter}")
+    for (const key of ["r", "o", "l", "l", "{Backspace}", "{Backspace}"])
+      await atTheTop(() => user.keyboard(key))
+    const field = screen.getByRole<HTMLInputElement>("combobox")
+    const typed = field.value
+    await user.keyboard("abcdefghijklmnopqrstuvwxyz")
+    expect(field.value).toBe(`${typed}abcdefghijklmnopqrstuvwxyz`)
+    await atTheTop(() => user.clear(field))
+    await atTheTop(() =>
+      user.click(screen.getByRole("option", { name: /^Jump to Section or Step…/ })),
+    )
     expect(groups()).toEqual(["Sections and steps"])
+    await user.keyboard("{End}")
+    await atTheTop(() => user.keyboard("l"))
+    await atTheTop(() => user.keyboard("{Backspace}"))
+    await atTheTop(() => user.keyboard("{Backspace}"))
+  })
+
+  it("names the row every other key, the pointer and text put in at once move the highlight to", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, HEADINGS)
+    await openBy(commands)
+    const enabled = () =>
+      screen
+        .getAllByRole("option")
+        .filter((option) => option.getAttribute("aria-disabled") !== "true")
+    const place = () => enabled().indexOf(screen.getByRole("option", { selected: true }))
+    const rows = enabled().length
+    const last = rows - 1
+    const nextGroup = enabled().findIndex((row) => row.textContent === rowsOf("Navigate")[0])
+    expect(nextGroup).toBeGreaterThan(1)
+    for (const [sent, at] of [
+      ["{ArrowUp}", 0],
+      ["{ArrowDown}", 1],
+      ["{ArrowUp}", 0],
+      ["{Control>}n{/Control}", 1],
+      ["{Control>}j{/Control}", 2],
+      ["{Control>}p{/Control}", 1],
+      ["{End}", last],
+      ["{ArrowDown}", last],
+      ["{Home}", 0],
+      ["{Meta>}{ArrowDown}{/Meta}", last],
+      ["{Meta>}{ArrowUp}{/Meta}", 0],
+      ["{Alt>}{ArrowDown}{/Alt}", nextGroup],
+      ["{PageDown}", nextGroup],
+      ["{PageUp}", nextGroup],
+      ["{Tab}", nextGroup],
+      ["{Shift>}{Tab}{/Shift}", nextGroup],
+      ["{ArrowLeft}", nextGroup],
+    ] as const) {
+      await user.keyboard(sent)
+      expect(place(), sent).toBe(at)
+      named()
+    }
+    expect(enabled()).toHaveLength(rows)
+
+    const move = new window.PointerEvent("pointermove", { bubbles: true })
+    Object.defineProperties(move, { movementX: { value: 1 }, movementY: { value: 0 } })
+    fireEvent(enabled()[1]!, move)
+    await waitFor(() => expect(place()).toBe(1))
     named()
-    await user.keyboard("{Backspace}")
-    named()
-    expect(highlighted()).toHaveLength(1)
+    await user.keyboard("{Home}")
+    expect(place()).toBe(0)
+
+    const field = screen.getByRole<HTMLInputElement>("combobox")
+    for (const [put, first] of [
+      ["Rollback plan", "Rollback plan"],
+      ["ほ", 'Find "ほ" in runbook'],
+    ] as const) {
+      field.select()
+      await user.paste(put)
+      expect(field.value).toBe(put)
+      await waitFor(() => expect(highlighted()).toEqual([first]))
+      named()
+    }
   })
 
   it("names a row that is drawn highlighted after the rows changed under an open list", async () => {
@@ -1890,6 +2102,7 @@ describe("the field of the palette", () => {
       await waitFor(() => expect(fieldNames()).toBe("2. Two"))
       await user.keyboard("q")
       namesNone()
+      expect(screen.getByText("No matching parts.")).toBeDefined()
       await user.keyboard("{Backspace}")
       expect(fieldNames()).toBe("2. Two")
     }
@@ -1906,6 +2119,43 @@ describe("the field of the palette", () => {
       setTimeout(resolve, 0)
     })
     expect(field.getAttribute("aria-activedescendant")).toBe("another-row")
+  })
+
+  it("runs nothing on any other press in it, and leaves the field the focus", async () => {
+    const user = userEvent.setup()
+    const main = welcomeMain()
+    await openBy(await windowOver(main))
+    const field = screen.getByRole<HTMLInputElement>("combobox")
+    const row = () => screen.getByRole("option", { name: /^Open Runbook…/ })
+    const dragged = (to: Element) =>
+      user.pointer([
+        { keys: "[MouseLeft>]", target: row() },
+        { target: to },
+        { keys: "[/MouseLeft]" },
+      ])
+    const asked = main.asked.length
+    for (const [what, press] of [
+      ["a right click", () => user.pointer({ keys: "[MouseRight]", target: row() })],
+      ["a middle click", () => user.pointer({ keys: "[MouseMiddle]", target: row() })],
+      ["let go on the field", () => dragged(field)],
+      ["let go on the backdrop", () => dragged(screen.getByTestId("palette-backdrop"))],
+      ["beside the rows", () => user.click(screen.getByRole("listbox"))],
+      ["a heading", () => user.click(globalThis.document.querySelector("[cmdk-group-heading]")!)],
+      ["the keys", () => user.click(within(palette()!).getByText("Navigate"))],
+      ["the field's icon", () => user.click(field.previousElementSibling!)],
+    ] as const) {
+      await press()
+      expect(palette(), what).not.toBeNull()
+      expect(globalThis.document.activeElement === field, what).toBe(true)
+      await user.keyboard("j")
+      expect(field.value, what).toBe("j")
+      await user.keyboard("{Backspace}")
+      expect(main.asked.slice(asked), what).toEqual([])
+    }
+    await user.click(row())
+    await waitFor(() =>
+      expect(main.asked.slice(asked).map(({ tag }) => tag)).toEqual(["SendAppCommand"]),
+    )
   })
 
   it("keeps the focus on a press anywhere else in the palette, and leaves a press on itself alone", async () => {

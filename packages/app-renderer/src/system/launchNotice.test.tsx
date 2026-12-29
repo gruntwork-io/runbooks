@@ -440,6 +440,15 @@ describe("the dialog for a runbook that can't be opened", () => {
     expect(within(shown).getAllByRole("button")).toHaveLength(1)
   })
 
+  it("says one more couldn't be opened in the singular, with Close alone", async () => {
+    await launched({ _tag: "OthersNotOpened", count: 1 })
+    const shown = await dialog()
+    expect(within(shown).getByRole("heading").textContent).toBe("1 more runbook couldn't be opened")
+    expect(shown.textContent).toContain("Open it again to see why.")
+    expect(within(shown).getAllByRole("button")).toHaveLength(1)
+    expect(within(shown).getByRole("button", { name: "Close" })).toBeDefined()
+  })
+
   it("says only the first of the dropped files was tried", async () => {
     await launched(notOpened({ dropped: 3 }))
     expect((await dialog()).textContent).toContain(

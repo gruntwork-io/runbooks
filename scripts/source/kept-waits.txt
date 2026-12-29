@@ -24,7 +24,6 @@ packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 10
 packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 10
 packages/app-main/src/system/shellEnvironment.test.ts Bun.sleep 5
 packages/app-main/src/system/zoom.test.ts Bun.sleep 100
-packages/app-renderer/src/appWindow.test.tsx Bun.sleep 20
 packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "20 millis"
 packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "20 millis"
 packages/app-renderer/src/files/allFiles.test.ts Effect.sleep "20 millis"
