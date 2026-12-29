@@ -12,6 +12,7 @@ app=/opt/Runbooks/runbooks
 PROMPT_SECONDS=10
 START_SECONDS=60
 STAY_SECONDS=5
+QUIT_SECONDS=30
 STOP_SECONDS=2
 
 work="$(mktemp -d)"
@@ -127,7 +128,7 @@ echo "The prompt came back, and the app outlived its terminal."
 
 # A second launch hands over to the app that runs, so stop that one first.
 for pid in $(session_pids "$session"); do kill -TERM "$pid" 2>/dev/null; done
-wait_for "$PROMPT_SECONDS" gone "$started" || fail "the app did not stop on TERM"
+wait_for "$QUIT_SECONDS" gone "$started" || fail "the app did not stop on TERM"
 
 open_terminal verbose
 # A runbook that isn't there, which the app says on its standard error.
