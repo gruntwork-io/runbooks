@@ -6,7 +6,9 @@ import { Effect } from "effect"
 import * as registry from "@runbooks/blocks"
 import { parseTestFile } from "@runbooks/cli/testFile"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
+import { loadRunbook } from "@runbooks/core/document/load"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { version as RUNBOOKS_VERSION } from "../package.json" with { type: "json" }
 import { FIXTURES } from "./baseline.ts"
 import { CHANGES, filesIn, PATCH_DIR, PATCHES, patchFiles } from "./behaviour-changes.ts"
@@ -96,6 +98,27 @@ describe("the behaviour changes, against the tree", () => {
         .map((error) => `${runbook}:${error.location.span.start.line}: ${error.message}`)
     })
     expect(unnamed).toEqual([])
+  })
+
+  it("opens the patched kitchen-sink with every block in the order written", async () => {
+    const whole = [...new Bun.Glob("testdata/kitchen-sink/**").scanSync(ROOT)]
+    const { dir } = apply("kitchen", ["kitchen-sink.patch"], whole)
+    const file = path.join(dir, "testdata/kitchen-sink/runbook.mdx")
+    const loaded = await Effect.runPromise(
+      loadRunbook(file, registry, { appVersion: RUNBOOKS_VERSION }).pipe(
+        Effect.provide(NodeFileSystemLive),
+      ),
+    )
+    expect(configErrors(loaded)).toEqual([])
+    const { blocks } = loaded._tag === "Parsed" ? loaded.document : expect.unreachable()
+    expect(blocks.flatMap(({ idAsWritten }) => idAsWritten ?? []).join(" ")).toBe(
+      "all-types simple-inline-cmd setup-outputs cmd-with-inputs consume-outputs cmd-inline-inputs " +
+        "inline-cmd-vars list-complex-data users-list teams-list check-pass check-warn " +
+        "check-with-inputs check-tool-inputs sample-config simple-inline-tpl output-preview " +
+        "gen-file-tpl combined-tpl set-env verify-env change-dir verify-workdir capture-files " +
+        "logging-demo defaults-merge overrides-merge merged-inputs-cmd aws-auth-test gh-auth-test " +
+        "google-auth-test aws-cmd gh-cmd gcp-cmd clone-test pr-test dir-picker-test expr-test expr-check",
+    )
   })
 
   const WAITING_ON_THEIR_PATCHES: Readonly<Record<string, "requiredTitle" | "repository">> = {

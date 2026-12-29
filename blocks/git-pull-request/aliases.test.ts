@@ -66,6 +66,7 @@ describe("GitHubPullRequest and GitLabMergeRequest", () => {
         .fields.map((f) => f.name)
         .slice(0, 2),
     ).toEqual(["MRTitle", "MRDescription"])
+    expect(formOf(props).fields[0]).toMatchObject({ name: "MRTitle", required: true })
     expect(JSON.stringify(instructionOf(props))).toContain("glab mr create")
     expect(JSON.stringify(instructionOf(blockOf("GitHubPullRequest").props))).toContain(
       "gh pr create",

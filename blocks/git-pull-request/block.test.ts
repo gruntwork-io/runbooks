@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BLOCK_ENV, BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
@@ -3339,7 +3339,13 @@ describe("Two GitPullRequest blocks on one page", () => {
       holds,
       fails = new Set(),
       infra,
-    }: { holds: ReadonlySet<string>; fails?: ReadonlySet<string>; infra?: string },
+      holdsToken,
+    }: {
+      holds: ReadonlySet<string>
+      fails?: ReadonlySet<string>
+      infra?: string
+      holdsToken?: true
+    },
     use: (page: {
       readonly client: EngineClient
       readonly session: SessionId
@@ -3357,6 +3363,7 @@ describe("Two GitPullRequest blocks on one page", () => {
     const tokens = new Map<string, string>()
     const folders = new Map<string, { current: string; changes: StatusEntry[] }>()
     const pushed = new Map<string, string[]>()
+    let tokenHeld = false
     const name = (folder: string) => folder.split("/").at(-1) ?? folder
     const at = (folder: string) => {
       const held = folders.get(folder) ?? {
@@ -3389,6 +3396,19 @@ describe("Two GitPullRequest blocks on one page", () => {
       hasCommitsNotOnRemote: () => Effect.succeed(false),
     })
     const forge = makeTestGitHubClient({
+      ...(holdsToken === undefined
+        ? {}
+        : {
+            validateToken: () =>
+              Effect.gen(function* () {
+                if (!tokenHeld) {
+                  tokenHeld = true
+                  yield* Deferred.succeed(reached, undefined)
+                  yield* Deferred.await(release)
+                }
+                return { user: { login: "someone" } }
+              }),
+          }),
       createPullRequest: (token, params, host) =>
         Effect.gen(function* () {
           opened.push(params.headBranch)
@@ -3647,6 +3667,35 @@ describe("Two GitPullRequest blocks on one page", () => {
     expect(seen.opened).toEqual(["runbook/infra-vpc", "runbook/infra-vpc-again"])
   })
 
+  it("cancelled while it asks whose the token is, leaves its repository with nothing pushed, and a rerun from another branch pushes that one alone", async () => {
+    const seen = await onPage({ holds: new Set(), holdsToken: true }, (page) =>
+      Effect.gen(function* () {
+        const { client, target } = page
+        yield* client.RunBlock(target("pr-infra"))
+        yield* Deferred.await(page.reached)
+        const atTheCheck = [...page.pushed.keys(), ...page.opened]
+        const cancel = yield* Effect.forkChild(client.CancelBlock(target("pr-infra")))
+        // A Cancel that can't stop the lookup ends only once the forge answers.
+        const ended = yield* Effect.timeoutOption(Fiber.join(cancel), "3 seconds")
+        yield* Deferred.succeed(page.release, undefined)
+        const wait = client.WaitForBlock({ ...target("pr-infra"), timeoutMillis: 10_000 })
+        const cancelled = asTask((yield* wait).block).status
+        yield* client.SetValues({
+          ...target("pr-infra"),
+          values: { branchName: "runbook/infra-vpc-again" },
+        })
+        yield* client.RunBlock(target("pr-infra"))
+        const rerun = asTask((yield* wait).block).status
+        return { atTheCheck, ended, cancelled, rerun, pushed: [...page.pushed] }
+      }),
+    )
+    expect(seen.atTheCheck).toEqual([])
+    expect(Option.isSome(seen.ended)).toBe(true)
+    expect(seen.cancelled).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
+    expect(seen.rerun).toEqual({ _tag: "Done", outcome: "success" })
+    expect(seen.pushed).toEqual([["infra", ["runbook/infra-vpc-again"]]])
+  })
+
   it("fails only the block whose request failed: the other, still running, ends well and shows none of the error", async () => {
     const seen = await onPage(
       {
@@ -3693,6 +3742,7 @@ describe("Two GitPullRequest blocks on one page", () => {
     expect(JSON.stringify(seen.platform)).toContain(FAILURE)
 
     expect(seen.infraRunning.status).toEqual({ _tag: "Running" })
+    expect(seen.infraRunning.actions).toContain("cancel")
     expect(JSON.stringify(seen.infraRunning)).not.toContain(FAILURE)
     expect(seen.infra.status).toEqual({ _tag: "Done", outcome: "success" })
     expect(JSON.stringify(seen.infra)).not.toContain(FAILURE)

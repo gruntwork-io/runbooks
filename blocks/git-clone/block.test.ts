@@ -1185,7 +1185,8 @@ describe("GitClone's form", () => {
     ])
   })
 
-  it("offers the reset its Clone again and Stop using this repo send once it is done, and the form comes back with it", async () => {
+  it("offers the reset its Clone again and Stop using this repo send once it is done, and the form comes back with it, holding what was typed", async () => {
+    const typed = "git@git.example.com:acme/infra.git"
     const [cloned, local, afterClone, afterLocal] = await withSession(
       [
         `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
@@ -1193,19 +1194,33 @@ describe("GitClone's form", () => {
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
-          yield* s.fs.mkdir(`${s.working}/infra-live`, { recursive: true })
+          yield* s.fs.mkdir(`${s.working}/infra-old`, { recursive: true })
+          yield* s.set("c", { [FIELD.gitUrl]: typed })
+          yield* s.set("local", { [FIELD.localCheckout]: "infra-old" })
           yield* s.run("c")
           yield* s.run("local")
           const done = [yield* s.view("c"), yield* s.view("local")] as const
+          const kept = [`${s.working}/infra/marker.txt`, `${s.working}/infra-old/marker.txt`]
+          for (const file of kept) yield* s.fs.writeFile(file, "kept")
           yield* s.client.ResetBlock({ session: s.session, block: blockId("c") })
           yield* s.client.ResetBlock({ session: s.session, block: blockId("local") })
+          expect(yield* Effect.forEach(kept, (file) => s.fs.readFile(file))).toEqual([
+            "kept",
+            "kept",
+          ])
           return [...done, yield* s.view("c"), yield* s.view("local")] as const
         }),
       {
-        ...REMOTE,
-        checkouts: { "infra-live": { files: ["a.tf"], remotes: { origin: REPO_URL } } },
+        remotes: { [typed]: { files: ["main.tf"] } },
+        checkouts: { "infra-old": { files: ["a.tf"], remotes: { origin: REPO_URL } } },
       },
     )
+    const valueOf = (view: typeof cloned, name: string) =>
+      view.fields?.find((f) => f.name === name)?.value
+    expect([valueOf(afterClone, FIELD.gitUrl), valueOf(afterLocal, FIELD.localCheckout)]).toEqual([
+      { _tag: "Shown", value: typed },
+      { _tag: "Shown", value: "infra-old" },
+    ])
     for (const done of [cloned, local]) {
       expect(done.status).toMatchObject({ _tag: "Done", outcome: "success" })
       expect(done.actions).toContain("reset")
@@ -3566,7 +3581,16 @@ describe("a local checkout", () => {
           yield* made(s)
           yield* made(s, "scratch")
           yield* s.run("c")
-          yield* s.run("bare")
+          expect(yield* s.run("bare")).toEqual({ _tag: "Done", outcome: "success" })
+          const lines = []
+          for (const id of ["c", "bare"])
+            lines.push(...((yield* s.view(id)).log?.lines ?? []).map(({ text }) => text))
+          expect(lines).toContain(
+            `Using the checkout at ${s.working}/infra-live: 2 files, from https://gitlab.example.com/acme/live.git.`,
+          )
+          expect(lines).toContain(
+            `Using the checkout at ${s.working}/scratch: 1 file, which has no remote.`,
+          )
           return [
             [(yield* s.view("c")).findings, (yield* s.view("bare")).findings],
             s.working,

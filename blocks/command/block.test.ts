@@ -369,12 +369,12 @@ describe("its environment", () => {
           expect(yield* s.run("c")).toEqual(success)
           return s.spawns[1]!
         }),
-      { does: ({ script }) => (script.endsWith("source") ? { outputs: ["k=it's"] } : {}) },
+      { does: ({ script }) => (script.endsWith("source") ? { outputs: [`k=it's "so"`] } : {}) },
     )
     expect(spawn.script).toEndWith('; echo "$REGION" "$K"')
     expect(spawn.env).toMatchObject({
       REGION: "us-east-1; $(touch pwned)",
-      K: "it's",
+      K: `it's "so"`,
       PORT: "8080",
     })
   })

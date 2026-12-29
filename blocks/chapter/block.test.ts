@@ -261,7 +261,7 @@ describe("Chapter", () => {
     ])
   })
 
-  it("is a page at the top of the runbook, an untitled one too, and an error inside a block or another chapter", async () => {
+  it("is a page at the top of the runbook, an untitled one too, and an error inside a block or another chapter, and a misconfigured one keeps its text", async () => {
     const runbook = [
       '<Chapter id="outer" title="Outer">',
       "",
@@ -285,7 +285,8 @@ describe("Chapter", () => {
       "",
       "</Chapter>",
     ].join("\n")
-    const blocks = await opened(runbook, ({ document }) => Effect.succeed(document.blocks))
+    const { blocks, tree } = await opened(runbook, ({ document }) => Effect.succeed(document))
+    expect(JSON.stringify(tree)).toContain("Untitled text.")
     expect(
       blocks.map((b): ReadonlyArray<unknown> => [
         b.id,

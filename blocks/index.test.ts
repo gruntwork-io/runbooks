@@ -701,6 +701,32 @@ describe("exclusive", () => {
   })
 })
 
+describe("the effects the trust prompt counts", () => {
+  it("are each task's own, an alias's as its block's, and a push an answer adds, named for the answer", () => {
+    const declared = Object.keys(registry).flatMap((tag) =>
+      blocksOf(registry, tag).flatMap((block) => {
+        if (block.class !== "task") return []
+        const answers = (block.question?.choices ?? []).flatMap(({ label, effects = [] }) =>
+          effects.map((effect) => `${effect} if ${label}`),
+        )
+        return [[folderOf(tag), [...block.effects, ...answers].join(", ")]]
+      }),
+    )
+    expect(Object.fromEntries(declared)).toEqual({
+      check: "process",
+      command: "process",
+      finish: "process",
+      "git-clone": "process, network, repository, push if Create default branch",
+      "git-hub-pull-request": "process, network, repository, push",
+      "git-lab-merge-request": "process, network, repository, push",
+      "git-pull-request": "process, network, repository, push",
+      prerequisites: "process",
+      template: "files",
+      "template-inline": "files",
+    })
+  })
+})
+
 describe("every credential block's suggests", () => {
   const SUGGESTING = CREDENTIAL_BLOCKS.flatMap((block) => {
     const suggests = block.suggests?.(Schema.decodeUnknownSync(block.props)({ title: "Sign in" }))

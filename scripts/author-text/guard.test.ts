@@ -850,7 +850,7 @@ describe("the window's contents and command palette, over a runbook that hides c
 const HAS_TO_DRAW: Readonly<Record<string, ReadonlyArray<string>>> = {
   Command: [...RUN_LABELS, OUTPUT_LABEL, ...PLAN_LABELS, "Command.runningMessage"],
   Check: [...RUN_LABELS, OUTPUT_LABEL, ...PLAN_LABELS, "Check.runningMessage", "Check.warnMessage"],
-  Finish: ["Finish.runningMessage", "Finish.warnMessage"],
+  Finish: ["Finish.title", "Finish.runningMessage", "Finish.warnMessage"],
   Prerequisites: [PATH_LABEL],
   GitClone: TABBED,
   GitPullRequest: TABBED,

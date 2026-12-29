@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import type { ReactNode } from "react"
+import type { ReactElement, ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { markedOneLine } from "@runbooks/core/document/invisible"
@@ -279,9 +279,10 @@ describe("GitClone's destination under Local Path", () => {
       readonly sessionFolder?: string | null
       readonly unresolved?: ReadonlyArray<string>
     } = {},
+    draw: (tree: ReactElement) => unknown = render,
   ) => {
     const sessionFolder = more.sessionFolder === undefined ? SESSION_FOLDER : more.sessionFolder
-    render(
+    draw(
       inTheApp(
         <GitCloneView
           status={status({ _tag: "Idle" })}
@@ -333,6 +334,10 @@ describe("GitClone's destination under Local Path", () => {
       expect(form(refused, "https://github.com/acme/infra.git")).toBeNull()
       cleanup()
     }
+    const { rerender } = render(<></>)
+    const url = "https://github.com/acme/infra.git"
+    expect(form("infra-live", url, {}, rerender)).not.toBeNull()
+    expect(form("../infra", url, {}, rerender)).toBeNull()
   })
 
   it("cuts the label and both tooltips at MAX_SHELL_WORD, however long Local Path is, and copies the whole path", async () => {
