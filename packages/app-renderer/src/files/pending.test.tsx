@@ -300,7 +300,7 @@ describe("the Pending tab", () => {
     )
   })
 
-  it("offers Use the template's for all with two held files, sending every held path, and says why the engine refused it", async () => {
+  it("offers Use the template's for all with two held files, sending every held path, and says why the engine refused it, while a file's own button sends that file only", async () => {
     const user = userEvent.setup()
     const refused = "main.tf isn't among the changes any more: the files changed since you looked."
     const { asked } = draw(
@@ -319,6 +319,10 @@ describe("the Pending tab", () => {
       { _tag: "AcceptNextFiles", nextFilesVersion: V1, files: ["main.tf", "b.tf"] },
     ])
     expect(within(group()).getByRole("alert").textContent).toBe(refused)
+    await user.click(within(entry("b.tf")).getByRole("button", { name: "Use the template's file" }))
+    expect(asked.slice(1)).toEqual([
+      { _tag: "AcceptNextFiles", nextFilesVersion: V1, files: ["b.tf"] },
+    ])
   })
 
   it("offers no Use the template's for all with one held file", () => {

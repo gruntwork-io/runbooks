@@ -63,6 +63,8 @@ it("edges a new file's card in green and a changed one's in amber, and scrolls t
   expect(utilitiesOf('.files-card[data-change="Added"]')).toContain("border-success")
   expect(utilitiesOf('.files-card[data-change="Modified"]')).toContain("border-warning")
   for (const selector of [
+    ".files-panel",
+    ".files-viewer",
     ".files-viewer-scroll",
     ".files-card",
     ".files-card > pre",

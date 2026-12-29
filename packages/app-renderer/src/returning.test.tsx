@@ -1042,6 +1042,37 @@ describe("a runbook drawn anew under a held reload's notice", () => {
     expect(globalThis.document.activeElement === typing).toBe(true)
     expect(scrollTop).toBe(0)
   })
+
+  it("keeps a form's own field and the focus in it", () => {
+    const documentAt = (hash: string) =>
+      Schema.decodeUnknownSync(DocumentView)({
+        hash,
+        tree: { type: "root", children: [at(0)] },
+        blocks: [{ ...BLOCKS[3], index: 0, id: "who", class: "form", effects: [] }],
+        warnings: [],
+      })
+    const owner = {
+      name: "owner",
+      type: "string",
+      description: { type: "root", children: [] },
+      required: true,
+      sensitive: false,
+      validations: [],
+      reviewed: false,
+      linkedDefault: false,
+      unresolved: [],
+    }
+    const who = viewOf("who", { class: "form", actions: ["setValues"], fields: [owner] })
+    const document = documentAt(HASH)
+    const change = open({
+      document,
+      live: { blocks: new Map([["who", who]]), document, trust: trusted, reloadHeld: HELD },
+    })
+    const typing = screen.getByRole("textbox")
+    typing.focus()
+    change({ reloadHeld: undefined, document: documentAt(`sha256:${"1".repeat(64)}`) })
+    expect(globalThis.document.activeElement === typing).toBe(true)
+  })
 })
 
 describe("two elements with one id", () => {

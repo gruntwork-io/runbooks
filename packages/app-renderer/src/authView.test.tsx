@@ -897,14 +897,16 @@ describe("the common auth view", () => {
       },
     )
 
-    it("shows each row's label, detail and reason on lines of their own, after the rows a select would add, and the picked row's label and detail when closed", async () => {
+    it("shows each row's label, detail and reason on lines of their own, after the rows a select would add, and the picked row's label and detail when closed, and signs in with a filled-in one the machine lacks", async () => {
       const user = userEvent.setup()
-      drawn({
+      const sent = drawn({
         _tag: "SignedOut",
         methods: [gcloud(DETAILED.slice(2), { configuration: "gone" })],
         defaultMethod: "gcloud",
       })
       expect(list().textContent).toBe("gone")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "gone" }])
       await user.click(list())
       expect(names()).toEqual([
         "gone",

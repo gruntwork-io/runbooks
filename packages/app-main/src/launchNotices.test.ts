@@ -59,8 +59,8 @@ describe("the launch notice main keeps", () => {
     expect(notice()).toBeNull()
   })
 
-  it("opens again what the dialog is about, though something else failed since, one retry at a time", () => {
-    const { notices, notice, queued } = setUp()
+  it("opens again what the dialog is about, though something else failed since, one retry at a time, and tells the window when the retry fails", () => {
+    const { notices, notice, queued, told } = setUp()
     notices.failed(launch("a"), failure("a"))
     notices.failed(launch("b"), failure("b"))
     notices.retry()
@@ -70,7 +70,9 @@ describe("the launch notice main keeps", () => {
     expect(notice()).toMatchObject({ retry: "running" })
     notices.failed(launch("c"), failure("c"))
     expect(notice()).toMatchObject({ name: "a", retry: "running" })
+    told()
     notices.failed(again[0]!, failure("a", { reason: { _tag: "Busy" } }))
+    expect(told()).toBe(1)
     expect(notice()).toMatchObject({ reason: { _tag: "Busy" }, retry: "offered" })
     notices.close()
     expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 2 })

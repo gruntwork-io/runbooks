@@ -340,26 +340,47 @@ describe("a block's frame", () => {
     )
   })
 
-  const credentialShown = (fields: Record<string, unknown>) =>
-    markupOf(
-      <FollowingContext
-        value={followingViews(
-          view("cloud", { _tag: "Done", outcome: "success" }, { class: "credential", ...fields }),
-        )}
-      >
-        <Markdown
-          document={{
-            tree: {
-              type: "root",
-              children: [{ type: "block", index: 0, children: [text("Sign in first.")] }],
-            },
-            blocks: [placed({ id: "cloud", class: "credential" })],
-          }}
-          runbook={RUNBOOK}
-          session={SESSION}
-        />
-      </FollowingContext>,
-    )
+  const credentialPage = (
+    fields: Record<string, unknown>,
+    status: Record<string, unknown> = { _tag: "Done", outcome: "success" },
+  ) => (
+    <FollowingContext
+      value={followingViews(view("cloud", status, { class: "credential", ...fields }))}
+    >
+      <Markdown
+        document={{
+          tree: {
+            type: "root",
+            children: [{ type: "block", index: 0, children: [text("Sign in first.")] }],
+          },
+          blocks: [placed({ id: "cloud", class: "credential" })],
+        }}
+        runbook={RUNBOOK}
+        session={SESSION}
+      />
+    </FollowingContext>
+  )
+  const credentialShown = (fields: Record<string, unknown>) => markupOf(credentialPage(fields))
+
+  it("keeps the host a person picks while the block looks for a login there", async () => {
+    const methods = [{ name: "pat", label: "Token", fields: [], defaults: {} }]
+    const level = { name: "host", label: "Host", chosen: "beforeSignIn" }
+    const options = ["a.example", "b.example"].map((name) => ({ id: name, name }))
+    const signedOut = {
+      credential: {
+        _tag: "SignedOut",
+        methods,
+        choices: [{ level, look: { label: "GitLab host" }, options }],
+      },
+      credentialActions: ["SignIn", "CheckAgain"],
+    }
+    const { rerender } = render(credentialPage(signedOut, { _tag: "Idle" }))
+    await userEvent.setup().selectOptions(screen.getByRole("combobox"), "b.example")
+    rerender(credentialPage({ credential: { _tag: "Detecting" } }, { _tag: "Running" }))
+    expect(screen.queryByRole("combobox")).toBeNull()
+    rerender(credentialPage(signedOut, { _tag: "Idle" }))
+    expect(screen.getByRole("option", { selected: true }).textContent).toBe("b.example")
+  })
 
   it("draws a credential block with the common auth view under its markdown, and its outputs, with no status line", () => {
     const ready = credentialShown({
@@ -571,6 +592,27 @@ describe("a block's frame", () => {
     )
     expect(shown).toContain('<p data-why="Disk full.">welcome true, intro false</p>')
     expect(asked).toEqual(["billing"])
+  })
+
+  it("tells a view that is drawn already why its hide was not kept", () => {
+    const Says: View<Schema.Json, Schema.Json, Schema.Json> = ({ hidden }) => (
+      <p data-testid="why">{hidden.notKept("billing")}</p>
+    )
+    const following = followingViews()
+    render(
+      <ViewsContext value={{ Example: Says }}>
+        <FollowingContext value={following}>
+          <Markdown
+            document={documentOf([placed({ class: "display", step: false, props: {} })])}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    expect(screen.getByTestId("why").textContent).toBe("")
+    inReact(() => following.notKept.keep("billing", "Disk full."))
+    expect(screen.getByTestId("why").textContent).toBe("Disk full.")
   })
 })
 
@@ -869,6 +911,7 @@ describe("a block's frame, as the engine has the block", () => {
     postcss.parse(css).walkRules(/\.block-bare(?![\w-])/, (rule) => {
       bare.push(...(rule.nodes ?? []).map(String))
     })
+    expect(bare.length).toBeGreaterThan(0)
     expect(bare.filter((declared) => !/^outline(-offset)?:/.test(declared))).toEqual([])
   })
 
@@ -3748,9 +3791,9 @@ describe("a task's default view", () => {
   })
 
   it("shows the outputs its latest run gave, each as text, and a hidden one as hidden", () => {
-    const shown = (outputs: Record<string, unknown>) =>
+    const shown = (outputs: Record<string, unknown>, outcome = "success") =>
       page(
-        followingViews(view("setup", { _tag: "Done", outcome: "success" }, { outputs })),
+        followingViews(view("setup", { _tag: "Done", outcome }, { outputs })),
         placed({ id: "setup" }),
       )
     const markup = shown({
@@ -3765,6 +3808,9 @@ describe("a task's default view", () => {
     ])
       expect(markup).toContain(part)
     expect(shown({})).not.toContain("Outputs")
+    expect(shown({ free: { _tag: "Shown", value: "4GB" } }, "warning")).toContain(
+      "<dt>free</dt><dd><span>4GB</span>",
+    )
   })
 
   const heldBy = (block: DocumentBlock, shown: BlockView) => {
@@ -3983,7 +4029,7 @@ describe("a task's default view", () => {
     expect(form(undefined, PASS, { findings: FOUND })).toBe(true)
   })
 
-  it("keeps the form folded and the run button away through a run started from there, its view given the findings it folded for, and gives the form and the run back when a run ends with a warning or fails", () => {
+  it("keeps the form folded and the run button away through a run started from there, its view given the findings it folded for, and gives the form and the run back when a run ends with a warning or fails, or the block starts over", () => {
     const FOUND = { path: "/work/s1/infra" }
     const live = makeLiveStore()
     const show = (status: Record<string, unknown>, more: Record<string, unknown> = {}) =>
@@ -4045,6 +4091,10 @@ describe("a task's default view", () => {
     expect(drawn()).toEqual({ form: true, run: true, cancel: false, given: undefined })
     show({ _tag: "Running" })
     expect(drawn()).toEqual({ form: true, run: true, cancel: true, given: undefined })
+    show({ _tag: "Done", outcome: "success" }, { findings: AGAIN })
+    expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: AGAIN })
+    show({ _tag: "Idle" })
+    expect(drawn()).toEqual({ form: true, run: true, cancel: false, given: undefined })
   })
 
   it("starts its outputs folded when its block folds them, and opens them from the bar", async () => {
@@ -6147,6 +6197,17 @@ describe("a double click on what a step offers", () => {
       </button>
     )
     expect(await press("Set", { _tag: "Idle" }, TASK, false, { Example: Sets })).toBe(true)
+  })
+
+  it("still counts after a value changed in a form's own field", async () => {
+    const regions = {
+      ...REGION,
+      name: "regions",
+      type: "list",
+      value: { _tag: "Shown", value: ["a"] },
+    }
+    const form = { class: "form", actions: ["setValues"], fields: [regions] }
+    expect(await press("Remove a", { _tag: "Idle" }, form)).toBe(true)
   })
 })
 

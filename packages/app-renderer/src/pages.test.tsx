@@ -283,6 +283,11 @@ describe("a runbook's pages", () => {
     ])
   })
 
+  it("keeps what stands under the bar within 2rem of it", () => {
+    const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
+    expect(Number(/\.page-bar \{[^}]*?\bmb-(\d+)\b/.exec(css)?.[1])).toBeLessThanOrEqual(8)
+  })
+
   it("names each page and where the focus goes by its place, and ‹ and › say where they go", async () => {
     const user = userEvent.setup()
     page()

@@ -79,7 +79,7 @@ describe("validateVariableValue", () => {
     ).toBeUndefined()
   })
 
-  it("enforces a regex, a length and a semver rule", () => {
+  it("enforces a regex, a length and a semver rule, and takes a right URL and a right alphanumeric value", () => {
     const code = {
       name: "code",
       required: true,
@@ -93,6 +93,10 @@ describe("validateVariableValue", () => {
       "Must be a valid semantic version (e.g., 1.2.3)",
     )
     expect(validateVariableValue(version, "v1.2.3")).toBeUndefined()
+    const link = { name: "link", validations: [{ kind: "url" as const }] }
+    const tag = { name: "tag", validations: [{ kind: "alphanumeric" as const }] }
+    expect(validateVariableValue(link, "https://example.com")).toBeUndefined()
+    expect(validateVariableValue(tag, "abc123")).toBeUndefined()
   })
 })
 

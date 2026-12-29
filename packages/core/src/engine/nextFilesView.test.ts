@@ -4452,7 +4452,7 @@ describe("auto-accept", () => {
       )
     })
 
-    it("keeps a person's edited file on their Keep, at a new version, refusing a file that isn't edited and a version since changed, and the keep holds through the person's next change", async () => {
+    it("keeps a person's edited file on their Keep, at a new version, refusing a file that isn't edited and a version since changed, and the keep holds through the person's next change and their Keep of another file", async () => {
       await withEngine(
         RUNBOOK_TEXT,
         Effect.gen(function* () {
@@ -4494,6 +4494,17 @@ describe("auto-accept", () => {
               undefined,
             ],
             "mine too\n",
+          ])
+          const last = yield* rb.rendered()
+          expect(yield* rb.keep(last.version, ["extra.txt"])).toEqual({ _tag: "Kept" })
+          expect(marks(yield* rb.rendered())).toEqual([
+            [
+              ["extra.txt", "changed", "kept"],
+              ["main.txt", "changed", "kept"],
+            ],
+            undefined,
+            2,
+            undefined,
           ])
         }),
         ON,

@@ -150,6 +150,9 @@ test.describe("GitAuth in the window", () => {
       blockOf(page, "untitled").getByLabel("Configuration errors", { exact: true }),
     ).toContainText("<GitAuth> needs the `title` prop.")
     await expect(
+      blockOf(page, "untitled").getByLabel("Configuration errors", { exact: true }),
+    ).toBeVisible()
+    await expect(
       blockOf(page, "plain_http").getByLabel("Configuration errors", { exact: true }),
     ).toContainText(
       "it names http://gitlab.corp.example, a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true}",

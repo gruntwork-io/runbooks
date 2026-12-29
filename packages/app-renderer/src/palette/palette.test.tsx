@@ -1854,9 +1854,9 @@ describe("an Enter held down from the start on a row in view", () => {
 
 describe("Enter on a highlighted row that is out of view", () => {
   it.each([
-    ["held, and not by its repeats", "{Enter>4}"],
-    ["pressed once", "{Enter}"],
-  ])("brings the row into view when %s, and runs it on a new press", async (_, press) => {
+    ["held with the row above the list, and not by its repeats", "{Enter>4}", 320],
+    ["pressed once with the row below the list", "{Enter}", 0],
+  ])("brings the row into view when %s, and runs it on a new press", async (_, press, from) => {
     const user = userEvent.setup()
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands, PUNCTUATED)
@@ -1866,7 +1866,7 @@ describe("Enter on a highlighted row that is out of view", () => {
     expect(highlighted()).toEqual([rowsOf("Navigate")[0]!])
     const list = screen.getByRole("listbox")
     const row = screen.getByRole("option", { selected: true })
-    Object.defineProperty(list, "scrollTop", { writable: true, value: 0 })
+    Object.defineProperty(list, "scrollTop", { writable: true, value: from })
     list.getBoundingClientRect = () => DOMRect.fromRect({ y: 0, height: 100 })
     row.getBoundingClientRect = () => DOMRect.fromRect({ y: 200 - list.scrollTop, height: 20 })
     row.scrollIntoView = () => {

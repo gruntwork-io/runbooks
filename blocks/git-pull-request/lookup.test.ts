@@ -348,6 +348,8 @@ const withLookups = <A>(
           yield* person.RunBlock({ session, block: blockId(name) })
           yield* person.WaitForBlock({ session, block: blockId(name), timeoutMillis: 10_000 })
         }
+        const script = yield* person.GetBlock({ session, block: blockId("script") })
+        expect(asTask(script).status).toEqual({ _tag: "Done", outcome: "success" })
         const signIn = (account: Account, block: Page) =>
           Effect.gen(function* () {
             yield* person.ActOnCredential({

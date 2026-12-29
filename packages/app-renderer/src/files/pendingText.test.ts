@@ -362,11 +362,12 @@ describe("the block's notice under its buttons", () => {
       text: "Kept 2 files you changed, as Always use mine says.",
       action: "changed",
     })
-    expect(noticeOf(nextOf([{ edited: "changed", state: "kept" }]), "template")).toEqual({
-      tone: "kept",
-      text: "Kept 1 file you changed.",
-      action: "changed",
-    })
+    for (const choice of ["template", "ask"] as const)
+      expect(noticeOf(nextOf([{ edited: "changed", state: "kept" }]), choice)).toEqual({
+        tone: "kept",
+        text: "Kept 1 file you changed.",
+        action: "changed",
+      })
   })
 
   it("says nothing while auto-accept is about to write the changes", () => {
