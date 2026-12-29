@@ -21,19 +21,9 @@ const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
 const LAUNCH = [
   "# Launch a service",
   "Steps to put the service in production.",
-  chapter(
-    "Before you start",
-    lines("the laptop", 40),
-    '<Command id="ticks" title="Ticks" command="for i in $(seq 10); do echo tick $i; sleep 1; done" />',
-    lines("access", 10),
-  ),
-  chapter(
-    "Build",
-    "The staging build.",
-    "<details><summary>More</summary>\n\nIn a closed part: the spare key.\n\n</details>",
-    lines("building", 20),
-  ),
-  chapter("Test", "A kettle of tests.", lines("testing", 30), "Then staging again."),
+  chapter("Before you start", lines("the laptop", 40), lines("access", 10)),
+  chapter("Build", "The staging build.", lines("building", 20)),
+  chapter("Test", lines("testing", 30), "Then staging again."),
   chapter(
     "Prepare for production",
     lines("preparing", 30),

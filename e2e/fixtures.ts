@@ -745,7 +745,7 @@ export const writtenNamed = (userData: string, name: string): string[] =>
     file.startsWith(path.join("v1", "sessions", "dirs") + path.sep),
   )
 
-/** The window shows a new width or panel before the file has it: wait for it here before the app closes. */
+/** The window shows a new width before the file has it: wait for it here before the app closes. */
 export const savedSetting = (userDataDir: string, setting: string): unknown => {
   const file = path.join(userDataDir, "settings.json")
   return fs.existsSync(file)

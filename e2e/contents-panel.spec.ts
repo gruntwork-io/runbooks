@@ -25,8 +25,6 @@ const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
 const command = (id: string, title: string, script = "true") =>
   `<Command id="${id}" title="${title}" command='${script}' />`
 
-const WRITES = 'echo made > "$GENERATED_FILES/late.txt"'
-
 const LAUNCHING = [
   "# Launching",
   chapter("Look around", command("look", "Look at what runs")),
@@ -35,7 +33,6 @@ const LAUNCHING = [
     "## Manifests",
     lines("building", 30),
     '<Template id="app" path="templates/app" />',
-    command("late", "Write a file later", `sleep 3; ${WRITES}`),
     command("more", "Write another file", `echo more > "$GENERATED_FILES/more.txt"`),
     lines("after the manifests", 30),
   ),
