@@ -17,11 +17,12 @@ work="$(mktemp -d)"
 terminals=()
 sessions=()
 
-# The app's main processes: the app's path among the arguments, and no --type=.
+# The app's main processes: the app's path among the arguments, no --type=, and this script's own
+# process namespace, since a process of a container beside this script can name the path too.
 app_pids() {
-  ps -eo pid=,args= | awk -v app="$app" '
-    / --type=/ { next }
-    { for (i = 2; i <= NF; i++) if ($i == app) { print $1; next } }'
+  ps -eo pid=,pidns=,args= | awk -v app="$app" -v own="$own_pidns" '
+    $2 != own || / --type=/ { next }
+    { for (i = 3; i <= NF; i++) if ($i == app) { print $1; next } }'
 }
 
 column_of() {
@@ -87,6 +88,8 @@ open_terminal() { # name
 type_line() { printf '%s\n' "$1" >&"$typing"; }
 marker='printf "PROMPT-%s\n" BACK'
 
+own_pidns="$(column_of pidns $$)"
+[[ "$own_pidns" =~ ^[0-9]+$ ]] || fail "ps shows no process namespace for this script, so it can't tell the app from a container's process"
 [ -z "$(app_pids)" ] || fail "Runbooks already runs, which would take the launch over"
 
 open_terminal first
