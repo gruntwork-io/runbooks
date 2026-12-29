@@ -301,7 +301,7 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
                   path: file.runbookFolder,
                   files: Option.some(
                     new Map([
-                      ["helper.sh", { bytes: new Uint8Array(), mode: PermissionBits.make(0o644) }],
+                      ["helper.sh", { bytes: new Uint8Array(), mode: PermissionBits.make(0o755) }],
                     ]),
                   ),
                   placeOf: () => undefined,
@@ -329,7 +329,7 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
   it.each<[string, (outside: string) => string]>([
     ["a relative climb", (outside) => `${"../".repeat(30)}${outside.slice(1)}`],
     ["an absolute path", (outside) => outside],
-  ])("writes nothing outside its own folder for a `path` that is %s", async (_what, path) => {
+  ])("starts its helper, writes nothing outside its folder: `path` is %s", async (_what, path) => {
     const root = nodeFs.realpathSync(nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "script-out-")))
     const runbookFolder = nodePath.join(root, "runbook")
     const outside = nodePath.join(root, "outside.sh")
@@ -338,7 +338,7 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
     nodeFs.chmodSync(outside, 0o754)
     try {
       const result = await runLive(
-        'echo "$0"; echo "$RUNBOOK_SOURCE_FILES"',
+        'echo "$0"; echo "$RUNBOOK_SOURCE_FILES"; "$RUNBOOK_SOURCE_FILES/helper.sh"',
         {},
         { path: path(outside), runbookFolder },
       )
@@ -440,6 +440,11 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
       "[WARN]  step 2 slow",
       "[INFO]  two words",
     ])
+  })
+
+  it("shows a line written straight to a level's log file with that level", async () => {
+    const result = await runLive('echo "no helper" >>"$RUNBOOK_WARN_LOG"')
+    expect(logLines(result.stderr)).toEqual(["[WARN]  no helper"])
   })
 
   it("log_debug is silent when DEBUG is unset", async () => {
