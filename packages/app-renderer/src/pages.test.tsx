@@ -716,6 +716,12 @@ describe("a runbook's pages", () => {
     label: "1",
     children,
   })
+  const unseen = (identifier: string): TreeNode => ({
+    type: "footnoteDefinition",
+    identifier,
+    label: identifier,
+    children: [p(text("Unseen."))],
+  })
   const hiding = (index: number, step: boolean) => ({
     ...task(index, step ? "end" : "gone", step ? {} : { class: "display", step: false, props: {} }),
     tag: "Hides",
@@ -739,11 +745,16 @@ describe("a runbook's pages", () => {
           heading("Check it"),
           p({ type: "footnoteReference", identifier: "1", label: "1" }),
           note("footnoteDefinition", p(text("The footnote."))),
-          at(1, heading("What to do next")),
+          at(1, heading("What to do next"), unseen("2")),
           at(2, heading("Inside broken")),
         ),
         at(3, p(...links)),
-        at(4, heading("Check it"), heading("Rollback plan"), at(5, heading("A closed note"))),
+        at(
+          4,
+          heading("Check it"),
+          heading("Rollback plan"),
+          at(5, heading("A closed note"), unseen("3")),
+        ),
         at(6, ...added.map((_, index) => at(LINKING.length + index))),
       ],
       [...LINKING, ...added],
@@ -776,6 +787,8 @@ describe("a runbook's pages", () => {
     ["a heading its step does not draw", "#what-to-do-next", ONE, "runbook-block-end"],
     ["a step that cannot run", "#inside-broken", ONE, "runbook-block-broken"],
     ["a heading no view draws", "#a-closed-note", THIRD, THIRD],
+    ["a footnote its step does not draw", "#user-content-fn-2", ONE, "runbook-block-end"],
+    ["a footnote no view draws", "#user-content-fn-3", THIRD, THIRD],
   ])(
     "lands a link to %s in its chapter, with the focus there",
     async (name, url, shownPart, focus) => {
