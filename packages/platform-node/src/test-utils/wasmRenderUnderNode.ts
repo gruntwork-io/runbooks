@@ -28,6 +28,7 @@ const render = (source: string) =>
 const first = await render(template!)
 const say = (value: object) => writeSync(1, `${JSON.stringify(value)}\n`)
 say(first)
+if (firstThreadEnded === undefined) throw new Error("No thread was seen in the first render.")
 // A thread that never ends leaves this unsettled, and Node then exits with code 13.
 await firstThreadEnded
 say(await render('still {{ "renders" }}'))

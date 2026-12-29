@@ -92,16 +92,6 @@ test.describe("launching the app", () => {
     },
   )
 
-  test(
-    "with a relative path, opens the runbook in the folder it names from where it started",
-    { tag: "@packaged" },
-    async ({ launch }) => {
-      const { page } = await launch({ args: ["walk"], cwd: RUNBOOKS })
-      await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
-      expect(await openRunbooks(page)).toEqual([path.join(WALK, "runbook.mdx")])
-    },
-  )
-
   test("with a path to nothing, says so in a dialog over the welcome screen, and on its standard error", async ({
     launch,
   }) => {

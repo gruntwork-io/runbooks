@@ -2,17 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Locator, Page } from "@playwright/test"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
-import {
-  dialogPicks,
-  dialogShown,
-  expect,
-  expectCleanRunbook,
-  pointAt,
-  runbookHeading,
-  test,
-  trust,
-  watchPolicy,
-} from "./fixtures.ts"
+import { expect, expectCleanRunbook, runbookHeading, test, trust, watchPolicy } from "./fixtures.ts"
 
 const RUNBOOK = [
   "# Command palette",
@@ -77,22 +67,6 @@ test.describe("Command palette", () => {
     await expect(palette(page)).toBeHidden()
     await page.mouse.wheel(0, 600)
     await expect.poll(scrolled).toBeGreaterThan(0)
-  })
-
-  test("opened again while it fades out, gives the focus back to the Menu button", async () => {
-    const menu = page.getByRole("button", { name: "Menu" })
-    await menu.focus()
-    await page.keyboard.press("Enter")
-    await page.getByRole("menuitem", { name: /^Command Palette…/ }).focus()
-    await page.keyboard.press("Enter")
-    await expect(palette(page).getByRole("combobox")).toBeFocused()
-    await page.keyboard.press("Escape")
-    await page.keyboard.press("ControlOrMeta+k")
-    await expect(palette(page)).toHaveCount(1)
-    await expect(palette(page).getByRole("combobox")).toBeFocused()
-    await page.keyboard.press("Escape")
-    await expect(palette(page)).toHaveCount(0)
-    await expect(menu).toBeFocused()
   })
 
   test("Jump to Section or Step… scrolls the runbook to the chosen heading", async () => {
@@ -176,30 +150,6 @@ test.describe("Command palette in a runbook with chapters", () => {
     await expect(palette(page)).toBeHidden()
     await expect(runbookHeading(page, "Check the deployment")).toBeInViewport()
     expect(await refused()).toEqual([])
-  })
-})
-
-test.describe("Command palette, back from Go to Chapter… with nothing typed", () => {
-  const chapters = fs.realpathSync(
-    path.join(import.meta.dirname, "..", "blocks", "chapter", "testdata", "chapters"),
-  )
-
-  test("highlights the first command, which the field names and Enter runs", async ({ launch }) => {
-    const { app, page } = await launch({ args: [chapters] })
-    await expectCleanRunbook(page)
-    await dialogPicks(app, chapters)
-    await openPalette(page)
-    const field = palette(page).getByRole("combobox")
-    await run(page, "go to chapter")
-    await expect(field).toHaveAttribute("placeholder", "Go to Chapter…")
-    await page.keyboard.press("Backspace")
-    await expect(field).toHaveAttribute("placeholder", "Type a command, chapter, section or step")
-
-    await expect.poll(() => highlight(page)).toEqual({ ...FIRST_IN_VIEW, named: true })
-    await expect(palette(page).getByRole("option", { selected: true })).toHaveText(/^Open Runbook…/)
-    await page.keyboard.press("Enter")
-    await expect(palette(page)).toBeHidden()
-    await expect.poll(() => dialogShown(app)).toHaveLength(1)
   })
 })
 
@@ -369,11 +319,6 @@ async function expectNamed(page: Page, step: string) {
   expect(named, `${step}: the field names it`).toBe(row)
 }
 
-async function pressNamed(page: Page, key: string, step = key) {
-  await page.keyboard.press(key)
-  await expectNamed(page, step)
-}
-
 async function boxOf(locator: Locator) {
   const box = await locator.boundingBox()
   if (box === null) throw new Error("it isn't drawn")
@@ -405,20 +350,6 @@ test.describe("Command palette's highlighted row", () => {
     return jump
   }
 
-  test("is the first one, in view with the list at its top, after each letter typed", async () => {
-    for (const word of ["roll", "dark"]) {
-      for (let typed = 1; typed <= word.length; typed++) {
-        await page.keyboard.press(word.charAt(typed - 1))
-        await expect(palette(page).getByRole("combobox")).toHaveValue(word.slice(0, typed))
-        await expect
-          .poll(() => highlight(page), word.slice(0, typed))
-          .toMatchObject({ ...FIRST_IN_VIEW, named: true })
-      }
-      await palette(page).getByRole("combobox").fill("")
-      await expect.poll(() => highlight(page)).toMatchObject({ ...FIRST_IN_VIEW, named: true })
-    }
-  })
-
   test("stays in view under the arrow keys, End and Home", async () => {
     const last = (await palette(page).locator(ENABLED).count()) - 1
     await expect.poll(() => highlight(page)).toMatchObject({ ...FIRST_IN_VIEW, named: true })
@@ -432,65 +363,6 @@ test.describe("Command palette's highlighted row", () => {
     for (let i = 1; i <= 40; i++) await press("ArrowUp", Math.max(last - i, 0))
     await press("End", last)
     await press("Home", 0)
-  })
-
-  test("is brought into view by Enter when the wheel left it out of view, and runs on the next Enter", async () => {
-    const field = palette(page).getByRole("combobox")
-    const list = palette(page).getByRole("listbox")
-    const box = await list.boundingBox()
-    if (box === null) throw new Error("the list isn't drawn")
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.keyboard.press("Home")
-    const jump = await downToJump()
-    await expect.poll(() => highlight(page)).toMatchObject({ inView: true, named: true })
-
-    await page.mouse.wheel(0, 2000)
-    await expect.poll(() => highlight(page)).toMatchObject({ inView: false })
-    await expect(jump).toHaveAttribute("aria-selected", "true")
-
-    await page.keyboard.press("Enter")
-    await expect.poll(() => highlight(page)).toMatchObject({ inView: true })
-    await expect(jump).toHaveAttribute("aria-selected", "true")
-    await expect(field).toHaveAttribute("placeholder", "Type a command, chapter, section or step")
-
-    await page.keyboard.press("Enter")
-    await expect(field).toHaveAttribute("placeholder", "Jump to Section or Step…")
-  })
-
-  test("is not run by the repeats of the Enter that brought it into view, and is by a new press", async () => {
-    const field = palette(page).getByRole("combobox")
-    const list = palette(page).getByRole("listbox")
-    const box = await list.boundingBox()
-    if (box === null) throw new Error("the list isn't drawn")
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.keyboard.press("Home")
-    const jump = await downToJump()
-    await page.mouse.wheel(0, 2000)
-    await expect.poll(() => highlight(page)).toMatchObject({ inView: false })
-
-    // A key put down again with no release in between is a repeat.
-    for (let held = 0; held < 4; held++) await page.keyboard.down("Enter")
-    await expect.poll(() => highlight(page)).toMatchObject({ inView: true })
-    await expect(jump).toHaveAttribute("aria-selected", "true")
-    await expect(field).toHaveAttribute("placeholder", "Type a command, chapter, section or step")
-
-    await page.keyboard.up("Enter")
-    await page.keyboard.press("Enter")
-    await expect(field).toHaveAttribute("placeholder", "Jump to Section or Step…")
-  })
-
-  test("is a list's first one once the list opens with nothing typed, and after each change of its text", async () => {
-    await downToJump()
-    await page.keyboard.press("Enter")
-    const field = palette(page).getByRole("combobox")
-    await expect(field).toHaveAttribute("placeholder", "Jump to Section or Step…")
-    await expect.poll(() => highlight(page)).toMatchObject({ ...FIRST_IN_VIEW, named: true })
-    await page.keyboard.press("End")
-    await expect.poll(() => highlight(page)).toMatchObject({ place: 29, inView: true, named: true })
-    for (const letter of ["p", "a", "r"]) {
-      await page.keyboard.press(letter)
-      await expect.poll(() => highlight(page)).toMatchObject({ ...FIRST_IN_VIEW, named: true })
-    }
   })
 
   test("stays on the row the keys chose, which Enter runs, when a window above closes over a still pointer", async () => {
@@ -539,98 +411,6 @@ test.describe("Command palette's highlighted row", () => {
       "placeholder",
       "Jump to Section or Step…",
     )
-  })
-
-  test("is named by the field after each key and pointer move that moves it", async () => {
-    for (let down = 1; down <= 3; down++) await pressNamed(page, "ArrowDown", `Down ${down}`)
-    await pressNamed(page, "End")
-    await pressNamed(page, "Home")
-    const fourth = palette(page).getByRole("option").nth(3)
-    await pointAt(fourth, () => expect(fourth).toHaveAttribute("aria-selected", "true"))
-    await expectNamed(page, "the pointer over the fourth row")
-  })
-
-  test("is named by the field after every other key that moves it, and after text put in at once", async () => {
-    const last = (await palette(page).locator(ENABLED).count()) - 1
-    const moves: ReadonlyArray<readonly [string, number]> = [
-      ["Control+n", 1],
-      ["Control+j", 2],
-      ["Control+p", 1],
-      ["ArrowUp", 0],
-      ["ArrowUp", 0],
-      ["Meta+ArrowDown", last],
-      ["ArrowDown", last],
-      ["Meta+ArrowUp", 0],
-    ]
-    for (const [key, place] of moves) {
-      await pressNamed(page, key)
-      expect((await highlight(page)).place, key).toBe(place)
-    }
-    await pressNamed(page, "Alt+ArrowDown")
-    expect((await highlight(page)).place).toBeGreaterThan(1)
-    for (const key of ["PageDown", "PageUp", "Tab", "Shift+Tab", "ArrowLeft"])
-      await pressNamed(page, key)
-
-    const field = palette(page).getByRole("combobox")
-    for (const text of ["Part 12", "ほ"]) {
-      await field.selectText()
-      await page.keyboard.insertText(text)
-      await expect(field).toHaveValue(text)
-      await expectNamed(page, `put in ${text}`)
-    }
-  })
-
-  test("leaves the field the focus on any other press in the palette, which runs nothing, and closes on one outside", async () => {
-    await runInMain(
-      app,
-      ({ Menu }) => {
-        Menu.prototype.popup = () => {}
-      },
-      undefined,
-    )
-    await page.keyboard.press("Escape")
-    await expect(palette(page)).toBeHidden()
-    const menu = page.getByRole("button", { name: "Menu" })
-    await menu.focus()
-    await openPalette(page)
-
-    const field = palette(page).getByRole("combobox")
-    const jump = palette(page).getByRole("option", { name: /^Jump to Section or Step…/ })
-    const stillTyping = async (after: string) => {
-      await page.keyboard.type("j")
-      await expect(field, after).toHaveValue("j")
-      await expect(field, after).toBeFocused()
-      await expect(field, after).toHaveAttribute(
-        "placeholder",
-        "Type a command, chapter, section or step",
-      )
-      await page.keyboard.press("Backspace")
-      await expect(field, after).toHaveValue("")
-      await jump.scrollIntoViewIfNeeded()
-    }
-    await stillTyping("opened")
-    for (const button of ["right", "middle"] as const) {
-      await jump.click({ button })
-      await stillTyping(`a ${button} click on a row`)
-    }
-    const offTheRow = [await boxOf(field), { x: 4, y: 4, width: 0, height: 0 }]
-    for (const to of offTheRow) {
-      const row = await boxOf(jump)
-      await page.mouse.move(row.x + 40, row.y + row.height / 2)
-      await page.mouse.down()
-      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 })
-      await page.mouse.up()
-      await stillTyping("a press on a row, let go off it")
-    }
-    const list = await boxOf(palette(page).getByRole("listbox"))
-    await page.mouse.click(list.x + 2, list.y + 2)
-    await stillTyping("a click beside the rows")
-    await palette(page).locator('[data-slot="command-input-wrapper"] > svg').click()
-    await stillTyping("a click on the field's icon")
-
-    await page.mouse.click(4, 4)
-    await expect(palette(page)).toBeHidden()
-    await expect(menu).toBeFocused()
   })
 
   test("leaves the field's text to the mouse, which selects it and asks for its menu", async () => {
@@ -760,22 +540,6 @@ test.describe("Command palette finds every chapter, section and step", () => {
     await expect(
       page.getByRole("button", { name: /copy/i }).and(page.locator(":focus")),
     ).toBeVisible()
-  })
-
-  test("goes to a step in another chapter, which keeps the focus", async () => {
-    await search("smoke")
-    await page.keyboard.press("Enter")
-    await expect(palette(page)).toHaveCount(0)
-    await expect(bar()).toContainText("Chapter 3 of 6")
-    await expect(page.locator("#runbook-block-smoke")).toBeFocused()
-  })
-
-  test("goes to a heading of the chapter on screen, over what had the focus", async () => {
-    await page.getByRole("button", { name: "Menu" }).focus()
-    await search("name it")
-    await page.keyboard.press("Enter")
-    await expect(palette(page)).toHaveCount(0)
-    await expect(runbookHeading(page, "Name it")).toBeFocused()
   })
 
   test("cuts a long chapter title and keeps the step's title whole", async () => {

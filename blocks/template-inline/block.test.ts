@@ -1475,7 +1475,7 @@ describe("TemplateInline's instruction", () => {
         '<Clone id="infra" url="https://example.com/infra.git" />',
       ].join("\n\n"),
       (s) => Effect.map(s.view("gen"), (view) => asTask(view).instruction),
-      { trust: false },
+      { trust: false, settings: { instructionMode: true } },
     )
     expect(instruction).toEqual([
       expect.objectContaining({

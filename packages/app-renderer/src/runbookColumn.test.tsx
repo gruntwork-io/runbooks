@@ -210,6 +210,13 @@ describe("the page's scroll as what stands above it gets taller or lower", () =>
     expect(column.scrolled()).toBe(0)
   })
 
+  it("leaves a place come back to where it is as its notice comes with it, before the browser told of a scroll", () => {
+    const column = setUp()
+    column.page().scrollTop = 300
+    column.show(40)
+    expect(column.scrolled()).toBe(300)
+  })
+
   it("goes by the scroll from before, where the browser clamped it at the page's end", async () => {
     const column = setUp()
     await openFind()

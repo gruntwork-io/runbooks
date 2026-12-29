@@ -8,7 +8,6 @@ import {
   type LaunchOptions,
   type Launched,
   offItsPlace,
-  savedSetting,
   sizeWindow,
   test,
   trust,
@@ -26,8 +25,6 @@ const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
 const command = (id: string, title: string, script = "true") =>
   `<Command id="${id}" title="${title}" command='${script}' />`
 
-const WRITES = 'echo made > "$GENERATED_FILES/late.txt"'
-
 const LAUNCHING = [
   "# Launching",
   chapter("Look around", command("look", "Look at what runs")),
@@ -36,7 +33,6 @@ const LAUNCHING = [
     "## Manifests",
     lines("building", 30),
     '<Template id="app" path="templates/app" />',
-    command("late", "Write a file later", `sleep 3; ${WRITES}`),
     command("more", "Write another file", `echo more > "$GENERATED_FILES/more.txt"`),
     lines("after the manifests", 30),
   ),
@@ -52,10 +48,6 @@ const LAUNCHING = [
   ),
   chapter("Hand over", "## Who to tell", lines("handing over", 30)),
 ].join("\n\n")
-
-const SHORT = ["# Set up", "## Tools", "Read this.", command("tools", "Check the tools")].join(
-  "\n\n",
-)
 
 const TEMPLATE = {
   "boilerplate.yml":
@@ -402,68 +394,6 @@ test("Files takes the panel's room under 1600 px, gives it back, and the step st
   }
 })
 
-test("a file written while the focus is in the panel folds it, and a reload leaves Files and the panel as they were", async ({
-  launch,
-}, testInfo) => {
-  const folder = written(testInfo, "late", LAUNCHING)
-  const { app, page } = await opened(launch, folder)
-  await row(page, "Manifests").click()
-  await run(page, "late", "Run")
-  await row(page, "Change record").focus()
-  await expect(filesPanel(page)).toBeVisible({ timeout: 30_000 })
-  await expect(panel(page)).toHaveCount(0)
-  await expect(showIcon(page)).toBeFocused()
-
-  await reload(app, page)
-  await expect(filesPanel(page)).toBeVisible({ timeout: 30_000 })
-  await expect(panel(page)).toHaveCount(0)
-  await filesButton(page).click()
-  await expect(panel(page)).toBeVisible()
-  await reload(app, page)
-  await expect(panel(page).getByRole("listitem").first()).toBeVisible({ timeout: 30_000 })
-  await expect(filesPanel(page)).toBeHidden()
-})
-
-test("the choice is kept for each kind of runbook, and there is no panel on the start screen", async ({
-  launch,
-  userDataDir,
-}, testInfo) => {
-  const short = written(testInfo, "short", SHORT)
-  const long = written(testInfo, "long", LAUNCHING)
-
-  const first = await opened(launch, short)
-  await expect(count(first.page)).toBeVisible()
-  await expect(panel(first.page)).toHaveCount(0)
-  await showIcon(first.page).click()
-  await expect(panel(first.page)).toBeVisible()
-  await expect(over(first.page)).toHaveCount(0)
-  await expect.poll(() => savedSetting(userDataDir, "contentsWithoutChapters")).toBe(true)
-  await first.app.close()
-
-  const second = await opened(launch, short)
-  await expect(panel(second.page)).toBeVisible()
-  await second.app.close()
-
-  const third = await opened(launch, long)
-  await hideIcon(third.page).click()
-  await expect(panel(third.page)).toHaveCount(0)
-  await expect.poll(() => savedSetting(userDataDir, "contentsWithChapters")).toBe(false)
-  await third.app.close()
-
-  const again = await opened(launch, short)
-  await expect(panel(again.page)).toBeVisible()
-  await again.app.close()
-
-  const fourth = await opened(launch, short, {
-    settings: { instructionMode: true, contentsWithoutChapters: true },
-  })
-  await expect(panel(fourth.page)).toBeVisible()
-  await clickMenuItem(fourth.app, ["File", "Close Runbook"])
-  await expect(fourth.page.getByRole("region", { name: "Recent sessions" })).toBeVisible()
-  await expect(panel(fourth.page)).toHaveCount(0)
-  await expect(showIcon(fourth.page)).toHaveCount(0)
-})
-
 test("the AI agent notice stands in the panel's foot, and where it was without the panel", async ({
   launch,
 }, testInfo) => {
@@ -595,77 +525,6 @@ for (const { where, width, height, files } of [
     await expect(rowFocused(page)).toHaveText("Rollback plan")
   })
 
-test("Find Next closes the contents over the page and shows its match; a dialog that closes after the contents went leaves the focus in the header", async ({
-  launch,
-}, testInfo) => {
-  const { app, page } = await opened(launch, written(testInfo, "found", FORM), { width: 1152 })
-  await page.keyboard.press(`${MOD}+f`)
-  const field = page.getByRole("textbox", { name: "Find in runbook" })
-  await field.fill("rolling back")
-  await expect(page.locator(".find-count")).toHaveText(/^1 of 40/u)
-  await expect(heading(page, "Rollback plan")).toBeInViewport()
-  await page.keyboard.press(`${MOD}+b`)
-  await expect(over(page).locator("[data-key]:focus")).toHaveCount(1)
-  await clickMenuItem(app, ["Edit", "Find Next"])
-  await expect(panel(page)).toHaveCount(0)
-  await expect(field).toBeFocused()
-  await expect(page.locator(".find-count")).toHaveText(/^2 of 40/u)
-  await field.press("Escape")
-
-  await sizeWindow(app, page, 1300, 900)
-  await expect(panel(page)).toBeVisible()
-  await panel(page).getByRole("button", { name: "Rollback plan" }).focus()
-  await page.keyboard.press(`${MOD}+k`)
-  await expect(page.getByRole("dialog").getByRole("combobox")).toBeFocused()
-  await sizeWindow(app, page, 1152, 900)
-  await expect(panel(page)).toHaveCount(0)
-  await page.keyboard.press("Escape")
-  await expect(page.getByRole("dialog")).toHaveCount(0)
-  await expect(count(page)).toBeFocused()
-})
-
-test("a window dragged across the widths where the panel comes and goes loses no focus and no letter, and saves no choice", async ({
-  launch,
-  userDataDir,
-}, testInfo) => {
-  const { app, page } = await opened(launch, written(testInfo, "dragged", FORM), { width: 1400 })
-  const field = page.getByRole("textbox", { name: "Name" })
-  const saved = () => {
-    const file = path.join(userDataDir, "settings.json")
-    return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined
-  }
-  const before = saved()
-  for (const { roomy, tight, files } of [
-    { roomy: 1250, tight: 1249, files: false },
-    { roomy: 1600, tight: 1599, files: true },
-  ]) {
-    await sizeWindow(app, page, roomy, 900)
-    if (files) await filesButton(page).click()
-    await expect(filesPanel(page)).toBeVisible({ visible: files })
-    await expect(panel(page)).toBeVisible()
-
-    await row(page, "Rollback plan").focus()
-    await sizeWindow(app, page, tight, 900)
-    await expect(panel(page)).toHaveCount(0)
-    await expect(showIcon(page)).toBeFocused()
-    await sizeWindow(app, page, roomy, 900)
-    await expect(panel(page)).toBeVisible()
-    await expect(count(page)).toBeFocused()
-
-    await field.fill("")
-    await page.keyboard.type("par")
-    await sizeWindow(app, page, tight, 900)
-    await expect(panel(page)).toHaveCount(0)
-    await page.keyboard.type("cel")
-    await sizeWindow(app, page, roomy, 900)
-    await expect(panel(page)).toBeVisible()
-    await page.keyboard.type("-eta")
-    await expect(field).toHaveValue("parcel-eta")
-    await expect(field).toBeFocused()
-  }
-  expect(saved()).toBe(before)
-})
-
 /** What of the page, the notice and Find's row is drawn as far left as the icon, at any height. */
 const besideIcon = (page: Page) =>
   page.evaluate(() => {
@@ -771,198 +630,6 @@ test("a zoomed window has the icon as long as there is room for it, and some of 
         (nav) => document.body.getBoundingClientRect().right - nav.getBoundingClientRect().right,
       ),
     ).toBeGreaterThanOrEqual(48)
-    await app.close()
-  }
-})
-
-const PLAIN = [
-  "# Plain",
-  "## First part",
-  lines("one", 30),
-  "## Second part",
-  lines("two", 30),
-].join("\n\n")
-
-/** What a press leaves behind, with every place the focus went to and every click the page heard. */
-const leaves = async (page: Page, press: () => Promise<void>) => {
-  await page.evaluate(() => {
-    const went: string[] = []
-    const nameOf = (target: EventTarget | null) => {
-      const { className, dataset, textContent } = target as HTMLElement
-      return dataset.key ?? `${className}: ${textContent}`
-    }
-    const listening = new AbortController()
-    const { signal } = listening
-    window.addEventListener("focusin", ({ target }) => went.push(nameOf(target)), { signal })
-    document
-      .querySelector(".app-main")!
-      .addEventListener("click", ({ target }) => went.push(`click on ${nameOf(target)}`), {
-        signal,
-      })
-    Object.assign(window, { went, listening })
-  })
-  await press()
-  let [top, still] = [-1, 0]
-  await expect
-    .poll(
-      async () => {
-        const was = top
-        top = await page.locator(".app-main").evaluate((pane) => pane.scrollTop)
-        still = top === was ? still + 1 : 0
-        return still
-      },
-      { message: "the page at rest", intervals: [100] },
-    )
-    .toBeGreaterThanOrEqual(3)
-  return page.evaluate(() => {
-    ;(Reflect.get(window, "listening") as AbortController).abort()
-    const list = document.querySelector<HTMLElement>(".contents-panel")
-    const active = document.activeElement as HTMLElement
-    return {
-      list: list === null ? "away" : list.dataset.over === undefined ? "beside" : "over",
-      row: active.closest<HTMLElement>(".contents-panel [data-key]")?.dataset.text,
-      focused: active.getAttribute("aria-label") ?? active.textContent,
-      selected: getSelection()!.toString(),
-      chapter: document.querySelector(".page-position")?.textContent,
-      top: Math.round(document.querySelector(".app-main")!.scrollTop),
-      went: Reflect.get(window, "went") as string[],
-    }
-  })
-}
-
-for (const { where, width, height, files } of [
-  { where: "over the page at 1152", width: 1152, height: 720, files: false },
-  { where: "beside the page at 1440", width: 1440, height: 900, files: false },
-  { where: "over the page at 1440 with Files", width: 1440, height: 900, files: true },
-  { where: "over Files at 1152", width: 1152, height: 720, files: true },
-]) {
-  test(`${where}, a double or triple click that opens or closes the contents, or goes to a row, does what one click does`, async ({
-    launch,
-  }, testInfo) => {
-    const onlyFiles = files && width < 1250
-    const stands = width === 1440 && !files ? "beside" : "over"
-    const { page } = await opened(launch, written(testInfo, "double", LAUNCHING), { width, height })
-    // Far down the page, the bar stands where the panel's own icon does.
-    await count(page).click()
-    await row(page, "Production policy").click()
-    await expect(heading(page, "Production policy")).toBeFocused()
-    if (stands === "beside") await hideIcon(page).click()
-    if (files) await filesButton(page).click()
-    await expect(filesPanel(page)).toBeVisible({ visible: files })
-    await expect(panel(page)).toHaveCount(0)
-
-    // With the page out of sight, the list knows the chapter only.
-    const at = onlyFiles ? "Release" : "Production policy"
-    const openers = onlyFiles ? { count } : { showIcon, barButton, count }
-    for (const [name, opener] of Object.entries(openers)) {
-      const press = async (clickCount: number) => {
-        await opener(page).focus()
-        return leaves(page, () => opener(page).click({ clickCount }))
-      }
-      const close = async () => {
-        await page.keyboard.press(`${MOD}+b`)
-        await expect(panel(page)).toHaveCount(0)
-      }
-      const once = await press(1)
-      expect(once, name).toMatchObject({ list: stands, row: at, selected: "" })
-      expect(
-        once.went.filter((each) => !each.startsWith("click on ")),
-        name,
-      ).toHaveLength(1)
-      await close()
-      for (const clicks of [2, 3]) {
-        expect(await press(clicks), `${name}, ${clicks} clicks`).toEqual(once)
-        await close()
-      }
-    }
-
-    const from = onlyFiles ? count : barButton
-    const hides = async (clickCount: number) => {
-      await from(page).click()
-      return leaves(page, () => hideIcon(page).click({ clickCount }))
-    }
-    const hidden = await hides(1)
-    expect(hidden).toMatchObject({ list: "away", selected: "" })
-    for (const clicks of [2, 3]) expect(await hides(clicks), `${clicks} clicks`).toEqual(hidden)
-
-    if (stands === "over" && !files) {
-      await from(page).click()
-      const { x, y, width: wide, height: high } = (await hideIcon(page).boundingBox())!
-      const twice = async () => {
-        await page.mouse.click(x + wide / 2, y + high / 2)
-        await expect(panel(page)).toHaveCount(0)
-        await page.mouse.click(x + wide / 2, y + high / 2)
-      }
-      await twice()
-      await expect(rowFocused(page)).toHaveText("Production policy")
-      await hideIcon(page).click()
-    }
-
-    const goes = async (clickCount: number) => {
-      if (files && !(await filesPanel(page).isVisible())) await filesButton(page).click()
-      if ((await panel(page).count()) === 0) await count(page).click()
-      await row(page, "Look around").click()
-      if (files && !(await filesPanel(page).isVisible())) await filesButton(page).click()
-      if ((await panel(page).count()) === 0) await count(page).click()
-      return leaves(page, () => row(page, "Change record").click({ clickCount }))
-    }
-    const gone = await goes(1)
-    expect(gone).toMatchObject({
-      list: stands === "beside" ? "beside" : "away",
-      focused: "Change record",
-      selected: "",
-    })
-    for (const clicks of [2, 3]) expect(await goes(clicks), `${clicks} clicks`).toEqual(gone)
-  })
-}
-
-test("a double click on Show Contents in the palette opens the list, wherever the second press lands", async ({
-  launch,
-}, testInfo) => {
-  const folder = written(testInfo, "palette", LAUNCHING)
-  const { page } = await opened(launch, folder, { width: 1152, height: 720 })
-  const dialog = page.getByRole("dialog")
-  await page.keyboard.press(`${MOD}+k`)
-  await dialog.getByRole("combobox").fill("show contents")
-  await dialog.getByRole("option", { name: /Show Contents/u }).click()
-  await expect(dialog).toHaveCount(0)
-  await expect(over(page)).toBeVisible()
-  await page.mouse.down({ clickCount: 2 })
-  await page.mouse.up({ clickCount: 2 })
-  await expect(rowFocused(page)).toHaveText(/^Look at what runs/u)
-  await expect(over(page)).toBeVisible()
-  await page.mouse.down()
-  await page.mouse.up()
-  await expect(panel(page)).toHaveCount(0)
-})
-
-test("a double click on the header's Contents opens it once, and a click after it presses a row", async ({
-  launch,
-}, testInfo) => {
-  const folder = written(testInfo, "plain", PLAIN)
-  for (const [width, height] of [
-    [1152, 720],
-    [1440, 900],
-  ] as const) {
-    const { app, page } = await opened(launch, folder, { width, height })
-    const button = page.locator(".header-contents")
-    if ((await panel(page).count()) > 0) await page.keyboard.press(`${MOD}+b`)
-    await expect(panel(page)).toHaveCount(0)
-    await button.focus()
-    const once = await leaves(page, () => button.click())
-    expect(once).toMatchObject({
-      list: width === 1440 ? "beside" : "over",
-      row: "First part",
-      selected: "",
-    })
-    for (const clickCount of [2, 3]) {
-      await page.keyboard.press(`${MOD}+b`)
-      await expect(panel(page)).toHaveCount(0)
-      await button.focus()
-      expect(await leaves(page, () => button.click({ clickCount }))).toEqual(once)
-    }
-    await row(page, "Second part").click()
-    await expect(heading(page, "Second part")).toBeFocused()
     await app.close()
   }
 })

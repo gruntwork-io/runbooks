@@ -1,11 +1,11 @@
 # The kitchen sink as a frozen fixture.
 # Its tests run on a copy with baseline/behaviour-changes/kitchen-sink.patch
-# applied, as the baseline gate and e2e/kitchen-sink.spec.ts run it: the
-# patch gives verify-env its envFrom, pr-test the `repository` it now
-# requires, and merged-inputs-cmd outputs the test reads, and rewrites the
-# scripts it names. Unpatched, verify-env fails, verify-workdir fails (it
-# wants change-dir's cd to carry over into it), merged-inputs-cmd
-# publishes no output, and pr-test is a configuration error.
+# applied, as the baseline gate runs it: the patch gives verify-env its
+# envFrom, pr-test the `repository` it now requires, and merged-inputs-cmd
+# outputs the test reads, and rewrites the scripts it names. Unpatched,
+# verify-env fails, verify-workdir fails (it wants change-dir's cd to carry
+# over into it), merged-inputs-cmd publishes no output, and pr-test is a
+# configuration error.
 #
 # clone-test clones https://github.com/gruntwork-io/runbooks.git, which
 # the clone-and-pull-request test has git read as

@@ -99,16 +99,12 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "blocks/command/block.test.ts",
     "is refused before the session is trusted, having written and spawned nothing, and read only inside the runbook's folder, but for the home folder's real path, which it compares the folder with",
   ),
-  of(["Command"])(
-    ["resetRerun"],
-    "e2e/step-count.spec.ts",
-    "the header, Contents and the Sessions dialog give one count as steps show, fail, hide and start over",
-  ),
+  of(["Command"])(["resetRerun"], "e2e/links.spec.ts", "follow the parts as they show and hide"),
 
   of(["Inputs"])(
     ["resetRerun"],
-    "e2e/inputs.spec.ts",
-    "prefilled: a reader that has run says which form's changes hold its next run",
+    "blocks/inputs/block.test.ts",
+    "gives its readers its starting values until its first Submit, then each change, live, and after Undo Submit and a new Submit the changed value",
   ),
   of(["Inputs"])(
     ["trust"],
@@ -117,19 +113,14 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   ),
   of(["Inputs"])(
     ["reloadEdit"],
-    "e2e/saved-sessions.spec.ts",
-    "a value typed into a trusted runbook's form is back once the app closes and opens it again",
+    "blocks/inputs/block.test.ts",
+    "gives back what was typed and not submitted, once its session closes and opens again",
   ),
 
   of(["DirPicker"])(
     ["resetRerun"],
     "blocks/dir-picker/block.test.ts",
     "withdraws `PATH` once its path is cleared, and its readers wait again",
-  ),
-  of(["DirPicker"])(
-    ["trust"],
-    "e2e/dir-picker.spec.ts",
-    "root-dir: the dropdowns pick the Path, Submit gives PATH to the block that reads it, and Select takes PATH back",
   ),
 
   of(["Iframe"])(
@@ -149,7 +140,7 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   ),
 
   of(["Finish"])(
-    ["resetRerun"],
+    ["resetRerun", "reloadEdit"],
     "blocks/finish/block.test.ts",
     "without a final check, offers no Finish once done and refuses one, until a reset; with one, it runs again after a pass",
   ),
@@ -167,11 +158,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     ["formFeedsTask", "waits"],
     "blocks/finish/block.test.ts",
     "gives its final check a value from a form it names in inputsId, through its env, waiting for it to have one",
-  ),
-  of(["Finish"])(
-    ["reloadEdit"],
-    "e2e/finish.spec.ts",
-    "a warning leaves the session to resume when the runbook opens again; a clean pass finishes it, so the next open is a new session",
   ),
 
   of(["Prerequisites"])(
@@ -266,13 +252,14 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   ),
   of(["GitPullRequest"])(
     ["resetRerun"],
-    "e2e/git-pull-request.spec.ts",
-    "starts a rerun after a Cancel mid-run with a log of its own: none of the cancelled run's lines",
+    "blocks/git-pull-request/block.test.ts",
+    "starts a rerun after a cancel mid-run with a log of its own: none of the cancelled run's lines",
   ),
-  of(["GitLabMergeRequest"])(
+  of(["ShowWhen"])(["window"], "e2e/links.spec.ts", "follow the parts as they show and hide"),
+  of(["DirPicker", "Template", "GitLabMergeRequest", "GitHubPullRequest"])(
     ["window"],
-    "e2e/git-pull-request.spec.ts",
-    "names GitLabMergeRequest's form and button for a merge request",
+    "e2e/template-inline.spec.ts",
+    "renders each file once trusted, again as the form's values change, and writes one only on Generate",
   ),
 
   of(["AwsAuth"])(

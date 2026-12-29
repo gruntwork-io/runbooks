@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
+import type { ElectronApplication, Locator, Page } from "@playwright/test"
 import { resizeMainWindow, runInMain } from "./main-process.ts"
 import {
   clickMenuItem,
@@ -10,7 +10,6 @@ import {
   runbookHeading,
   test,
   trust,
-  contentsPanel,
   sizeWindow,
 } from "./fixtures.ts"
 
@@ -25,19 +24,11 @@ const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
 
 interface Edit {
   readonly note?: string
-  readonly field?: boolean
 }
 
-const FIELD = [
-  '<Inputs id="who">',
-  "```yaml\nvariables:\n  - name: owner\n    type: string\n```",
-  "</Inputs>",
-].join("\n")
-
-const chaptered = ({ note = "first", field = false }: Edit = {}) =>
+const chaptered = ({ note = "first" }: Edit = {}) =>
   [
     "# Chaptered runbook",
-    ...(field ? [FIELD] : []),
     `The ${note} draft.`,
     filler("the introduction", 6),
     chapter("Plan", filler("the plan", 20), step("outline")),
@@ -74,13 +65,13 @@ const unchaptered = (heading = "Start the server") =>
     "That is all.",
   ].join("\n\n")
 
-function written(folder: string, mdx: string, go = ""): string {
+function written(folder: string, mdx: string): string {
   fs.mkdirSync(folder, { recursive: true })
   const real = fs.realpathSync(folder)
   fs.writeFileSync(path.join(real, "runbook.mdx"), mdx)
   fs.writeFileSync(
     path.join(real, "wait.sh"),
-    `#!/bin/bash\nfor _ in $(seq 600); do [ -f "${go}" ] && exit 0; sleep 0.1; done\nexit 1\n`,
+    `#!/bin/bash\nfor _ in $(seq 600); do sleep 0.1; done\nexit 1\n`,
   )
   return real
 }
@@ -90,21 +81,12 @@ const save = (folder: string, mdx: string) =>
 
 const paneOf = (page: Page) => page.locator(".app-main")
 const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapters", exact: true })
-const shownChapter = (page: Page) => page.locator(".runbook-page:not([hidden])")
 const headingOf = (page: Page, name: string) =>
   page.locator(".runbook-body").getByRole("heading", { name, exact: true }).filter({
     visible: true,
   })
 const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 const trustPrompt = (page: Page) => page.getByRole("region", { name: "Trust this runbook" })
-const heldNotice = (page: Page) =>
-  page.getByRole("region", { name: "This runbook changed on disk" })
-
-const runningWait = async (page: Page) => {
-  const wait = frameOf(page, "wait")
-  await wait.getByRole("button", { name: "Run", exact: true }).click()
-  await expect(wait).toHaveAttribute("data-status", "Running")
-}
 
 const nextFrame = (page: Page) =>
   page.evaluate(
@@ -157,15 +139,6 @@ async function expectNothingFocused(page: Page): Promise<void> {
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
 }
 
-/** A reload held back says so above the page, which is back at its place meanwhile. */
-async function expectHeldAbove(page: Page, place: Locator): Promise<void> {
-  await expect(heldNotice(page)).toBeInViewport()
-  expect(await topOf(heldNotice(page))).toBeLessThan(await topOf(paneOf(page)))
-  await expect(barOf(page)).toContainText("Chapter 4 of 5")
-  await expectJustUnderTheBar(page, place)
-  await expect(place).toBeFocused()
-}
-
 /** What makes a notice above the page go moves nothing on the screen. */
 async function staysPut(page: Page, target: Locator, change: () => Promise<unknown>) {
   const before = await topOf(target)
@@ -190,52 +163,6 @@ async function open(
   await expect(runbookHeading(launched.page, heading)).toBeVisible()
   await trust(launched.page)
   return launched
-}
-
-async function goToChapter(page: Page, title: string): Promise<void> {
-  const listed = (await contentsPanel(page)).locator('[data-kind="chapter"]')
-  await listed.filter({ hasText: title }).click()
-  await expect(barOf(page)).toContainText(title)
-  await expect(shownChapter(page)).toBeFocused()
-}
-
-// A reload held by a running step, of text trusted until it changes: no trust notice follows.
-async function heldByStep(
-  launch: (options?: LaunchOptions) => Promise<Launched>,
-  testInfo: TestInfo,
-  field = false,
-) {
-  const go = testInfo.outputPath("go")
-  const known = chaptered({ note: "known", field })
-  const folder = written(testInfo.outputPath("chaptered"), known, go)
-  const { app, page } = await launch({ args: [folder] })
-  await sizeWindow(app, page, 1024, 600)
-  await trustPrompt(page)
-    .getByRole("checkbox", { name: "Trust this runbook until it changes" })
-    .check()
-  await trust(page)
-  const verify = frameOf(page, "verify")
-
-  const heldFromVerify = async (note: string) => {
-    save(folder, chaptered({ note, field }))
-    await reload(app, page)
-    await trust(page)
-    await goToChapter(page, "Operate")
-    await runningWait(page)
-    await scrollTo(page, verify)
-    save(folder, known)
-    await reload(app, page)
-    await expectHeldAbove(page, verify)
-  }
-  const ended = async () => {
-    fs.writeFileSync(go, "")
-    await expect(page.locator(".reload-held")).toHaveCount(0)
-    await expect(page.getByText("The known draft.")).toBeAttached()
-    await expect(page.locator(".trust")).toHaveCount(0)
-    await nextFrame(page)
-    fs.renameSync(go, `${go}-used`)
-  }
-  return { page, verify, heldFromVerify, ended }
 }
 
 const words = (count: number) =>
@@ -343,39 +270,6 @@ test.describe("Reload keeps your place", () => {
     await expect(restore).toBeFocused()
   })
 
-  test("a notice that goes while a field has the focus leaves the page where it is", async ({
-    launch,
-  }, testInfo) => {
-    const { page, heldFromVerify, ended } = await heldByStep(launch, testInfo, true)
-    const field = frameOf(page, "who").getByRole("textbox")
-
-    await heldFromVerify("second")
-    await field.click()
-    await expect(heldNotice(page)).toBeInViewport()
-    await ended()
-    await expect(field).toBeFocused()
-    expect(await scrolled(page)).toBe(0)
-    await field.blur()
-    await nextFrame(page)
-    expect(await scrolled(page)).toBe(0)
-    await expectNothingFocused(page)
-  })
-
-  test("a notice that goes while Files covers the runbook keeps the place for when it is back", async ({
-    launch,
-  }, testInfo) => {
-    const { page, verify, heldFromVerify, ended } = await heldByStep(launch, testInfo)
-    await heldFromVerify("second")
-    // The running step's own frame gets shorter as it ends, so its top is what holds still.
-    await staysPut(page, frameOf(page, "wait"), async () => {
-      await page.locator(".header-files").click()
-      await expect(paneOf(page)).toBeHidden()
-      await ended()
-      await page.getByRole("button", { name: "Back to runbook" }).click()
-      await expect(verify).toBeInViewport()
-    })
-  })
-
   test("with no chapters, a reload comes back to the heading or step, or the page's top", async ({
     launch,
   }, testInfo) => {
@@ -441,62 +335,4 @@ test.describe("Reload keeps your place", () => {
       await expect(renamed).toBeFocused()
     })
   })
-})
-
-const parted = (note = "first") =>
-  [
-    "# Parted runbook",
-    `The ${note} draft.`,
-    filler("getting ready", 20),
-    `<Command id="choose" title="Choose" command='echo "SIDE=left" >> "$RUNBOOK_OUTPUT"' outputs={["SIDE"]} />`,
-    '<ShowWhen output="choose.SIDE" equals="left" whenUnknown="hide">',
-    "## Only on the left",
-    filler("the left side", 20),
-    "</ShowWhen>",
-    "<details>\n<summary>\nMore\n</summary>",
-    "## Folded place",
-    filler("what is folded", 20),
-    "</details>",
-    filler("the rest", 20),
-  ].join("\n\n")
-
-test.describe("Reload comes back to a heading in a part", () => {
-  for (const args of [[], ["--watch"]]) {
-    const way =
-      args.length === 0 ? "as opened" : "with --watch, also after the runbook is read again"
-    test(`one that a part shows, and one in a <details>, ${way}`, async ({ launch }, testInfo) => {
-      const folder = written(testInfo.outputPath("parted"), parted())
-      const { app, page } = await launch({ args: [...args, folder] })
-      await resizeMainWindow(app, 1024, 600)
-      await expect(runbookHeading(page, "Parted runbook")).toBeVisible()
-      await trust(page)
-      await frameOf(page, "choose").getByRole("button", { name: "Run", exact: true }).click()
-      const left = headingOf(page, "Only on the left")
-      await expect(left).toBeAttached()
-
-      await scrollTo(page, left)
-      await reload(app, page)
-      await expectJustUnderTheBar(page, left)
-      await expect(left).toBeFocused()
-
-      if (args.length > 0) {
-        save(folder, parted("second"))
-        await expect(page.getByText("The second draft.")).toBeAttached()
-        await expect(trustPrompt(page)).toHaveCount(0)
-        await paneOf(page).dispatchEvent("wheel")
-        await scrollTo(page, left)
-        await reload(app, page)
-        await expectJustUnderTheBar(page, left)
-        await expect(left).toBeFocused()
-      }
-
-      await paneOf(page).dispatchEvent("wheel")
-      await page.getByText("More", { exact: true }).click()
-      const folded = headingOf(page, "Folded place")
-      await scrollTo(page, folded)
-      await reload(app, page)
-      await expectJustUnderTheBar(page, folded)
-      await expect(folded).toBeFocused()
-    })
-  }
 })

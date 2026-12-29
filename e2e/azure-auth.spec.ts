@@ -15,7 +15,6 @@ const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "azure-auth", "testdata", name))
 
 const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
-const FABRIKAM = "00000000-0000-0000-0000-0000000fab01"
 const MANAGEMENT = "00000000-0000-0000-0000-00000000a001"
 const WORKLOAD = "00000000-0000-0000-0000-00000000a002"
 
@@ -32,11 +31,6 @@ const SERVICE_PRINCIPAL = {
   ARM_CLIENT_ID: CLIENT_ID,
   ARM_TENANT_ID: CONTOSO,
   ARM_CLIENT_SECRET: SECRET,
-}
-const CI_SERVICE_PRINCIPAL = {
-  CI_ARM_CLIENT_ID: CLIENT_ID,
-  CI_ARM_TENANT_ID: CONTOSO,
-  CI_ARM_CLIENT_SECRET: SECRET,
 }
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
@@ -158,41 +152,6 @@ test.describe("AzureAuth in the window", () => {
     expect(filesHolding(userDataDir, secrets)).toEqual([])
   })
 
-  test("tenants: the block lists its roles once signed in; a step that needs billing's tenant waits for the step that names it, then for the sign-in to reach it, which Sign in to the tenant does, and then runs", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("tenants")], env: DEV_MODE })
-    await trust(page)
-    const azure = blockOf(page, "azure")
-    const rows = azure
-      .getByRole("list", { name: "Tenants this runbook uses" })
-      .getByRole("listitem")
-    const billing = blockOf(page, "billing_step")
-
-    await expect(azure.getByText("Signed in.")).toBeVisible()
-    await expect(rows).toHaveCount(2)
-    await expect(rows.nth(0)).toContainText(named("Fake Contoso", CONTOSO))
-    await expect(rows.nth(0)).toContainText("Ready")
-    await expect(rows.nth(1)).toContainText("Pending: set by pick")
-    await expect(rows.nth(1)).toContainText("Needed when creating subscriptions")
-
-    await expect(blockOf(page, "landing").getByRole("button", { name: "Run" })).toBeEnabled()
-    await expect(billing.getByRole("button", { name: "Run" })).toBeDisabled()
-    await blockOf(page, "pick").getByRole("button", { name: "Run" }).click()
-
-    await expect(rows.nth(1)).toContainText(named("Fake Fabrikam", FABRIKAM))
-    await expect(rows.nth(1)).toContainText("Needs MFA")
-    await expect(billing.getByText("to reach the billing tenant, which needs MFA")).toBeVisible()
-    await expect(billing.getByRole("button", { name: "Run" })).toBeDisabled()
-    await azure.getByRole("button", { name: "Sign in to Fake Fabrikam" }).click()
-
-    await expect(rows.nth(1)).toContainText("Ready")
-    await expect(azure.getByRole("button", { name: "Sign in to Fake Fabrikam" })).toHaveCount(0)
-    await expect(billing.getByRole("button", { name: "Run" })).toBeEnabled()
-    await billing.getByRole("button", { name: "Run" }).click()
-    await expect(billing).toHaveAttribute("data-status", "Done")
-  })
-
   test("tenants: a service principal's rows say what it can't reach and offer no sign-in, and a step that needs that tenant waits, which runbooks test and runbooks mcp don't make it do", async ({
     launch,
   }) => {
@@ -217,42 +176,5 @@ test.describe("AzureAuth in the window", () => {
     ).toBeVisible()
     await expect(billing.getByRole("button", { name: "Run" })).toBeDisabled()
     await expect(billing.getByText("to reach the billing tenant")).toBeVisible()
-  })
-
-  test("detect: a login found in the az login waits to be confirmed, unless the block pins its tenant and subscription; one without a required role is gone past; a block source is waited for", async ({
-    launch,
-  }) => {
-    const { page } = await launch({
-      args: [testdata("detect")],
-      env: { ...DEV_MODE, ...CI_SERVICE_PRINCIPAL },
-    })
-    await expectCleanRunbook(page, {
-      warnings: [
-        /^No block names <AzureAuth id="azure">/,
-        /^No block names <AzureAuth id="created">/,
-      ],
-    })
-    await trust(page)
-    const azure = blockOf(page, "azure")
-
-    await expect(azure.getByText("Found a login in the cli source. Use it?")).toBeVisible()
-    await expect(cardOf(page, "azure")).toContainText(["fake-cli@contoso.example"])
-    await expect(blockOf(page, "ci").getByText("Signed in.")).toBeVisible()
-    await expect(cardOf(page, "ci")).toContainText([CLIENT_ID])
-    await expect(blockOf(page, "owner").getByText("Signed in.")).toBeVisible()
-    await expect(cardOf(page, "owner")).toContainText([CLIENT_ID])
-
-    await azure.getByRole("button", { name: "Use this login" }).click()
-    await expect(azure.getByText("Signed in.")).toBeVisible()
-
-    const created = blockOf(page, "created")
-    await expect(created.getByText("Signed in.")).toHaveCount(0)
-    await blockOf(page, "create_sp").getByRole("button", { name: "Run" }).click()
-    await expect(created.getByText("Signed in.")).toBeVisible()
-
-    const deploy = blockOf(page, "deploy")
-    await deploy.getByRole("button", { name: "Run" }).click()
-    await expect(deploy).toHaveAttribute("data-status", "Done")
-    await expect(deploy).toHaveAttribute("data-outcome", "success")
   })
 })

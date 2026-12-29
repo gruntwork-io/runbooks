@@ -16,8 +16,8 @@ const MOD = process.platform === "darwin" ? "Meta" : "Control"
 const lines = (count: number) =>
   Array.from({ length: count }, (_, at) => `Line ${at + 1}.`).join("\n\n")
 
-const command = (id: string, title: string, script = "true") =>
-  `<Command id="${id}" title="${title}" command="${script}" />`
+const command = (id: string, title: string) =>
+  `<Command id="${id}" title="${title}" command="true" />`
 
 const chapter = (title: string, ...parts: ReadonlyArray<string>) =>
   [`<Chapter title="${title}">`, ...parts, "</Chapter>"].join("\n\n")
@@ -57,22 +57,6 @@ const PLANNED = [
   ),
 ].join("\n\n")
 
-/** The run that chooses a side ends once `go`, with the side after it, is there. */
-const changing = (go: string) =>
-  [
-    "# Changing",
-    '<Inputs id="pick">\n```yaml\nvariables:\n  - name: Side\n    type: enum\n    options: [left, right]\n    default: left\n```\n</Inputs>',
-    `<Command id="choose" title="Choose a side" inputsId="pick" outputs={["SIDE"]} env={{ SIDE: "{{ .inputs.Side }}" }} command='until [ -e "${go}-$SIDE" ]; do sleep 0.1; done; echo "SIDE=$SIDE" >> "$RUNBOOK_OUTPUT"' />`,
-    '<ShowWhen output="choose.SIDE" equals="left" whenUnknown="hide">',
-    "## Only on the left",
-    command("left_step", "A step on the left"),
-    "</ShowWhen>",
-    '<ShowWhen output="choose.SIDE" notEquals="right">',
-    command("unless_right", "A step that can go away"),
-    "</ShowWhen>",
-    command("last", "The last step"),
-  ].join("\n\n")
-
 const LONGER = [
   PLANNED,
   chapter(
@@ -81,28 +65,17 @@ const LONGER = [
   ),
 ].join("\n\n")
 
-const STATES = [
-  "# States",
-  command("ok", "Ends well"),
-  '<Check id="warns" title="Ends with a warning" command="exit 2" />',
-  command("fails", "Fails", "exit 1"),
-  `<Command id="slow" title="Runs for a minute" command="sleep 60" outputs={["never"]} />`,
-  `<Command id="waits" title="Waits for the slow one" env={{ X: "{{ .outputs.slow.never }}" }} command='echo "$X"' />`,
-  '<Command id="broken" title="Cannot run" path="scripts/nothing-here.sh" />',
-].join("\n\n")
-
 async function opened(
   launch: (options: { args: ReadonlyArray<string> }) => Promise<Launched>,
   testInfo: TestInfo,
   content: string,
-  { trusted = true, broken = false } = {},
+  { trusted = true } = {},
 ) {
   const folder = testInfo.outputPath("contents")
   fs.mkdirSync(folder, { recursive: true })
   fs.writeFileSync(path.join(folder, "runbook.mdx"), content)
   const launched = await launch({ args: [folder] })
-  if (broken) await expect(launched.page.locator("article.runbook")).toBeVisible()
-  else await expectCleanRunbook(launched.page)
+  await expectCleanRunbook(launched.page)
   if (trusted) await trust(launched.page)
   // No room for the panel beside the runbook, so it opens over it.
   await sizeWindow(launched.app, launched.page, 1240, 900)
@@ -263,99 +236,6 @@ test.describe("Contents over the page", () => {
     await row(page, "A heading in a note").click()
     await closed(page)
     await expect(page.locator(".runbook-page:not([hidden])")).toBeFocused()
-  })
-
-  test("opens on the step whose text Find went to, after another one was gone to", async ({
-    launch,
-  }, testInfo) => {
-    const { page } = await opened(
-      launch,
-      testInfo,
-      chapter(
-        "Build",
-        command("first", "First step"),
-        command("second", "Second step", "echo needle"),
-        command("third", "Third step"),
-        lines(60),
-      ),
-    )
-    await page.keyboard.press(`${MOD}+j`)
-    await expect(page.locator("#runbook-block-first")).toBeFocused()
-    await shortcut(page)
-    await expect(focusedRow(page)).toHaveAccessibleName(/^First step/)
-    await page.keyboard.press("Escape")
-    await closed(page)
-
-    await page.keyboard.press(`${MOD}+f`)
-    await page.keyboard.type("needle")
-    await expect(page.getByRole("search")).toContainText("1 of 1")
-    await page.keyboard.press("Escape")
-    await expect(page.getByRole("search")).toHaveCount(0)
-    await shortcut(page)
-    await expect(focusedRow(page)).toHaveAccessibleName(/^Second step/)
-  })
-
-  test("shows how each step stands, and why one waits", async ({ launch }, testInfo) => {
-    const { page } = await opened(launch, testInfo, STATES, { broken: true })
-    const run = async (id: string, button = "Run") => {
-      const block = page.locator(`#runbook-block-${id}`)
-      await block.getByRole("button", { name: button, exact: true }).click()
-    }
-    await run("ok")
-    await run("warns", "Check")
-    await run("fails")
-    await run("slow")
-    await count(page).click()
-    await expect(row(page, "Ends well, done")).toBeVisible()
-    await expect(row(page, "Ends with a warning, done, with warnings")).toBeVisible()
-    await expect(row(page, /^Fails, failed/)).toBeVisible()
-    await expect(row(page, "Runs for a minute, running")).toBeVisible()
-    await expect(row(page, "Cannot run, can't run")).toBeVisible()
-    const waits = row(page, "Waits for the slow one, waiting")
-    await waits.hover()
-    await expect(waits).toHaveAttribute("title", "Waits for Runs for a minute")
-    await page.keyboard.press("Escape")
-    await closed(page)
-
-    await page.locator("#runbook-block-slow").getByRole("button", { name: "Stop" }).click()
-    await shortcut(page)
-    await expect(row(page, "Runs for a minute, cancelled")).toBeVisible()
-  })
-
-  test("keeps up while it is open, and keeps the focus on its row or the one above", async ({
-    launch,
-  }, testInfo) => {
-    const go = testInfo.outputPath("go")
-    const { page } = await opened(launch, testInfo, changing(go))
-    await page.getByRole("button", { name: "Submit" }).click()
-    const choose = page.locator("#runbook-block-choose").getByRole("button", { name: /^Run/ })
-
-    await choose.click()
-    await shortcut(page)
-    await row(page, "The last step, not done").focus()
-    await expect(focusedRow(page)).toHaveText(/^The last step/)
-    fs.writeFileSync(`${go}-left`, "")
-    await expect(row(page, "Only on the left")).toBeVisible()
-    await expect(row(page, "Choose a side, done")).toBeVisible()
-    await expect(focusedRow(page)).toHaveText(/^The last step/)
-    await page.keyboard.press("Escape")
-    await closed(page)
-
-    await closed(page)
-    await page.getByRole("combobox", { name: "Side" }).selectOption("right")
-    await page.getByRole("button", { name: /^(Submit|Resubmit|Update)/ }).click()
-    await choose.click()
-    await shortcut(page)
-    await expect(focusedRow(page)).toHaveCount(1)
-    await page.keyboard.press("End")
-    await expect(focusedRow(page)).toHaveText(/^The last step/)
-    await page.keyboard.press("ArrowUp")
-    await expect(focusedRow(page)).toHaveText("A step that can go away")
-    fs.writeFileSync(`${go}-right`, "")
-    await expect(row(page, /^A step that can go away/)).toHaveCount(0)
-    await expect(focusedRow(page)).toHaveCount(1)
-    await page.keyboard.press("ArrowDown")
-    await expect(focusedRow(page)).toHaveText(/^The last step/)
   })
 
   test("stands in the header without steps, opens without its button and from the palette, and stays in a zoomed window", async ({

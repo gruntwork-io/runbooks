@@ -106,8 +106,10 @@ describe("reading the generated folder", () => {
       ".git": "gitdir: elsewhere",
       "repo/main.tf": "m",
       "repo/.github/ci.yml": "c",
+      ".mise.toml": "t",
     })
     expect(tags(generated)).toEqual([
+      [".mise.toml", "Text"],
       ["repo/.github/ci.yml", "Text"],
       ["repo/main.tf", "Text"],
     ])

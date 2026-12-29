@@ -210,9 +210,9 @@ bunx playwright test --config e2e/playwright.config.ts e2e/step-3-fixtures.spec.
 
 To look at the block, a person runs `just dev blocks/<name>/testdata/<case>`. It runs `electron-vite dev`, which never returns, and opens the app's window in front, so an agent never runs it. An agent checks the window through the e2e specs: `e2e/fixtures.ts` launches the app on a user data folder of its own, with `--use-mock-keychain`, and holds its start with `e2e/start-gate.mjs`, which keeps a window from taking focus.
 
-`e2e/step-3-fixtures.spec.ts` drives in the window, by class, the fixtures of each block that `NOT_DRIVEN` (`baseline/step3.ts`) doesn't name, so a new block's too. If a fixture needs what it can't drive, name the block there, with each of its fixtures in one list: `played`, with why this spec still plays it, even if another opens it too; `opens` or `openedBy`, for the spec that opens it; or `unopened`, with why none does, which isn't for a fixture with a case that only skips. A test case an agent is refused by design goes in `AGENT_REFUSED` there.
+`e2e/step-3-fixtures.spec.ts` drives in the window, by class, the fixtures of each block that `NOT_DRIVEN` (`baseline/step3.ts`) doesn't name, so a new block's too. If a fixture needs what it can't drive, name the block there, and this spec drives none of its fixtures. Put each of them in one list: `opens` or `openedBy`, for the spec that opens it; or `unopened`, with why none does, which isn't for a fixture with a case that only skips. `unopened` is full, so a fixture put there raises its ceiling in `baseline/gate/coverage.test.ts` in the same change. A test case an agent is refused by design goes in `AGENT_REFUSED` there.
 
-Then write `e2e/<name>.spec.ts` for what only the real window shows beyond the fixture's steps. Read the spec of your model block (`e2e/admonition.spec.ts`, `e2e/check.spec.ts`, `e2e/aws-auth.spec.ts`). The window runs nothing, a form's Submit included, until the runbook is trusted: call `trust(page)` from `e2e/fixtures.ts` first.
+Then write `e2e/<name>.spec.ts` for what only the real window shows beyond the fixture's steps. Read one of your class first: `e2e/admonition.spec.ts` (display), `e2e/inputs.spec.ts` (form), `e2e/git-clone.spec.ts` (task) or `e2e/aws-auth.spec.ts` (credential). The window runs nothing, a form's Submit included, until the runbook is trusted: call `trust(page)` from `e2e/fixtures.ts` first.
 
 ```bash
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts   # every test passed
@@ -220,7 +220,7 @@ just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.
 
 ## 10. Commit
 
-Commit the block. No file outside the folder and the ones steps 4 to 9 name changes with it. `baseline/gate/coverage.test.ts` works out the coverage matrix's totals from the registry and the fixtures, so a new block adds no count to it, and the toy patches under `baseline/gate/toys/` hold only each toy's own lines of the registry's files, so a new block leaves them as they are. Remake a toy's patch only to change that toy: `just gate-toy-block-put <name>`, then `just gate-toy-block-patch <name>`.
+Commit the block. No file outside the folder and the ones steps 4 to 9 name changes with it. `baseline/gate/coverage.test.ts` works out the coverage matrix's totals from the registry and the fixtures, so a new block changes no count in it but the ceiling on `unopened`, for a fixture it puts there, and the toy patches under `baseline/gate/toys/` hold only each toy's own lines of the registry's files, so a new block leaves them as they are. Remake a toy's patch only to change that toy: `just gate-toy-block-put <name>`, then `just gate-toy-block-patch <name>`.
 
 Check:
 
@@ -242,7 +242,7 @@ just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|e2e/map/features(\.test)?\.ts$|blocks/(index|views|inProcess|fakes|(oneUserMembers|tokenHosts)\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|scripts/packages\.ts$|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|e2e/map/features(\.test)?\.ts$|blocks/(index|views|inProcess|fakes|(oneUserMembers|tokenHosts)\.test)\.ts$|baseline/gate/coverage(Ledger|\.test)\.ts$|baseline/step3\.ts$|docs/|scripts/packages\.ts$|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 

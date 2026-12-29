@@ -55,47 +55,6 @@ test.describe("Inputs in the window", () => {
     )
   })
 
-  test("rules: a field's error shows once the keyboard leaves it for Submit, as for any other control", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("rules")] })
-    await expectCleanRunbook(page)
-    await trust(page)
-    const account = page.locator("#runbook-block-account")
-    await account.getByRole("textbox", { name: "Storage Account" }).fill("ab")
-    await expect(account.locator(".form-error")).toHaveCount(0)
-    await account.getByRole("button", { name: "Submit" }).focus()
-    await expect(account.getByTestId("field-StorageAccount").locator(".form-error")).toHaveText(
-      "Must be 3 to 24 characters long",
-    )
-    await expect(account.getByRole("alert")).toHaveCount(0)
-  })
-
-  test("prefilled: a reader that has run says which form's changes hold its next run", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [testdata("prefilled")] })
-    const settings = page.locator("#runbook-block-settings")
-    const show = page.locator("#runbook-block-show")
-    const line = show.locator(".block-blockers p")
-    await trust(page)
-    await run(show)
-    await expectOutputs(show, { where: "production@eu-west-1" })
-
-    await settings.getByRole("textbox", { name: "Region" }).fill("ap-south-1")
-    await expect(line).toHaveText(
-      "settings has changes that aren't submitted. Submit it first, or change it back.",
-    )
-    await expect(line.getByRole("link")).toHaveAttribute("href", "#runbook-block-settings")
-    await expect(show).toHaveAttribute("data-status", "Done")
-    await expect(show.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
-
-    await settings.getByRole("button", { name: "Submit" }).click()
-    await expect(line).toHaveCount(0)
-    await run(show)
-    await expectOutputs(show, { where: "production@ap-south-1" })
-  })
-
   test("all-types: a changed field's Reset shows beside its label, moves nothing, and puts the default back", async ({
     launch,
   }) => {

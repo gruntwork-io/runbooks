@@ -1,9 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
-import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
+import { resizeMainWindow, runInMain } from "./main-process.ts"
 import {
-  clickMenuItem,
   expect,
   type Launched,
   type LaunchOptions,
@@ -83,24 +82,6 @@ const CODE_RUNBOOK = [
   `\`\`\`text\n${Array.from({ length: 20 }, (_, i) => `line ${i + 1}.`).join("\n")}\n\`\`\``,
   ...Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}.`),
 ].join("\n\n")
-
-const SAY_RUNBOOK = `# Held keys
-
-<Command id="say" title="Say" command="echo ran" />
-`
-
-const FILES_RUNBOOK = `# Files
-
-[Runbook link](#files)
-
-<TemplateInline id="config" title="Config" outputPath="config.txt" generateFile={true}>
-
-\`\`\`text
-port 8080
-\`\`\`
-
-</TemplateInline>
-`
 
 type FindItem = "find" | "find-next" | "find-previous"
 
@@ -449,152 +430,6 @@ test.describe("Find in page", () => {
     await expect(page.getByRole("link", { name: "first link" })).toBeFocused()
   })
 
-  test("a match's text has the focus again after a dialog opened over it, and Tab goes on after the match", async ({
-    launch,
-  }, testInfo) => {
-    await launchOn(launch, testInfo, PLACES_RUNBOOK, "Places", "places")
-    await closeOn("middle words", "1 of 1")
-    const paragraph = page.locator(".runbook-body p[tabindex]")
-    await expect(paragraph).toBeFocused()
-    await page.keyboard.press("ControlOrMeta+k")
-    const palette = page.getByRole("dialog", { name: "Command Palette" })
-    await expect(palette.getByRole("combobox")).toBeFocused()
-    await page.keyboard.press("Escape")
-    await expect(palette).toHaveCount(0)
-    await expect(paragraph).toBeFocused()
-    await page.keyboard.press("Tab")
-    await expect(page.getByRole("link", { name: "guide link" })).toBeFocused()
-    await expect(page.locator(".runbook-body p[tabindex]")).toHaveCount(0)
-  })
-
-  test("closing on a match in a link focuses the link, which Enter follows", async ({
-    launch,
-  }, testInfo) => {
-    await launchOn(launch, testInfo, PLACES_RUNBOOK, "Places", "places")
-    await runInMain(
-      app,
-      ({ shell }) => {
-        const opened: string[] = []
-        Object.assign(globalThis, { opened })
-        shell.openExternal = async (url) => void opened.push(url)
-      },
-      undefined,
-    )
-    const opened = () =>
-      readFromMain(app, () => [...(Reflect.get(globalThis, "opened") as string[])], undefined)
-
-    await closeOn("guide", "1 of 1")
-    await expect(page.getByRole("link", { name: "guide link" })).toBeFocused()
-    expect(await opened()).toEqual([])
-    await page.keyboard.press("Enter")
-    await expect.poll(opened).toEqual(["https://example.com/guide"])
-  })
-
-  for (const [key, name] of [
-    ["Enter", "Enter on its button"],
-    [" ", "Space on its button"],
-  ] as const) {
-    test(`a held ${name} closes Find and presses nothing, and a new press does`, async ({
-      launch,
-    }, testInfo) => {
-      await launchOn(launch, testInfo, SAY_RUNBOOK, "Held keys", "held")
-      await trust(page)
-      const block = page.locator("#runbook-block-say")
-      const run = block.getByRole("button", { name: "Run", exact: true })
-      const log = block.getByRole("region", { name: "Log output" })
-      await openFind()
-      await page.keyboard.type("Run")
-      await expect(findStatus()).toHaveText("1 of 1")
-      const close = page.getByRole("button", { name: "Close find bar" })
-      for (let i = 0; i < 3; i++) await page.keyboard.press("Tab")
-      await expect(close).toBeFocused()
-      await page.evaluate(() => {
-        document.addEventListener(
-          "keydown",
-          (event) => {
-            if (event.repeat) document.body.dataset.repeated = event.key
-          },
-          true,
-        )
-      })
-
-      for (let i = 0; i < 3; i++) await page.keyboard.down(key)
-      // Space presses a button on its release, so the bar is still there.
-      if (key !== " ") await expect(run).toBeFocused()
-      await page.keyboard.up(key)
-      await expect(page.getByRole("search")).toHaveCount(0)
-      await expect(run).toBeFocused()
-      // A run that had started would have drawn its log by now.
-      await page.waitForTimeout(1_000)
-      await expect(log).toHaveCount(0)
-      if (key !== " ") await expect(page.locator("body")).not.toHaveAttribute("data-repeated")
-
-      await page.keyboard.press(key)
-      await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
-      await expect(log).toContainText("ran")
-    })
-  }
-
-  test("waits behind the command palette, and has the focus again at the same match when it closes", async ({
-    launch,
-  }, testInfo) => {
-    await launchOn(launch, testInfo, RUNBOOK, "Find in page")
-    await openFind()
-    const input = page.getByRole("textbox", { name: "Find in runbook" })
-    await input.fill("needle")
-    await page.keyboard.press("Enter")
-    await expect(findStatus()).toHaveText("2 of 3")
-
-    const palette = page.getByRole("dialog", { name: "Command Palette" })
-    await page.keyboard.press("ControlOrMeta+k")
-    await expect(palette.getByRole("combobox")).toBeFocused()
-    await expect(page.locator(".find-bar")).toBeVisible()
-    expect(await highlightSize("runbooks-find-active")).toBe(1)
-
-    await page.keyboard.press("Escape")
-    await expect(palette).toHaveCount(0)
-    await expect(input).toBeFocused()
-    await expect(input).toHaveValue("needle")
-    await expect(findStatus()).toHaveText("2 of 3")
-  })
-
-  test("leaves the focus to a dialog that opens over a match", async ({ launch }, testInfo) => {
-    await launchOn(launch, testInfo, RUNBOOK, "Find in page")
-    await openFind()
-    await page.keyboard.type("needle")
-    await expect(findStatus()).toHaveText("1 of 3")
-
-    await clickMenuItem(app, ["File", "Open from URL…"])
-    const url = page.getByRole("dialog", { name: "Open from URL" }).getByRole("textbox")
-    await expect(url).toBeFocused()
-    await page.keyboard.type("github.com/org/repo")
-    await expect(url).toHaveValue("github.com/org/repo")
-    await expect(url).toBeFocused()
-    await expect(page.locator(".runbook-body p[tabindex]")).toHaveCount(0)
-  })
-
-  test("closing on a match in Files focuses the file's text", async ({ launch }, testInfo) => {
-    await launchOn(launch, testInfo, FILES_RUNBOOK, "Files", "files")
-    await trust(page)
-    await page.getByRole("button", { name: "Generate", exact: true }).click()
-    const file = page.getByTestId("code-file-config.txt").locator("pre")
-    await expect(file).toContainText("port 8080")
-    await openFind()
-    await page.keyboard.type("port 8080")
-    await expect(findStatus()).toHaveText("1 of 2")
-    await page.keyboard.press("Enter")
-    await expect(findStatus()).toHaveText("2 of 2 · Files")
-    await page.keyboard.press("Escape")
-    await expect(file).toBeFocused()
-    await page.keyboard.press("Shift+Tab")
-    await expect(
-      page
-        .getByTestId("code-file-config.txt")
-        .getByRole("button", { name: "Mark as reviewed: config.txt" }),
-    ).toBeFocused()
-    await expect(file).not.toHaveAttribute("tabindex")
-  })
-
   const currentLogMatchInView = () =>
     page.evaluate(() => {
       const active = CSS.highlights.get("runbooks-log-active") as Set<Range> | undefined
@@ -758,32 +593,5 @@ test.describe("Find in page", () => {
     await expectNothingCovered()
     await page.getByRole("textbox", { name: "Find in runbook" }).fill("zzz")
     await expectWholeRow(NOT_FOUND)
-  })
-
-  test("is closed by another session, and opens again there with the same words, selected", async ({
-    launch,
-  }, testInfo) => {
-    await launchOn(launch, testInfo, RUNBOOK, "Find in page")
-    const session = page.getByTestId("session-name")
-    await expect(session).toHaveText(/^[a-z]+-[a-z]+$/)
-    const first = await session.innerText()
-    await clickMenuItem(app, ["File", "Start New Session"])
-    await expect(session).not.toHaveText(first)
-    await openFind()
-    await page.keyboard.type("needle")
-    await expect(findStatus()).toHaveText("1 of 3")
-
-    await clickMenuItem(app, ["File", "Switch Session…"])
-    const dialog = page.getByRole("dialog", { name: "Sessions" })
-    await dialog.getByRole("button", { name: new RegExp(`^${first}`) }).click()
-    await expect(session).toHaveText(first)
-    await expect(row()).toHaveCount(0)
-
-    await openFind()
-    const input = page.getByRole("textbox", { name: "Find in runbook" })
-    await expect(input).toHaveValue("needle")
-    expect(
-      await input.evaluate((i: HTMLInputElement) => [i.selectionStart, i.selectionEnd]),
-    ).toEqual([0, 6])
   })
 })

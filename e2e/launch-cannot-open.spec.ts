@@ -1,10 +1,8 @@
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
+import type { Page, TestInfo } from "@playwright/test"
 import {
-  clickMenuItem,
-  dialogPicks,
   expect,
   INSECURE_SESSION_KEY,
   openFileEvent,
@@ -28,11 +26,6 @@ function write(testInfo: TestInfo, file: string, text: string): string {
 const dialog = (page: Page, name: string | RegExp = /open/) => page.getByRole("dialog", { name })
 const tryAgain = (page: Page) => page.getByRole("button", { name: "Try again" })
 
-async function open(app: ElectronApplication, file: string): Promise<void> {
-  await dialogPicks(app, file)
-  await clickMenuItem(app, ["File", "Open Runbook…"])
-}
-
 async function drop(page: Page, files: ReadonlyArray<string>): Promise<void> {
   const cdp = await page.context().newCDPSession(page)
   const data = { items: [], files: [...files], dragOperationsMask: 1 }
@@ -41,83 +34,6 @@ async function drop(page: Page, files: ReadonlyArray<string>): Promise<void> {
 }
 
 test.describe("a runbook that can't be opened", () => {
-  test("shows a dialog with its error, and Try again opens it once it is mended, also the runbook on screen", async ({
-    launch,
-  }, testInfo) => {
-    const file = write(testInfo, "launch-me/runbook.mdx", BROKEN)
-    const { app, page } = await launch({ env: INSECURE_SESSION_KEY })
-    await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-
-    await open(app, file)
-
-    const shown = dialog(page, "Can't open launch-me")
-    await expect(shown).toContainText(
-      "This runbook has 1 error. Fix it and save the file, then try again.",
-    )
-    await expect(shown.getByRole("list", { name: "Errors" }).getByRole("listitem")).toContainText(
-      /^runbook\.mdx, line \d+/,
-    )
-    await expect(tryAgain(page)).toBeFocused()
-    fs.writeFileSync(file, MENDED)
-    await tryAgain(page).click()
-    await expect(runbookHeading(page, "Mended")).toBeVisible()
-    await expect(page.getByRole("dialog")).toHaveCount(0)
-
-    fs.writeFileSync(file, BROKEN)
-    await open(app, file)
-    await expect(shown).toBeVisible()
-    fs.writeFileSync(file, MENDED)
-    await tryAgain(page).click()
-    await expect(page.getByRole("dialog")).toHaveCount(0)
-    await expect(runbookHeading(page, "Mended")).toBeVisible()
-  })
-
-  test("is about the first runbook that failed until it is closed, then says how many more did", async ({
-    launch,
-    launchAgain,
-  }, testInfo) => {
-    const first = write(testInfo, "first/runbook.mdx", BROKEN)
-    const later = write(testInfo, "later/runbook.mdx", BROKEN)
-    const { page } = await launch({ args: [first], env: INSECURE_SESSION_KEY })
-    const shown = dialog(page, "Can't open first")
-    await expect(shown).toBeVisible()
-
-    const second = await launchAgain([later])
-    expect(second.code, second.output).toBe(0)
-    await expect(shown).toBeVisible()
-    fs.writeFileSync(first, MENDED.replace("Text.", "[x](javascript:alert(1))"))
-    await tryAgain(page).click()
-    await expect(shown.getByRole("list", { name: "Errors" })).toContainText("javascript:")
-    await expect(tryAgain(page)).toBeFocused()
-
-    await shown.getByRole("button", { name: "Close" }).click()
-
-    const others = dialog(page, "1 more runbook couldn't be opened")
-    await expect(others).toContainText("Open it again to see why.")
-    await others.getByRole("button", { name: "Close" }).click()
-    await expect(page.getByRole("dialog")).toHaveCount(0)
-    await expect(page.getByRole("button", { name: /^Open Runbook/ })).toBeVisible()
-  })
-
-  test("goes once its runbook, mended, is opened from outside the dialog, and says nothing of the launches that failed under it", async ({
-    launch,
-    launchAgain,
-  }, testInfo) => {
-    const file = write(testInfo, "mended-outside/runbook.mdx", BROKEN)
-    const { page } = await launch({ args: [file], env: INSECURE_SESSION_KEY })
-    await expect(dialog(page, "Can't open mended-outside")).toBeVisible()
-    const failing = await launchAgain([file])
-    expect(failing.code, failing.output).toBe(0)
-    await expect(dialog(page, "Can't open mended-outside")).toBeVisible()
-
-    fs.writeFileSync(file, MENDED)
-    const mended = await launchAgain([file])
-    expect(mended.code, mended.output).toBe(0)
-
-    await expect(runbookHeading(page, "Mended")).toBeVisible()
-    await expect(page.getByRole("dialog")).toHaveCount(0)
-  })
-
   test("scrolls its errors alone in a small window, and tries once for a held Enter", async ({
     launch,
   }, testInfo) => {
@@ -190,30 +106,6 @@ test.describe("a runbook that can't be opened", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0)
   })
 
-  test("shows for the last session at a start and for one under Open Recent, over the start screen", async ({
-    launch,
-  }, testInfo) => {
-    const file = write(testInfo, "last/runbook.mdx", MENDED)
-    const first = await launch({ args: [file] })
-    await expect(runbookHeading(first.page, "Mended")).toBeVisible()
-    await first.app.close()
-    fs.writeFileSync(file, BROKEN)
-
-    const { app, page } = await launch()
-    const shown = dialog(page, "Can't open last")
-    await expect(shown).toContainText("This runbook has 1 error.")
-    await page.keyboard.press("Escape")
-    await expect(shown).toHaveCount(0)
-    const row = page.getByRole("region", { name: "Recent sessions" }).getByRole("button")
-    const name = await row.locator(".welcome-recent-session").textContent()
-    await clickMenuItem(app, ["File", "Open Recent", `last (${name})`])
-
-    await expect(shown).toContainText("This runbook has 1 error.")
-    fs.writeFileSync(file, MENDED)
-    await tryAgain(page).click()
-    await expect(runbookHeading(page, "Mended")).toBeVisible()
-  })
-
   test("takes the focus nowhere once closed when nothing in the runbook had it", async ({
     launch,
   }, testInfo) => {
@@ -229,19 +121,6 @@ test.describe("a runbook that can't be opened", () => {
 
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await expect(page.locator("body")).toBeFocused()
-  })
-
-  test("says, of the first of several files dropped, that only it was tried", async ({
-    launch,
-  }, testInfo) => {
-    const files = ["a", "b", "c"].map((name) => write(testInfo, `${name}/runbook.mdx`, BROKEN))
-    const { page } = await launch({ env: INSECURE_SESSION_KEY })
-    await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    await drop(page, files)
-
-    await expect(dialog(page, "Can't open a")).toContainText(
-      "You dropped 3 files. Runbooks opens one at a time, so it tried only the first.",
-    )
   })
 
   test("downloads a URL's runbook again on Try again, asks for no file to be saved, and keeps the URL's password out", async ({

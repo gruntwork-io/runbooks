@@ -1350,6 +1350,31 @@ describe("Inputs", () => {
     ])
   })
 
+  it("gives back what was typed and not submitted, once its session closes and opens again", async () => {
+    const sent = fenced('<Inputs id="sent">', ["variables:", "  - name: Region"])
+    const resumed = await withSession([CONFIG, sent].join("\n\n"), (s) =>
+      Effect.gen(function* () {
+        const { client, session } = s
+        yield* s.set("config", { Region: "eu-west-1", Count: 5 })
+        yield* s.set("sent", { Region: "ap-south-1" })
+        yield* s.submit("sent")
+        yield* client.CloseSession({ session })
+        yield* client.ResumeSession({ session })
+        return yield* Effect.forEach(["config", "sent"], (id) =>
+          Effect.all([s.status(id), s.fields(id)]),
+        )
+      }),
+    )
+    const typed = [
+      ["Region", shown("eu-west-1")],
+      ["Count", shown(5)],
+    ]
+    expect(resumed).toEqual([
+      [{ _tag: "Idle" }, typed],
+      [{ _tag: "Done", outcome: "success" }, [["Region", shown("ap-south-1")]]],
+    ])
+  })
+
   it("can't be submitted before the runbook is trusted, and gives a task its values once it is", async () => {
     const runbook = `${CONFIG}\n\n<Echo id="deploy" inputsId="config" />`
     const runs = await withSession(

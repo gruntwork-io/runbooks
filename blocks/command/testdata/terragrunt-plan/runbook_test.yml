@@ -5,11 +5,11 @@ settings:
 tests:
   - name: plans-the-change
     description: |
-      Both steps run against a stand-in terragrunt (test-stubs/bin), which
-      reads the stack the first step wrote and writes the plans OpenTofu
-      wrote for this change (testdata/test-fixtures/terragrunt-plans) where
-      the second step points it. What View Plan shows of them
-      e2e/command.spec.ts checks.
+      Both steps run against a stand-in terragrunt
+      (test-stubs/bin), which reads the stack the first step wrote
+      and writes the plans OpenTofu wrote for this change
+      (testdata/test-fixtures/terragrunt-plans) where the second
+      step points it.
     env:
       PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
     steps:

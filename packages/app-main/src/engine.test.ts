@@ -550,7 +550,7 @@ describe("the app's engine", () => {
     })
   })
 
-  it("keeps a credential block's state, and the copy of its plugin each start makes, under v1 in the user data folder, and nothing in v0", async () => {
+  it("keeps a credential block's state, and the copy of its plugin each start makes, under v1 in the user data folder, and nothing in v0, and deletes the state with its session", async () => {
     const signIn = (options: ClientOptions) =>
       withClient(
         (client) =>
@@ -576,6 +576,10 @@ describe("the app's engine", () => {
       expect.stringMatching(/^aws-[0-9a-f]{12}$/),
       expect.stringMatching(/^prod-[0-9a-f]{12}$/),
     ])
+    expect(await withClient((client) => client.DeleteSavedSession({ session }))).toEqual({
+      _tag: "Deleted",
+    })
+    expect(existsSync(path.join(userData(), "v1", "sessions", "state", session))).toBe(false)
     mkdirSync(pluginBin())
     expect((await signIn({ env, packaged: true })).credential).toMatchObject({
       _tag: "Unavailable",

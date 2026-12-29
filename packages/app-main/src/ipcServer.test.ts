@@ -1419,7 +1419,7 @@ describe("a runbook a later launch names", () => {
     ["a file the running app is given by the system", { startedIn: undefined }],
     ["File > Open Runbook…", { startedIn: undefined, inPlace: true }],
     ["a second start's arguments", { startedIn: "" }],
-  ])("refuses, for %s, a file that isn't a runbook, and saves no session", async (_way, launch) => {
+  ])("refuses, for %s, a file that isn't a runbook, and opens no session", async (_way, launch) => {
     const notes = path.join(folder, "todo.txt")
     writeFileSync(notes, "# Todo\n")
     const { sessions, shown } = await serveLater(
@@ -1432,7 +1432,7 @@ describe("a runbook a later launch names", () => {
     expect(told).toEqual([refusal(notes)])
   })
 
-  it("says in a box, too, why the file the app starts with isn't a runbook", async () => {
+  it("says in a box, too, why the file the app starts with isn't a runbook, and saves no session of it", async () => {
     const notes = path.join(folder, "todo.txt")
     writeFileSync(notes, "# Todo\n")
     const empty = path.join(folder, "empty")
@@ -1451,6 +1451,10 @@ describe("a runbook a later launch names", () => {
       { name: "empty", reason: { _tag: "NoRunbookInFolder" } },
       { name: "notes.txt" },
     ])
+    const saved = await asPerson({ startedIn: folder, launchedFrom: "/work/elsewhere" }, (person) =>
+      person.ListSavedSessions({}),
+    )
+    expect(saved.sessions).toEqual([])
   })
 
   it("refuses the first of several dropped files that isn't a runbook, and says only that one was tried", async () => {

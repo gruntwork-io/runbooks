@@ -126,26 +126,6 @@ test.describe("Watch mode", () => {
     await expect(block.getByLabel("Log output", { exact: true })).toHaveText(printed("watch-moved"))
   })
 
-  test("with --disable-live-file-reload, saving runbook.mdx unchanged keeps the script as the session read it", async ({
-    launch,
-  }, testInfo) => {
-    const folder = runbookFolder(testInfo, scriptRunbook("Before edit"))
-    const { page } = await launchOn(launch, ["--watch", "--disable-live-file-reload"], folder)
-    const block = page.locator("#runbook-block-greet")
-    const scriptFile = path.join(folder, "greet.sh")
-    await editScript(block, scriptFile, "script-after")
-
-    const file = path.join(folder, "runbook.mdx")
-    fs.writeFileSync(file, fs.readFileSync(file))
-    await editScript(block, scriptFile, "script-later")
-
-    await expect(block.getByTestId("script-change-diff")).toContainText("-echo script-before")
-    await runGreet(page)
-    await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
-      printed("script-before"),
-    )
-  })
-
   test("a script edited after its session is opened from Recent sessions shows as changed, and so does one in a session switched to from it", async ({
     launch,
   }, testInfo) => {

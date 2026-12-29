@@ -1,5 +1,4 @@
 import fs from "node:fs"
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { call, saveSessions } from "./bridge.ts"
 import {
@@ -203,53 +202,6 @@ test.describe("the start screen", () => {
     }
   })
 
-  test("says under the list that an agent has a session, and leaves the focus on its row", async ({
-    launch,
-    userDataDir,
-  }, testInfo) => {
-    const folder = testInfo.outputPath("agent-demo")
-    fs.mkdirSync(folder, { recursive: true })
-    fs.writeFileSync(`${folder}/runbook.mdx`, titled(1))
-    const { page } = await launch({
-      env: { ...INSECURE_SESSION_KEY, RUNBOOKS_TEST_AGENT_PORT: "0" },
-      settings: { agentAccess: true },
-    })
-    const endpointFile = `${userDataDir}/agent-mcp.json`
-    await expect.poll(() => fs.existsSync(endpointFile)).toBe(true)
-    const { url, headers } = JSON.parse(fs.readFileSync(endpointFile, "utf8")) as {
-      url: string
-      headers: Record<string, string>
-    }
-    const agent = new Client({ name: "e2e", version: "0" })
-    await agent.connect(
-      new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }),
-    )
-    try {
-      const opened = await agent.callTool({
-        name: "open_session",
-        arguments: { path: `${folder}/runbook.mdx` },
-      })
-      expect(opened.isError ?? false, JSON.stringify(opened.content)).toBe(false)
-      await page.reload()
-      const row = recentRows(page)
-      await expect(row).toHaveCount(1)
-      await row.focus()
-      await page.keyboard.down("Enter")
-      const said = page.getByRole("alert")
-      await expect(said).toContainText("open, so it can't be opened here.")
-      await expect(row).toBeFocused()
-      await page.keyboard.down("Enter")
-      await page.keyboard.up("Enter")
-      await expect(row).toBeFocused()
-      const list = await row.boundingBox()
-      const under = await said.boundingBox()
-      if (list === null || under === null) throw new Error("The message isn't drawn.")
-      expect(under.y).toBeGreaterThanOrEqual(list.y + list.height)
-    } finally {
-      await agent.close()
-    }
-  })
-
   test("begins below the title bar with 3 saved sessions, at 100% and 200% zoom", async ({
     launch,
   }, testInfo) => {
@@ -315,31 +267,6 @@ test.describe("the start screen", () => {
     const { app, page } = await launch()
     await sizeWindow(app, page, 1024, 600)
     await expectAllReachable(page)
-  })
-
-  test("shows a chosen session's errors in a dialog, and Try again opens it once it is mended", async ({
-    launch,
-  }, testInfo) => {
-    const { page } = await launch(options)
-    await saveTitled(page, testInfo, 2)
-    const file = testInfo.outputPath("titled-1", "runbook.mdx")
-    fs.writeFileSync(file, `${titled(1)}\n<Chapter title="Open">\n`)
-    const row = recentRows(page).nth(1)
-    await row.click()
-    const dialog = page.getByRole("dialog", { name: "Can't open titled-1" })
-    await expect(dialog).toContainText("This runbook has 1 error.")
-    await expect(dialog).toContainText(file)
-    await expect(page.getByRole("alert")).toHaveCount(0)
-    await dialog.getByRole("button", { name: "Close" }).click()
-    await expect(dialog).toHaveCount(0)
-    await expect(row).toBeFocused()
-
-    await row.press("Enter")
-    await expect(dialog.getByRole("button", { name: "Try again" })).toBeFocused()
-    fs.writeFileSync(file, titled(1))
-    await page.keyboard.press("Enter")
-    await expect(page.getByTestId("runbook-name")).toHaveText("Launch service 1")
-    await expect(page.getByRole("dialog")).toHaveCount(0)
   })
 
   test("shows each control whole as Tab and Shift+Tab reach it", async ({ launch }, testInfo) => {

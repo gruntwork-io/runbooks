@@ -36,6 +36,7 @@ it.each([
   ["MysqlDatabase", "MySQL Database"],
   ["mongodbCollection", "MongoDB Collection"],
   ["GitHubOrgName", "GitHub Org Name"],
+  ["OpenTofuVersion", "OpenTofu Version"],
   ["AWSAccounts", "AWS Accounts"],
   ["AddAdditionalCommonVariables", "Add Additional Common Variables"],
   ["dbUrl", "DB URL"],

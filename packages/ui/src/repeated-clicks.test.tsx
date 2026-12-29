@@ -16,7 +16,7 @@ afterEach(cleanup)
 const click = (target: Element, detail: number) => {
   for (const send of [fireEvent.mouseDown, fireEvent.mouseUp, fireEvent.click])
     send(target, { detail })
-  if (detail === 2) fireEvent.doubleClick(target, { detail })
+  return detail === 2 ? fireEvent.doubleClick(target, { detail }) : undefined
 }
 
 function Page({ children }: { readonly children: (close: () => void) => ReactNode }) {
@@ -92,7 +92,7 @@ describe("the second click of a double click", () => {
     it(`presses nothing behind a ${name} that the first one closed, and a click of its own does`, async () => {
       await draw(<Page>{children}</Page>)
       click(screen.getByText(/^(Choose|Copy path)$/u), 1)
-      click(run(), 2)
+      expect(click(run(), 2)).toBe(false)
       click(run(), 3)
       expect(screen.getByText("Ran 0")).toBeDefined()
       expect(fireEvent.mouseDown(run(), { detail: 2 })).toBe(false)
@@ -126,7 +126,7 @@ describe("the second click of a double click", () => {
       click(run(), 1)
       cleanup()
       await draw(opened[at])
-      click(screen.getByText(name), 2)
+      expect(click(screen.getByText(name), 2)).toBe(false)
       expect(pressed).toHaveLength(at)
       click(screen.getByText(name), 1)
       expect(pressed).toHaveLength(at + 1)

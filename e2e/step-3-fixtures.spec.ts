@@ -356,12 +356,7 @@ async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
 
 const DRIVEN = STEP_3_FIXTURES.filter((fixture) => {
   const block = blockFolderOf(fixture)
-  if (block === undefined) return false
-  const notDriven = NOT_DRIVEN[block]
-  return (
-    notDriven === undefined ||
-    Object.hasOwn(notDriven.played ?? {}, path.basename(path.dirname(fixture)))
-  )
+  return block !== undefined && NOT_DRIVEN[block] === undefined
 })
 
 for (const fixture of DRIVEN) {

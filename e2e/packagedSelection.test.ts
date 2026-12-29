@@ -49,13 +49,10 @@ const PACKAGED_ONLY = [
 
 const PACKAGED = [
   "launch.spec.ts: with no runbook, shows a welcome screen that says how to open one, with Open Runbook, Open from URL and Install buttons",
-  "launch.spec.ts: with a relative path, opens the runbook in the folder it names from where it started",
   "launch.spec.ts: again with a runbook's path, from another folder, shows that runbook in the first window",
   "launch.spec.ts: again with the path of the runbook the window shows, keeps its session and opens no other",
   "launch.spec.ts: again with no runbook focuses the first window and opens nothing",
   "template-inline.spec.ts: renders each file once trusted, again as the form's values change, and writes one only on Generate",
-  "template-inline.spec.ts: says a template that never ends took too long, and renders the file queued behind it",
-  "template.spec.ts: shows the template's variables as its form, and renders them into the generated folder on Generate, not before",
   "window.spec.ts: shows the renderer's page",
   "window.spec.ts: has no require or process",
   "window.spec.ts: runs its renderer in the OS sandbox",

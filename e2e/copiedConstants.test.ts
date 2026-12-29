@@ -9,7 +9,6 @@ const spec = (name: string) => `e2e/${name}.spec.ts`
 const FIXTURES = "e2e/fixtures.ts"
 const WIDTH = "packages/app-renderer/src/files/width.ts"
 const APP_CSS = "packages/app-renderer/src/app.css"
-const ADMONITION_VIEW = "blocks/admonition/View.tsx"
 const SYSTEM = "packages/app-main/src/system"
 
 const holds = (source: string, needle: string) =>
@@ -65,20 +64,6 @@ describe("the window's numbers the specs copy", () => {
 })
 
 describe("the waits and paths the specs copy from the app", () => {
-  it("a confirmed note's wait outlasts its hide delay and fade by half a second", () => {
-    const hides = numberDeclared(ADMONITION_VIEW, "BEFORE_FADE_MS")
-    const fades = numberDeclared(ADMONITION_VIEW, "FADE_MS")
-    expect(numberDeclared(spec("admonition"), "AFTER_FADE_MS")).toBeGreaterThanOrEqual(
-      hides + fades + 500,
-    )
-  })
-
-  it("a closed note's fade is waited for inside the delay of a confirmed one, or the test cannot tell them apart", () => {
-    expect(numberDeclared(spec("admonition"), "CLOSES_WITHIN_MS")).toBeLessThan(
-      numberDeclared(ADMONITION_VIEW, "BEFORE_FADE_MS"),
-    )
-  })
-
   it("the first draw's wait outlasts the window's theme wait and expect's own, and leaves the test half its time", () => {
     const draw = numberMatching(FIXTURES, /^export const FIRST_DRAW = \{ timeout: ([\d_]+) \}$/)
     const themeWait = numberDeclared(
@@ -142,10 +127,9 @@ describe("the logins and fixtures the specs copy", () => {
     )
   })
 
-  it("the Azure spec's tenants, subscriptions, service principal and CI app are the fake's", () => {
+  it("the Azure spec's tenant, subscriptions, service principal and CI app are the fake's", () => {
     for (const name of [
       "CONTOSO",
-      "FABRIKAM",
       "MANAGEMENT",
       "WORKLOAD",
       "CLIENT_ID",

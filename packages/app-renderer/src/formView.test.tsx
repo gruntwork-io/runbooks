@@ -1418,7 +1418,7 @@ describe("FormView's lists and maps", () => {
     ])
   })
 
-  it("chooses a list's options in a popover that searches their labels and values, kept in the options' order, and shows each chosen as a chip", async () => {
+  it("chooses a list's options in a popover that searches their labels and values, kept in the options' order, and shows each chosen as a chip after it", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("AllowedRegions", "list", {
@@ -1441,6 +1441,7 @@ describe("FormView's lists and maps", () => {
     expect(removes("AllowedRegions")).toEqual(["Remove Ireland"])
     const group = screen.getByRole("group", { name: "Allowed Regions" })
     expect([group.contains(picker), group.querySelectorAll("li").length]).toEqual([true, 1])
+    expect(group.querySelector("button") === picker).toBe(true)
     expect(screen.queryByRole("option")).toBeNull()
 
     await user.click(picker)

@@ -137,7 +137,6 @@ const ONLY_BY_TOY_OR_ALIAS: Readonly<Record<string, ReadonlyArray<Interaction>>>
     "chapters",
     "cli",
     "mcp",
-    "window",
   ],
   GitLabAuth: ["reads", "waits", "resetRerun", "reloadEdit", "trust"],
   GitLabMergeRequest: [
@@ -275,7 +274,7 @@ describe("the block coverage matrix's cells", () => {
   })
 
   it("lists no cell it did not list before: a fixture or ledger entry lost cannot be silenced by adding its cell", () => {
-    shrinkOnly(Object.values(ONLY_BY_TOY_OR_ALIAS).flat(), 50)
+    shrinkOnly(Object.values(ONLY_BY_TOY_OR_ALIAS).flat(), 49)
   })
 
   it("covers an alias's cell as the block it names, whatever order the tags sort in, and by its own test where it has one", () => {
@@ -286,13 +285,13 @@ describe("the block coverage matrix's cells", () => {
     expect(cell("GitHubPullRequest", "reloadEdit")?.kind).toBe("class")
   })
 
-  it("credits DirPicker's trust to the test that opens every block and to the window's, which finds no dropdown before the runbook is trusted", () => {
+  it("credits DirPicker's trust to the test that opens every block", () => {
     const trust = cell("DirPicker", "trust")
     const files =
       trust?.kind === "covered"
         ? trust.by.map((by) => (by.kind === "test" ? by.file : by.kind))
         : []
-    expect(files).toEqual([OPENS_EVERY_BLOCK, "e2e/dir-picker.spec.ts"])
+    expect(files).toEqual([OPENS_EVERY_BLOCK])
   })
 
   it("takes a part in trust for a form, a task, a credential block and a display block that reads view data, and in none for one that reads none", () => {
@@ -330,10 +329,13 @@ describe("the block coverage matrix's cells", () => {
       expect(ran(evidence("cli"), folder, testCase), `${folder} ${testCase} in the CLI`).toBe(true)
       expect(ran(evidence("mcp"), folder, testCase), `${folder} ${testCase} in the MCP`).toBe(false)
     }
-    const unopened = Object.entries(NOT_DRIVEN).flatMap(([block, { unopened: why = {} }]) =>
-      Object.keys(why).map((name) => `blocks/${block}/testdata/${name}`),
+    const unopened = shrinkOnly(
+      Object.entries(NOT_DRIVEN).flatMap(([block, { unopened: why = {} }]) =>
+        Object.keys(why).map((name) => `blocks/${block}/testdata/${name}`),
+      ),
+      68,
+      "The exception is a new fixture no spec needs to open: say why in baseline/step3.ts, and raise this ceiling in the same change.",
     )
-    expect(unopened.length).toBeGreaterThan(0)
     const endsOnlyIn =
       (end: ExpectedStatus) =>
       ({ steps }: TestCase) => {
@@ -343,10 +345,9 @@ describe("the block coverage matrix's cells", () => {
     for (const folder of unopened) {
       const file = path.join(import.meta.dir, "../..", folder, "runbook_test.yml")
       const { tests } = Effect.runSync(parseTestFile(file, readFileSync(file, "utf8")))
-      expect(
-        tests.some(endsOnlyIn("skip")),
-        `${folder} has a case that only skips: open or play it`,
-      ).toBe(false)
+      expect(tests.some(endsOnlyIn("skip")), `${folder} has a case that only skips: open it`).toBe(
+        false,
+      )
       expect(
         ran(evidence("cli"), folder) || tests.every(endsOnlyIn("config_error")),
         `${folder} in the CLI`,
@@ -422,7 +423,7 @@ describe("what the matrix's failure tells its reader", () => {
 describe("the ledger's check of each test it names", () => {
   const TITLE = "keeps its run across a reload"
   const UNIT = "blocks/finish/block.test.ts"
-  const SPEC = "e2e/finish.spec.ts"
+  const SPEC = "e2e/inputs.spec.ts"
 
   const filesOf = (texts: Readonly<Record<string, string>>): TestFiles => ({
     text: (file) => texts[file],

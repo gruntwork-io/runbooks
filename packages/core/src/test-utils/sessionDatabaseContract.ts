@@ -169,6 +169,7 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
         fileHashes: { "scripts/deploy.sh": HASH, "templates/vpc": HASH },
         payload: Uint8Array.of(0, 255, 7, 0),
       })
+      const empty = event("s1", "", "unsaved", { payload: new Uint8Array(0) })
       const events = await withDatabase(
         Effect.gen(function* () {
           const db = yield* SessionDatabase
@@ -177,11 +178,13 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
           yield* db.putEvent(event("s1", "b", "run"))
           yield* db.putEvent(event("s1", "a", "run"))
           yield* db.putEvent(latest)
+          yield* db.putEvent(empty)
           return yield* db.events("s1")
         }),
       )
-      expect(placesOf(events)).toEqual(["a/values", "b/run", "a/run"])
+      expect(placesOf(events)).toEqual(["a/values", "b/run", "a/run", "/unsaved"])
       expect(events[0]).toEqual(latest)
+      expect(events[3]).toEqual(empty)
     })
 
     it("keeps sessions' events apart, and refuses an event for a session it does not have", async () => {

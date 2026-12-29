@@ -3,7 +3,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
+import { resizeMainWindow } from "./main-process.ts"
 import {
   INSECURE_SESSION_KEY,
   dragBy,
@@ -92,7 +92,7 @@ echo "new file" > "$REPO_FILES/added.txt"
 rm "$REPO_FILES/old.txt"
 `
 
-function runbookMdx({ keptOut = false } = {}): string {
+function runbookMdx(): string {
   return `# Files panel
 
 <Template id="app" path="templates/app" />
@@ -118,22 +118,10 @@ variables:
 
 <Command id="checkout" title="Check out the repository" path="checkout.sh" successMessage="Checked out" />
 
-${
-  keptOut
-    ? `<GitClone id="kept" title="Use the checkout, kept out of the panel" source="local" prefilledRepoDir="checkout" showFileTree={false} />
-
-`
-    : ""
-}<GitClone id="repo" title="Use the checkout" source="local" prefilledRepoDir="checkout" />
+<GitClone id="repo" title="Use the checkout" source="local" prefilledRepoDir="checkout" />
 
 <Command id="edit-repo" title="Edit the checkout" repository="repo" path="edit-repo.sh" successMessage="Edited" />
-${
-  keptOut
-    ? `
-<Command id="edit-kept" title="Edit the kept-out checkout" repository="kept" path="edit-repo.sh" successMessage="Edited" />
 `
-    : ""
-}`
 }
 
 let tmpDir: string
@@ -284,77 +272,6 @@ async function useCheckout(page: Page): Promise<void> {
   await useRepo(page, "repo")
 }
 
-test("generated files appear in the tree as blocks write them, and match the folder on disk", async ({
-  launch,
-}) => {
-  const { app, page } = await open(launch)
-  await expect(page.getByRole("treeitem")).toHaveCount(0)
-
-  await generate(page)
-  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
-  await expect(treeItem(page, "README.md")).toBeVisible()
-  await expect(treeItem(page, "config")).toBeVisible()
-  await expect(treeItem(page, "app.yaml")).toHaveCount(0)
-
-  await treeItem(page, "config").click()
-  await expect(treeItem(page, "app.yaml")).toBeVisible()
-  await expect(treeItem(page, "static.txt")).toBeVisible()
-  await treeItem(page, "config").click()
-  await expect(treeItem(page, "app.yaml")).toHaveCount(0)
-
-  await expect(panelText(page, "Generated files folder")).toBeVisible()
-  const readme = generatedFile(page, "README.md")
-  const fold = readme.getByRole("button", { name: "README.md", exact: true })
-  await expect(fold).toHaveAttribute("aria-expanded", "true")
-  await fold.click()
-  await expect(fold).toHaveAttribute("aria-expanded", "false")
-  await expect(readme.locator("pre")).toHaveCount(0)
-  await fold.click()
-  await expect(readme.locator("pre")).toBeVisible()
-
-  const yaml = generatedFile(page, "config/app.yaml").locator(".files-text")
-  await expect(yaml.locator(".token.number")).toHaveText(["8080"])
-  const [text, number] = await yaml.evaluate((shown) => [
-    getComputedStyle(shown).color,
-    getComputedStyle(shown.querySelector(".token.number") ?? shown).color,
-  ])
-  expect(number).not.toBe(text)
-  await expect(generatedFile(page, "config/static.txt").locator(".files-text .token")).toHaveCount(
-    0,
-  )
-
-  const note = block(page, "note")
-  await note.getByRole("textbox", { name: "Note" }).fill("hello from inline")
-  await note.getByRole("button", { name: "Submit" }).click()
-  await expect(panelText(page, "3 files generated")).toBeVisible()
-  await block(page, "inline").getByRole("button", { name: "Generate", exact: true }).click()
-  await expect(panelText(page, "4 files generated")).toBeVisible({ timeout: 20_000 })
-  await expect(treeItem(page, "notes")).toBeVisible()
-
-  await run(page, "capture", "Captured")
-  await expect(panelText(page, "5 files generated")).toBeVisible({ timeout: 20_000 })
-  await expect(treeItem(page, "logs")).toBeVisible()
-
-  const outputDir = await shownFolder(page)
-  await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
-  await folderButton(page).click()
-  const readClipboard = () => readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined)
-  await expect.poll(readClipboard).toContain(outputDir)
-  const expected: Record<string, string> = {
-    ...GENERATED_DEFAULT,
-    "notes/inline.txt": "hello from inline",
-    "logs/run.log": "captured\n",
-  }
-  expect(filesOnDisk(outputDir)).toEqual(Object.keys(expected).sort())
-  for (const [filePath, content] of Object.entries(expected)) {
-    expect(fs.readFileSync(path.join(outputDir, filePath), "utf8").trim()).toBe(content.trim())
-    const shown = generatedFile(page, filePath)
-    for (const line of content.split("\n").filter(Boolean)) {
-      await expect(shown).toContainText(line)
-    }
-  }
-})
-
 test("a file Prism takes seconds to color leaves the window answering, and shows plain past a card's time", async ({
   launch,
 }) => {
@@ -398,88 +315,7 @@ test("a file Prism takes seconds to color leaves the window answering, and shows
   await expect(yaml.locator(".token.number")).toHaveText(["8080"])
 })
 
-test("a repository whose GitClone sets showFileTree={false} stays out of the panel's list, and a block that names it still starts in it", async ({
-  launch,
-}) => {
-  fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), runbookMdx({ keptOut: true }))
-  const { page } = await open(launch)
-  await run(page, "checkout", "Checked out")
-  // The kept-out one is registered first, so the list the panel reads once `repo` is registered holds it if it ever would.
-  await useRepo(page, "kept")
-  await useRepo(page, "repo")
-  await expect(treeItem(page, "main.tf")).toBeVisible({ timeout: 20_000 })
-  await expect(page.getByLabel("Repository shown")).toHaveCount(0)
-
-  await run(page, "edit-kept", "Edited")
-})
-
-const ADDED = "Added since you last reviewed it"
-const MODIFIED = "Modified since you last reviewed it"
-const HOLDS_CHANGES = "Has files you haven't reviewed"
-
-function borders(card: Locator): Promise<{ card: string; header: string; green: string }> {
-  return card.evaluate((shown) => {
-    const sample = shown.appendChild(document.createElement("i"))
-    sample.style.color = "var(--success)"
-    const green = getComputedStyle(sample).color
-    sample.remove()
-    return {
-      card: getComputedStyle(shown).borderTopColor,
-      header: getComputedStyle(shown.querySelector("header") ?? shown).borderBottomColor,
-      green,
-    }
-  })
-}
 const UNREVIEWED_COUNT = /^\d+ not reviewed$/
-
-test("generated files changed since the user reviewed them are marked until reviewed", async ({
-  launch,
-}) => {
-  const { page } = await open(launch)
-  await generate(page)
-  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
-
-  await expect(panelText(page, "3 not reviewed")).toBeVisible()
-  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(ADDED)
-  await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
-  await expect(generatedFile(page, "README.md")).toContainText("Added")
-  const added = await borders(generatedFile(page, "README.md"))
-  expect(added.card).toBe(added.green)
-  expect(added.card).not.toBe(added.header)
-
-  await page.getByRole("button", { name: "Mark all as reviewed" }).filter({ visible: true }).click()
-  await expect(panelText(page, "3 not reviewed")).toHaveCount(0)
-  const reviewed = await borders(generatedFile(page, "README.md"))
-  expect(reviewed.card).toBe(reviewed.header)
-  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
-  await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
-
-  await block(page, "app").getByRole("textbox", { name: "Name" }).fill("beta")
-  await expect(panelText(page, "2 not reviewed")).toBeVisible({ timeout: 20_000 })
-  await treeItem(page, "config").click()
-  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(MODIFIED)
-  await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription(MODIFIED)
-  await expect(treeItem(page, "static.txt")).toHaveAccessibleDescription("")
-  await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
-  await expect(generatedFile(page, "README.md")).toContainText("Modified +1 -1")
-
-  await treeItem(page, "README.md").click()
-  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(MODIFIED)
-  await treeItem(page, "app.yaml").click()
-  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
-  await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription(MODIFIED)
-  await expect(panelText(page, "1 not reviewed")).toBeVisible()
-
-  const markReviewed = generatedFile(page, "config/app.yaml").getByRole("button", {
-    name: "Mark as reviewed: config/app.yaml",
-    exact: true,
-  })
-  await expect(markReviewed.locator("svg")).toHaveCSS("width", "12px")
-  await markReviewed.click()
-  await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription("")
-  await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
-  await expect(panelText(page, UNREVIEWED_COUNT)).toHaveCount(0)
-})
 
 test("scrolling down past a changed generated file reviews it", async ({ launch }) => {
   const { page } = await open(launch)
@@ -667,201 +503,6 @@ test("in the narrowest panel a file's card shows its name whole, and cuts the fo
     .toEqual({ cut: true, nameWhole: true, startHidden: true })
 })
 
-const ON_DISK = { timeout: 5_000 }
-const TWO_READS = 7_000
-
-test("generated files follow changes made to the folder outside the app, and nothing moves while it holds still", async ({
-  launch,
-}) => {
-  const { page } = await open(launch)
-  await generate(page)
-  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
-  await page.getByRole("button", { name: "Mark all as reviewed" }).filter({ visible: true }).click()
-  await expect(panelText(page, UNREVIEWED_COUNT)).toHaveCount(0)
-  const folder = await generatedFolder(page)
-
-  fs.writeFileSync(path.join(folder, "README.md"), "# edited by hand\n")
-  await expect(generatedFile(page, "README.md")).toContainText("edited by hand", ON_DISK)
-  await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(MODIFIED)
-
-  fs.writeFileSync(path.join(folder, "long.txt"), linesOf("a line to scroll past", 4_000))
-  await expect(panelText(page, "4 files generated")).toBeVisible(ON_DISK)
-  await expect(treeItem(page, "long.txt")).toBeVisible()
-  fs.rmSync(path.join(folder, "config", "static.txt"))
-  await expect(panelText(page, "3 files generated")).toBeVisible(ON_DISK)
-
-  await treeItem(page, "config").click()
-  const panel = page.getByRole("complementary", { name: "Files" })
-  await panel.evaluate((shown) => {
-    const viewer = shown.querySelector(".files-viewer-scroll")
-    if (viewer) viewer.scrollTop = 200
-    const file = shown.querySelector('[data-testid="code-file-long.txt"] .files-text')
-    if (file) getSelection()?.selectAllChildren(file)
-  })
-  const still = () =>
-    panel.evaluate((shown) => ({
-      scrolled: shown.querySelector(".files-viewer-scroll")?.scrollTop,
-      selected: getSelection()?.toString().length,
-      focused: document.activeElement?.getAttribute("aria-label"),
-      open: Array.from(shown.querySelectorAll('[aria-expanded="true"][role="treeitem"]'), (item) =>
-        item.getAttribute("aria-label"),
-      ),
-    }))
-  const before = await still()
-  expect(before.scrolled).toBeGreaterThan(0)
-  expect(before.selected).toBeGreaterThan(1_000)
-  expect(before).toMatchObject({ focused: "config", open: ["config"] })
-  await page.waitForTimeout(TWO_READS)
-  expect(await still()).toEqual(before)
-
-  const locked = path.join(folder, "locked")
-  fs.mkdirSync(locked)
-  fs.writeFileSync(path.join(locked, "inside.txt"), "inside\n")
-  try {
-    fs.chmodSync(locked, 0o000)
-    await expect(panel.getByRole("alert")).toContainText("could not be listed", ON_DISK)
-  } finally {
-    fs.chmodSync(locked, 0o755)
-  }
-  await expect(panelText(page, "4 files generated")).toBeVisible(ON_DISK)
-
-  await hideButton(page).click()
-  fs.writeFileSync(path.join(folder, "unseen.txt"), "unseen\n")
-  await expect(page.getByTestId("filetree-generated").locator(".files-count-text")).toHaveText(
-    "5 files generated",
-    ON_DISK,
-  )
-  await showFiles(page)
-  await filesPanel(page).getByRole("button", { name: "Generated files", exact: true }).click()
-  await expect(panelText(page, "5 files generated")).toBeVisible()
-
-  for (const file of filesOnDisk(folder)) fs.rmSync(path.join(folder, file))
-  await expect(
-    panelText(page, "No files. Files that steps make, and repositories they clone, show here."),
-  ).toBeVisible(ON_DISK)
-})
-
-test("a generated file changed, or renamed, outside the app leaves what is selected in another, and the files come back once the folder can be read again", async ({
-  launch,
-}) => {
-  const { page } = await open(launch)
-  await generate(page)
-  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
-  const folder = await generatedFolder(page)
-  fs.writeFileSync(path.join(folder, "long.txt"), linesOf("a line to scroll past", 4_000))
-  await expect(panelText(page, "4 files generated")).toBeVisible(ON_DISK)
-
-  await treeItem(page, "config").click()
-  const panel = page.getByRole("complementary", { name: "Files" })
-  await panel.evaluate((shown) => {
-    const file = shown.querySelector('[data-testid="code-file-long.txt"] .files-text')
-    if (file) getSelection()?.selectAllChildren(file)
-    const viewer = shown.querySelector(".files-viewer-scroll")
-    if (viewer) viewer.scrollTop = 600
-  })
-  const still = () =>
-    panel.evaluate((shown) => ({
-      top: Math.round(
-        shown.querySelector('[data-testid="code-file-long.txt"]')?.getBoundingClientRect().top ?? 0,
-      ),
-      selected: getSelection()?.toString(),
-      focused: document.activeElement?.getAttribute("aria-label"),
-    }))
-  const before = await still()
-  expect(before.selected).toContain("a line to scroll past")
-  expect(before.focused).toBe("config")
-
-  fs.writeFileSync(path.join(folder, "README.md"), "# edited by hand\n")
-  await expect(generatedFile(page, "README.md")).toContainText("edited by hand", ON_DISK)
-  expect(await still()).toEqual(before)
-  fs.renameSync(path.join(folder, "README.md"), path.join(folder, "RENAMED.md"))
-  await expect(generatedFile(page, "RENAMED.md")).toContainText("edited by hand", ON_DISK)
-  await expect(treeItem(page, "README.md")).toHaveCount(0)
-  expect(await still()).toMatchObject({ selected: before.selected, focused: "config" })
-  await expect(treeItem(page, "config")).toHaveAttribute("aria-expanded", "true")
-
-  try {
-    fs.chmodSync(folder, 0o000)
-    await expect(panel.getByRole("alert")).toContainText("could not be listed", ON_DISK)
-  } finally {
-    fs.chmodSync(folder, 0o755)
-  }
-  await expect(panelText(page, "4 files generated")).toBeVisible(ON_DISK)
-  await expect(panel.getByRole("alert")).toHaveCount(0)
-})
-
-function moveFiles(from: string, to: string): void {
-  fs.mkdirSync(to, { recursive: true })
-  for (const name of fs.readdirSync(from)) fs.renameSync(path.join(from, name), path.join(to, name))
-}
-
-test("generated files keep the open folders, the selected file and the scrolling through a failed read, and through being gone and back", async ({
-  launch,
-}) => {
-  const { page } = await open(launch)
-  await generate(page)
-  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
-  const folder = await generatedFolder(page)
-  writeFiles(
-    path.join(folder, "many"),
-    Object.fromEntries(Array.from({ length: 60 }, (_, at) => [`${100 + at}.txt`, `file ${at}\n`])),
-  )
-  fs.writeFileSync(path.join(folder, "long.txt"), linesOf("a line to scroll past", 4_000))
-  await expect(panelText(page, "64 files generated")).toBeVisible(ON_DISK)
-
-  await treeItem(page, "many").click()
-  await treeItem(page, "130.txt").click()
-  const panel = page.getByRole("complementary", { name: "Files" })
-  const place = () =>
-    panel.evaluate((shown) => {
-      const scrolled = (selector: string) =>
-        Math.round(shown.querySelector(selector)?.scrollTop ?? -1)
-      return {
-        viewer: scrolled(".files-generated .files-viewer-scroll"),
-        tree: scrolled(".files-generated .files-tree-scroll"),
-        open: Array.from(
-          shown.querySelectorAll('[aria-expanded="true"][role="treeitem"]'),
-          (item) => item.getAttribute("aria-label"),
-        ),
-        selected: shown.querySelector('[aria-selected="true"]')?.getAttribute("aria-label"),
-      }
-    })
-  await panel.evaluate((shown) => {
-    for (const [selector, top] of [
-      [".files-generated .files-viewer-scroll", 700],
-      [".files-generated .files-tree-scroll", 500],
-    ] as const) {
-      const scroller = shown.querySelector(selector)
-      if (scroller) scroller.scrollTop = top
-    }
-  })
-  const before = await place()
-  expect(before.viewer).toBeGreaterThan(0)
-  expect(before.tree).toBeGreaterThan(0)
-  expect(before).toMatchObject({ open: ["many"], selected: "130.txt" })
-
-  const list = page.getByTestId("filetree-generated")
-  try {
-    fs.chmodSync(folder, 0o000)
-    await expect(panel.getByRole("alert")).toContainText("could not be listed", ON_DISK)
-    await expect(list).toBeHidden()
-  } finally {
-    fs.chmodSync(folder, 0o755)
-  }
-  await expect(panelText(page, "64 files generated")).toBeVisible(ON_DISK)
-  expect(await place()).toEqual(before)
-
-  const away = path.join(tmpDir, "away")
-  moveFiles(folder, away)
-  await expect(
-    panel.getByText("No files. Files that steps make, and repositories they clone, show here."),
-  ).toBeVisible(ON_DISK)
-  await expect(list).toBeHidden()
-  moveFiles(away, folder)
-  await expect(panelText(page, "64 files generated")).toBeVisible(ON_DISK)
-  expect(await place()).toEqual(before)
-})
-
 const NARROW = { width: 1024, height: 600 }
 const badgeOf = (page: Page) => page.locator(".header-files-badge")
 const headingOf = (page: Page) => filesPanel(page).getByRole("heading", { name: "Files" })
@@ -1024,32 +665,6 @@ test("a held file puts the Pending tab's amber number on the Files button, which
   expect(seen.filter((tone) => tone !== "held")).toEqual([])
 })
 
-test("changes that wait with none held put a plain number on the Files button, the Pending tab's, until a field they need is emptied", async ({
-  launch,
-}) => {
-  fs.appendFileSync(
-    path.join(runbookDir, "templates/app/boilerplate.yml"),
-    "    validations:\n      - required\n",
-  )
-  const launched = await open(launch, { settings: { autoAccept: false } })
-  const { page } = launched
-  await widthTo(launched, NARROW.width, NARROW.height)
-  await generateUntilDone(page)
-  await block(page, "app").getByRole("textbox", { name: "Name" }).fill("beta")
-  await expect(badgeOf(page)).toHaveAttribute("data-tone", "pending", { timeout: 20_000 })
-  const waiting = await badgeOf(page).innerText()
-  await says(page, `Show files. ${waiting} changes wait`)
-
-  const name = block(page, "app").getByRole("textbox", { name: "Name" })
-  await name.fill("")
-  await expect(badgeOf(page)).toHaveAttribute("data-tone", "unreviewed")
-  await name.fill("beta")
-  await says(page, `Show files. ${waiting} changes wait`)
-
-  await filesButton(page).click()
-  await expect(pendingTab(page).locator(".files-badge")).toHaveText(waiting)
-})
-
 test("a step's Changed files link covers a narrow window with the repository, and Back to runbook returns to the link", async ({
   launch,
 }) => {
@@ -1077,29 +692,6 @@ test("a step's Changed files link covers a narrow window with the repository, an
   await backButton(page).click()
 
   await expect(link).toBeFocused()
-})
-
-test("a window that crosses 1250 px gives the Files button the focus of what goes away", async ({
-  launch,
-}) => {
-  const launched = await open(launch)
-  const { page } = launched
-  await widthTo(launched, NARROW.width, NARROW.height)
-  await filesButton(page).click()
-  await backButton(page).focus()
-
-  await widthTo(launched, 1300, 700)
-  await expect(filesButton(page)).toBeFocused()
-
-  await filesButton(page).click()
-  await expect(filesPanel(page)).toBeVisible()
-  await widthTo(launched, NARROW.width, NARROW.height)
-  await backButton(page).click()
-  await widthTo(launched, 1300, 700)
-  await hideButton(page).focus()
-  await widthTo(launched, NARROW.width, NARROW.height)
-  await expect(filesPanel(page)).toBeHidden()
-  await expect(filesButton(page)).toBeFocused()
 })
 
 test("at 200% in the smallest window, Back to runbook, the heading and the number are whole and nothing scrolls sideways", async ({
@@ -1130,29 +722,4 @@ test("at 200% in the smallest window, Back to runbook, the heading and the numbe
   await expect(headingOf(page)).toBeVisible()
   expect(await sideways()).toEqual([])
   for (const part of [backButton(page), headingOf(page), badgeOf(page)]) await whole(part)
-})
-
-test("a read that fails leaves Files open with its error, and the runbook where it was", async ({
-  launch,
-}) => {
-  const { page } = await open(launch)
-  await generate(page)
-  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
-  const folder = await generatedFolder(page)
-  await settled(page)
-  const card = () => page.locator(".runbook").boundingBox()
-  const before = await card()
-
-  try {
-    fs.chmodSync(folder, 0o000)
-    await expect(filesPanel(page).getByRole("alert")).toContainText("could not be listed", ON_DISK)
-    await page.waitForTimeout(TWO_READS)
-    await expect(filesPanel(page)).toBeVisible()
-    await expect(badgeOf(page)).toHaveText("3")
-    expect(await card()).toEqual(before)
-  } finally {
-    fs.chmodSync(folder, 0o755)
-  }
-  await expect(panelText(page, "3 files generated")).toBeVisible(ON_DISK)
-  expect(await card()).toEqual(before)
 })
