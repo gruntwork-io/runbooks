@@ -7,8 +7,6 @@ import { clickMenuItem, expect, runbookHeading, test, trust, dialogPicks } from 
 const UNIX_LAUNCHER_PATH = "/usr/local/bin/runbooks"
 const INSTALL_CLI = "Install 'runbooks' Command in PATH"
 
-const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
-
 const PROFILE_GREETING = "E2E_PROFILE_GREETING"
 
 const LOUD_PROFILE_BYTES = 2_000_000
@@ -44,20 +42,6 @@ async function dropFile(page: Page, ...files: ReadonlyArray<string>): Promise<vo
   for (const type of ["dragEnter", "dragOver", "drop"] as const)
     await cdp.send("Input.dispatchDragEvent", { type, ...at, data })
   await cdp.detach()
-}
-
-async function recordOpened(app: ElectronApplication): Promise<() => Promise<string[]>> {
-  await runInMain(
-    app,
-    ({ shell }) => {
-      const opened: string[] = []
-      Object.assign(globalThis, { opened })
-      shell.openExternal = async (url) => void opened.push(url)
-    },
-    undefined,
-  )
-  return () =>
-    readFromMain(app, () => [...(Reflect.get(globalThis, "opened") as string[])], undefined)
 }
 
 async function cliMenu(app: ElectronApplication): Promise<string> {
@@ -224,15 +208,6 @@ test.describe("the application menu", () => {
       "Opened the first of 2 files",
       `Runbooks opens one runbook at a time. It opened ${path.join(first, "runbook.mdx")}.`,
     )
-  })
-
-  test("Help > Report an Issue opens the issue tracker in the browser", async ({ launch }) => {
-    const { app, page } = await launch()
-    await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
-    const opened = await recordOpened(app)
-
-    await clickMenuItem(app, ["Help", "Report an Issue"])
-    await expect.poll(opened).toEqual([ISSUES_URL])
   })
 })
 

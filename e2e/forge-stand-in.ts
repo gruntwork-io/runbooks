@@ -19,7 +19,7 @@ export interface Received {
 
 type Reply = readonly [status: number, body: unknown]
 
-export type Answer = (request: Received, web: string) => Reply | Promise<Reply>
+type Answer = (request: Received, web: string) => Reply
 
 const TLS_FIXTURES = path.join(import.meta.dirname, "..", "testdata", "test-fixtures", "tls")
 
@@ -41,9 +41,7 @@ export async function forgeStandIn(answer: Answer) {
           response.writeHead(status, { "content-type": "application/json" })
           response.end(JSON.stringify(value))
         }
-        void Promise.resolve(answer(got, web)).then(reply, (error: unknown) =>
-          reply([500, { message: String(error) }]),
-        )
+        reply(answer(got, web))
       })
     },
   )

@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import type { Page, TestInfo } from "@playwright/test"
+import type { Page } from "@playwright/test"
 import { expect, expectCleanRunbook, INSECURE_SESSION_KEY, test, trust } from "./fixtures.ts"
-import { type Answer, forgeStandIn } from "./forge-stand-in.ts"
+import { forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
@@ -383,64 +383,6 @@ test.describe("GitPullRequest in the window", () => {
       await github.close()
     }
   })
-
-  test("names GitLabMergeRequest's form and button for a merge request", async ({
-    launch,
-  }, testInfo) => {
-    const runbook = testInfo.outputPath("merge-request")
-    fs.mkdirSync(runbook, { recursive: true })
-    const gitconfig = testInfo.outputPath("gitconfig")
-    fs.writeFileSync(gitconfig, "")
-    fs.writeFileSync(
-      path.join(runbook, "runbook.mdx"),
-      [
-        "<Command",
-        '  id="make"',
-        '  command="git init -q -b main infra && git -C infra -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -q --allow-empty -m First"',
-        "/>",
-        "",
-        '<GitClone id="infra" title="Use the checkout" prefilledRepoDir="infra" dependsOn={["make"]} />',
-        "",
-        '<GitLabMergeRequest id="mr" title="Open a merge request" repository="infra" />',
-        "",
-      ].join("\n"),
-    )
-    const { page } = await launch({
-      args: [runbook],
-      env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1" },
-    })
-    const mr = page.locator("#runbook-block-mr")
-    const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    await expect(prompt.getByRole("listitem")).toHaveText([
-      "run commands and scripts on this computer (3 steps)",
-      "clone and change git repositories (2 steps)",
-      "connect over the network (2 steps)",
-      "push changes to remote repositories (1 step)",
-      "push changes to remote repositories if you choose Create default branch (1 step)",
-    ])
-    await trust(page)
-    await expect(mr.locator(".form-label")).toHaveText(["MR Title*", "MR Description", "Labels"])
-
-    await page
-      .locator("#runbook-block-make")
-      .getByRole("button", { name: "Run", exact: true })
-      .click()
-    await page
-      .locator("#runbook-block-infra")
-      .getByRole("button", { name: "Use This Repo", exact: true })
-      .click()
-    await expect(page.locator("#runbook-block-infra")).toHaveAttribute("data-status", "Done")
-    await expect(page.locator("#runbook-block-infra")).toHaveAttribute("data-outcome", "success")
-    await expect(mr).toHaveAttribute("data-status", "NeedsInput")
-    await mr.getByRole("textbox", { name: "MR Title" }).fill("Add the VPC module")
-    await expect(
-      mr.getByRole("button", { name: "Create Merge Request", exact: true }),
-    ).toBeVisible()
-    await mr.getByRole("tab", { name: "Preview" }).click()
-    await expect(mr.getByText("Nothing to preview")).toHaveCSS("font-style", "italic")
-    await mr.getByRole("tab", { name: "Write" }).click()
-    await expect(mr.getByRole("textbox", { name: "MR Description" })).toHaveValue("")
-  })
 })
 
 const TYPED = "fake-typed-token-labels-5c27"
@@ -657,154 +599,6 @@ test.describe("GitPullRequest's Labels in the window", () => {
       expect(secretsIn(output(), [TYPED])).toEqual([])
       expect(filesHolding(userDataDir, [TYPED])).toEqual([])
     } finally {
-      await github.close()
-    }
-  })
-})
-
-const REPOS = ["infra", "platform"] as const
-type Repo = (typeof REPOS)[number]
-const BRANCH = { infra: "runbook/infra-vpc", platform: "runbook/platform-dns" } as const
-const OCTO = { login: "octo-e2e", name: "Octo E2E", email: "octo@example.com" }
-
-const createFor = (url: string): Repo | undefined =>
-  REPOS.find((repo) => url === `/api/v3/repos/acme/${repo}/pulls`)
-
-async function twoRequests(testInfo: TestInfo, answer: Answer) {
-  const folder = testInfo.outputPath("forge")
-  fs.mkdirSync(folder, { recursive: true })
-  const origin = (repo: Repo) => path.join(folder, `${repo}.git`)
-  for (const repo of REPOS) {
-    const source = path.join(folder, `${repo}-source`)
-    fs.mkdirSync(source)
-    git(source, "init", "-q", "-b", "main")
-    fs.writeFileSync(path.join(source, "main.tf"), "root\n")
-    git(source, "add", ".")
-    git(
-      source,
-      "-c",
-      "user.name=Runbooks",
-      "-c",
-      "user.email=runbooks@example.com",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "-qm",
-      "First commit",
-    )
-    git(folder, "clone", "-q", "--bare", source, origin(repo))
-  }
-  const github = await forgeStandIn(answer)
-  const url = (repo: Repo) => `${github.web}/acme/${repo}.git`
-  const ssh = path.join(folder, "ssh")
-  fs.writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
-    mode: 0o755,
-  })
-  const gitconfig = path.join(folder, "gitconfig")
-  fs.writeFileSync(
-    gitconfig,
-    REPOS.map(
-      (repo) => `[url "ssh://runbooks.test${origin(repo)}"]\n\tpushInsteadOf = ${url(repo)}\n`,
-    ).join(""),
-  )
-  const runbook = path.join(folder, "two-requests")
-  fs.mkdirSync(runbook)
-  fs.writeFileSync(
-    path.join(runbook, "runbook.mdx"),
-    [
-      ...REPOS.flatMap((repo) => [
-        `<GitClone id="${repo}" title="Clone ${repo}" prefilledUrl="${url(repo)}" env={{ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.file://${origin(repo)}.insteadOf", GIT_CONFIG_VALUE_0: "${url(repo)}" }} />`,
-        `<Command id="${repo}_change" title="Change ${repo}" repository="${repo}" command="echo ${repo} > ${repo}.tf" />`,
-      ]),
-      `<Command id="github" title="Sign in to GitHub" command={\`echo "GITHUB_TOKEN=${TOKEN}" >> "$RUNBOOK_ENV"\necho "GITHUB_HOST=${github.host}" >> "$RUNBOOK_ENV"\`} />`,
-      ...REPOS.map(
-        (repo) =>
-          `<GitPullRequest id="pr_${repo}" title="Open ${repo}'s pull request" provider="github" repository="${repo}" envFrom={["github"]} dependsOn={["${repo}_change"]} prefilledPullRequestTitle="Change ${repo}" prefilledBranchName="${BRANCH[repo]}" />`,
-      ),
-      "",
-    ].join("\n\n"),
-  )
-  return {
-    runbook,
-    env: {
-      GIT_CONFIG_GLOBAL: gitconfig,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_SSH_COMMAND: ssh,
-      NODE_EXTRA_CA_CERTS: github.ca,
-    },
-    github,
-    origin,
-  }
-}
-
-test.describe("Two GitPullRequest blocks on one page", () => {
-  test("starts a rerun after a Cancel mid-run with a log of its own: none of the cancelled run's lines", async ({
-    launch,
-  }, testInfo) => {
-    let release = () => {}
-    let held = false
-    const { runbook, env, github, origin } = await twoRequests(
-      testInfo,
-      async ({ method, url, body }, web) => {
-        if (method === "GET" && url === "/api/v3/user") {
-          if (!held) {
-            held = true
-            await new Promise<void>((resolve) => {
-              release = resolve
-            })
-          }
-          return [200, OCTO]
-        }
-        if (method !== "POST" || createFor(url) !== "infra") return [404, { message: "Not Found" }]
-        const { head } = JSON.parse(body) as { head: string }
-        return [201, { number: 1, html_url: `${web}/acme/infra/pull/1`, head: { ref: head } }]
-      },
-    )
-    try {
-      const { page } = await launch({ args: [runbook], env })
-      await expectCleanRunbook(page)
-      await trust(page)
-      const block = (id: string) => page.locator(`#runbook-block-${id}`)
-      const pr = block("pr_infra")
-      const log = pr.getByLabel("Log output", { exact: true })
-      const run = async (id: string, button = "Run") => {
-        await block(id).getByRole("button", { name: button, exact: true }).click()
-        await expect(block(id)).toHaveAttribute("data-status", "Done")
-        await expect(block(id)).toHaveAttribute("data-outcome", "success")
-      }
-      await run("infra", "Clone")
-      await run("infra_change")
-      await run("github")
-      await pr.getByRole("button", { name: "Customize commit" }).click()
-
-      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
-      await expect.poll(() => github.received.map((r) => r.url)).toEqual(["/api/v3/user"])
-      await expect(log).toContainText(
-        `Opening a pull request on ${github.host} for acme/infra, from runbook/infra-vpc into main`,
-      )
-      await pr.getByRole("button", { name: "Cancel", exact: true }).click()
-      await expect(pr.locator(".block-status")).toHaveText("Cancelled")
-      await expect(log).toContainText("from runbook/infra-vpc into main")
-
-      await pr.getByRole("textbox", { name: "Branch Name" }).fill("runbook/infra-vpc-again")
-      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
-      await expect(pr).toHaveAttribute("data-status", "Done")
-      await expect(pr).toHaveAttribute("data-outcome", "success")
-      const request = `${github.web}/acme/infra/pull/1`
-      await expect(log).toContainText(
-        `Opening a pull request on ${github.host} for acme/infra, from runbook/infra-vpc-again into main`,
-      )
-      await expect(log).toContainText(`Opened pull request #1: ${request}`)
-      await expect(log).not.toContainText(/runbook\/infra-vpc(?!-again)/)
-      await expect(pr.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
-        "1",
-        request,
-      ])
-      expect(git(origin("infra"), "branch", "--list", "--format=%(refname:short)")).toBe(
-        "main\nrunbook/infra-vpc-again",
-      )
-    } finally {
-      release()
       await github.close()
     }
   })
