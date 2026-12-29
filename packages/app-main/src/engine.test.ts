@@ -642,7 +642,7 @@ describe("the app's engine", () => {
     }
   })
 
-  it("renders a template with the boilerplate CLI it is given, never one on PATH", async () => {
+  it("renders a template with the boilerplate CLI it is given, never one on PATH, and has no render's folder left once it closes", async () => {
     const status = await withClient((client) =>
       Effect.gen(function* () {
         const session = yield* openTrusted(client, TEMPLATE_FIXTURE)
@@ -655,6 +655,9 @@ describe("the app's engine", () => {
       _tag: "Failed",
       error: { _tag: "TaskFailed", message: expect.stringContaining(`"${missingBoilerplate()}"`) },
     })
+    const state = path.join(userData(), "v1", "sessions", "state")
+    const renders = readdirSync(state).map((id) => readdirSync(path.join(state, id, "renders")))
+    expect(renders).toEqual([[]])
   })
 
   // `]` x 65,536 took 15 s to read on the engine's thread under Node 24 and 19 s under Bun, stalling it.
