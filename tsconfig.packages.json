@@ -70,6 +70,7 @@
       "@runbooks/cli/contract": ["./packages/cli/src/contract.ts"],
       "@runbooks/cli/credentialProviders": ["./packages/cli/src/credentialProviders.ts"],
       "@runbooks/cli/mcp": ["./packages/cli/src/mcp.ts"],
+      "@runbooks/cli/test-utils/runCliForTest": ["./packages/cli/src/test-utils/runCliForTest.ts"],
       "@runbooks/cli/testFile": ["./packages/cli/src/testFile.ts"],
       "@runbooks/cli/testRun": ["./packages/cli/src/testRun.ts"],
       "@runbooks/cli/vendoredBoilerplate": ["./packages/cli/src/vendoredBoilerplate.ts"],

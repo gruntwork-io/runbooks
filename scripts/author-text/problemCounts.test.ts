@@ -6,6 +6,7 @@ import { Effect, Layer, Schema } from "effect"
 import * as registry from "@runbooks/blocks"
 import * as fakeScripts from "@runbooks/blocks/fakes"
 import { TestReport, ValidateReport } from "@runbooks/cli/contract"
+import { runCliForTest } from "@runbooks/cli/test-utils/runCliForTest"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -98,8 +99,21 @@ async function inTheWindow(
   return { errors: counted("error"), warnings: counted("warning") }
 }
 
+type RunCli = (args: ReadonlyArray<string>, folder: string) => string | Promise<string>
+
+const inThisProcess: RunCli = async (args, folder) =>
+  (await runCliForTest(args, { registry, cwd: folder, env: { HOME: home } })).stdout
+
+const inItsOwnProcess: RunCli = (args, folder) =>
+  Bun.spawnSync([process.execPath, path.join(ROOT, "packages/cli/src/main.ts"), ...args], {
+    cwd: folder,
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home },
+    timeout: 20_000,
+    killSignal: "SIGKILL",
+  }).stdout.toString()
+
 let made = 0
-function onTheCommandLine(source: string, beside: Beside) {
+async function onTheCommandLine(source: string, beside: Beside, runCli: RunCli) {
   const folder = path.join(work, `case-${made++}`)
   mkdirSync(folder)
   writeFileSync(path.join(folder, "runbook.mdx"), source)
@@ -111,19 +125,14 @@ function onTheCommandLine(source: string, beside: Beside) {
     path.join(folder, "runbook_test.yml"),
     "version: 1\ntests:\n  - name: opens\n    steps: []\n",
   )
-  const run = (...args: ReadonlyArray<string>) =>
-    Bun.spawnSync([process.execPath, path.join(ROOT, "packages/cli/src/main.ts"), ...args], {
-      cwd: folder,
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home },
-    }).stdout.toString()
   const [validated] = Schema.decodeUnknownSync(Schema.fromJsonString(ValidateReport))(
-    run("validate", "runbook.mdx", "--output", "json"),
+    await runCli(["validate", "runbook.mdx", "--output", "json"], folder),
   ).runbooks
   const tested = Schema.decodeUnknownSync(Schema.fromJsonString(TestReport))(
-    run("test", "runbook.mdx", "--output", "json"),
+    await runCli(["test", "runbook.mdx", "--output", "json"], folder),
   )
   const text = (pattern: RegExp, from: string) => Number(pattern.exec(from)?.[1] ?? 0)
-  const summary = run("validate", "runbook.mdx")
+  const summary = await runCli(["validate", "runbook.mdx"], folder)
   return {
     validateJson: { errors: validated?.errorCount, warnings: validated?.warningCount },
     validateText: {
@@ -178,7 +187,7 @@ const mixed = (
 ]
 
 const CASES: ReadonlyArray<
-  readonly [string, string, { errors: number; warnings: number }, Beside?]
+  readonly [string, string, { errors: number; warnings: number }, Beside?, RunCli?]
 > = [
   ["one error", each(1, () => '<Command id="a" command={5} />'), { errors: 1, warnings: 0 }],
   [
@@ -216,7 +225,7 @@ const CASES: ReadonlyArray<
     each(130, (i) => `<Command id="c${i}" command={5} colour="red" />`),
     { errors: 130, warnings: 130 },
   ],
-  mixed(3),
+  [...mixed(3), inItsOwnProcess],
   mixed(40),
   [
     "101 blocks with a wrong prop, and 101 wrong fields in the form of one more",
@@ -231,8 +240,8 @@ const CASES: ReadonlyArray<
 describe("a runbook's problems, counted", () => {
   it.each(CASES)(
     "%s: the window, runbooks validate and runbooks test say the same number",
-    async (_, source, expected, beside = {}) => {
-      const { validateJson, validateText, test } = onTheCommandLine(source, beside)
+    async (_, source, expected, beside = {}, runCli = inThisProcess) => {
+      const { validateJson, validateText, test } = await onTheCommandLine(source, beside, runCli)
       const window = await inTheWindow(source, beside)
       expect({ window, validateJson, validateText, test }).toEqual({
         window: expected,
