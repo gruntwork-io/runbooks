@@ -131,6 +131,9 @@ const CHOICE_ERROR = "TS2339"
 
 const MISSING_CASE_ERROR = "TS2366"
 
+const MISSING_FILE_ERROR =
+  /error (?:TS2307|TS2882|TS6307|TS2688|TS7016|TS6053|TS5083|TS2304|TS2552|TS2503|TS2664|TS18004|TS2833|TS2584|TS2591|TS2868):/
+
 const NEVER_DEFAULTS: ReadonlyMap<string, RegExp> = new Map([
   ["TS2322", /^ +default: \{\n +const \w+: never = block$/],
   ["TS2345", /^ +default:\n +return Function\.absurd\(block\)$/],
@@ -214,6 +217,7 @@ function copyProjects(root: string, into: string, env?: Record<string, string>):
       "--others",
       "--exclude-standard",
       ...PROJECTS,
+      "*.d.ts",
       "tsconfig.base.json",
       "tsconfig.packages.json",
     ],
@@ -238,19 +242,23 @@ function copyProjects(root: string, into: string, env?: Record<string, string>):
   )
 }
 
-function typeErrors(dir: string, only: ReadonlyArray<string> = []): ReadonlyArray<CheckError> {
+interface TypeErrors {
+  readonly errors: ReadonlyArray<CheckError>
+  readonly missingFiles: ReadonlyArray<string>
+}
+
+function typeErrors(dir: string, only: ReadonlyArray<string> = []): TypeErrors {
   const run = Bun.spawnSync([process.execPath, "check", "--all", "--no-pretty", ...only], {
     cwd: dir,
   })
-  return run.stdout
-    .toString()
-    .split("\n")
-    .flatMap((output) => {
-      const found = /^(.+)\((\d+),\d+\): error (TS\d+):/.exec(output)
-      if (found === null) return []
-      const [, file = "", line = "0", code = ""] = found
-      return [{ file: path.relative(dir, path.resolve(dir, file)), line: Number(line), code }]
-    })
+  const lines = run.stdout.toString().split("\n")
+  const errors = lines.flatMap((output) => {
+    const found = /^(.+)\((\d+),\d+\): error (TS\d+):/.exec(output)
+    if (found === null) return []
+    const [, file = "", line = "0", code = ""] = found
+    return [{ file: path.relative(dir, path.resolve(dir, file)), line: Number(line), code }]
+  })
+  return { errors, missingFiles: lines.filter((line) => MISSING_FILE_ERROR.test(line)) }
 }
 
 function linesOf(text: string, name: string): { readonly from: number; readonly to: number } {
@@ -347,7 +355,7 @@ describe("copyProjects", () => {
   })
 })
 
-interface FifthClassOutcome {
+interface FifthClassOutcome extends TypeErrors {
   readonly unapplied: ReadonlyArray<string>
   readonly unfound: ReadonlyArray<string>
   readonly wrongEdits: ReadonlyArray<CheckError>
@@ -355,7 +363,6 @@ interface FifthClassOutcome {
   readonly quiet: ReadonlyArray<string>
   readonly unlisted: ReadonlyArray<string>
   readonly unseen: ReadonlyArray<string>
-  readonly errors: ReadonlyArray<CheckError>
 }
 
 const quietClients = (
@@ -381,7 +388,7 @@ function addFifthClass(
   )
   try {
     const places = edits.map((edit) => applyEdit(dir, edit))
-    const errors = typeErrors(dir, only)
+    const { errors, missingFiles } = typeErrors(dir, only)
     const choices = CHOICES.map(([file, name]) => ({
       file,
       name,
@@ -428,6 +435,7 @@ function addFifthClass(
         errors.some((error) => isAt(error, choice)) ? [] : [`${choice.file}: ${choice.name}`],
       ),
       errors,
+      missingFiles,
     }
   } finally {
     for (const [file, text] of asWritten) writeFileSync(file, text)
@@ -454,23 +462,50 @@ describe("quietClients", () => {
   })
 })
 
+describe("the root tsconfig.json", () => {
+  it("references each package, which only the Typecheck step checks with no fifth class", () => {
+    const { files, include, references } = Bun.JSONC.parse(
+      readFileSync(path.join(ROOT, "tsconfig.json"), "utf8"),
+    ) as {
+      files?: ReadonlyArray<string>
+      include?: ReadonlyArray<string>
+      references: ReadonlyArray<{ path: string }>
+    }
+    expect(
+      { files, include },
+      "bun check follows the references only of a tsconfig.json with no files of its own",
+    ).toEqual({ files: [], include: undefined })
+    const referenced = new Set(
+      references.map((reference) =>
+        path.normalize(reference.path).replace(/\/(?:tsconfig\.json)?$/, ""),
+      ),
+    )
+    expect(
+      PROJECTS.filter((project) => !referenced.has(project)),
+      "the Typecheck step finds no type error in a project that the root tsconfig.json leaves out",
+    ).toEqual([])
+  })
+})
+
 describe("a fifth class", () => {
   let dir: string
 
   beforeAll(() => {
     dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
     copyProjects(ROOT, dir)
-    const errors = typeErrors(dir)
-    expect(errors, "the copy fails the typecheck before a fifth class is added").toEqual([])
   }, 120_000)
   afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
   it("fails the typecheck in each client, at each choice that names every class", () => {
-    const { unapplied, unfound, wrongEdits, quiet, unlisted, unseen } = addFifthClass(
+    const { missingFiles, unapplied, unfound, wrongEdits, quiet, unlisted, unseen } = addFifthClass(
       dir,
       FIFTH_CLASS,
     )
     expect(unapplied).toEqual([])
+    expect(
+      missingFiles,
+      "the copy of the projects lacks what these errors name: run bun check, and if it passes, copyProjects left something out, or an edit that adds a fifth class writes a name that isn't there",
+    ).toEqual([])
     expect(
       unfound,
       unfound
