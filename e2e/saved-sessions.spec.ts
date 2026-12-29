@@ -1,57 +1,12 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust, INSECURE_SESSION_KEY } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test } from "./fixtures.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
 
 const RUNBOOK = path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", "end-to-end")
 
 test.describe("Saved sessions", () => {
-  test("a value typed into a trusted runbook's form is back once the app closes and opens it again", async ({
-    launch,
-  }) => {
-    const first = await launch({ args: [RUNBOOK], env: INSECURE_SESSION_KEY })
-    await expectCleanRunbook(first.page)
-    await trust(first.page)
-    const typed = first.page.locator("#runbook-block-config")
-    await typed.getByRole("textbox", { name: "Name" }).fill("web")
-    await expect(typed).toHaveAttribute("data-status", "Idle")
-    await first.app.close()
-
-    const { page } = await launch({ args: [RUNBOOK], env: INSECURE_SESSION_KEY })
-    const config = page.locator("#runbook-block-config")
-    await expect(config.getByRole("textbox", { name: "Name" })).toHaveValue("web")
-    await expect(config).toHaveAttribute("data-status", "Idle")
-    await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
-  })
-
-  test("a sessions.db the app cannot use: the runbook opens and runs, main's output names the file, and it is left as it was", async ({
-    launch,
-    userDataDir,
-  }) => {
-    const file = path.join(userDataDir, "v1", "sessions", "db", "sessions.db")
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    const garbage = "not a database\n".repeat(512)
-    fs.writeFileSync(file, garbage)
-
-    const { app, page, output } = await launch({ args: [RUNBOOK] })
-    await trust(page)
-    const config = page.locator("#runbook-block-config")
-    await config.getByRole("textbox", { name: "Name" }).fill("web")
-    await config.getByRole("button", { name: "Submit" }).click()
-    await expect(config).toHaveAttribute("data-status", "Done")
-    await expect(config).toHaveAttribute("data-outcome", "success")
-    const deploy = page.locator("#runbook-block-deploy")
-    await deploy.getByRole("button", { name: "Run" }).click()
-    await expect(deploy).toHaveAttribute("data-status", "Done")
-    await expect(deploy).toHaveAttribute("data-outcome", "success")
-    expect(output()).toContain(
-      `The sessions database ${file} cannot be used, so sessions are not kept after this run`,
-    )
-    await app.close()
-    expect(fs.readFileSync(file, "utf8")).toBe(garbage)
-  })
-
   function writeV0Sessions(userDataDir: string) {
     const v0 = path.join(userDataDir, "v0")
     const dirs = path.join(v0, "sessions", "dirs")

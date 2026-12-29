@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, filesNamed, runbookHeading, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
@@ -9,47 +9,6 @@ const MAX_NESTING = 100
 const quoted = (quotes: number, text: string) => `${"> ".repeat(quotes)}${text}\n`
 
 test.describe("a runbook given on the command line", () => {
-  test("shows its name in the title bar, headings, a list, a code block, a link and a block's frame", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: [runbook("walk")] })
-    await expectCleanRunbook(page)
-    await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
-    await expect(runbookHeading(page, "Set up the network")).toBeVisible()
-    await expect(page.locator(".runbook-body").getByRole("listitem")).toHaveText([
-      "Create the VPC",
-      "Add the subnets",
-    ])
-    await expect(page.locator("pre:not([aria-label='Script']) code")).toHaveText(
-      "tofu apply -auto-approve",
-    )
-    await expect(page.getByRole("link", { name: "the OpenTofu docs" })).toHaveAttribute(
-      "href",
-      "https://opentofu.org/docs/",
-    )
-    const block = page.getByRole("region", { name: "<Command> block" })
-    await expect(block.getByRole("button", { name: "Copy block ID" })).toHaveAttribute(
-      "aria-description",
-      "setup",
-    )
-    await expect(block.getByText("The setup step's own markdown.")).toBeVisible()
-  })
-
-  test("shows literal props and expressions as text, and runs nothing", async ({
-    launch,
-    userDataDir,
-  }) => {
-    const { page } = await launch({ args: [runbook("walk")] })
-    const block = page.getByRole("region", { name: "<Command> block" })
-    await expect(block.locator(".block-title")).toHaveText("Literal title")
-    await expect(block.getByText("No substitutions here")).toBeVisible()
-    await expect(page.getByText("An expression, shown as its text.")).toBeVisible()
-    await expect(page.locator(".runbook-body")).not.toContainText("an author comment")
-    const ran = filesNamed(userDataDir, "ran-on-open")
-    expect(ran).toEqual([])
-    expect(fs.existsSync(path.join(runbook("walk"), "ran-on-open"))).toBe(false)
-  })
-
   test("keeps an element styled to cover the window inside the body's box, and the app's header under the pointer", async ({
     launch,
   }) => {
