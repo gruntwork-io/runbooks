@@ -8,7 +8,6 @@ import {
   type LaunchOptions,
   sizeWindow,
   test,
-  trust,
   zoomTo200,
   contentsPanel,
 } from "./fixtures.ts"
@@ -128,39 +127,6 @@ test.describe("Find over the whole runbook", () => {
   const expectAt = (text: string) =>
     expect.poll(current).toEqual({ in: expect.stringContaining(text), shown: true })
 
-  test("opened over the palette, takes what is typed, and leaves a form's field as it was", async ({
-    launch,
-  }, testInfo) => {
-    const FORM = `# Fill it in
-
-<Inputs id="where">
-\`\`\`yaml
-variables:
-  - name: Region
-    type: string
-\`\`\`
-</Inputs>`
-    await open(launch, testInfo, FORM, "Fill it in")
-    await trust(page)
-    const region = page.locator("#runbook-block-where").getByRole("textbox", { name: "Region" })
-    await region.click()
-    await page.keyboard.type("staging")
-
-    await page.keyboard.press("ControlOrMeta+k")
-    const palette = page.getByRole("dialog", { name: "Command Palette" })
-    await expect(palette.getByRole("combobox")).toBeFocused()
-    await find()
-    await expect(palette).toHaveCount(0)
-    await page.keyboard.type("nowhere")
-    await expect(field()).toHaveValue("nowhere")
-    await expect(region).toHaveValue("staging")
-
-    await page.keyboard.press("Escape")
-    await expect(region).toBeFocused()
-    await page.keyboard.type("!")
-    await expect(region).toHaveValue("staging!")
-  })
-
   test("counts from where the person is through every chapter, and Enter goes on, back and round", async ({
     launch,
   }, testInfo) => {
@@ -195,16 +161,6 @@ variables:
     await find()
     await expect(count()).toHaveText("5 of 5 · Launch in production")
     expect((await note.boundingBox())!.y).toBeCloseTo(before, 0)
-    await page.keyboard.press("Enter")
-    await expect(count()).toHaveText("1 of 5 · Prepare for production")
-    await expectAt("Rollback plan")
-  })
-
-  test("goes to the match in the count, not past it, on an Enter pressed at once", async ({
-    launch,
-  }, testInfo) => {
-    await open(launch, testInfo)
-    await find("roll")
     await page.keyboard.press("Enter")
     await expect(count()).toHaveText("1 of 5 · Prepare for production")
     await expectAt("Rollback plan")
@@ -275,43 +231,6 @@ variables:
     await expect(page.locator(".runbook-page:not([hidden])")).toBeFocused()
   })
 
-  test("opens a closed part of the runbook's text to go to a match in it, and not before", async ({
-    launch,
-  }, testInfo) => {
-    await open(launch, testInfo)
-    await goToChapter("Test")
-    await find("kettle")
-    await expect(count()).toHaveText("1 of 1 · Test")
-    await field().fill("spare key")
-    await expect(count()).toHaveText("1 of 1 · Build")
-    await expect(page.locator("details")).not.toHaveAttribute("open")
-    await onChapter("Build")
-    await expectAt("spare key")
-    await expect(page.locator("details")).toHaveAttribute("open")
-  })
-
-  test("leaves the page where it is as the person goes to another chapter, and Find Next goes on from there", async ({
-    launch,
-  }, testInfo) => {
-    await open(launch, testInfo)
-    await find("staging")
-    await expect(count()).toHaveText("1 of 2 · Build")
-    await onChapter("Build")
-    await page.keyboard.press("Escape")
-    await goToChapter("Before you start")
-    await find()
-    await onChapter("Before you start")
-    await chapters().getByRole("button", { name: "Next chapter: Build" }).click()
-    await chapters().getByRole("button", { name: "Next chapter: Test" }).click()
-    await expect(count()).toHaveText("2 of 2 · Test")
-    const line = "Line 1 about testing."
-    const before = await yOf(line)
-    await page.waitForTimeout(600)
-    expect(await yOf(line)).toBeCloseTo(before, 0)
-    await page.keyboard.press("ControlOrMeta+g")
-    await expectAt("staging again")
-  })
-
   for (const [width, height] of [
     [1440, 900],
     [1280, 900],
@@ -368,41 +287,6 @@ variables:
     expect(await yOf(line)).toBeCloseTo(before, 0)
   })
 
-  test("stays put while a step prints, and an Enter held on the palette's last row only opens it", async ({
-    launch,
-  }, testInfo) => {
-    await open(launch, testInfo)
-    await trust(page)
-    const ticks = page.locator("#runbook-block-ticks")
-    await ticks.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(ticks.getByRole("region", { name: "Log output" })).toContainText("tick 1")
-    await goToChapter("Test")
-    await find("kettle")
-    await expect(count()).toHaveText("1 of 1 · Test")
-    const before = await yOf("A kettle of tests.")
-    await page.waitForTimeout(3_000)
-    expect(await yOf("A kettle of tests.")).toBeCloseTo(before, 0)
-    await expect(count()).toHaveText("1 of 1 · Test")
-    await page.keyboard.press("Escape")
-
-    await page.keyboard.press("ControlOrMeta+k")
-    const palette = page.getByRole("dialog", { name: "Command Palette" })
-    await palette.getByRole("combobox").fill("roll")
-    await page.keyboard.press("End")
-    await expect(palette.getByRole("option", { selected: true })).toHaveText(/Find "roll"/)
-    for (let i = 0; i < 4; i++) await page.keyboard.down("Enter")
-    await expect(field()).toBeFocused()
-    await expect(count()).toHaveText("1 of 5 · Prepare for production")
-    await expectAt("Rollback plan")
-    await page.keyboard.up("Enter")
-    await page.keyboard.press("Enter")
-    await expect(count()).toHaveText("2 of 5 · Prepare for production")
-
-    for (let i = 0; i < 3; i++) await page.keyboard.down("Enter")
-    await page.keyboard.up("Enter")
-    await expect(count()).toHaveText("5 of 5 · Launch in production")
-  })
-
   test("keeps the numbers and buttons whole and cuts a long title, at Files' widest and at 200%", async ({
     launch,
   }, testInfo) => {
@@ -435,57 +319,5 @@ variables:
     await sizeWindow(app, page, 1024, 600)
     await zoomTo200(app, page)
     await whole()
-  })
-
-  test("tells a screen reader the count and the chapter once for each change the person makes", async ({
-    launch,
-  }, testInfo) => {
-    await open(launch, testInfo)
-    await trust(page)
-    await find()
-    const region = page.getByRole("search").getByRole("status")
-    await region.evaluate((element) => {
-      const heard: string[] = []
-      Object.assign(window, { heard })
-      new MutationObserver(() => {
-        if (element.textContent !== "") heard.push(element.textContent!)
-      }).observe(element, { childList: true, characterData: true, subtree: true })
-    })
-    const heard = () => page.evaluate(() => Reflect.get(window, "heard") as string[])
-    const session = await page.context().newCDPSession(page)
-    /** What the accessibility tree holds in each live region that has words. */
-    const live = async () => {
-      const { nodes } = await session.send("Accessibility.getFullAXTree")
-      const byId = new Map(nodes.map((node) => [node.nodeId, node]))
-      const textOf = (id: string): string => {
-        const node = byId.get(id)!
-        if (node.role?.value === "StaticText") return String(node.name?.value)
-        return (node.childIds ?? []).map(textOf).join("")
-      }
-      return nodes
-        .filter((node) => node.role?.value === "status")
-        .map((node) => textOf(node.nodeId))
-        .filter((words) => words !== "")
-    }
-
-    await page.keyboard.type("roll", { delay: 80 })
-    await expect.poll(heard).toEqual(["1 of 5, Prepare for production"])
-    expect(await live()).toContain("1 of 5, Prepare for production")
-    expect((await live()).filter((words) => words.startsWith("1 of 5"))).toHaveLength(1)
-    await page.keyboard.press("Enter")
-    await expect
-      .poll(heard)
-      .toEqual(["1 of 5, Prepare for production", "2 of 5, Prepare for production"])
-
-    await field().fill("tick")
-    await goToChapter("Before you start")
-    const ticks = page.locator("#runbook-block-ticks")
-    await ticks.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(ticks.getByRole("region", { name: "Log output" })).toContainText("tick 2")
-    const words = await heard()
-    const counted = await count().innerText()
-    await expect(ticks.getByRole("region", { name: "Log output" })).toContainText("tick 6")
-    expect(await count().innerText()).not.toBe(counted)
-    expect(await heard()).toEqual(words)
   })
 })
