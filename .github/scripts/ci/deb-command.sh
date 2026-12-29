@@ -12,6 +12,7 @@ app=/opt/Runbooks/runbooks
 PROMPT_SECONDS=10
 START_SECONDS=60
 STAY_SECONDS=5
+STOP_SECONDS=2
 
 work="$(mktemp -d)"
 terminals=()
@@ -25,18 +26,22 @@ app_pids() {
     { for (i = 3; i <= NF; i++) if ($i == app) { print $1; next } }'
 }
 
+# Without the zombies, which no signal ends.
+session_pids() {
+  ps -eo pid=,sid=,stat= | awk -v sid="$1" '$2 == sid && $3 !~ /^Z/ { print $1 }'
+}
+
 column_of() {
   ps -o "$1=" -p "$2" | tr -d ' '
 }
 
 stop_started() {
-  local session pids pid
+  local session pid
   for pid in "${terminals[@]}"; do kill -KILL "$pid" 2>/dev/null; done
   for session in "${sessions[@]}"; do
-    pids="$(ps -eo pid=,sid= | awk -v sid="$session" '$2 == sid { print $1 }')"
-    for pid in $pids; do kill -TERM "$pid" 2>/dev/null; done
-    sleep 2
-    for pid in $pids; do kill -KILL "$pid" 2>/dev/null; done
+    for pid in $(session_pids "$session"); do kill -TERM "$pid" 2>/dev/null; done
+    wait_for "$STOP_SECONDS" session_ended "$session" && continue
+    for pid in $(session_pids "$session"); do kill -KILL "$pid" 2>/dev/null; done
   done
 }
 trap stop_started EXIT
@@ -64,6 +69,7 @@ wait_for() { # seconds, command...
 saw() { grep -aq -- "$2" "$work/$1.out"; }
 app_runs() { [ -n "$(app_pids)" ]; }
 gone() { ! kill -0 "$1" 2>/dev/null; }
+session_ended() { [ -z "$(session_pids "$1")" ]; }
 
 # Opens a pseudo-terminal with an interactive bash in it: what is written to fd $typing is typed.
 open_terminal() { # name
@@ -120,9 +126,7 @@ kill -0 "$started" 2>/dev/null || fail "the app stopped when its terminal closed
 echo "The prompt came back, and the app outlived its terminal."
 
 # A second launch hands over to the app that runs, so stop that one first.
-for pid in $(ps -eo pid=,sid= | awk -v sid="$session" '$2 == sid { print $1 }'); do
-  kill -TERM "$pid" 2>/dev/null
-done
+for pid in $(session_pids "$session"); do kill -TERM "$pid" 2>/dev/null; done
 wait_for "$PROMPT_SECONDS" gone "$started" || fail "the app did not stop on TERM"
 
 open_terminal verbose
