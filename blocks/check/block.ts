@@ -15,25 +15,25 @@ const CheckProps = Schema.Struct({
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the block\'s status line says once the check exits 0, in place of "Done". Inline markdown.',
+        'What the line under the buttons says once the check exits 0, in place of "Done". Inline markdown.',
     }),
   ),
   warnMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says once the check exits 2, a warning, in place of "Done, with warnings". Inline markdown.',
+        'What the line under the buttons says once the check exits 2, a warning, in place of "Done. You can go on, but read the log first: the script gave a warning.". Inline markdown.',
     }),
   ),
   failMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says once the check exits with any other code, in place of "Failed:" and the exit code. Inline markdown.',
+        'What the line under the buttons says once the check exits with any other code, in place of "Failed:" and the exit code. Inline markdown.',
     }),
   ),
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the check runs, in place of "Checking...". Inline markdown.',
+        'What the line under the buttons says while the check runs, in place of "Checking…". Inline markdown.',
     }),
   ),
 }).check(oneScript)

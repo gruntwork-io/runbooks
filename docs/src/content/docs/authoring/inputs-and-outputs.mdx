@@ -197,7 +197,7 @@ A script's exit code decides whether its outputs and its [environment variables]
 | 2 | Warning | Kept | Can run |
 | Any other, or past `timeoutMs` | Failure | Withdrawn | Keep waiting |
 
-Exit 2 when the script did its job but the person should look at something, such as a disk that is filling up. The block says "Done, with warnings", or a Check's `warnMessage`, and a [runbook test](/authoring/testing/) of it expects `warn`:
+Exit 2 when the script did its job but the person should look at something, such as a disk that is filling up. The block says "Done. You can go on, but read the log first: the script gave a warning.", or a Check's `warnMessage`, and a [runbook test](/authoring/testing/) of it expects `warn`:
 
 ```mdx
 <Check
@@ -222,7 +222,7 @@ A [sensitive output](#sensitive-outputs) shows `••••••••` in pla
 
 ### Outputs from an earlier run
 
-A block's outputs come back with it when Runbooks [resumes a session](/commands/sessions/#resuming-a-session). A cloud account, a git host and a repository can change between sessions, so the outputs of a script that read one may describe it as it no longer is. Runbooks gives those outputs the badge **From an earlier run: run again to refresh**, on the block, under its status, and on its **View Outputs** bar. A [`<Command>`](/authoring/blocks/command/), [`<Check>`](/authoring/blocks/check/) or [`<Finish>`](/authoring/blocks/finish/) whose outputs came back from an earlier session gets the badge when it:
+A block's outputs come back with it when Runbooks [resumes a session](/commands/sessions/#resuming-a-session). A cloud account, a git host and a repository can change between sessions, so the outputs of a script that read one may describe it as it no longer is. Runbooks gives those outputs the badge **From an earlier run: run again to refresh**, on the block and on its **View Outputs** bar. A [`<Command>`](/authoring/blocks/command/), [`<Check>`](/authoring/blocks/check/) or [`<Finish>`](/authoring/blocks/finish/) whose outputs came back from an earlier session gets the badge when it:
 
 - names an [`<AwsAuth>`](/authoring/blocks/awsauth/), [`<AzureAuth>`](/authoring/blocks/azureauth/), [`<GoogleAuth>`](/authoring/blocks/googleauth/), [`<GitAuth>`](/authoring/blocks/gitauth/), [`<GitHubAuth>`](/authoring/blocks/githubauth/) or [`<GitLabAuth>`](/authoring/blocks/gitlabauth/) block in `envFrom`, or in the old `awsAuthId`, `azureAuthId`, `googleAuthId`, `gitAuthId` or `githubAuthId`;
 - names a [`<GitClone>`](/authoring/blocks/gitclone/) block in `repository`, so the script works in that repository;

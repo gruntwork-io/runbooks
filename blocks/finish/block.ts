@@ -26,19 +26,19 @@ const FinishProps = Schema.Struct({
   warnMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the block\'s status line says once the final check exits 2, in place of "Done, with warnings". Inline markdown.',
+        'What the line under the buttons says once the final check exits 2, in place of "Done. You can go on, but read the log first: the script gave a warning.". Inline markdown.',
     }),
   ),
   failMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says once the final check exits with any other code, in place of "Failed:" and the exit code. A check that is stopped, runs past `timeoutMs` or fails before its script starts says what happened in Runbooks\' words. Inline markdown.',
+        'What the line under the buttons says once the final check exits with any other code, in place of "Failed:" and the exit code. A check that is stopped, runs past `timeoutMs` or fails before its script starts says what happened in Runbooks\' words. Inline markdown.',
     }),
   ),
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the final check runs, in place of "Running the final check...". Inline markdown.',
+        'What the line under the buttons says while the final check runs, in place of "Running the final check…". Inline markdown.',
     }),
   ),
 }).check(atMostOneScript)
