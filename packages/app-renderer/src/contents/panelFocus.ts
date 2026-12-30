@@ -166,13 +166,19 @@ export function usePanelFocus(
       event.preventDefault()
       escape()
     }
+    // An embedded page takes the focus with no focusin here. So does another app, which leaves it where it was.
+    const blurred = () => {
+      if (document.activeElement?.matches("webview") === true) leave()
+    }
     document.addEventListener("mousedown", pressed, true)
     document.addEventListener("focusin", focused)
     document.addEventListener("keydown", keyed)
+    window.addEventListener("blur", blurred)
     return () => {
       document.removeEventListener("mousedown", pressed, true)
       document.removeEventListener("focusin", focused)
       document.removeEventListener("keydown", keyed)
+      window.removeEventListener("blur", blurred)
     }
   }, [stands])
 

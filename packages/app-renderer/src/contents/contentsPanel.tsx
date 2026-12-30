@@ -13,6 +13,7 @@ import type { WindowCommands } from "../palette/windowCommands.ts"
 import { contentsTip } from "./contentsButtons.tsx"
 import { ContentsRows } from "./contentsRows.tsx"
 import { rowIn, useKeptFocus } from "./keptFocus.ts"
+import { inFoot } from "./open.ts"
 
 const TYPING_MILLIS = 1_000
 
@@ -97,7 +98,9 @@ export function ContentsPanel({
   useLayoutEffect(() => {
     const box = panel.current
     return () => {
-      if (box?.contains(box.ownerDocument.activeElement) === true) goneWithFocus.current()
+      const active = box?.ownerDocument.activeElement ?? null
+      // The notice at the foot takes its own focus with it.
+      if (box?.contains(active) === true && !inFoot(active)) goneWithFocus.current()
     }
   }, [])
 

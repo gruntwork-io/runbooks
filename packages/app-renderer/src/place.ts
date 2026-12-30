@@ -29,6 +29,8 @@ const FilesKept = Schema.Struct({
   session: Schema.String,
   open: Schema.optional(Schema.Boolean),
   opens: Schema.Literals(["held", "opening", "made"]),
+  narrow: Schema.optional(Schema.Literals(["runbook", "files"])),
+  over: Schema.optional(Schema.Boolean),
 })
 
 export type FilesKept = typeof FilesKept.Type
