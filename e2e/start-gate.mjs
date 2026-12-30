@@ -25,6 +25,8 @@ app.whenReady = () => {
 }
 globalThis.runbooksE2eStart = start
 
+app.on("browser-window-created", (_event, window) => window.setIgnoreMouseEvents(true))
+
 // On macOS the window shows without activating the app, so a test run never takes the person's focus.
 if (process.platform === "darwin") {
   const accessory = () => app.setActivationPolicy("accessory")
