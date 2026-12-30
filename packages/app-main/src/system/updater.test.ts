@@ -43,6 +43,7 @@ function starting(
   const scheduled: number[] = []
   let checkLater: (() => void) | undefined
   let loaded = false
+  const failed: string[] = []
   startUpdater({
     packaged,
     updater: () => {
@@ -57,12 +58,13 @@ function starting(
     },
     log: (line) => logged.push(line),
     restart,
+    installFailed: () => void failed.push("failed"),
     later: (run, millis) => {
       scheduled.push(millis)
       checkLater = run
     },
   })
-  return { fake, asked, emit, logged, shown, scheduled, checkLater, loaded: () => loaded }
+  return { fake, asked, emit, logged, shown, scheduled, checkLater, failed, loaded: () => loaded }
 }
 
 const settle = () => Bun.sleep(0)
@@ -145,6 +147,24 @@ describe("the updater", () => {
     later.emit("update-downloaded", { version: "0.32.0" })
     await settle()
     expect(installs).toHaveLength(1)
+  })
+
+  it("says the install failed at an error from quitAndInstall or after it, and at none before", async () => {
+    const atOnce = starting(true)
+    atOnce.fake.quitAndInstall = () => {
+      atOnce.emit("error", new Error("no password"))
+    }
+    atOnce.emit("error", new Error("bad feed"))
+    expect(atOnce.failed).toEqual([])
+    atOnce.emit("update-downloaded", { version: "0.32.0" })
+    await settle()
+    expect(atOnce.failed).toEqual(["failed"])
+    const afterwards = starting(true)
+    afterwards.emit("update-downloaded", { version: "0.32.0" })
+    await settle()
+    expect(afterwards.failed).toEqual([])
+    afterwards.emit("error", new Error("no fetch"))
+    expect(afterwards.failed).toEqual(["failed"])
   })
 
   it("logs each step and each failure", async () => {

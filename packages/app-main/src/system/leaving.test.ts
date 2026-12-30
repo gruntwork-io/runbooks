@@ -175,6 +175,27 @@ describe("leaving", () => {
     expect(asked).toEqual(["quit"])
   })
 
+  it("asks nothing at the installer's quit, however long after the restart it comes", async () => {
+    const made = leaving()
+    await made.show()
+    const { asked } = await asking(made, () => Effect.succeed(true))
+    await made.leave("restart", () => {})
+    made.state.time += 600_000
+    made.quittingForUpdate()
+    expect(made.close()).toBe("closes")
+    expect(asked).toEqual(["restart"])
+  })
+
+  it("asks again at the next close once the install has failed", async () => {
+    const made = leaving()
+    await made.show()
+    const { asked } = await asking(made, () => Effect.succeed(true))
+    await made.leave("restart", () => {})
+    made.installFailed()
+    expect(made.close()).toBe("held")
+    expect(asked).toEqual(["restart", "quit"])
+  })
+
   it("never restarts on Keep running", async () => {
     const made = leaving()
     await made.show()

@@ -4,6 +4,7 @@ import tls from "node:tls"
 import { pathToFileURL } from "node:url"
 import {
   app,
+  autoUpdater,
   BrowserWindow,
   clipboard,
   dialog,
@@ -333,12 +334,14 @@ if (firstInstance)
         log: (line) => console.error(line),
       })
       powerMonitor.on("shutdown", leaving.shuttingDown)
+      autoUpdater.on("before-quit-for-update", leaving.quittingForUpdate)
       startUpdater({
         packaged: app.isPackaged,
         updater: () => electronUpdater.autoUpdater,
         dialog,
         log: (line) => console.warn(line),
         restart: (install) => leaving.leave("restart", install),
+        installFailed: leaving.installFailed,
       })
       const cliDialogs = {
         host: {

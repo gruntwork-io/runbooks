@@ -20,6 +20,7 @@ export interface UpdaterOptions {
   readonly dialog: Pick<Dialog, "showMessageBox">
   readonly log: (line: string) => void
   readonly restart: (install: () => void) => Promise<void>
+  readonly installFailed: () => void
   readonly later?: (check: () => void, millis: number) => void
 }
 
@@ -29,6 +30,7 @@ export function startUpdater({
   dialog,
   log: write,
   restart,
+  installFailed,
   later = (check, millis) => void setTimeout(check, millis),
 }: UpdaterOptions): void {
   const log = (line: string) => write(`updater: ${line}`)
@@ -39,6 +41,11 @@ export function startUpdater({
   const updater = load()
   updater.autoDownload = false
   updater.autoInstallOnAppQuit = true
+  let installing = false
+  const install = () => {
+    installing = true
+    updater.quitAndInstall()
+  }
 
   updater.on("checking-for-update", () => log("Checking for update…"))
   updater.on("update-available", (info) => {
@@ -69,11 +76,14 @@ export function startUpdater({
         cancelId: 1,
       })
       .then(({ response }) => {
-        return response === 0 ? restart(() => updater.quitAndInstall()) : undefined
+        return response === 0 ? restart(install) : undefined
       })
       .catch((error: unknown) => log(`Restart prompt failed: ${errorMessage(error)}`))
   })
-  updater.on("error", (error) => log(`Error: ${error.message}`))
+  updater.on("error", (error) => {
+    log(`Error: ${error.message}`)
+    if (installing) installFailed()
+  })
 
   later(() => {
     updater.checkForUpdates().catch((error: unknown) => log(`Check failed: ${errorMessage(error)}`))

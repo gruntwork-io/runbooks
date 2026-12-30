@@ -21,6 +21,8 @@ export interface LeavingOptions {
 export interface Leaving {
   readonly leave: (why: LeaveReason, go: () => void) => Promise<void>
   readonly shuttingDown: () => void
+  readonly quittingForUpdate: () => void
+  readonly installFailed: () => void
   readonly asks: <E>(
     mayStop: (why: LeaveReason) => Effect.Effect<boolean, E>,
   ) => Effect.Effect<void, never, Scope.Scope>
@@ -69,6 +71,10 @@ export function makeLeaving({
   return {
     leave,
     shuttingDown: openPass,
+    quittingForUpdate: openPass,
+    installFailed: () => {
+      passUntil = 0
+    },
     asks: (mayStop) =>
       Effect.gen(function* () {
         const run = yield* FiberSet.makeRuntimePromise()
