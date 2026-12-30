@@ -251,7 +251,6 @@ const levelAbove = (lists: ListAsk["lists"], { under }: SuggestList): string | u
   return above.from === "targets" ? under : levelAbove(lists, above)
 }
 
-/** The label of the level a provider's list is read under, where the login has none chosen at it. */
 const levelWithNone = ({ info, identity }: Login, { list, lists }: ListAsk): string | undefined => {
   if (list.from !== "choices") return undefined
   const level = levelAbove(lists, list)

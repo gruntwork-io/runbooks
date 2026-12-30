@@ -10,13 +10,11 @@ export type NotOpenedNotice = Extract<LaunchNotice, { readonly _tag: "NotOpened"
 
 export interface Failure {
   readonly notice: NotOpenedNotice
-  /** What the system's box says, for a window whose page can't load. */
   readonly box: LaunchBox
 }
 
 export interface LaunchNotices {
   readonly service: FirstLaunch["Service"]
-  /** One item while the window hasn't been told of the last change. */
   readonly changes: Queue.Dequeue<void>
   readonly failed: (launch: Launch, failure: Failure) => void
   readonly opened: (launch: Launch, runbook: string, box: LaunchBox | undefined) => void
@@ -28,7 +26,6 @@ export interface LaunchNotices {
 interface Shown {
   readonly launch: Launch
   readonly failure: Failure
-  /** The `retryOf` of the retry that is running. */
   readonly retrying?: Launch["retryOf"]
 }
 
@@ -57,7 +54,6 @@ export function makeLaunchNotices({
   // Only here are a launch and its target kept: its URL can hold a secret.
   let shown: Shown | Exclude<LaunchNotice, NotOpenedNotice> | undefined
   const others = new Set<string>()
-  /** Those that "N more runbooks couldn't be opened" counts. */
   let counted: ReadonlySet<string> = new Set()
   let pageless = false
 

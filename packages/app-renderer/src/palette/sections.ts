@@ -13,15 +13,12 @@ export interface Section {
   readonly level: number
   readonly text: string
   readonly page?: number
-  /** The display blocks around it, but for its chapter. */
   readonly within?: ReadonlyArray<number>
 }
 
 export interface Spot {
   readonly page?: number
-  /** The blocks around it, from the outside in. */
   readonly around: ReadonlyArray<number>
-  /** Those of them that are steps. */
   readonly steps: ReadonlyArray<number>
 }
 
@@ -29,11 +26,9 @@ export type Heading = Section & Spot
 
 export interface Sections {
   readonly list: ReadonlyArray<Section>
-  /** Every heading with a text, those inside steps too. */
   readonly all: ReadonlyArray<Heading>
   readonly ids: ReadonlyMap<TreeNode, string>
   readonly blocks: ReadonlyMap<number, Spot>
-  /** The footnotes the runbook's text defines, by element id. */
   readonly footnotes: ReadonlyMap<string, Spot>
 }
 
@@ -67,11 +62,8 @@ export function textOf(node: TreeNode): string {
 }
 
 interface Around extends Spot {
-  /** The display blocks around, but for the chapter. */
   readonly within: ReadonlyArray<number>
-  /** Whether a block that isn't a chapter is around, which gives an id of the other form. */
   readonly inPart: boolean
-  /** Whether a block whose headings aren't the runbook's own is around. */
   readonly inStep: boolean
 }
 

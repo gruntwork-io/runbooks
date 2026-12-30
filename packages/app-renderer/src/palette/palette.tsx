@@ -88,7 +88,6 @@ function revealBeforeRunning(event: KeyboardEvent<HTMLElement>, pressRevealed: R
 
 const HIGHLIGHTED = '[cmdk-item][aria-selected="true"]'
 
-// The rows of the runbook that the main list shows for what is typed.
 const MAX_PLACES = 50
 
 // Letters scattered through a row score lower, as can whole words typed without its punctuation.
@@ -147,7 +146,6 @@ const Current = () => (
 
 const searched = ({ title, keywords }: Place) => ({ value: title, keywords })
 
-/** Both texts whole, while either is cut. */
 const tipFor =
   (place: Place) =>
   ({ currentTarget }: PointerEvent<HTMLElement>) => {
