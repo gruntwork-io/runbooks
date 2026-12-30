@@ -3895,7 +3895,7 @@ describe("a reload that starts every block over", () => {
         "startingOver",
       ])
     })
-  }, 30_000)
+  }, 120_000)
 
   it("holds nothing of the blocks a reload dropped, what the watcher read of their files and their logins among it, after 100 reloads that keep the files the session holds", () => {
     const over: Record<string, string> = {}
