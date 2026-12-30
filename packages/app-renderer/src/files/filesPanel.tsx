@@ -201,6 +201,10 @@ export function FilesSplit({
     return () => window.removeEventListener("pagehide", leave)
   }, [])
 
+  // useSyncExternalStore subscribes after a picture, so it misses what was published in this commit.
+  // As a ref, this setter draws again before the picture.
+  const [, drawWithPublished] = useState<HTMLDivElement | null>(null)
+
   const split = useRef<HTMLDivElement>(null)
   // Over the runbook the panel is there for one look, so the choice stays as it was.
   const drawPanel = (open: boolean) => {
@@ -291,6 +295,7 @@ export function FilesSplit({
       <KeptCountContext value={keptCounts}>
         <FilesRevealContext value={reveals}>
           <div
+            ref={drawWithPublished}
             className="app-columns"
             data-testid="app-columns"
             data-contents={beside ? "shown" : "hidden"}
