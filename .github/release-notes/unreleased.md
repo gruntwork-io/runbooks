@@ -386,3 +386,6 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - After **I trust this runbook**, the page goes back to where you were when the trust notice came, if a reload or a change to the file brought it. If you pressed **Next step** or opened Find before the notice was there, the page goes to the next step.
 - A reload right after a jump to a step, from **Contents**, **Next step** or a link, keeps that step.
 - On the notice about a changed file, × focuses the heading or step at the top, not the whole chapter, and the focus stays on its button when the window gets low. A dialog opened from its **Reload** gives the focus to the **Menu** if that button is gone.
+- **Changed files** on a step that deleted its last generated file now stays on the generated files, and for a repository that **Files** listed and that is now gone, it says "That repository is no longer there." Both could open another repository's changes.
+- The contents over a runbook close when you press into an embedded page, and in a narrow window a reload keeps **Files** and the contents as they were.
+- The contents keep their mark on the current step while **Files** covers the runbook, and the notice about AI agent access keeps the keyboard's focus as it moves into the contents panel or out of it.
