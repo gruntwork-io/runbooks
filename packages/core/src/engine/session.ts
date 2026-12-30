@@ -184,8 +184,6 @@ import {
   type ReloadFilesResult,
   type ReloadHeld,
   type ResolveResult,
-  type Follows,
-  type SubmitName,
   type RunResult,
   type SessionId,
   type SessionName,
@@ -1809,16 +1807,11 @@ export interface PressedSubmit {
   readonly origin: Origin
   readonly ended: Deferred.Deferred<void>
   wentThrough: boolean
-}
-
-export interface Followed {
-  readonly form: BlockId
-  readonly submit: PressedSubmit | undefined
+  refused?: true
 }
 
 export interface RequestOrder {
-  readonly submit?: SubmitName | undefined
-  readonly follows?: Follows | undefined
+  readonly follows?: ReadonlyArray<PressedSubmit> | undefined
   readonly values?: Readonly<Record<string, FieldValue>> | undefined
   readonly pressed?: PressedSubmit | undefined
 }
@@ -1827,7 +1820,7 @@ export interface WaitingRun {
   readonly asked: RunPress | undefined
   readonly values: SubmitPress | undefined
   readonly submit: PressedSubmit | undefined
-  readonly follows: ReadonlyArray<Followed>
+  readonly follows: ReadonlyArray<PressedSubmit>
   behindSubmit: boolean
   readonly block: BlockId
   readonly origin: Origin
@@ -1929,7 +1922,7 @@ export interface Session {
     block: BlockId,
     nextFilesVersion: NextFilesVersion,
     files: ReadonlyArray<string>,
-    follows?: Follows,
+    follows?: ReadonlyArray<PressedSubmit>,
   ) => Effect.Effect<
     RunResult,
     UnknownSession | UnknownBlock | WrongClass | Forbidden | InstructionModeOn
@@ -2027,7 +2020,7 @@ export interface Session {
   readonly resolveApproval: (
     approval: ApprovalId,
     approve: boolean,
-    follows?: Follows,
+    follows?: ReadonlyArray<PressedSubmit>,
   ) => Effect.Effect<ResolveResult, UnknownSession | UnknownApproval | InstructionModeOn>
   readonly denyApprovals: Effect.Effect<void>
   readonly instructionModeChanged: Effect.Effect<void>

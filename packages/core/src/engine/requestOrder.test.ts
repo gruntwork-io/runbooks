@@ -4,7 +4,7 @@ import { BlockId } from "@runbooks/blocks-core/contract"
 import { ask, openAndTrust, settle, withEngine } from "../test-utils/orderedRequests.ts"
 import { form, yaml } from "../test-utils/probeBlocks.ts"
 import { makeInProcessClient } from "./inProcess.ts"
-import { type EngineClient, NextFilesVersion, SubmitName, TickKey } from "./protocol.ts"
+import { type EngineClient, NextFilesVersion, TickKey } from "./protocol.ts"
 
 const LOGIN = { _tag: "SignIn", method: "sso", fields: {} } as const
 const cloudLogin = (id: string) => `<CloudLogin id="${id}" detect={false} />`
@@ -257,10 +257,10 @@ const renderingValue = (
   })
 
 /** A Submit of the person's with no answer yet, and no entry of theirs open. */
-const heldSubmit = (ground: Ground, at: At, sent: Press = run("config")) =>
+const heldSubmit = (ground: Ground, at: At) =>
   Effect.gen(function* () {
     yield* renderingValue(ground, at)
-    const submit = yield* press(ground, at, "submit", sent)
+    const submit = yield* press(ground, at, "submit", run("config"))
     yield* settle
     expect(submit.pollUnsafe()).toBeUndefined()
     return submit
@@ -346,19 +346,11 @@ describe("what a person's request waits for", () => {
       }),
     ))
 
-  it("runs a step with the values of an unanswered Submit that the run names", () =>
+  it("runs a step with the values of the form's unanswered Submit", () =>
     cases((ground, at) =>
       Effect.gen(function* () {
-        const submit = Schema.decodeSync(SubmitName)("01234567-89ab-4def-8123-456789abcdef")
-        yield* heldSubmit(ground, at, (person, where) =>
-          person.RunBlock({ ...where("config"), submit }),
-        )
-        const running = yield* press(ground, at, "run say", (person, where) =>
-          person.RunBlock({
-            ...where("say"),
-            follows: [{ form: where("config").block, submit }],
-          }),
-        )
+        yield* heldSubmit(ground, at)
+        const running = yield* press(ground, at, "run say", run("say"))
         yield* settle
         expect(running.pollUnsafe()).toBeUndefined()
         yield* ground.renders.release("c1")
@@ -368,7 +360,7 @@ describe("what a person's request waits for", () => {
       }),
     ))
 
-  it("starts a run that names no Submit once the Submit before it is answered", () =>
+  it("starts a run once the Submit before it is answered", () =>
     cases((ground, at) =>
       Effect.gen(function* () {
         const submit = yield* press(ground, at, "submit", run("config"))

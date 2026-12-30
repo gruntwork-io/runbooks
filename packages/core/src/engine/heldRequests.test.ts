@@ -6,7 +6,7 @@ import { ask, openAndTrust, settle, withEngine } from "../test-utils/orderedRequ
 import { form, yaml } from "../test-utils/probeBlocks.ts"
 import type { ScriptedProvider } from "../test-utils/TestCredentialProviders.ts"
 import { makeInProcessClient } from "./inProcess.ts"
-import { NextFilesVersion, OutputPath, SubmitName } from "./protocol.ts"
+import { NextFilesVersion, OutputPath } from "./protocol.ts"
 
 const LOGIN = { _tag: "SignIn", method: "sso", fields: {} } as const
 
@@ -103,6 +103,15 @@ const HELD_RUNS: ReadonlyArray<readonly [string, HeldRun]> = [
   ],
 ]
 
+const waitingForSize = (at: At) => ({
+  _tag: "Blocked" as const,
+  by: [
+    { _tag: "WaitingFor" as const, block: at("size").block, capability: "values" as const },
+  ] as const,
+})
+
+const refusedWith = <A>(reason: A) => Exit.succeed({ _tag: "Refused" as const, reason })
+
 const STOPS = [
   ["Stop", "cancel", "cancelled"],
   ["Reset", "reset", "reset"],
@@ -149,19 +158,15 @@ describe("a Stop or a Reset of a step whose run is held", () => {
       }),
     ))
 
-  it("refuses a run that follows the Submit it dropped, and does not start it", () =>
+  it("refuses a run behind the Submit it dropped, and does not start it", () =>
     onPage((ground, at) =>
       Effect.gen(function* () {
         const { person, took, ran } = ground
-        const submit = Schema.decodeSync(SubmitName)("00000000-0000-4000-8000-000000000001")
         yield* person.RunBlock(at("size"))
         yield* settle
         yield* holdSignIn(ground, at)
-        const submitting = yield* ask("size", person.RunBlock({ ...at("size"), submit }))
-        const running = yield* ask(
-          "run",
-          person.RunBlock({ ...at("reads"), follows: [{ form: at("size").block, submit }] }),
-        )
+        const submitting = yield* ask("size", person.RunBlock(at("size")))
+        const running = yield* ask("run", person.RunBlock(at("reads")))
         yield* ask("stop", person.ResetBlock(at("size")))
         yield* settle
         expect(took).toEqual(["submit", "stop"])
@@ -169,8 +174,28 @@ describe("a Stop or a Reset of a step whose run is held", () => {
         yield* ground.renders.release("c1")
         yield* settle
         expect(took).toEqual(["submit", "stop", "sign-in", "run"])
-        expect(yield* Fiber.join(running)).toMatchObject(
-          Exit.succeed({ _tag: "Refused", reason: { _tag: "Blocked" } }),
+        expect(yield* Fiber.join(running)).toEqual(refusedWith(waitingForSize(at)))
+        expect(ran).toEqual([])
+      }),
+    ))
+
+  it("says the form was refused when its Submit has a value the form rejects", () =>
+    onPage((ground, at) =>
+      Effect.gen(function* () {
+        const { person, ran } = ground
+        yield* holdSignIn(ground, at)
+        const submitting = yield* ask(
+          "size",
+          person.RunBlock({ ...at("size"), values: { Nope: "x" } }),
+        )
+        const running = yield* ask("run", person.RunBlock(at("reads")))
+        yield* ground.renders.release("c1")
+        yield* settle
+        expect(yield* Fiber.join(submitting)).toMatchObject(
+          Exit.succeed({ reason: { _tag: "ValuesRejected" } }),
+        )
+        expect(yield* Fiber.join(running)).toEqual(
+          refusedWith({ ...waitingForSize(at), refusedForms: [at("size").block] as const }),
         )
         expect(ran).toEqual([])
       }),

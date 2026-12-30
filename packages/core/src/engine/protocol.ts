@@ -1314,6 +1314,11 @@ export type TrustResult = typeof TrustResult.Type
 
 const BlockedRefusal = Schema.TaggedStruct("Blocked", { by: Schema.NonEmptyArray(Blocker) })
 
+export const BlockedRun = Schema.TaggedStruct("Blocked", {
+  by: Schema.NonEmptyArray(Blocker),
+  refusedForms: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
+})
+
 const OpenedByAgent = Schema.TaggedStruct("OpenedByAgent", { message: Schema.String })
 export type OpenedByAgent = typeof OpenedByAgent.Type
 
@@ -1322,7 +1327,7 @@ const StoppedRefusal = Schema.TaggedStruct("Stopped", {
 })
 
 export const Refusal = Schema.Union([
-  BlockedRefusal,
+  BlockedRun,
   StoppedRefusal,
   Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
   Schema.TaggedStruct("NeedsReview", {
@@ -1349,11 +1354,13 @@ export const Refusal = Schema.Union([
 ])
 export type Refusal = typeof Refusal.Type
 
+export const RefusedRun = Schema.TaggedStruct("Refused", { reason: Refusal })
+
 export const RunResult = Schema.Union([
   Schema.TaggedStruct("Started", { run: RunId }),
   Schema.TaggedStruct("Submitted", {}),
   Schema.TaggedStruct("AwaitingApproval", { approval: ApprovalId }),
-  Schema.TaggedStruct("Refused", { reason: Refusal }),
+  RefusedRun,
   Schema.TaggedStruct("Asked", { subject: QuestionText }),
 ])
 export type RunResult = typeof RunResult.Type

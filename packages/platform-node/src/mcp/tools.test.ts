@@ -48,6 +48,7 @@ import { TOY_REGISTRY, toyFormSpec } from "@runbooks/core/test-utils/toyRegistry
 import { runbookHash } from "@runbooks/core/document/parse"
 import { INVISIBLE_CHARACTER, MAX_MARKS, markedInvisible } from "@runbooks/core/document/invisible"
 import { HOSTILE_NAME, isGivenAsName } from "../test-utils/hostileName.ts"
+import { AGENT_RESULTS } from "./agentViews.ts"
 import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
 
@@ -1097,6 +1098,25 @@ describe("the MCP tools", () => {
       expect(await refusal("values", { name: "World" })).toEqual(unknown)
       const view = await call(mcp, "get_session", { session })
       expect(view.text).not.toContain('"approval"')
+    })
+  })
+
+  it("names no refused forms in run_block's output schema or in its answer", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const offered = propertyNames(tools.find((tool) => tool.name === "run_block")?.outputSchema)
+      expect(offered).toContain("by")
+      expect(offered).not.toContain("refusedForms")
+    })
+    const config = blockId("config")
+    const by = [{ _tag: "WaitingFor", block: config, capability: "values" }] as const
+    const answer = AGENT_RESULTS.RunBlock?.encode?.({
+      _tag: "Refused",
+      reason: { _tag: "Blocked", by, refusedForms: [config] },
+    })
+    expect(await Effect.runPromise(answer ?? Effect.void)).toStrictEqual({
+      _tag: "Refused",
+      reason: { _tag: "Blocked", by },
     })
   })
 
