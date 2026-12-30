@@ -345,6 +345,44 @@ describe("a runbook that waits for trust", () => {
     expect(at()).toEqual({ ...NEXT, trusted: true })
   })
 
+  const press = () => window.dispatchEvent(new window.Event("pointerdown"))
+  const untrusting = {
+    trust: distrusted,
+    blocks: viewsOf({ build: DONE, tag: UNTRUSTED, announce: UNTRUSTED }),
+  }
+
+  it.each([
+    ["Find", (store: ReturnType<typeof opening>["store"]) => store.ask()],
+    ["Next step", (store: ReturnType<typeof opening>["store"]) => store.askNext(false)],
+  ])("goes to the next step once trusted when %s is pressed before trust is read", (_, ask) => {
+    const { live, store, at } = opening()
+    press()
+    ask(store)
+    live.set(viewed(untrusting))
+    expect(at()).toEqual({ _tag: "Waits" })
+    live.set(viewed({ blocks: ready }))
+    store.trusted(true)
+    expect(at()).toEqual({ ...NEXT, trusted: true })
+  })
+
+  it("stays where the person went on to after asking, before trust is read", () => {
+    const { live, store, at } = opening()
+    store.ask()
+    window.dispatchEvent(new window.Event("wheel"))
+    live.set(viewed(untrusting))
+    expect(at()).toEqual({ _tag: "Stays", left: new Set() })
+  })
+
+  it("stays with what was chosen after asking, before trust is read", () => {
+    const { live, store, at } = opening()
+    store.ask()
+    store.forget()
+    live.set(viewed(untrusting))
+    live.set(viewed({ blocks: ready }))
+    store.trusted(true)
+    expect(at()).toEqual({ _tag: "Stays", left: new Set() })
+  })
+
   it("waits for the states where trust is read before them", () => {
     const { live, store, at } = waiting()
     live.set(viewed({ blocks: viewsOf({ build: DONE, tag: UNTRUSTED, announce: UNTRUSTED }) }))

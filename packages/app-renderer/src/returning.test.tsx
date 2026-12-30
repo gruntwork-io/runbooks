@@ -22,7 +22,7 @@ const { FollowingContext, OpeningContext } = await import("./following.ts")
 const { makeOpening, SETTLED } = await import("./opening.ts")
 const { RunbookFileNotice } = await import("./fileNotice.tsx")
 const { Runbook } = await import("./runbook.tsx")
-const { onJumped, onSaid, tellJumped, tellWaiting } = await import("./jumps.ts")
+const { onJumped, onSaid, tellFound, tellJumped, tellWaiting } = await import("./jumps.ts")
 const { find, findInPage } = await import("./find/commands.ts")
 const { landOnTrust } = await import("./step.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
@@ -814,12 +814,44 @@ describe("a notice about the reload comes first", () => {
     stays(change)
   })
 
-  it("stays at the notice when trusted there, after a held reload that was back at its place already", () => {
+  it("goes back from the notice to where the person was, after a held reload that was back at its place already", () => {
     const change = open({ place, live: { trust: trusted, reloadHeld: HELD } })
     change({ reloadHeld: undefined, trust: untrusted })
     returned()
     scroll(0, "wheel", "scroll")
-    stays(change)
+    change({ trust: trusted })
+    returned()
+  })
+
+  it.each([
+    ["a held reload", { reloadHeld: HELD }, { reloadHeld: undefined }],
+    ["a save", {}, {}],
+  ] as const)(
+    "goes back to where the person was when trust is asked for after %s",
+    async (_, held, gone) => {
+      const change = open()
+      await goTo("Two")
+      scroll(under(600))
+      change(held)
+      change({ ...gone, document: documentOf(...THREE.tree.children!), trust: untrusted })
+      scroll(0, "wheel", "scroll")
+      change({ trust: trusted })
+      expect([chapter(), scrollTop]).toEqual(["Part 2", under(600)])
+    },
+  )
+
+  it("stays in the chapter an agent's request shows from the notice that a save brought", () => {
+    const change = open()
+    scroll(under(800))
+    change({ document: documentOf(...THREE.tree.children!), trust: untrusted })
+    change({
+      blocks: new Map([
+        ["third", viewOf("third", { approval: { block: "third", approval: "a", action: "run" } })],
+      ]),
+    })
+    const before = scrollTop
+    change({ trust: trusted })
+    expect([chapter(), scrollTop]).toEqual(["Part 2", before])
   })
 
   it("drops the place once the page goes to another chapter for an agent's request", () => {
@@ -851,6 +883,15 @@ describe("a notice about the reload comes first", () => {
     const change = open({ place, live: { trust: untrusted } })
     await userEvent.setup().click(screen.getByRole("link", { name: "Elsewhere" }))
     stays(change)
+  })
+
+  it("takes a focus on the scroller itself as free for the step it returns to", () => {
+    const change = open({ place, live: { trust: untrusted } })
+    pane.className = "app-main"
+    pane.tabIndex = -1
+    pane.focus()
+    change({ trust: trusted })
+    returned()
   })
 
   it("is what the page kept, not one a session without this notice kept before", () => {
@@ -1265,6 +1306,92 @@ describe("loaded again before the column has resized", () => {
   })
 })
 
+describe("a page left after a jump", () => {
+  const stepJumpedTo = () => {
+    const change = open()
+    scroll(under(800))
+    act(() => tellJumped(globalThis.document.getElementById("runbook-block-second")!))
+    return change
+  }
+
+  it("keeps the step jumped to, though an earlier mark is at the line", () => {
+    stepJumpedTo()
+    scroll(under(800))
+    expect(leave()?.at).toEqual(step("second"))
+  })
+
+  it.each<[string, () => void]>([
+    ["the wheel", wheel],
+    ["a press on the scroller", () => pointer(pane)],
+    ["a key that scrolls", () => press({ key: "PageUp" })],
+    ["Find going to a match", () => tellFound(undefined)],
+    ["a Find command", () => find("next")],
+  ])("measures the page after %s", (_, move) => {
+    stepJumpedTo()
+    move()
+    expect(leave()?.at).toEqual(titled("Notes"))
+  })
+
+  it("keeps the step through a key that doesn't scroll", () => {
+    stepJumpedTo()
+    press({ key: "Enter" })
+    expect(leave()?.at).toEqual(step("second"))
+  })
+
+  it("measures the page once the step jumped to is hidden", () => {
+    stepJumpedTo()
+    globalThis.document.getElementById("runbook-block-second")!.hidden = true
+    expect(leave()?.at).toEqual(titled("Notes"))
+  })
+
+  it("measures the page once Tab has gone on from the step jumped to", () => {
+    offsets.set("runbook-block-second", 620)
+    open()
+    scroll(under(600))
+    act(() => tellJumped(globalThis.document.getElementById("runbook-block-first")!))
+    press({ key: "Tab" })
+    scroll(under(620))
+    expect(leave()?.at).toEqual(step("second"))
+  })
+
+  it("measures the page once the step jumped to is out of view with no key or wheel", () => {
+    stepJumpedTo()
+    offsets.set("runbook-block-second", 2500)
+    expect(leave()?.at).toEqual(titled("Notes"))
+  })
+
+  it("keeps a step the page is still on its way to", () => {
+    open()
+    act(() => tellJumped(globalThis.document.getElementById("runbook-block-second")!))
+    scroll(300)
+    expect(leave()?.at).toEqual(step("second"))
+  })
+
+  it("measures the page once it has scrolled to the step jumped to and past it", () => {
+    open()
+    act(() => tellJumped(globalThis.document.getElementById("runbook-block-second")!))
+    scroll(under(1200))
+    scroll(0)
+    expect(leave()?.at).toEqual(TOP)
+  })
+
+  it("drops the step once the chapter changes, though its own shows again", () => {
+    const change = stepJumpedTo()
+    const asks = (block: string) =>
+      change({
+        blocks: new Map([
+          [block, viewOf(block, { approval: { block, approval: block, action: "run" } })],
+        ]),
+      })
+    asks("third")
+    expect(chapter()).toBe("Part 2")
+    asks("first")
+    expect(chapter()).toBe("Part 1")
+    scroll(under(800))
+    expect(leave()?.at).toEqual(titled("Notes"))
+  })
+})
+
 describe("after you trust", () => {
   const waits = () =>
     new Map(
@@ -1389,6 +1516,15 @@ describe("after you trust", () => {
     landOnTrust({ files: undefined })
     await trustNow(change)
     expect(focused()).toBe("runbook-block-second")
+  })
+
+  it("goes to the step whose link was pressed rather than where a save found the person", async () => {
+    const change = open()
+    scroll(under(1200))
+    change({ ...notTrusted, document: documentOf(...THREE.tree.children!) })
+    await toNotice("first")
+    await trustNow(change)
+    expect(focused()).toBe("runbook-block-first")
   })
 
   it("keeps the step through a page loaded again", async () => {

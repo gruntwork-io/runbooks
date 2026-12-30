@@ -377,3 +377,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - `get_document` lists an error once when a block has it twice at the same place, such as for a missing block named twice in one prop.
 - The line under a step that didn't run after a **Submit** names a form whose own values were refused, and no longer says that a form you reset wasn't submitted.
 - A run that waits for a sign-in still says so after you switch to another session and back.
+- A runbook that was just opened scrolls with Page Down, Page Up, the arrow keys and Space, before you press or focus anything.
+- After **I trust this runbook**, the page goes back to where you were when the trust notice came, if a reload or a change to the file brought it. If you pressed **Next step** or opened Find before the notice was there, the page goes to the next step.
+- A reload right after a jump to a step, from **Contents**, **Next step** or a link, keeps that step.
+- On the notice about a changed file, × focuses the heading or step at the top, not the whole chapter, and the focus stays on its button when the window gets low. A dialog opened from its **Reload** gives the focus to the **Menu** if that button is gone.

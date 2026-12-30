@@ -179,4 +179,59 @@ test.describe("a runbook given on the command line", () => {
     await expect(body).toContainText(`item ${MAX_NESTING / 2 - 2} is the bottom of the lists.`)
     expect(output()).not.toContain("Runbooks could not open")
   })
+
+  test("scrolls a runbook just opened by key, with no ring around the page", async ({
+    launch,
+  }, testInfo) => {
+    const file = testInfo.outputPath("long.mdx")
+    fs.writeFileSync(file, `# A long one\n\n${"A line to scroll past.\n\n".repeat(200)}`)
+    const { page } = await launch({ args: [file] })
+    await expect(runbookHeading(page, "A long one")).toBeVisible()
+    const main = page.getByRole("main")
+    const height = await main.evaluate((element) => element.clientHeight)
+    const atRest = () =>
+      main.evaluate(async (element) => {
+        let top = element.scrollTop
+        for (let still = 0; still < 10; still++) {
+          await new Promise(requestAnimationFrame)
+          if (element.scrollTop !== top) still = 0
+          top = element.scrollTop
+        }
+        return top
+      })
+
+    await page.keyboard.press("PageDown")
+    await expect.poll(atRest).toBeGreaterThan(height / 2)
+    const paged = await atRest()
+
+    await page.keyboard.press("Space")
+    await expect.poll(atRest).toBeGreaterThan(paged + height / 2)
+    const spaced = await atRest()
+
+    await page.keyboard.press("ArrowUp")
+    await expect.poll(atRest).toBeLessThan(spaced)
+    await expect(main).toHaveCSS("outline-style", "none")
+  })
+
+  test("leaves the focus where the person pressed, for Tab to go on from there", async ({
+    launch,
+  }, testInfo) => {
+    const file = testInfo.outputPath("linked.mdx")
+    const lines = (from: number) =>
+      Array.from({ length: 100 }, (_, at) => `Line ${from + at}.`).join("\n\n")
+    const link = (name: string) => `[${name}](https://example.com)`
+    fs.writeFileSync(
+      file,
+      `# A linked one\n\n${link("First")}\n\n${lines(0)}\n\n${lines(100)}\n\n${link("Last")}\n`,
+    )
+    const { page } = await launch({ args: [file] })
+    await expect(runbookHeading(page, "A linked one")).toBeVisible()
+    const main = page.getByRole("main")
+
+    await page.getByText("Line 100.", { exact: true }).click()
+    await page.keyboard.press("PageDown")
+    await page.keyboard.press("Tab")
+    await expect(page.getByRole("link", { name: "Last" })).toBeFocused()
+    expect(await main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  })
 })

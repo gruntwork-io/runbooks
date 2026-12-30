@@ -1,10 +1,15 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { Effect, Scope } from "effect"
+import { makeEngineClient } from "./engine.ts"
+import { fakeMain } from "./fakeMain.ts"
 import { installDom } from "./testDom.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { RunbookColumn } = await import("./runbookColumn.tsx")
+const { ContentsPanel } = await import("./contents/contentsPanel.tsx")
+const { makeWindowCommands } = await import("./palette/windowCommands.ts")
 const { keepHeight } = await import("./keptHeight.ts")
 const { bringIntoView, dropLanding } = await import("./scrolling.ts")
 const { makeStore } = await import("./store.ts")
@@ -415,6 +420,76 @@ describe("Find's row going from the very top of the page", () => {
 })
 
 describe("the page of a runbook that was just opened", () => {
+  it("takes the focus for a key that scrolls, pressed with nothing focused", () => {
+    const { page } = setUp()
+    fireEvent.keyDown(document.body, { key: "PageDown" })
+    expect(document.activeElement).toBe(page())
+  })
+
+  it("leaves the focus for a key typed in a field, and for a shortcut", async () => {
+    setUp()
+    fireEvent.keyDown(document.body, { key: "ArrowDown", ctrlKey: true })
+    fireEvent.keyDown(document.body, { key: "ArrowDown", metaKey: true })
+    expect(document.activeElement).toBe(document.body)
+    await openFind()
+    fireEvent.keyDown(field(), { key: " " })
+    expect(document.activeElement).toBe(field())
+  })
+
+  const pageDown = () => fireEvent.keyDown(document.body, { key: "PageDown" })
+
+  it.each([
+    ["a press in the page's text", () => fireEvent.pointerDown(screen.getByText("alpha one"))],
+    ["a press beside the page, such as in a file", () => fireEvent.pointerDown(document.body)],
+    [
+      "a focus that was then dropped",
+      () => {
+        const button = document.body.appendChild(document.createElement("button"))
+        button.focus()
+        button.remove()
+      },
+    ],
+  ])("leaves the focus after %s, until another session is shown", (_, touch) => {
+    const column = setUp()
+    touch()
+    pageDown()
+    expect(document.activeElement).toBe(document.body)
+
+    column.show(undefined, "two")
+    pageDown()
+    expect(document.activeElement).toBe(column.page())
+  })
+
+  it.each([
+    ["a dialog is open", () => <div role="dialog" />],
+    [
+      "the Contents panel lies over the page",
+      () => {
+        const scope = Effect.runSync(Scope.make())
+        const engine = Effect.runSync(
+          Scope.provide(makeEngineClient(fakeMain(() => undefined).bridge), scope),
+        )
+        return (
+          <ContentsPanel
+            commands={makeWindowCommands(engine)}
+            over
+            onHide={() => {}}
+            onGoneWithFocus={() => {}}
+          />
+        )
+      },
+    ],
+  ])("leaves the focus while %s", (_, inTheWay) => {
+    const { page } = setUp()
+    const over = render(inTheWay())
+    pageDown()
+    expect(document.activeElement).toBe(document.body)
+
+    over.unmount()
+    pageDown()
+    expect(document.activeElement).toBe(page())
+  })
+
   it("is hidden until the states are in, or the half second is up", () => {
     const opening = makeStore({ ...SETTLED.get(), known: false })
     render(

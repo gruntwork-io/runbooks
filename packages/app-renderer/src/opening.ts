@@ -98,6 +98,12 @@ function notSignIn({ block }: CountedStep): boolean {
 
 const STAYS: Opening = { _tag: "Stays" }
 
+function waitsForTrust(live: Live): boolean {
+  const { trust, document, instructionMode = false } = live
+  if (finished(live) || document === undefined) return false
+  return trustAskedOf({ trust, trusting: {}, document, instructionMode }) !== undefined
+}
+
 function nextOf(live: Live, trusted: boolean): Opening {
   const { document, blocks, opened, shown, instructionMode = false } = live
   if (document === undefined || finished(live)) return STAYS
@@ -119,20 +125,20 @@ export function makeOpening({
 }): OpeningStore {
   const store = makeStore<OpeningState>({ at: { _tag: "Unknown" }, known: false, late: false })
   let moved = false
+  let askedLast = false
   let going = false
   const set = (at: Opening) => store.set({ ...store.get(), at, known: true })
 
   const first = (now: Live): Opening => {
     if (now.ended !== undefined || place !== undefined) return STAYS
     const requests = requestsOf(now.blocks)
-    if (moved) return { _tag: "Stays", left: new Set(requests.map(({ key }) => key)) }
     const asked = requests.at(-1)?.block
+    const waits = waitsForTrust(now)
+    if (moved && !(waits && askedLast && asked === undefined))
+      return { _tag: "Stays", left: new Set(requests.map(({ key }) => key)) }
     if (asked !== undefined) return { _tag: "Stays", asked }
-    const { trust, document, instructionMode = false } = now
-    if (finished(now) || document === undefined) return STAYS
-    return trustAskedOf({ trust, trusting: {}, document, instructionMode }) === undefined
-      ? nextOf(now, false)
-      : { _tag: "Waits" }
+    if (waits) return { _tag: "Waits" }
+    return finished(now) || now.document === undefined ? STAYS : nextOf(now, false)
   }
 
   // The window may read that it is trusted before it reads the states that trust changes.
@@ -165,6 +171,7 @@ export function makeOpening({
 
   const moves = () => {
     moved = true
+    askedLast = false
     takeNext()
   }
 
@@ -176,13 +183,18 @@ export function makeOpening({
       going = true
       read()
     },
-    forget: settle,
+    forget: () => {
+      askedLast = false
+      settle()
+    },
     ask: () => {
       moves()
+      askedLast = true
       if (!store.get().known) store.set({ ...store.get(), late: true })
     },
     askNext: (byShortcut) => {
       moves()
+      askedLast = true
       store.set({ ...store.get(), nextAsked: { byShortcut } })
     },
     takeNext,

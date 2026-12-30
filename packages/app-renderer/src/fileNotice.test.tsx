@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { History } from "lucide-react"
+import type { ReactNode } from "react"
 import { DocumentView, SessionSummary, SessionView } from "@runbooks/core/protocol"
 import { FollowingContext } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
@@ -12,6 +13,10 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { RunbookFileNotice } = await import("./fileNotice.tsx")
 const { SessionNotice } = await import("./sessions/notices.tsx")
+const { openerLeft, openersOf } = await import("@runbooks/ui/openers")
+const { RunbookColumn } = await import("./runbookColumn.tsx")
+const { makeStore } = await import("./store.ts")
+const { HeaderMenu } = await import("./palette/headerMenu.tsx")
 const { WindowCommandsContext, makeWindowCommands } = await import("./palette/windowCommands.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
@@ -100,7 +105,15 @@ function show(
     path = RUNBOOK,
     remote,
     resumed = false,
-  }: { readonly path?: string; readonly remote?: true; readonly resumed?: boolean } = {},
+    body = <div data-block-index={0}>step 0</div>,
+    inRunbookColumn = false,
+  }: {
+    readonly path?: string
+    readonly remote?: true
+    readonly resumed?: boolean
+    readonly body?: ReactNode
+    readonly inRunbookColumn?: boolean
+  } = {},
 ) {
   const store = makeLiveStore()
   store.set(liveOf(shown))
@@ -125,36 +138,40 @@ function show(
     openedBy: "person",
     ...(remote === undefined ? {} : { remote }),
   })
+  const words = makeStore("")
+  const page = <div className="runbook-body">{body}</div>
   render(
     <WindowCommandsContext value={commands}>
       <FollowingContext value={following}>
         <RunbookFileNotice document={document} session={session}>
-          {(notice) => (
-            <div className="runbook-column">
-              <div data-testid="above">
-                {notice ??
-                  (!resumed ? (
-                    <p data-notice="opened">Resumed</p>
-                  ) : (
-                    <SessionNotice
-                      of="opened"
-                      icon={History}
-                      title="Resumed"
-                      text="Next: step 0."
-                      action={{ label: "Start new session", run: () => behind.push("started") }}
-                      onDismiss={() => behind.push("dismissed")}
-                    >
-                      {null}
-                    </SessionNotice>
-                  ))}
-              </div>
-              <main className="app-main">
-                <div className="runbook-body">
-                  <div data-block-index={0}>step 0</div>
+          {(notice) =>
+            inRunbookColumn ? (
+              <RunbookColumn findWords={words} notice={notice}>
+                {page}
+              </RunbookColumn>
+            ) : (
+              <div className="runbook-column">
+                <div data-testid="above">
+                  {notice ??
+                    (!resumed ? (
+                      <p data-notice="opened">Resumed</p>
+                    ) : (
+                      <SessionNotice
+                        of="opened"
+                        icon={History}
+                        title="Resumed"
+                        text="Next: step 0."
+                        action={{ label: "Start new session", run: () => behind.push("started") }}
+                        onDismiss={() => behind.push("dismissed")}
+                      >
+                        {null}
+                      </SessionNotice>
+                    ))}
                 </div>
-              </main>
-            </div>
-          )}
+                <main className="app-main">{page}</main>
+              </div>
+            )
+          }
         </RunbookFileNotice>
       </FollowingContext>
     </WindowCommandsContext>,
@@ -409,6 +426,72 @@ describe("the keyboard in the notice", () => {
     becomes({})
     await waitFor(() => expect(focused()).toBe("step 0"))
     expect(behind).toEqual([])
+  })
+
+  it("goes to the heading at the line, not to the frame of the whole chapter", async () => {
+    show(
+      { runbookOnDisk: changed(1) },
+      {
+        body: (
+          <div data-runbook-page={0}>
+            <section data-block-index={0} aria-label="Chapter block">
+              <h2>Heading</h2>
+            </section>
+          </div>
+        ),
+      },
+    )
+    const drawnAt = (element: Element, y: number) => {
+      element.getBoundingClientRect = () => DOMRect.fromRect({ y, height: 500 })
+    }
+    drawnAt(screen.getByRole("main"), 0)
+    drawnAt(screen.getByRole("region", { name: "Chapter block" }), 0)
+    drawnAt(screen.getByRole("heading", { name: "Heading" }), 40)
+    button("Dismiss").focus()
+    dismiss()
+    await waitFor(() => expect(focused()).toBe("Heading"))
+  })
+
+  it.each(["Reload", "Dismiss"])(
+    "stays on %s as a low window draws the notice in the page",
+    async (name) => {
+      const own = window.matchMedia
+      let low = false
+      const followers = new Set<() => void>()
+      Reflect.set(window, "matchMedia", () => ({
+        get matches() {
+          return low
+        },
+        addEventListener: (_: string, listener: () => void) => followers.add(listener),
+        removeEventListener: (_: string, listener: () => void) => followers.delete(listener),
+      }))
+      try {
+        show({ runbookOnDisk: changed(1) }, { inRunbookColumn: true })
+        const before = screen.getByRole("button", { name })
+        before.focus()
+        await act(async () => {
+          low = true
+          for (const listener of followers) listener()
+        })
+        const after = within(screen.getByRole("main")).getByRole("button", { name })
+        expect(after).not.toBe(before)
+        await waitFor(() => expect(globalThis.document.activeElement).toBe(after))
+      } finally {
+        Reflect.set(window, "matchMedia", own)
+      }
+    },
+  )
+
+  it("goes back to the Menu from a dialog whose opener on the notice is gone", () => {
+    const { becomes } = show(
+      { runbookOnDisk: changed(1) },
+      { body: <HeaderMenu commands={makeWindowCommands({} as never)} /> },
+    )
+    const reload = button("Reload")
+    const openers = openersOf(reload)
+    expect(openerLeft(openers)).toBe(reload)
+    becomes({})
+    expect(openerLeft(openers)).toBe(screen.getByRole("button", { name: "Menu" }))
   })
 
   it("goes to the × when only the button with the focus goes", async () => {
