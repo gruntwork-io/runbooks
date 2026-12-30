@@ -66,7 +66,7 @@ export const SPLITTING_RUN = new RegExp(
   "gu",
 )
 
-const REMOTE_BREAK = /(?<![ \t\r])[ \t\r]*\nremote:[ \t]*/g
+const REMOTE_BREAK = /(?<![ \t\r])[ \t\r]*(?:\nremote:[ \t\r]*)+/g
 
 type Span = readonly [start: number, end: number]
 

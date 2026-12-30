@@ -2513,22 +2513,28 @@ describe("GitPullRequest's run", () => {
       }
     })
 
-    it("shows no part of a held token that a host cuts over two remote: lines of a refused push", async () => {
-      const [head, tail] = ["SECONDFAKE", "SECRET99"]
-      const push = () =>
-        Effect.fail(
-          new GitError({
-            command: "git push",
-            stderr: `remote: refused ${head}        \nremote: ${tail} today`,
-            exitCode: 128,
-          }),
-        )
-      const env = { GITLAB_TOKEN: head + tail }
-      const result = await run({}, { repo: github(), push }, { ...options, env })
-      expect(result.failure).toContain("remote: refused [REDACTED] today")
-      expect(shown(result)).not.toContain(head)
-      expect(shown(result)).not.toContain(tail)
-    })
+    it.each([
+      ["over two remote: lines", "        \nremote: "],
+      ["by CRLF, with an empty remote: line between", "        \r\nremote: \nremote: "],
+    ])(
+      "shows no part in a refused push of a held token that a host cuts %s",
+      async (_, lineBreak) => {
+        const [head, tail] = ["SECONDFAKE", "SECRET99"]
+        const push = () =>
+          Effect.fail(
+            new GitError({
+              command: "git push",
+              stderr: `remote: refused ${head}${lineBreak}${tail} today`,
+              exitCode: 128,
+            }),
+          )
+        const env = { GITLAB_TOKEN: head + tail }
+        const result = await run({}, { repo: github(), push }, { ...options, env })
+        expect(result.failure).toContain("remote: refused [REDACTED] today")
+        expect(shown(result)).not.toContain(head)
+        expect(shown(result)).not.toContain(tail)
+      },
+    )
 
     it("shows no token the run's variables hold, the person's own set aside too, in the words of a refused push or commit", async () => {
       const env = {

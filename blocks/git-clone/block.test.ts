@@ -1675,19 +1675,20 @@ describe("a clone", () => {
   const basicForm = btoa(`x-access-token:${TOKEN}`)
 
   it.each([
-    ["the token in two, padded", TOKEN, [12]],
-    ["the token in three", TOKEN, [8, 16]],
-    ["the token after one character", TOKEN, [1]],
-    ["its Basic form in two", basicForm.replace(/=+$/, ""), [20]],
+    ["the token in two, padded", TOKEN, [12], false],
+    ["the token in three", TOKEN, [8, 16], false],
+    ["the token after one character", TOKEN, [1], false],
+    ["its Basic form in two", basicForm.replace(/=+$/, ""), [20], false],
+    ["the token in two by CRLF, with an empty line between", TOKEN, [12], true],
   ])(
     "hides a held token that a host wraps over its remote: lines, in the log and the failure: %s",
-    async (_, value, cuts) => {
+    async (_, value, cuts, crlf) => {
       const pieces = [0, ...cuts].map((from, at) => value.slice(from, cuts[at]))
-      const said = pieces.map((piece, at) =>
-        at === 0
-          ? `remote: token ${piece}        `
-          : `remote: ${piece}${at === pieces.length - 1 ? " was refused" : "        "}`,
-      )
+      const said = pieces.flatMap((piece, at) => {
+        const line = `remote: ${at === 0 ? "token " : ""}${piece}`
+        if (at === pieces.length - 1) return [`${line} was refused`]
+        return crlf ? [`${line}        \r`, "remote: "] : [`${line}        `]
+      })
       const hidden = "remote: token [REDACTED] was refused"
       const [[ended, log], pushed] = await failedCloneAndPush(
         REPO_URL,

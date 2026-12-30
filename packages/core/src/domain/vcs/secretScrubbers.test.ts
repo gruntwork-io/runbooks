@@ -205,11 +205,16 @@ describe("a text made of values, their parts and what splits them", () => {
 })
 
 describe("a value that a host wraps over its remote: lines", () => {
-  const breaks = ["\nremote: ", "        \nremote:   ", "\r\nremote:"]
+  const breaks = [
+    "\nremote: ",
+    "        \nremote:   ",
+    "\r\nremote:",
+    "        \r\nremote: \nremote: ",
+  ]
   const scenes = Arbitrary.map(
     Arbitrary.all([
       textOf(["a", "b", "1", "-", "."], 20, MIN_SECRET_LENGTH),
-      Arbitrary.array(Arbitrary.all([between(1, 19), between(0, 2)]), {
+      Arbitrary.array(Arbitrary.all([between(1, 19), between(0, 3)]), {
         minLength: 0,
         maxLength: 4,
       }),
