@@ -2507,7 +2507,7 @@ export function makeCredentials(
           credential.lists = new Map()
           return Option.some(checked.ready.env)
         }
-        if (checked?._tag === "Unchecked" && lost.kind !== "expired")
+        if (checked?._tag === "Unchecked" && lost.kind !== "expired" && !opened.astray)
           return Option.fromUndefinedOr(last)
         move(
           credential,
