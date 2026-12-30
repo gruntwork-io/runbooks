@@ -2,6 +2,7 @@ import path from "node:path"
 import {
   Effect,
   Exit,
+  Latch,
   Layer,
   Option,
   Predicate,
@@ -235,6 +236,21 @@ const constraintsOf = (constraints: Constraints) => ({
   requirements: constraints.requirements.map((requirement) => ({ ...requirement })),
 })
 
+const oneAtATime = () => {
+  const gone = Latch.makeUnsafe(true)
+  const held: { running: Running | undefined } = { running: undefined }
+  const retire = (which: Running | undefined) =>
+    Effect.uninterruptible(
+      Effect.suspend(() => {
+        if (which === undefined || held.running !== which) return Effect.void
+        held.running = undefined
+        gone.closeUnsafe()
+        return Effect.ensuring(Scope.close(which.scope, Exit.void), gone.open)
+      }),
+    )
+  return { held, retire, gone: gone.await }
+}
+
 export const openPluginProvider = (
   plugin: string,
   config: ProviderConfig,
@@ -244,7 +260,7 @@ export const openPluginProvider = (
     const files = yield* FileSystem
     const scope = yield* Effect.scope
     const starting = yield* Semaphore.make(1)
-    let running: Running | undefined
+    const { held, retire, gone } = oneAtATime()
     let described: ProviderInfo | undefined
     const secrets: Array<Redacted.Redacted<string>> = []
 
@@ -266,13 +282,6 @@ export const openPluginProvider = (
         ? Effect.fail(failed(`${name} put a secret in ${what}, so the app refused it.`))
         : Effect.void
 
-    const retire = (which: Running | undefined) =>
-      Effect.suspend(() => {
-        if (which === undefined || running !== which) return Effect.void
-        running = undefined
-        return Scope.close(which.scope, Exit.void)
-      })
-
     const configureParams = (fields: Parameters<Parameters<typeof owner.open>[3]>[0]) => ({
       ...fields,
       stateDir: config.stateDir,
@@ -286,10 +295,11 @@ export const openPluginProvider = (
 
     const ensure: Effect.Effect<Running, CredentialError> = starting.withPermit(
       Effect.gen(function* () {
-        if (running !== undefined) {
-          if (yield* running.session.isOpen) return running
-          yield* retire(running)
+        if (held.running !== undefined) {
+          if (yield* held.running.session.isOpen) return held.running
+          yield* retire(held.running)
         }
+        yield* gone
         const own = yield* Scope.fork(scope)
         const session = yield* owner
           .open(
@@ -311,8 +321,8 @@ export const openPluginProvider = (
           return yield* failed(`${name} described itself differently when it started again.`)
         }
         described = info
-        running = { session, scope: own }
-        return running
+        held.running = { session, scope: own }
+        return held.running
       }),
     )
 

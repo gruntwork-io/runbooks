@@ -1522,8 +1522,16 @@ describe("interactionRequired", () => {
   })
 })
 
-describe("calls given up together, then a sign-out", () => {
-  it("has the old process end before a new one is told to sign out", async () => {
+describe("calls given up, then a sign-out", () => {
+  const until = (done: () => boolean) =>
+    Effect.gen(function* () {
+      while (!done()) yield* Effect.yieldNow
+    })
+
+  const signingOutAfter = (
+    calls: (provider: CredentialProvider) => ReadonlyArray<Effect.Effect<unknown, CredentialError>>,
+    signingOut: "once the calls have stopped" | "while the process is ending",
+  ): Promise<ReadonlyArray<string>> => {
     const events: Array<string> = []
     let started = 0
     const memory = memoryPluginProcess("runbooks/test", {
@@ -1547,32 +1555,70 @@ describe("calls given up together, then a sign-out", () => {
             const process = started
             return Effect.tap(inner.open(protocol, plugin, env, configure), () =>
               Effect.addFinalizer(() =>
-                Effect.andThen(
-                  Effect.sleep(20),
-                  Effect.sync(() => events.push(`ended ${process}`)),
-                ),
+                Effect.gen(function* () {
+                  events.push(`ending ${process}`)
+                  yield* Effect.sleep(20)
+                  events.push(`ended ${process}`)
+                }),
               ),
             )
           },
         }),
       ),
     ).pipe(Layer.provide(memory))
-    await Effect.runPromise(
+    return Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const provider = yield* openPluginProvider("cloud", config())
-          const reads = [
-            yield* Effect.forkChild(listOf(provider, "region", Option.none())),
-            yield* Effect.forkChild(listOf(provider, "zone", Option.none())),
-          ]
-          while (events.length < 3) yield* Effect.sleep(1)
-          yield* Fiber.interruptAll(reads)
-          yield* provider.signOut
+          const running = yield* Effect.forEach(calls(provider), (call) => Effect.forkChild(call))
+          yield* until(() => events.length > running.length)
+          const stopped = yield* Effect.forkChild(Fiber.interruptAll(running))
+          yield* until(() => events.includes("ending 0"))
+          const signOut = yield* Effect.forkChild(
+            signingOut === "once the calls have stopped"
+              ? Effect.andThen(Fiber.join(stopped), provider.signOut)
+              : provider.signOut,
+            { startImmediately: true },
+          )
+          yield* TestClock.adjust(100)
+          yield* Fiber.join(signOut)
+          return events.slice(events.indexOf("ending 0"), events.indexOf("signOut 1") + 1)
         }),
       ).pipe(
-        Effect.provide(Layer.provideMerge(slowToEnd, Layer.succeed(FileSystem, stateFolder()))),
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.provideMerge(slowToEnd, Layer.succeed(FileSystem, stateFolder())),
+            TestClock.layer(),
+          ),
+        ),
       ),
     )
-    expect(events.slice(3, 6)).toEqual(["ended 0", "configure 1", "signOut 1"])
+  }
+
+  const IN_ORDER = ["ending 0", "ended 0", "configure 1", "signOut 1"]
+
+  it.each([
+    [
+      "two lists",
+      (provider: CredentialProvider) => [
+        listOf(provider, "region", Option.none()),
+        listOf(provider, "zone", Option.none()),
+      ],
+    ],
+    [
+      "a detect",
+      (provider: CredentialProvider) => [provider.detect([], { pins: {}, requirements: [] })],
+    ],
+    ["an env", (provider: CredentialProvider) => [provider.env]],
+  ])("has the old process end after %s before a new one is told to sign out", async (_, calls) => {
+    expect(await signingOutAfter(calls, "once the calls have stopped")).toEqual(IN_ORDER)
+  })
+
+  it("starts no new process for a sign-out made while the old one is still ending", async () => {
+    const events = await signingOutAfter(
+      (provider) => [provider.env],
+      "while the process is ending",
+    )
+    expect(events).toEqual(IN_ORDER)
   })
 })
