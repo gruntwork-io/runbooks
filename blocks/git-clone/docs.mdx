@@ -16,7 +16,7 @@ It works with any git host: GitHub, GitLab, a self-hosted instance, or anything 
 />
 ```
 
-The block shows a form with the repository's URL filled in. When the user clicks **Clone**, it clones the repository into a folder named for it, `infrastructure-live`, in the session's working folder, and says **Cloning** while git runs. The log shows git's progress, and the block is done once the clone is.
+The block shows a form with the repository's URL filled in. When the user clicks **Clone**, it clones the repository into a folder named for it, `infrastructure-live`, in the session's working folder, and says **Cloning** while git runs. **Stop**, to the right of the button, stops the clone (see [when it shows](/authoring/blocks/command/#before-a-run)). The log shows git's progress, and the block is done once the clone is.
 
 Nothing runs before the user trusts the runbook and clicks **Clone**: opening a runbook runs no git.
 
@@ -352,6 +352,7 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - **Clone** stays clickable while the only problem is the form's own fields: clicking it clones nothing, shows each field's message, and says how many there are. Before, it was off while **Git URL** was empty.
 - A clone into a folder that is already there asks to **Delete & Clone**, **Use existing** or **Cancel**. Before, it offered **Delete & Clone** and **Cancel**. **Use existing** is new: it uses a checkout of the same repository as the clone's result.
 - Once the block is done, **Clone again**, or **Stop using this repo** on the local source, takes the place of **Clone** (or **Use This Repo**) in the buttons below the result, where earlier versions drew it in the result's heading. It starts the block over as before: the blocks that read its outputs or its repository wait for it again, the folder stays, and the form comes back.
+- While it clones, the button beside **Clone** says **Stop**. Before, it said **Cancel**.
 - A local checkout must be in the session's working folder, named relative to it. Before, `prefilledRepoDir` and **Browse…** took any folder, an absolute path included. A checkout anywhere else is adopted instead: **Adopt Checkout** clones it into the working folder, with no network (see [Adopting a checkout](#adopting-a-checkout)).
 - A local checkout must be its top folder. Before, any folder inside a checkout worked.
 - Every git the block runs needs the [minimum Git version](/security/execution-model/#the-git-version-runbooks-needs). Before, only a local checkout needed one, Git 2.31, and Git 2.31 to 2.37 worked with a check of their own for folders of repository files.
