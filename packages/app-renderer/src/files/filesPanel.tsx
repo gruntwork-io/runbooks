@@ -420,13 +420,16 @@ function placeOf(
 const waitingFolder = (pending: ReadonlyArray<PendingGroup>, block: BlockId) =>
   pending.find((group) => group.block === block)?.next.folder
 
-function useFoldersHad(repositories: RepositoriesRead): ReadonlyArray<string> {
+function useListedFolders(repositories: RepositoriesRead) {
   const [had, setHad] = useState<ReadonlyArray<string>>([])
-  const listed =
-    repositories._tag === "Read" ? repositories.repositories.map(({ folder }) => folder) : []
+  const [last, setLast] = useState<ReadonlyArray<string> | undefined>(undefined)
+  if (repositories._tag !== "Read") return { had, arrived: false }
+  const listed = repositories.repositories.map(({ folder }) => folder)
+  const arrived = last !== undefined && !listed.every((folder) => last.includes(folder))
+  if (arrived || last?.length !== listed.length) setLast(listed)
   if (!listed.every((folder) => had.includes(folder)))
     setHad(Array.from(new Set([...had, ...listed])))
-  return had
+  return { had, arrived }
 }
 
 const GONE = "That repository is no longer there."
@@ -499,7 +502,8 @@ export function FilesPanel({
     ...(read._tag === "Read" ? [read.generated.folder] : []),
   ]
   const answered = read._tag !== "Reading" && repositories._tag !== "Reading"
-  const had = useFoldersHad(repositories)
+  const { had, arrived } = useListedFolders(repositories)
+  if (arrived && !holdsFiles(read)) setChosen(undefined)
   const folder = request && waitingFolder(pending, request.block)
   const path = folder ?? request?.file
   const place = placeOf(path, repositories, read, had)
