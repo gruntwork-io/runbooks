@@ -297,6 +297,19 @@ describe("detectCliCredentialsForHost — the three exit contracts", () => {
     expect(calls[0]!.env!.PATH).toBe("/usr/bin")
   })
 
+  it("starts glab at the filesystem's root, without GIT_DIR or GIT_WORK_TREE", async () => {
+    const { layer, calls } = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
+    const env = makeTestEnvironment({ GIT_DIR: "/work/.git", GIT_WORK_TREE: "/work" })
+
+    await Effect.runPromise(
+      detectCliCredentialsForHost(HOST).pipe(Effect.provide(Layer.merge(layer, env))),
+    )
+
+    expect(calls[0]!.cwd).toBe("/")
+    expect(calls[0]!.env).not.toHaveProperty("GIT_DIR")
+    expect(calls[0]!.env).not.toHaveProperty("GIT_WORK_TREE")
+  })
+
   it("contract (b): exit 0 + empty stdout = host not configured, never an error", async () => {
     const { layer } = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
     const result = await Effect.runPromise(
