@@ -58,7 +58,6 @@ const placeIn = (root: string, at: string): string | undefined => {
     : relative
 }
 
-/** True for a path with a skipped name below every watched root it is in. */
 const skippedBy =
   (roots: ReadonlyArray<string>, names: ReadonlySet<string>) =>
   (at: string): boolean => {
@@ -71,7 +70,6 @@ const skippedBy =
     )
   }
 
-/** Each event of a watch on the roots' real paths, at the path under the root as the caller named it. */
 const asNamed =
   (named: ReadonlyArray<string>, real: ReadonlyArray<string>) =>
   (at: string): string => {
@@ -103,7 +101,6 @@ export async function readUpTo(filePath: string, maxBytes: number): Promise<File
   }
 }
 
-/** Opened without following a link at the last component and without waiting on a pipe. */
 async function readRegularUpTo(filePath: string, upTo: number): Promise<Buffer> {
   const handle = await fs.open(
     filePath,

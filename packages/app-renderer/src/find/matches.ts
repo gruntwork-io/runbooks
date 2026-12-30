@@ -13,8 +13,7 @@ export function findOpens(details: Element | null): void {
   details?.setAttribute("data-find-opens", "")
 }
 
-// What Find looks through though it is closed: a chapter, the page under Files, a `<details>` and a
-// folded introduction.
+// Closed, yet Find looks in: chapters, the page under Files, marked `<details>`, a folded intro.
 const OPENABLE = ["[data-runbook-page]", ".runbook-column > .app-main", "[data-find-opens]"].join()
 
 const keptShut = (element: Element): boolean => {
@@ -216,7 +215,6 @@ export function findTextRanges(root: Node, query: string): Range[] {
 
 export interface Match {
   readonly range: Range
-  /** The chapter it is in, counted from the first, or none outside them. */
   readonly chapter: number | null
   readonly files: boolean
   /** The section of the chapter whose title matches. */
@@ -251,7 +249,6 @@ function titlesIn(body: Element, query: string): Match[] {
     })
 }
 
-/** The runbook's matches in the page's order, then those of Files while it is on screen. */
 export function findMatches(document: Document, query: string): Match[] {
   const bodies = [...document.querySelectorAll(".runbook-body")]
   const found: Match[] = []

@@ -79,7 +79,6 @@ export function problemText(
 interface NoticeWords {
   readonly title: string
   readonly text: string
-  /** Stays the same for as long as this is the same return to the session. */
   readonly stamp: string
 }
 
@@ -89,7 +88,6 @@ function wordsOf(
   now: number,
   progress: StepCount,
   atNext: boolean,
-  /** The title of the step it names as the next one. */
   next: string | undefined,
 ): NoticeWords | undefined {
   const when = (at: DateTime.Utc) => ago(DateTime.toEpochMillis(at), now)
@@ -134,7 +132,6 @@ export function OpenedNotice({
   readonly session: SessionId
   readonly document: DocumentView
   readonly requests: SessionRequests
-  /** `above` is for the place over the page, `inPage` for the page itself. */
   readonly children: (above: ReactNode, inPage: ReactNode) => ReactNode
 }) {
   const name = useSessionName() ?? opening
@@ -149,7 +146,6 @@ export function OpenedNotice({
   const atNext = at._tag === "Next" && opened?.resumed !== undefined
   const titleOf = ({ index, block }: StepCount["steps"][number]) =>
     markedOneLine(stepNameOf(block, shown?.get(index)))
-  /** The sign-ins whose saved login was checked again and is no good. */
   const [lost, setLost] = useState<ReadonlyArray<number>>([])
   const next =
     progress.steps.find(({ index, state }) => lost.includes(index) && state !== "done") ??
@@ -265,7 +261,6 @@ const seenOf = (
 const lostSince = (before: Seen, { steps }: StepCount): ReadonlyArray<number> =>
   indexesOf(steps.filter(({ index, state }) => before.checking.includes(index) && state !== "done"))
 
-/** What was seen, as if these sign-ins had been lost already. */
 const withLost = (before: Seen, lost: ReadonlyArray<number>): Seen => ({
   ...before,
   done: before.done - lost.length,
