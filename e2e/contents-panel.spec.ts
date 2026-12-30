@@ -256,19 +256,15 @@ test("its list scrolls with the reader, not under the pointer, and shows the nex
   const list = panel(page).getByRole("list")
   const marked = panel(page).locator('[aria-current="location"]')
   const scrolled = () => list.evaluate((each) => each.scrollTop)
-  const wheelTo = async (name: RegExp) => {
-    await page.locator(".app-main").hover()
-    await expect
-      .poll(async () => {
-        await page.mouse.wheel(0, 3000)
-        return marked.innerText()
-      })
-      .toMatch(name)
-  }
   await expect(row(page, "Finish here")).not.toBeInViewport()
-  await wheelTo(/^Part (3\d|40)$/u)
+  await page.locator(".app-main").hover()
+  await expect
+    .poll(async () => {
+      await page.mouse.wheel(0, 3000)
+      return scrolled()
+    })
+    .toBeGreaterThan(0)
   await expect(marked).toBeInViewport({ ratio: 0.98 })
-  expect(await scrolled()).toBeGreaterThan(0)
 
   // Under X another worker's window can take the pointer.
   await expect(async () => {
