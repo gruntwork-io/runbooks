@@ -86,6 +86,75 @@ const copyOver = (fs: FileSystemShape, from: string, to: string) =>
       ),
     )
 
+const foldersOf = (file: string): ReadonlyArray<string> =>
+  file
+    .split("/")
+    .slice(0, -1)
+    .map((_, i, parts) => parts.slice(0, i + 1).join("/"))
+
+const isAFolder = (file: string, name: string) =>
+  failed(`Runbooks could not write ${file}: ${name} is a folder.`)
+
+const foldersInPlaceOfFiles = (
+  fs: FileSystemShape,
+  files: ReadonlyArray<string>,
+  removed: ReadonlyArray<string>,
+  into: string,
+  naming: Naming,
+) =>
+  Effect.gen(function* () {
+    const gone = new Set(removed)
+    const ledTo = new Set(removed.flatMap(foldersOf))
+    const inTheWay = new Set<string>()
+    const folders = new Map<string, string>()
+    const clear = (folder: string, file: string): Effect.Effect<void, TaskError> =>
+      Effect.gen(function* () {
+        const refused = isAFolder(naming.shown(file), naming.shown(file))
+        if (!ledTo.has(folder)) return yield* refused
+        const entries = yield* fs
+          .readdirWithTypes(joinedPath(into, folder))
+          .pipe(Effect.mapError(() => refused))
+        for (const entry of entries) {
+          const at = `${folder}/${entry.name}`
+          if (entry.isDirectory) yield* clear(at, file)
+          else if (entry.isFile && gone.has(at)) inTheWay.add(at)
+          else return yield* refused
+        }
+        folders.set(folder, file)
+      })
+    for (const file of files) {
+      const at = joinedPath(into, file)
+      const found = yield* Effect.option(fs.stat(at))
+      if (Option.isNone(found) || !found.value.isDirectory) continue
+      if (yield* Effect.orElseSucceed(fs.isSymbolicLink(at), () => true)) continue
+      yield* clear(file, file)
+    }
+    return { inTheWay, folders }
+  })
+
+const removeFolders = (
+  fs: FileSystemShape,
+  folders: ReadonlyMap<string, string>,
+  into: string,
+  naming: Naming,
+): Effect.Effect<void, TaskError> =>
+  Effect.forEach(
+    folders,
+    ([folder, file]) =>
+      Effect.gen(function* () {
+        const at = joinedPath(into, folder)
+        const refused = isAFolder(naming.shown(file), naming.shown(file))
+        const entries = yield* fs.readdirWithTypes(at).pipe(Effect.mapError(() => refused))
+        if (entries.length > 0) return yield* refused
+        const name = naming.shown(folder)
+        yield* checkPlace(fs, at, into, name, naming)
+        yield* fs
+          .rm(at, { recursive: true })
+          .pipe(Effect.mapError(() => failed(`Runbooks could not remove ${name}.`)))
+      }),
+    { discard: true },
+  )
+
 const writeFiles = (
   fs: FileSystemShape,
   folder: string,
@@ -156,12 +225,6 @@ const removeFiles = (
     }),
   )
 
-const foldersOf = (file: string): ReadonlyArray<string> =>
-  file
-    .split("/")
-    .slice(0, -1)
-    .map((_, i, parts) => parts.slice(0, i + 1).join("/"))
-
 const checkFolders = (
   fs: FileSystemShape,
   folders: ReadonlyMap<string, string>,
@@ -197,9 +260,20 @@ export const writeRendered = (
         rendered.files.flatMap((file) => foldersOf(file).map((folder) => [folder, file] as const)),
       )
       yield* checkFolders(fs, folders, rendered.removed, into, naming)
-      const inTheWay = rendered.removed.filter((at) => folders.has(at))
-      const others = rendered.removed.filter((at) => !folders.has(at))
+      const emptied = yield* foldersInPlaceOfFiles(
+        fs,
+        rendered.files,
+        rendered.removed,
+        into,
+        naming,
+      )
+      const goesFirst = (at: string) => folders.has(at) || emptied.inTheWay.has(at)
+      const inTheWay = rendered.removed.filter(goesFirst)
+      const others = rendered.removed.filter((at) => !goesFirst(at))
       return removeFiles(fs, inTheWay, [], into, naming).pipe(
+        Stream.concat(
+          Stream.drain(Stream.fromEffect(removeFolders(fs, emptied.folders, into, naming))),
+        ),
         Stream.concat(
           writeFiles(fs, rendered.folder, new Set(rendered.files), into, naming).pipe(
             Stream.tap((event) =>

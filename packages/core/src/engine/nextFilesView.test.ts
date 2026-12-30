@@ -10,6 +10,7 @@ import {
   TaskFailed,
   type TaskEvent,
 } from "@runbooks/blocks-core/contract"
+import { writeRendered } from "../domain/files/writeRendered.ts"
 import { FileReadError, FileWriteError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { blockOfStateDir, testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -143,6 +144,28 @@ const writer = defineTask({
   instruction: () => [],
 })
 
+const namer = defineTask({
+  ...writer,
+  name: "Namer",
+  renderOutput: (_p, reads, into) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      const main = reads.values.get("main")
+      if (main === undefined) return yield* Effect.die("A Namer reads main.")
+      const file = JSON.stringify(Redacted.value(main)).slice(1, -1)
+      yield* Effect.orDie(fs.writeFile(`${into}/${file}`, `rendered ${file}\n`))
+    }),
+  run: (_p, { rendered, paths }) =>
+    rendered === undefined
+      ? Stream.die("A Namer's run is given its render.")
+      : writeRendered(rendered, paths.output, {
+          root: "generated",
+          noun: "file",
+          renderer: "the template",
+          shown: (path) => path,
+        }),
+})
+
 const unplaced = defineTask({
   name: "Unplaced",
   since: "0.1.0",
@@ -272,6 +295,7 @@ const REGISTRY = {
   ...TOY_REGISTRY,
   ReachLogin: reachLogin,
   Writer: writer,
+  Namer: namer,
   EnvWriter: envWriter,
   Scripted: scripted,
   DestWriter: destWriter,
@@ -4454,6 +4478,42 @@ describe("auto-accept", () => {
               ["mine\n", "f\n", 2],
               [[["main.txt", "changed", "held"]], 1, undefined, undefined],
             ],
+          }[choice],
+        )
+      },
+    )
+
+    it.each(CHOICES)(
+      "through Accept all under %s, keeps or removes a person's changed file that the template now makes a folder",
+      async (choice) => {
+        const seen = await withEngine(
+          [CONFIG, '<Namer id="gen" inputsId={["cfg"]} />'].join("\n\n"),
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            yield* rb.set({ main: "app" })
+            yield* rb.start()
+            yield* rb.wait
+            yield* rb.rendered()
+            yield* rb.write("app", "mine\n")
+            yield* rb.set({ main: "app/main.tf" })
+            const shown = yield* rb.rendered(yield* rb.state)
+            expect((yield* rb.start(shown.version))._tag).toBe("Started")
+            const { status } = yield* rb.wait
+            const read = (file: string) => Effect.option(rb.read(file))
+            return {
+              status: status._tag,
+              app: Option.getOrUndefined(yield* read("app")),
+              main: Option.getOrUndefined(yield* read("app/main.tf")),
+            }
+          }),
+          { autoAccept: false, editedFiles: choice },
+        )
+        const kept = { status: "Done", app: "mine\n", main: undefined }
+        expect<unknown>(seen).toEqual(
+          {
+            template: { status: "Done", app: undefined, main: "rendered app/main.tf\n" },
+            mine: kept,
+            ask: kept,
           }[choice],
         )
       },

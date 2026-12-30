@@ -557,9 +557,11 @@ const asOnDisk = (inner: FileSystemShape): FileSystemShape => ({
     ).pipe(Effect.andThen(inner.mkdir(at, options))),
 })
 
-/** Runs the template as `app`, lets `meanwhile` at that file, then runs it as `app/main.tf`. */
-const turnedIntoAFolder = (
-  meanwhile: (app: string) => Effect.Effect<unknown, unknown, FileSystem>,
+/** Runs the template as `first`, lets `meanwhile` at that file, then runs it as `then`. */
+const templatedTwice = (
+  first: "app" | "app/main.tf",
+  then: "app" | "app/main.tf",
+  meanwhile: (file: string) => Effect.Effect<unknown, unknown, FileSystem>,
 ) =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -574,11 +576,15 @@ const turnedIntoAFolder = (
       const generated = `/work/${session}/generated`
       yield* settle
       yield* run("cfg")
-      yield* run("gen")
-      yield* meanwhile(`${generated}/app`)
-      yield* engine.setValues({ ...target("cfg"), values: { main: "app/main.tf" } })
-      yield* settle
-      yield* run("gen")
+      const give = (main: string) =>
+        Effect.gen(function* () {
+          yield* engine.setValues({ ...target("cfg"), values: { main } })
+          yield* settle
+          yield* run("gen")
+        })
+      yield* give(first)
+      yield* meanwhile(`${generated}/${first}`)
+      yield* give(then)
       const read = (file: string) => Effect.option(fs.readFile(`${generated}/${file}`))
       return {
         status: asTask(yield* engine.getBlock(target("gen"))).status,
@@ -611,21 +617,32 @@ const turnedIntoAFolder = (
     ),
   )
 
+const mine = (file: string) => Effect.flatMap(FileSystem, (fs) => fs.writeFile(file, "mine\n"))
+
 describe("a template that turns a file into a folder", () => {
   it("removes the file the earlier run wrote and writes the file in the folder", async () => {
-    const got = await turnedIntoAFolder(() => Effect.void)
+    const got = await templatedTwice("app", "app/main.tf", () => Effect.void)
     expect(got.status).toMatchObject({ _tag: "Done", outcome: "success" })
     expect(got.main).toBe("rendered app/main.tf\n")
   })
 
   it("keeps the file a person changed since, writes nothing and fails the run naming it", async () => {
-    const got = await turnedIntoAFolder((app) =>
-      Effect.flatMap(FileSystem, (fs) => fs.writeFile(app, "mine\n")),
-    )
+    const got = await templatedTwice("app", "app/main.tf", mine)
     expect(got.app).toBe("mine\n")
     expect(got.main).toBeUndefined()
     expect(inspect(got.status, { depth: 9 })).toContain(
       "Runbooks could not write app/main.tf: app is a file.",
+    )
+  })
+})
+
+describe("a template that turns a folder into a file", () => {
+  it("keeps a file in the folder that a person changed since, writes nothing and fails the run naming the folder", async () => {
+    const got = await templatedTwice("app/main.tf", "app", mine)
+    expect(got.main).toBe("mine\n")
+    expect(got.app).toBeUndefined()
+    expect(inspect(got.status, { depth: 9 })).toContain(
+      "Runbooks could not write app: app is a folder.",
     )
   })
 })

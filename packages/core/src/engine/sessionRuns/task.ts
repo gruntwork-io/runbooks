@@ -259,7 +259,8 @@ export const makeRunTask = (host: RunTaskHost): RunTask => {
       )
       const files = [...new Set([...read.rendered.keys(), ...read.writes])]
       const keeps = (at: string) =>
-        read.edited.includes(at) && files.some((file) => file.startsWith(`${at}/`))
+        read.edited.includes(at) &&
+        files.some((file) => file.startsWith(`${at}/`) || at.startsWith(`${file}/`))
       return {
         rendered: { folder, files, removed: read.removed.filter((at) => !keeps(at)) },
         written: { output, files: ownedAfter(owned, read, new Set()), kept: NOTHING_KEPT },

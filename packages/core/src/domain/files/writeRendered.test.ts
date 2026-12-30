@@ -273,6 +273,56 @@ describe("writing a render into a task's output folder", () => {
     expect(await Effect.runPromise(fs.exists(`${OUTPUT}/old.tf`))).toBe(true)
   })
 
+  it.each<[string, Record<string, string>, ReadonlyArray<string>]>([
+    ["a file of the person's", { "s3cret/mine.txt": "mine\n" }, []],
+    ["a file of the person's further down", { "s3cret/sub/mine.txt": "mine\n" }, ["s3cret/sub"]],
+    ["an empty folder of the person's", {}, ["s3cret/empty"]],
+  ])(
+    "keeps a folder in a file's place that holds %s, and writes and removes nothing",
+    async (_, theirs, folders) => {
+      const there = { "s3cret/main.tf": "old\n", "old.tf": "old\n", ...theirs }
+      const fs = testFileSystem(
+        {
+          ...under(RENDERED, { "first.tf": "new\n", s3cret: "new\n" }),
+          ...under(OUTPUT, there),
+        },
+        [RENDERED, OUTPUT, ...["s3cret", ...folders].map((folder) => `${OUTPUT}/${folder}`)],
+      )
+      const got = await write(fs, ["s3cret/main.tf", "old.tf"], ["first.tf", "s3cret"])
+      expect(got._tag === "Failure" && got.failure).toMatchObject({
+        _tag: "TaskFailed",
+        message: "Runbooks could not write <redacted>: <redacted> is a folder.",
+      })
+      expect(await Effect.runPromise(fs.exists(`${OUTPUT}/first.tf`))).toBe(false)
+      for (const at of Object.keys(there))
+        expect(await Effect.runPromise(fs.exists(`${OUTPUT}/${at}`))).toBe(true)
+      for (const at of folders)
+        expect((await Effect.runPromise(fs.stat(`${OUTPUT}/${at}`))).isDirectory).toBe(true)
+    },
+  )
+
+  it("removes no folder that has a file in it by the time its turn comes", async () => {
+    const base = testFileSystem(
+      { ...under(RENDERED, { app: "new\n" }), ...under(OUTPUT, { "app/main.tf": "old\n" }) },
+      [RENDERED, OUTPUT, `${OUTPUT}/app`],
+    )
+    const fs: FileSystemShape = {
+      ...base,
+      rm: (at, options) =>
+        Effect.andThen(
+          base.rm(at, options),
+          at === `${OUTPUT}/app/main.tf`
+            ? base.writeFile(`${OUTPUT}/app/late.txt`, "late\n")
+            : Effect.void,
+        ),
+    }
+    const got = await write(fs, ["app/main.tf"])
+    expect(got._tag === "Failure" && got.failure).toMatchObject({
+      message: "Runbooks could not write app: app is a folder.",
+    })
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/app/late.txt`))).toBe("late\n")
+  })
+
   it("removes no link that leads out of the output folder from where a folder has to be", async () => {
     const base = testFileSystem(
       { ...under(RENDERED, { "app/main.tf": "new\n" }), "/elsewhere/app": "theirs\n" },
