@@ -528,6 +528,32 @@ describe("the live PATH", () => {
     },
   )
 
+  it.skipIf(process.platform === "win32")(
+    "after a desktop start, reads with the SSH agent the start found, so a profile that starts one only where there is none starts it once",
+    async () => {
+      const chosen = nodePath.join(tmpDir, "chosen-version")
+      const starts = nodePath.join(tmpDir, "agent-starts")
+      const seen = nodePath.join(tmpDir, "agent-pids-seen")
+      const shell = fakeShell([
+        `echo "$SSH_AGENT_PID" >> '${seen}'`,
+        `if [ -z "$SSH_AUTH_SOCK" ]; then echo start >> '${starts}'; export SSH_AUTH_SOCK=/fake/agent.sock SSH_AGENT_PID=4242; fi`,
+        `export PATH="$(cat '${chosen}'):/usr/bin:/bin"`,
+      ])
+      const launched = { PATH: "/usr/bin:/bin", SHELL: shell }
+      const env: NodeJS.ProcessEnv = { ...launched }
+      fs.writeFileSync(chosen, "/one\n")
+      populateShellEnv({ platform: "linux", env, log: () => {} })
+      const live = makeLivePath({ platform: "linux", env, launched, log: () => {} })
+      for (const next of ["/two", "/three"]) {
+        fs.writeFileSync(chosen, `${next}\n`)
+        expect(await Effect.runPromise(live.freshPath)).toEqual(Option.none())
+        expect(env.PATH).toBe(`${next}:/usr/bin:/bin:/one`)
+      }
+      expect(fs.readFileSync(starts, "utf8")).toBe("start\n")
+      expect(fs.readFileSync(seen, "utf8")).toBe("\n4242\n4242\n")
+    },
+  )
+
   function heldReads() {
     const reads: Array<{ finish: (path: string) => void; fail: (why: string) => void }> = []
     const read = () =>

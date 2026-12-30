@@ -272,6 +272,13 @@ function joinLoginPath(
   return appendPathEntries(first, rest.split(nodePath.delimiter), nodePath.delimiter).path
 }
 
+/** A profile that starts an SSH agent only where there is none would start one more at each read. */
+function withSshAgent(launched: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const shellEnv = { ...launched }
+  for (const key of ["SSH_AUTH_SOCK", "SSH_AGENT_PID"]) if (env[key]) shellEnv[key] = env[key]
+  return shellEnv
+}
+
 export interface LivePath {
   readonly refresh: () => void
   readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
@@ -309,7 +316,7 @@ export function makeLivePath({
   }
 
   const readOnce = (): Promise<Option.Option<PathNotRead>> =>
-    read({ platform, env: launched }).then(
+    read({ platform, env: withSshAgent(launched, env) }).then(
       (login) => {
         const current = env.PATH ?? ""
         const path = joinLoginPath(fromTerminal, atStart, current, login.path)

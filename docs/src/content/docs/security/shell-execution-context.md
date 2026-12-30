@@ -45,7 +45,7 @@ On macOS and Linux, however you started it, Runbooks reads `PATH` again from you
 - each time its window comes to the front;
 - before each [Prerequisites](/authoring/blocks/prerequisites/) check, **Check again** too, which waits for the read.
 
-The read starts your login shell with the environment Runbooks was started with, as a restart would. How it joins the result into the `PATH` every script starts with depends on how you started Runbooks:
+The read starts your login shell with the environment Runbooks was started with, as a restart would, and with the SSH agent it found. How it joins the result into the `PATH` every script starts with depends on how you started Runbooks:
 
 | Started from | `PATH` after a read |
 |--------------|---------------------|
