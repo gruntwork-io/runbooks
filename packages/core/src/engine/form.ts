@@ -490,7 +490,11 @@ function checkOnce(
       const { link } = givenWhen(entry, shown)
       if (link._tag === "Rendering") return UNDECIDED
       const notHere = !shown || inheritedBy(entry) !== undefined
-      if (link._tag === "Waiting" && (link.prefill !== "only" || notHere)) return UNDECIDED
+      if (
+        link._tag === "Waiting" &&
+        (link.prefill === "only" ? notHere : shown || inheritedBy(entry) !== undefined)
+      )
+        return UNDECIDED
       return link._tag === "Ready" && link.value !== undefined ? reveal(link.value) : undefined
     },
   )

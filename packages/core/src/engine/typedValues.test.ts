@@ -788,6 +788,30 @@ describe("a step that reads a form's output whose field waits", () => {
     )
   })
 
+  it("doesn't wait for a hidden field whose default waits for a block that is off", async () => {
+    const between = [
+      text("Mode", { default: "{{ .outputs.make.region }}" }),
+      text("A", { default: "{{ .outputs.off.region }}", showWhen: { Mode: ["eu-west-1"] } }),
+      text("B", { default: "lit", showWhen: { A: ["a"] } }),
+    ]
+    const off = '<When of="make" key="region" is={["eu-west-1"]}>\n\n<Make id="off" />\n\n</When>'
+    given.length = 0
+    makes.runs = 0
+    makes.secondHangs = false
+    await withPage(
+      [chained(between, "B"), off].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("make")
+          yield* s.person.RunBlock(s.target("mid"))
+          yield* s.person.RunBlock(s.target("next"))
+          expect(yield* statusAt(s)).toEqual(idle())
+          expect(yield* ran(s)).toBe("lit")
+        }),
+      { registry: { ...registry, Make: listing, Read: read } },
+    )
+  })
+
   it("gives a second form the choice of a field whose dropdown options wait", async () => {
     const size = {
       name: "Size",
