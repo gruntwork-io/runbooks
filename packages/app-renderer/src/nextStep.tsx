@@ -18,6 +18,7 @@ import { landOnStep, landOnTrust } from "./step.ts"
 import { useTrustAsked } from "./trustPrompt.tsx"
 
 const NONE = "No step can be done now"
+const TO_TRUST = "Go to trust notice"
 
 // A dialog, a menu or the palette, for as long as it isn't on its way out.
 export const OVER_THE_PAGE =
@@ -92,7 +93,7 @@ function wordsOf(next: Next, title: (step: CountedStep) => string) {
   switch (next._tag) {
     case "Trust":
       return {
-        name: "Next step: go to the trust notice",
+        name: TO_TRUST,
         tip: `Go to the trust notice (${shortcutOf("J")})`,
       }
     case "Step":
@@ -120,11 +121,12 @@ function NextButton({ next, run }: { readonly next: Next; readonly run: () => vo
         ref={button}
         type="button"
         className="header-next"
+        data-to-trust={next._tag === "Trust" ? "" : undefined}
         aria-label={name}
         aria-disabled={next._tag === "None" ? true : undefined}
         onClick={run}
       >
-        Next step
+        {next._tag === "Trust" ? TO_TRUST : "Next step"}
         <ArrowRight aria-hidden />
       </button>
     </Tipped>

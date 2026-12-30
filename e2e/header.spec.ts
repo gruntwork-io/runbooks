@@ -56,7 +56,8 @@ async function opened(
 }
 
 const banner = (page: Page) => page.getByRole("banner")
-const next = (page: Page) => banner(page).getByRole("button", { name: /next step/i })
+const next = (page: Page) =>
+  banner(page).getByRole("button", { name: /next step|^go to trust notice$/i })
 const count = (page: Page) => banner(page).getByTestId("runbook-progress-count").locator(".sr-only")
 const failed = (page: Page) => banner(page).getByRole("button", { name: /^\d+ failed/ })
 const frame = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
@@ -108,7 +109,7 @@ test.describe("Next step", () => {
     await expect(notice).toBeInViewport()
     expect(await flashOf(notice)).toContain("--color-warning")
     expect(await ringOf(notice)).toEqual(RING)
-    await expect(next(page)).toHaveAccessibleName("Next step: go to the trust notice")
+    await expect(next(page)).toHaveAccessibleName("Go to trust notice")
     await page.keyboard.press("Tab")
     await expect.poll(() => holdsFocus(notice)).toBe(true)
 
@@ -540,6 +541,37 @@ test("fits at every width and zoom, clear of the window's buttons, with Menu alw
   }
   await banner(page).getByRole("button", { name: "Menu" }).click()
   await expect(page.getByRole("menu")).toBeVisible()
+})
+
+test("before trust, the button to the notice is whole in the bar, or gone where it doesn't fit", async ({
+  launch,
+}, testInfo) => {
+  const { page } = await opened(launch, testInfo, command("done", "Done"), { trusted: false })
+  const button = banner(page).getByRole("button", { name: "Go to trust notice" })
+  const group = banner(page).locator(".title-bar-right")
+
+  const holdsDownTo = async (least: number) => {
+    for (const width of [least, least - 1]) {
+      await banner(page).evaluate((header, to) => {
+        header.style.padding = "0"
+        header.style.width = `${to}px`
+      }, width)
+      await expect(button).toBeVisible({ visible: width === least })
+      const [bar, right] = [await banner(page).boundingBox(), await group.boundingBox()]
+      expect(right!.x + right!.width, `at ${width}px`).toBeLessThanOrEqual(bar!.x + bar!.width)
+    }
+  }
+
+  await holdsDownTo(260)
+  await banner(page)
+    .locator(".header-files")
+    .evaluate((files) => {
+      const badge = document.createElement("span")
+      badge.className = "header-files-badge"
+      badge.textContent = "12"
+      files.append(badge)
+    })
+  await holdsDownTo(300)
 })
 
 test("Next step, the failed count, Contents and a link put a step in one place, and bring it back from under the files", async ({

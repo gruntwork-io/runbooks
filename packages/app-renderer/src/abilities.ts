@@ -7,7 +7,7 @@ function allows(effect: MachineEffect): string {
     case "process":
       return "run commands and scripts on this computer"
     case "files":
-      return "create and change files"
+      return "create, change and delete files"
     case "repository":
       return "clone and change git repositories"
     case "network":
