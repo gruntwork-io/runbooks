@@ -628,6 +628,13 @@ const pullRequest = (
             : undefined
           if (refusal !== undefined) {
             const said = quoted(redactSecrets(lastLineOf(error), held), credential.token)
+            const { tokenWithheld } = error
+            if (tokenWithheld !== undefined)
+              return Effect.fail(
+                failed(
+                  `Git pushed ${branch} to ${tokenWithheld.host ?? "the push URL of origin"} with its own sign-in and was refused${ended(said)}`,
+                ),
+              )
             return Effect.fail(
               new TaskFailed({
                 message: `Git could not push ${branch} to origin${ended(said)} ${refusal.text}`,

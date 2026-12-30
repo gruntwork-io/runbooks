@@ -1557,6 +1557,39 @@ describe("GitPullRequest's run", () => {
       expect([own, env].map((r) => r.failedFor)).toEqual([undefined, undefined])
     })
 
+    it("says git pushed elsewhere with its own sign-in, and marks no sign-in, where the push went without the block's token", async () => {
+      const pushed = (tokenWithheld?: { readonly host?: string }) =>
+        run(
+          { provider: "github" },
+          {
+            repo: github(),
+            push: () =>
+              Effect.fail(
+                new GitError({
+                  command: "git push",
+                  stderr:
+                    "fatal: Authentication failed for 'https://mirror.example.com/infra.git/'",
+                  exitCode: 128,
+                  ...(tokenWithheld === undefined ? {} : { tokenWithheld }),
+                }),
+              ),
+          },
+          { envSources: { GITHUB_TOKEN: "github" }, values: { branchName: "add-vpc" } },
+        )
+      const [named, unnamed, sent] = [
+        await pushed({ host: "mirror.example.com" }),
+        await pushed({}),
+        await pushed(),
+      ]
+      const said = "fatal: Authentication failed for 'https://mirror.example.com/infra.git/'."
+      expect([named.failure, unnamed.failure]).toEqual([
+        `Git pushed add-vpc to mirror.example.com with its own sign-in and was refused: ${said}`,
+        `Git pushed add-vpc to the push URL of origin with its own sign-in and was refused: ${said}`,
+      ])
+      expect([named.failedFor, unnamed.failedFor]).toEqual([undefined, undefined])
+      expect(sent.failedFor).toEqual({ block: "github", kind: "accessDenied" })
+    })
+
     it("names no block for a token no block gave, and says where to set another, nor for a failure that isn't the token's", async () => {
       const ownToken = await Promise.all(
         [401, 403].map((status) =>
