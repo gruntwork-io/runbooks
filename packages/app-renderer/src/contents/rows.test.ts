@@ -103,6 +103,7 @@ interface Given {
   readonly views?: ReadonlyArray<ReturnType<typeof viewOf>>
   readonly shown?: ReadonlyArray<ShownView>
   readonly instructionMode?: boolean
+  readonly waiting?: ReadonlyArray<string>
   readonly chapter?: number
   readonly next?: (progress: StepCount) => number | undefined
   /** The palette's rows in place of the list's. */
@@ -128,6 +129,7 @@ function rowsOf(document: DocumentView, given: Given = {}) {
     views,
     shownViews,
     instructionMode,
+    waiting: new Set(given.waiting),
     chapter: given.chapter ?? 0,
     next: given.next?.(progress),
   })
@@ -299,6 +301,38 @@ describe("the rows of the contents list", () => {
       expect(signed({ markedDone: true })).toEqual(["done"])
     },
   )
+
+  it.each([
+    [{ _tag: "Idle" }, "notDone"],
+    [{ _tag: "Running" }, "running"],
+    [DONE, "changesWait"],
+    [{ _tag: "Done", outcome: "warning", optional: true }, "changesWait"],
+    [WARNED, "warnings"],
+    [FAILED, "failed"],
+    [STOPPED, "stopped"],
+  ] as const)("says that changes wait only of a done step (%#)", (status, sign) => {
+    const document = documentOf([step("a")], [at(0)])
+    const views = [viewOf("a", status)]
+    expect(signs(rowsOf(document, { views, waiting: ["a"] }))).toEqual([sign])
+  })
+
+  it("says that changes wait in the palette's rows of a chapter that isn't on screen", () => {
+    const document = documentOf(
+      [part("One"), step("a"), part("Two"), step("b")],
+      [at(0, at(1)), at(2, at(3))],
+    )
+    const views = [viewOf("a", DONE), viewOf("b", DONE)]
+    const rows = rowsOf(document, { views, waiting: ["b"], chapter: 0, every: true })
+    expect(signs(rows)).toEqual(["done", "changesWait"])
+  })
+
+  it("shows a step as done by its mark alone in instruction mode while its changes wait", () => {
+    const document = documentOf([step("a")], [at(0)])
+    const views = [viewOf("a", DONE, { markedDone: true })]
+    expect(signs(rowsOf(document, { views, waiting: ["a"], instructionMode: true }))).toEqual([
+      "done",
+    ])
+  })
 
   it("shows a step that runs as running in instruction mode", () => {
     const document = documentOf([step("a")], [at(0)])

@@ -38,6 +38,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { FilesSplit } = await import("./filesPanel.tsx")
 const { FilesRevealContext } = await import("./reveal.ts")
+const { useWaiting, useWaitingBlocks } = await import("./pendingStore.ts")
 const { FilesButton } = await import("./filesButton.tsx")
 const { RunbookColumn } = await import("../runbookColumn.tsx")
 const { makeStore } = await import("../store.ts")
@@ -1719,6 +1720,50 @@ describe("the Generated files header's count of files kept as the person changed
     if (kept > 0) await screen.findByText(said.slice(3))
     await screen.findByText("2 not reviewed")
     expect(header()).toBe(`3 files generated${said} · 2 not reviewedMark all as reviewed`)
+  })
+
+  it("tells the runbook which blocks' changes wait, and redraws only who reads one of them", async () => {
+    let drawsOfAnother = 0
+    const Another = () => {
+      useWaiting("db")
+      drawsOfAnother++
+      return null
+    }
+    const Reader = () => <output>waiting: {[...useWaitingBlocks().keys()].join()}</output>
+    const { live } = await shown({
+      next: {
+        version: V1,
+        folder: FOLDER,
+        files: [fileOf("a.tf")],
+        total: 1,
+        waits: "autoAcceptOff",
+      },
+      runbook: (
+        <>
+          <Reader />
+          <Another />
+        </>
+      ),
+    })
+    const drawn = drawsOfAnother
+    const done = Schema.decodeUnknownSync(BlockView)(
+      withCanRun({
+        block: "vpc",
+        tag: "Example",
+        class: "task",
+        status: { _tag: "Done", outcome: "success" },
+        actions: ["run"],
+        outputs: {},
+      }),
+    )
+    act(() =>
+      live.set({
+        ...showing({ _tag: "Rendered", version: V1 }),
+        blocks: new Map([["vpc", done]]),
+      }),
+    )
+    await screen.findByText("waiting: vpc")
+    expect(drawsOfAnother).toBe(drawn)
   })
 
   it("keeps the count while the block renders again, and drops it once the block is reset", async () => {

@@ -4,6 +4,7 @@ import { Button } from "@runbooks/ui/button"
 import { PagesContext } from "./blockLink.tsx"
 import { useHere } from "./contents/here.ts"
 import { allRowsOf, contentsRowsOf } from "./contents/rows.ts"
+import { useWaitingBlocks } from "./files/pendingStore.ts"
 import {
   useBlockViews,
   useDocument,
@@ -118,6 +119,7 @@ export function Runbook({
     chapter: pages.moves?.current ?? 0,
     next: next?._tag === "Step" ? next.step.index : undefined,
     instructionMode,
+    waiting: useWaitingBlocks(),
   }
   const rows = contentsRowsOf(rowsSource)
   usePublished("allRows", () => allRowsOf(rowsSource))

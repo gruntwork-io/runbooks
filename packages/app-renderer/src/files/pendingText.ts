@@ -243,7 +243,7 @@ export interface Written {
   readonly firstFile?: string | undefined
 }
 
-export function writtenLine(written: Written, next: NextFiles | undefined): string {
+export function writtenLine(written: Written, next: NextFiles | undefined, waits = false): string {
   const atLeast = written.truncated ? "at least " : ""
   const wrote = (count: number) => `${atLeast}${plural(count, "file", "files")}`
   const held = next?.held ?? 0
@@ -252,13 +252,15 @@ export function writtenLine(written: Written, next: NextFiles | undefined): stri
     next?.wroteNothing === true
       ? []
       : [
-          ...(written.files > 0 ? [`Wrote ${wrote(written.files)}`] : []),
+          ...(written.files > 0
+            ? [`${waits ? "Last run wrote" : "Wrote"} ${wrote(written.files)}`]
+            : []),
           ...(written.removed === 0
             ? []
             : [
                 written.files > 0
                   ? `removed ${atLeast}${written.removed}`
-                  : `Removed ${wrote(written.removed)}`,
+                  : `${waits ? "Last run removed" : "Removed"} ${wrote(written.removed)}`,
               ]),
         ]
   return [
