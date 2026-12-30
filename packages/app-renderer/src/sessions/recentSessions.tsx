@@ -2,9 +2,9 @@ import { DateTime, Effect } from "effect"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   type EngineClient,
+  listedNameOf,
   markedOneLine,
   recentSessionsOf,
-  runbookNameOf,
   type SavedSessionSummary,
   type SessionId,
 } from "@runbooks/core/protocol"
@@ -198,7 +198,7 @@ export function RecentSessions({
         <ul>
           {recent.map((session) => {
             const { name, path, progress } = session
-            const title = session.title ?? runbookNameOf(path)
+            const { name: title, folder } = listedNameOf(session)
             return (
               <li key={session.session} data-session={session.session}>
                 <button
@@ -214,12 +214,9 @@ export function RecentSessions({
                     {ago(DateTime.toEpochMillis(session.usedAt), now)}
                   </span>
                   <span className="welcome-recent-line">
-                    {progress === undefined ? null : (
-                      <span className="welcome-recent-progress">{`${savedProgressText(progress)} · `}</span>
-                    )}
-                    <span className="welcome-recent-session" data-testid="welcome-recent-session">
-                      {name}
-                    </span>
+                    {progress === undefined ? null : `${savedProgressText(progress)} · `}
+                    <span data-testid="welcome-recent-session">{name}</span>
+                    {folder === undefined ? null : ` · ${markedOneLine(folder)}`}
                   </span>
                 </button>
               </li>

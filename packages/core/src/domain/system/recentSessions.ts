@@ -19,6 +19,18 @@ export function runbookNameOf(file: string): string {
   return /^runbook\.mdx?$/i.test(last) && folder !== undefined && folder !== "" ? folder : last
 }
 
+export function listedNameOf({
+  path,
+  title,
+}: {
+  readonly path: string
+  readonly title?: string | undefined
+}): { readonly name: string; readonly folder: string | undefined } {
+  const folder = runbookNameOf(path)
+  const name = title ?? folder
+  return { name, folder: name === folder ? undefined : folder }
+}
+
 /** The saved sessions, last used first as the session store lists them, whose runbook is still there. */
 export function recentSessionsOf<S extends { readonly runbookFound: boolean }>(
   saved: ReadonlyArray<S>,

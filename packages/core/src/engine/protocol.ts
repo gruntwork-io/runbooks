@@ -204,7 +204,7 @@ export {
   shellQuote,
 } from "../domain/exec/blockEnv.ts"
 
-export { recentSessionsOf, runbookNameOf } from "../domain/system/recentSessions.ts"
+export { listedNameOf, recentSessionsOf, runbookNameOf } from "../domain/system/recentSessions.ts"
 
 export { type ScriptCheck, scriptRunningIn, type StopCheck, stopAsk } from "./stopAsk.ts"
 
