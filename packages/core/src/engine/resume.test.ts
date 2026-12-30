@@ -1201,7 +1201,7 @@ describe("resuming a session", () => {
     on.database.put({ ...saved, payload: testCiphertext('{"_tag":"Running"}') })
     expect(await start(on, statusNow)).toEqual({
       _tag: "Failed",
-      error: new TaskFailed({ message: "Runbooks stopped before the run ended." }),
+      error: new TaskFailed({ message: "Runbooks quit unexpectedly before the run ended." }),
     })
   })
 
