@@ -40,11 +40,17 @@ const findsSignIns = (block: Configured): boolean => {
   }
 }
 
-export function choicesAllow(block: Configured): ReadonlyArray<string> {
+export function choicesAllow(
+  block: Configured,
+  declared: ReadonlySet<string> = new Set(),
+): ReadonlyArray<string> {
   switch (block.class) {
     case "task":
       return (block.choiceEffects ?? []).flatMap(({ label, effects }) =>
-        effects.map((effect) => `${allows(effect)} if you choose ${label}`),
+        effects.map((effect) => {
+          const words = allows(effect)
+          return declared.has(words) ? words : `${words} if you choose ${label}`
+        }),
       )
     case "display":
     case "form":
@@ -65,11 +71,15 @@ export interface Ability {
   readonly elsewhere: boolean
 }
 
+const declaredBy = (blocks: ReadonlyArray<DocumentBlock>): ReadonlySet<string> =>
+  new Set(blocks.flatMap((block) => (block._tag === "Configured" ? block.effects.map(allows) : [])))
+
 export function abilitiesOf(
   blocks: ReadonlyArray<DocumentBlock>,
   hidden: (index: number) => boolean,
 ): ReadonlyArray<Ability> {
   const found = new Map<string, { readonly steps: Set<number>; elsewhere: boolean }>()
+  const declared = declaredBy(blocks)
   for (const block of blocks) {
     if (block._tag !== "Configured") continue
     const does = viewDataDoesOf(block)
@@ -78,7 +88,7 @@ export function abilitiesOf(
       ...(findsSignIns(block) ? [FINDS_SIGN_INS] : []),
       ...block.effects.map(allows),
       ...(does === undefined ? [] : [does]),
-      ...choicesAllow(block),
+      ...choicesAllow(block, declared),
     ]) {
       const ability = found.get(words) ?? { steps: new Set<number>(), elsewhere: false }
       found.set(words, ability)

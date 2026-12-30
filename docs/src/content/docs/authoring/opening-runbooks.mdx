@@ -48,7 +48,7 @@ Each of these stands in the notice once, however many blocks can do it, with the
 
 - **Every step counts, hidden or not.** A step that a [`showWhen`](/authoring/blocks/showwhen/) hides for now is counted too, and the notice says how many are hidden: "(6 steps, 2 hidden for now)", "(3 steps, all hidden for now)" or "(1 step, hidden for now)".
 - **An ability has no number when a block that isn't a step has it too**, such as a `<TemplateInline>` that only shows its file.
-- **A choice that does more than its block** is an ability of its own, with its name: "push changes to remote repositories if you choose Create default branch (1 step)".
+- **A choice that does more than its block** is an ability of its own, with its name: "push changes to remote repositories if you choose Create default branch (1 step)". Where another step has it with no choice, this step is counted in that one's line instead.
 - **A block with a configuration error isn't counted**, as it can't run.
 
 A sign-in block looks for a login once you trust the runbook, in the places its `detectCredentials` lists or, without it, its default ones, such as the environment, `gh`, `glab`, `az login` or Google's Application Default Credentials. What it does with a login it finds depends on the block:

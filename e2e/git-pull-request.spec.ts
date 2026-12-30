@@ -117,9 +117,8 @@ test.describe("GitPullRequest in the window", () => {
         "run commands and scripts on this computer (6 steps)",
         "clone and change git repositories (2 steps)",
         "connect over the network (2 steps)",
-        "push changes to remote repositories (1 step)",
+        "push changes to remote repositories (2 steps)",
         "create, change and delete files if you choose Delete & Clone (1 step)",
-        "push changes to remote repositories if you choose Create default branch (1 step)",
       ])
       await trust(page)
 

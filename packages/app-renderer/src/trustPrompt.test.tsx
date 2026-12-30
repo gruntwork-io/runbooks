@@ -781,6 +781,26 @@ describe("the trust prompt", () => {
     expect(onlyChoice).not.toContain("None of its steps says")
   })
 
+  it.each([
+    ["files", "Delete & Clone", FILES],
+    ["push", "Create default branch", PUSH],
+  ])(
+    "counts a step that has %s only by a choice in the line of the steps that declare it",
+    (effect, label, words) => {
+      const choiceEffects = [{ label, effects: [effect] }]
+      const blocks = [
+        { tag: "Write", id: "write", effects: [effect] },
+        { tag: "Clone", id: "repo", effects: [], choiceEffects },
+        { tag: "Clone", id: "both", effects: [effect], choiceEffects },
+      ]
+      expect(listedIn(page(blocks))).toEqual([`${words} (3 steps)`])
+      expect(noticeIn(page(blocks))).not.toContain("if you choose")
+      expect(listedIn(page(blocks, { hidden: [1] }))).toEqual([
+        `${words} (3 steps, 1 hidden for now)`,
+      ])
+    },
+  )
+
   it("sits above the runbook's box, so nothing the author styles covers it", () => {
     const shown = page([COMMAND])
     const prompt = shown.indexOf('aria-label="Trust this runbook"')
