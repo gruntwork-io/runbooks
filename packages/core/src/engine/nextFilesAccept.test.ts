@@ -879,6 +879,28 @@ it("writes the person's last change by itself when two changes of a block overla
 })
 
 describe("a command sent while an accept reads the folder", () => {
+  for (const [turned, change] of [
+    ["auto-accept is turned off", { autoAccept: false }],
+    ["instruction mode is turned on", { instructionMode: true }],
+  ] as const)
+    it(`starts no run by itself once ${turned}`, async () => {
+      await withEngine(
+        Effect.gen(function* () {
+          const rb = yield* changed
+          const gate = yield* Deferred.make<void>()
+          held = false
+          gates.set("folder", gate)
+          yield* rb.change({ autoAccept: true })
+          expect(held).toBe(true)
+          yield* rb.change(change)
+          yield* Deferred.succeed(gate, undefined)
+          yield* settle
+          expect(yield* runs(rb)).toBe(1)
+          expect(yield* rb.onDisk).toEqual(BEFORE)
+        }),
+      )
+    })
+
   it("waits for auto-accept, which writes the person's change before an agent's", async () => {
     await withEngine(
       Effect.gen(function* () {

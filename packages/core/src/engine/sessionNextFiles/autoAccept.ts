@@ -42,9 +42,9 @@ export const makeAccepting = (host: AcceptingHost): Accepting => {
       Effect.gen(function* () {
         const slot = runbook().slotAt.get(index)
         if (closing() || slot === undefined || !autoAccepts(slot, version)) return
-        if (!(yield* options.autoAccept)) return
         const again = yield* keptAgain(slot)
         if (again === undefined || !autoAccepts(slot, again.version)) return
+        if (!(yield* options.autoAccept)) return
         const policy = yield* options.editedFiles
         const accepts = acceptsOf(index, again, policy)
         if (!writesBeyond(again.read, accepts.left)) return
