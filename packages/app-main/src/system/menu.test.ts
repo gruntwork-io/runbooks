@@ -114,7 +114,7 @@ describe("the application menu", () => {
 })
 
 describe("the system package's menu entries", () => {
-  it("has macOS's app menu and File's Close Window there, and Quit in File elsewhere", () => {
+  it("has macOS's app menu and File's Close Window there, and Preferences and Quit in File elsewhere", () => {
     const mac = applicationMenu(systemMenu("darwin", noActions), "Runbooks", noSend)
     expect(mac.map((menu) => menu.label)).toEqual([
       "Runbooks",
@@ -149,9 +149,8 @@ describe("the system package's menu entries", () => {
     for (const platform of ["linux", "win32"] as const) {
       const other = applicationMenu(systemMenu(platform, noActions), "Runbooks", noSend)
       expect(other.map((menu) => menu.label)).toEqual(["File", "Edit", "View", "Window", "Help"])
-      expect(shown(named(other, "File")).at(-1)).toBe("role:quit")
+      expect(shown(named(other, "File")).slice(-3)).toEqual(["-", "Preferences…", "role:quit"])
       expect(shown(named(other, "Window"))).toEqual(["role:minimize", "role:close"])
-      expect(other.flatMap((menu) => shown(menu))).not.toContain("Preferences…")
     }
   })
 
@@ -190,6 +189,15 @@ describe("the system package's menu entries", () => {
     {
       platform: "darwin",
       menu: "Runbooks",
+      label: "Preferences…",
+      id: undefined,
+      accelerator: "CmdOrCtrl+,",
+      registered: true,
+      command: "preferences",
+    },
+    {
+      platform: "linux",
+      menu: "File",
       label: "Preferences…",
       id: undefined,
       accelerator: "CmdOrCtrl+,",
@@ -416,7 +424,7 @@ describe("the menu bar, from every package's entries", () => {
     "is the File, Edit, View, Window and Help menus on %s",
     (platform) => {
       expect(bar(platform)).toEqual({
-        File: [...FILE, "role:quit"],
+        File: [...FILE, "Preferences… CmdOrCtrl+,", "role:quit"],
         Edit: EDIT,
         View: VIEW,
         Window: ["role:minimize", "role:close"],
