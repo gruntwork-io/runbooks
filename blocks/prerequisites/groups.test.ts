@@ -178,7 +178,9 @@ describe("the advice on a tool's path", () => {
     "This copy comes from a version manager, such as mise or asdf, which picks a version by folder."
   const bySession = `${byFolder} The check runs in this session's folder, so a version set only in the runbook's folder has no effect.`
   const fixed =
-    "This copy comes from a version manager. Setting its version for one folder may have no effect here. Set your default version, then quit Runbooks and open it again."
+    "This copy comes from a version manager. Setting its version for one folder may have no effect here. Set your default version, then check again. If it still finds this one, quit Runbooks and open it again, from a new terminal if you started it from one."
+  const nothing =
+    "A check installs nothing: if the version isn't installed, install it in a terminal first."
 
   it.each([
     ["/home/a/.asdf/shims/tofu", bySession],
@@ -206,6 +208,20 @@ describe("the advice on a tool's path", () => {
     ["is missing", missing, undefined],
   ])("advises a tool on its own path that %s", (_, finding, paragraphs) => {
     expect(faultOf(finding)?.advice?.paragraphs).toEqual(paragraphs)
+  })
+
+  const brokenAt = (path: string): ToolFinding => ({ status: "broken", path, error: "x" })
+
+  it.each<[string, ToolFinding, boolean]>([
+    ["a broken shim", brokenAt("/home/a/.asdf/shims/tofu"), true],
+    ["a broken copy in a fixed folder", brokenAt("/home/a/.nvm/versions/node/v20/bin/tofu"), true],
+    [
+      "a shim of an unknown version",
+      { status: "unknownVersion", path: "/home/a/.asdf/shims/tofu" },
+      false,
+    ],
+  ])("says first, or not at all, that a check installs nothing: %s", (_, finding, said) => {
+    expect(faultOf(finding)?.advice?.paragraphs.indexOf(nothing)).toBe(said ? 0 : -1)
   })
 
   const shimmed = wrongAt("/home/a/.asdf/shims/x")
@@ -238,8 +254,9 @@ describe("the advice on a tool's path", () => {
 
   it("sends the next tool of one manager to the first one on screen", () => {
     const installed = wrongAt("/home/a/.nvm/versions/x")
+    const unrun = brokenAt("/home/a/.nvm/versions/x")
     const list = listOf({ name: "a", optional: true }, "b", "c", { name: "d", optional: true })
-    const tools = { a: shimmed, b: shimmed, c: installed, d: installed }
+    const tools = { a: shimmed, b: shimmed, c: installed, d: unrun }
     expect(faultsOf(list, { tools }).map(({ tool, advice }) => [tool.name, advice])).toMatchObject([
       ["b", { paragraphs: [bySession, expect.any(String)] }],
       ["c", { paragraphs: [fixed] }],
@@ -255,6 +272,7 @@ describe("the advice on a tool's path", () => {
         "d",
         {
           paragraphs: [
+            nothing,
             "This copy comes from a version manager too. Set its version as described under c.",
           ],
         },

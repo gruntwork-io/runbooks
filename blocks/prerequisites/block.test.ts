@@ -345,6 +345,9 @@ tools:
     expect(spawns[0]?.cwd).toStartWith("/work/")
     for (const { env } of spawns)
       expect(env).toMatchObject({ PATH: "/usr/bin:/bin", HOME: "/home/someone" })
+    expect(JSON.stringify([spawns[0]?.argv, spawns.map(({ env }) => env)])).not.toMatch(
+      /MISE_OFFLINE|TFENV_AUTO_INSTALL|RUSTUP_AUTO_INSTALL/,
+    )
   })
 
   it("fails when a required tool is missing or the wrong version, with the summary as its error, and gives no outputs", async () => {

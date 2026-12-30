@@ -151,18 +151,97 @@ nodeFs.writeFileSync(
     "",
   ].join("\n"),
 )
-// The first runbook's PATH and BASH_ENV are the command's: the second's test cases set their own.
+const seen = nodePath.join(folder, "seen")
+const seenByOwn = nodePath.join(folder, "seen-by-own")
+const installed = nodePath.join(folder, "installed")
+const checkOf = (id: string, name: string, lines: ReadonlyArray<string>, env = "") =>
+  [
+    `<Prerequisites id="${id}" title="${id}"${env}>`,
+    "```yaml",
+    "tools:",
+    `  - name: ${name}`,
+    '    version: ">= 1.0"',
+    ...lines.map((line) => `    ${line}`),
+    "```",
+    "</Prerequisites>",
+  ].join("\n")
+const installsNothing = runbookOf("installs-nothing", {
+  "runbook.mdx": [
+    checkOf("plain", "runbooks-env-tool", [`versionArgs: [${JSON.stringify(seen)}]`]),
+    checkOf(
+      "own",
+      "runbooks-env-tool",
+      [`versionArgs: [${JSON.stringify(seenByOwn)}]`],
+      ' env={{ MISE_OFFLINE: "0" }}',
+    ),
+    checkOf("shimmed", "helm", ["optional: true"]),
+  ].join("\n\n"),
+  "runbook_test.yml": [
+    "version: 1",
+    "tests:",
+    ...[
+      { name: "unset", env: [], block: "plain" },
+      {
+        name: "set",
+        env: ['TFENV_AUTO_INSTALL: "true"', 'RUSTUP_AUTO_INSTALL: ""'],
+        block: "own",
+      },
+    ].flatMap(({ name, env, block }) => [
+      `  - name: ${name}`,
+      "    env:",
+      '      BASH_ENV: ""',
+      "      PATH: ${RUNBOOKS_TEST_DIR}/bin:/usr/bin:/bin",
+      ...env.map((line) => `      ${line}`),
+      "    steps:",
+      `      - block: ${block}`,
+    ]),
+    "  - name: shim",
+    "    env:",
+    '      BASH_ENV: ""',
+    "      PATH: ${RUNBOOKS_TEST_DIR}/shims:/usr/bin:/bin",
+    "    steps:",
+    "      - block: shimmed",
+    "        expect: warn",
+    "        assertions:",
+    '          - { type: output_matches, block: shimmed, output: helm_error, pattern: "mise ERROR Failed to install aqua:helm/helm@3.15.0: could not download from get.helm.sh: offline mode is enabled" }',
+    "",
+  ].join("\n"),
+  "bin/runbooks-env-tool":
+    '#!/bin/sh\nprintf \'%s|%s|%s\' "${MISE_OFFLINE-unset}" "${TFENV_AUTO_INSTALL-unset}" "${RUSTUP_AUTO_INSTALL-unset}" > "$1"\necho 1.2.3\n',
+  "shims/helm": `#!/bin/sh
+if [ "$MISE_OFFLINE" != 1 ]; then touch ${shQuoted(installed)}; echo 3.15.0; exit 0; fi
+cat <<'EOF'
+mise by @jdx – installing 1 tool
+mise WARN  [helm/helm] failed to fetch version tags, URL may be incorrect: failed to read GitHub releases of helm/helm from mise-versions.jdx.dev. Try again later, or set use_versions_host = false to ask api.github.com directly.
+mise ✗ helm@3.15.0  7ms · failed: could not download from get.helm.sh
+mise ████████████████ 1/1 · installed 0 tools · 1 failed in 7ms
+mise ERROR Failed to install aqua:helm/helm@3.15.0: could not download from get.helm.sh: offline mode is enabled
+mise ERROR Version: 2026.12.22 macos-arm64 (2026-12-30)
+mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information
+EOF
+exit 1
+`,
+})
+for (const file of ["bin/runbooks-env-tool", "shims/helm"])
+  nodeFs.chmodSync(nodePath.join(installsNothing, file), 0o755)
+// The first runbook's PATH and BASH_ENV are the command's: the others' test cases set their own.
 let ran: ReturnType<typeof runbooksTest>
 let said: ReturnType<typeof testReport>
 beforeAll(() => {
-  ran = runbooksTest(["arguments", "stubbed"], [first, tools], { BASH_ENV: bashEnv })
+  ran = runbooksTest(["arguments", "stubbed", "installs-nothing"], [first, tools], {
+    BASH_ENV: bashEnv,
+  })
   said = testReport(ran)
 }, 120_000)
 
 describe("runbooks test, on a runbook of Prerequisites", () => {
-  it("exits 0, has a section for both runbooks, and leaves HOME and TMPDIR empty", () => {
+  it("exits 0, has a section for each runbook, and leaves HOME and TMPDIR empty", () => {
     expect(ran.status).toBe(0)
-    expect(said.runbooks).toEqual(["arguments/runbook.mdx", "stubbed/runbook.mdx"])
+    expect(said.runbooks).toEqual([
+      "arguments/runbook.mdx",
+      "installs-nothing/runbook.mdx",
+      "stubbed/runbook.mdx",
+    ])
     expect(nodeFs.readdirSync(ran.home)).toEqual([])
     expect(nodeFs.readdirSync(ran.tmp)).toEqual([])
   })
@@ -171,6 +250,13 @@ describe("runbooks test, on a runbook of Prerequisites", () => {
     expect(said.of("arguments/runbook.mdx").cases).toEqual(["✓ one"])
     expect(nodeFs.existsSync(read)).toBe(true)
     expect(nodeFs.existsSync(marker)).toBe(false)
+  })
+
+  it("keeps a tool's version manager from installing, unless a variable is already set", () => {
+    expect(said.of("installs-nothing/runbook.mdx").cases).toEqual(["✓ unset", "✓ set", "✓ shim"])
+    expect(nodeFs.readFileSync(seen, "utf8")).toBe("1|false|0")
+    expect(nodeFs.readFileSync(seenByOwn, "utf8")).toBe("0|true|")
+    expect(nodeFs.existsSync(installed)).toBe(false)
   })
 
   it("finds a tool in a folder of the runbook's own that its test case's PATH names with ${RUNBOOKS_TEST_DIR}, and not without it", () => {

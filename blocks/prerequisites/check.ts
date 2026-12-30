@@ -28,7 +28,9 @@ export const LOOKUP_SCRIPT =
   'for t; do p=$(type -P -- "$t"); [ -f "$p" ] && [ -x "$p" ] || p=; printf "%s\\t%s\\n" "$t" "$p"; done'
 
 /** Some tools, such as `java -version`, print their version on standard error. */
-export const PROBE_SCRIPT = '"$@" 2>&1'
+export const PROBE_SCRIPT =
+  // Without these, a version manager's shim installs a missing version when asked for its version.
+  'export MISE_OFFLINE="${MISE_OFFLINE-1}" TFENV_AUTO_INSTALL="${TFENV_AUTO_INSTALL-false}" RUSTUP_AUTO_INSTALL="${RUSTUP_AUTO_INSTALL-0}"; "$@" 2>&1'
 
 export const LOOKUP_TIMEOUT_MS = 10_000
 
