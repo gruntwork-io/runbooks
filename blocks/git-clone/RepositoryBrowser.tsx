@@ -286,22 +286,18 @@ export function RepositoryBrowser({
     listedRefs.some(({ type, name }) => type === "branch" && name === pickedDefault)
   const selectedRef = chosenRef ?? (defaultListed ? pickedDefault : "")
   const owesDefault = useRef(false)
-  const takeDefault = useEffectEvent(() => {
-    owesDefault.current = locked
-    if (!locked) onRef(pickedDefault)
-  })
   useEffect(() => {
-    if (defaultListed) takeDefault()
+    if (defaultListed) owesDefault.current = true
   }, [defaultListed, repository])
   const takeOwedDefault = useEffectEvent(() => {
-    if (!owesDefault.current) return
-    // The pick may have been refused, leaving the URL of another repository.
-    if (repository.toLowerCase() === named?.toLowerCase()) takeDefault()
-    else owesDefault.current = false
+    if (!owesDefault.current || !defaultListed || locked) return
+    if (repository.toLowerCase() !== named?.toLowerCase()) return
+    owesDefault.current = false
+    onRef(pickedDefault)
   })
   useEffect(() => {
-    if (!locked) takeOwedDefault()
-  }, [locked])
+    takeOwedDefault()
+  }, [defaultListed, repository, locked, named])
 
   const pickOwner = (next: Owner) => {
     setOwnerOpen(false)
@@ -317,14 +313,19 @@ export function RepositoryBrowser({
     setRepositoryOpen(false)
     setRepositorySearch("")
     const same = next.path.toLowerCase() === repository.toLowerCase()
-    if (!same || next.path.toLowerCase() !== named?.toLowerCase()) onRepository(next.url)
-    if (same) return
+    const unnamed = next.path.toLowerCase() !== named?.toLowerCase()
+    if (!same || unnamed) onRepository(next.url)
+    if (same) {
+      if (unnamed && selectedRef !== "") pickRef(selectedRef)
+      return
+    }
     setRepository(next.path)
     setPickedDefault(next.defaultBranch ?? "")
     setChosenRef(undefined)
     onRef("")
   }
   const pickRef = (name: string) => {
+    owesDefault.current = false
     setChosenRef(name)
     onRef(name)
   }
