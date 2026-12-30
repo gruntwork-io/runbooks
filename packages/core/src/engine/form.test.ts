@@ -20,6 +20,7 @@ import {
   makeForm,
   renderingFieldsOf,
   restoreValues,
+  resumeLast,
   resumeValues,
   savedValuesOf,
   sectionsOf,
@@ -2267,6 +2268,19 @@ describe("a form's fields nobody edited", () => {
     ])
     const resumed = resumeValues(formOf(now), saved)
     expect(given(resumed)).toEqual({ note: "", amount: 9, region: "", count: "" })
+  })
+
+  it("give the last submit the values saved as submitted, and the ones the form holds where none are", () => {
+    const start = formOf(spec({ region: "r", tags: [] }))
+    const submitted = enter(start, { count: 5 }, "person", NONE).form
+    const now = enter(submitted, { region: "later", count: 6 }, "person", NONE).form
+    expect(resumeLast({ start, now }, savedValuesOf(now))).toBe(now)
+    expect(resumeLast({ start, now }, undefined)).toBe(now)
+    const last = resumeLast(
+      { start, now },
+      { ...savedValuesOf(now), submitted: savedValuesOf(submitted) },
+    )
+    expect(given(last)).toMatchObject({ region: "r", count: 5 })
   })
 
   it("start from the default the runbook gives now when the session is resumed, and keep each one that was edited", () => {

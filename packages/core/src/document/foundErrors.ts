@@ -6,6 +6,7 @@ import {
   MAX_ERRORS,
   refusesRunbook,
 } from "./configError.ts"
+import { sameProblem } from "./issueGroups.ts"
 import { said, saidBlock } from "../domain/boilerplate/said.ts"
 
 export const restMessage = (rest: number): string =>
@@ -69,10 +70,14 @@ export class FoundErrors<Read = void> {
   }
 
   list(read: Read): ListedErrors {
-    const errors = this.kept.map((found) => ({
-      error: build(found, read),
-      ...(found.index === undefined ? {} : { index: found.index }),
-    }))
+    const listed = new Set<string>()
+    const errors = this.kept.flatMap((found) => {
+      const error = build(found, read)
+      const same = JSON.stringify([found.index, sameProblem(error)])
+      if (listed.has(same)) return []
+      listed.add(same)
+      return [{ error, ...(found.index === undefined ? {} : { index: found.index }) }]
+    })
     const first = this.firstUnlisted
     if (first === undefined) return { errors }
     const blocks = new Set(this.unlistedBlocks)

@@ -376,8 +376,9 @@ export function splitFrontMatter(source: string): {
   readonly yaml: string | undefined
   readonly body: string
 } {
-  const match = FRONT_MATTER.exec(source)
+  const text = source.startsWith("\uFEFF") ? source.slice(1) : source
+  const match = FRONT_MATTER.exec(text)
   if (!match) return { yaml: undefined, body: source }
   const lineBreaks = match[0].split("\n").length - 1
-  return { yaml: match[1] ?? "", body: "\n".repeat(lineBreaks) + source.slice(match[0].length) }
+  return { yaml: match[1] ?? "", body: "\n".repeat(lineBreaks) + text.slice(match[0].length) }
 }

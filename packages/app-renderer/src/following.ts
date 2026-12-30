@@ -50,7 +50,7 @@ import {
   type NextFilesStore,
 } from "./nextFiles.ts"
 import { lookUp } from "./lookup.ts"
-import { makePressed, NOTHING_PRESSED, type PressedStore } from "./pressed.ts"
+import { makePressed, NOTHING_PRESSED, type PressedStore, type RequestKind } from "./pressed.ts"
 import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
 import { type Previewed, previewMarkdown } from "./previewMarkdown.ts"
 import { sendAppCommand } from "./system/commands.ts"
@@ -421,7 +421,9 @@ export function followingOf(
   const notKept = makeNotKeptStore()
   const sessionFolder = makeSessionFolderStore()
   const pressed = makePressed(engine, session, live)
-  const inOrder = makeRequestOrder(pressed.held)
+  const ordered = makeRequestOrder()
+  const inOrder: typeof ordered = (block, kind, request, dropped, enters) =>
+    pressed.held.listed(block, kind, ordered(block, kind, request, dropped, enters))
   const blocksNow = () => (live.get().document ?? opened.document).blocks
   const classOf = (block: BlockId) => blocksNow().find(({ id }) => id === block)?.class
   const enter: Following["enter"] = (block, values, parts) => {
@@ -585,8 +587,6 @@ export function followingOf(
 
 type BlockId = BlockView["block"]
 
-type RequestKind = "entry" | "submit" | "run" | "signIn" | "cancel" | "reset" | "keep" | "list"
-
 function runKindOf(blockClass: DocumentBlock["class"] | undefined): RequestKind {
   switch (blockClass) {
     case "form":
@@ -717,7 +717,7 @@ const followedOf = (
 }
 
 /** The engine takes requests in the order they arrive. A run's answer can be 45 seconds away. */
-function makeRequestOrder(held: ReturnType<typeof makePressed>["held"]) {
+function makeRequestOrder() {
   const open = new Set<OpenRequest>()
   const drop = (block: BlockId | undefined, line: string | undefined) => {
     let dropped = false
@@ -742,14 +742,12 @@ function makeRequestOrder(held: ReturnType<typeof makePressed>["held"]) {
         (kind === "cancel" || kind === "reset") &&
         drop(block, kind === "cancel" ? STOPPED_LINE : undefined)
       const waits: Array<Deferred.Deferred<void>> = []
-      const signIns = new Set<BlockId>()
       for (const before of open) {
         const same = before.block === block
         const asKind = waitOf(before.kind, kind, same)
         const until = enters ? stricter(waitOf(before.kind, "entry", same), asKind) : asKind
         if (until === undefined || Deferred.isDoneUnsafe(before[until])) continue
         waits.push(before[until])
-        if (before.kind === "signIn" && before.block !== undefined) signIns.add(before.block)
       }
       const order: Order = {
         name: kind === "submit" ? SubmitName.make(crypto.randomUUID()) : undefined,
@@ -766,24 +764,16 @@ function makeRequestOrder(held: ReturnType<typeof makePressed>["held"]) {
         drop: undefined,
       }
       open.add(mine)
-      const holding =
-        kind === "run" && block !== undefined && dropped !== undefined && signIns.size > 0
-          ? { block, signIns: Array.from(signIns) }
-          : undefined
-      if (holding) held.hold(holding.block, holding.signIns)
       const cut = Deferred.makeUnsafe<void>()
       let kept: { readonly answer: A } | undefined
-      let going = false
       if (dropped !== undefined && waits.length > 0)
         mine.drop = (line) => {
           kept = { answer: dropped(line) }
-          if (holding) held.release(holding.block, holding.signIns)
           Deferred.doneUnsafe(cut, Effect.void)
         }
       const waited = Effect.forEach(waits, (wait) => Deferred.await(wait), { discard: true })
       const go = Effect.suspend(() => {
         if (kept !== undefined) return Effect.succeed(kept.answer)
-        going = true
         mine.drop = undefined
         return Effect.forkChild(request(order), { startImmediately: true }).pipe(
           Effect.tap(() => Deferred.succeed(mine.sent, undefined)),
@@ -799,14 +789,9 @@ function makeRequestOrder(held: ReturnType<typeof makePressed>["held"]) {
             if (typeof answer === "string") mine.line = answer
           }),
         ),
-        Effect.onExit((exit) =>
+        Effect.onExit(() =>
           Effect.suspend(() => {
             open.delete(mine)
-            if (holding) {
-              if (going && exit._tag === "Success")
-                held.releaseOnceShown(holding.block, holding.signIns)
-              else held.release(holding.block, holding.signIns)
-            }
             return Effect.andThen(
               Deferred.succeed(mine.sent, undefined),
               Deferred.succeed(mine.answered, undefined),

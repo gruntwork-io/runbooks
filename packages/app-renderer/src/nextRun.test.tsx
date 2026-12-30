@@ -481,6 +481,36 @@ describe("a task's next run, in its frame", () => {
     )
   })
 
+  it("keeps what a later Run said when an entry before it is taken after it", async () => {
+    const user = userEvent.setup()
+    const env = [
+      { name: "TITLE", parts: [reference(output("fetch", "title"), { _tag: "Waiting" })] },
+    ]
+    let answer: (line: string | undefined) => void = () => {}
+    drawn(
+      following(
+        [view("greet", READY, { actions: ["run"] })],
+        [shownAt(0, { scripts: [inline(1)], env })],
+        {
+          act: () => Effect.succeed("It is already running."),
+          enterOutput: () =>
+            Effect.callback<string | undefined>((resume) => {
+              answer = (line) => resume(Effect.succeed(line))
+            }),
+        },
+      ),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
+    await user.type(screen.getByLabelText("Value for fetch.title"), "x{Enter}")
+    await user.click(within(frameOf("greet")).getByRole("button", { name: "Run" }))
+    const said = () => partIn(frameOf("greet"), "block-said")?.textContent
+    expect(said()).toBe("It is already running.")
+    await inReact(async () => answer(undefined))
+    expect(said()).toBe("It is already running.")
+  })
+
   it("types in place of a sensitive output in a password box that starts empty", async () => {
     const user = userEvent.setup()
     drawn(

@@ -833,6 +833,11 @@ export const resumeValues = (form: Form, saved: SavedValues): Form => {
   })
 }
 
+export const resumeLast = (
+  { start, now }: { readonly start: Form; readonly now: Form },
+  saved: SavedValues | undefined,
+): Form => (saved?.submitted === undefined ? now : resumeValues(start, saved.submitted))
+
 const prefillDefaults = (
   form: Form,
   leftOut: ReadonlySet<string> = new Set(),

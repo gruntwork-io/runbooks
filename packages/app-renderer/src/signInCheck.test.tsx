@@ -123,8 +123,9 @@ const opened = async (document = DOCUMENT, followed = false) => {
         ...more,
       })
     })
-  const answer = async (tag: string, value: unknown) => {
-    const at = held.findIndex((request) => request.tag === tag)
+  const answer = async (tag: string, value: unknown, which: "first" | "last" = "first") => {
+    const tags = held.map((request) => request.tag)
+    const at = which === "first" ? tags.indexOf(tag) : tags.lastIndexOf(tag)
     const request = held[at]
     if (request === undefined) throw new Error(`nothing asked ${tag}`)
     held.splice(at, 1)
@@ -402,6 +403,25 @@ describe("a step stopped while its sign-in was checked", () => {
     expect(said()).toEqual([])
   })
 
+  it.each([
+    ["Run", "RunBlock", {}],
+    [
+      "Approve",
+      "ResolveApproval",
+      { approval: { block: "deploy", approval: "a-1", action: "run" } },
+    ],
+  ])("keeps what a Stop said when %s is answered after it", async (name, tag, more) => {
+    const { answer, show } = await page(task(more))
+    await press(name)
+    await show(task(CHECKING))
+    await press("Stop")
+    await answer("CancelBlock", "notRunning")
+    const line = "It wasn't running, so nothing was cancelled."
+    expect(said()).toEqual([line])
+    await answer(tag, { _tag: "Refused", reason: { _tag: "AlreadyRunning" } })
+    expect(said()).toEqual([line])
+  })
+
   it("says a second Run is already running", async () => {
     const { answer } = await page()
     await press("Run")
@@ -410,6 +430,35 @@ describe("a step stopped while its sign-in was checked", () => {
     await answer("RunBlock", { _tag: "Refused", reason: { _tag: "AlreadyRunning" } })
     expect(said()).toEqual(["It is already running."])
   })
+
+  const PRESSES = {
+    Run: { tag: "RunBlock", started: { _tag: "Started", run: "run-1" } },
+    Approve: { tag: "ResolveApproval", started: undefined },
+  }
+
+  it.each([
+    ["Run", "Run", "refused", [STOPPED]],
+    ["Run", "Run", "started", []],
+    ["Run", "Approve", "refused", [STOPPED]],
+    ["Run", "Approve", "started", []],
+    ["Approve", "Run", "refused", [STOPPED]],
+    ["Approve", "Run", "started", []],
+  ] as const)(
+    "takes the answer to %s, pressed before %s and answered after it, when it %s",
+    async (first, second, outcome, line) => {
+      const approval = { block: "deploy", approval: "a-1", action: "run" }
+      const views = first === "Run" && second === "Run" ? {} : { approval }
+      const { answer } = await page(task(views))
+      await press(first)
+      await press(second)
+      const refusal = { _tag: "Refused", reason: { _tag: "AlreadyRunning" } }
+      await answer(PRESSES[second].tag, refusal, "last")
+      expect(said()).toEqual(["It is already running."])
+      const { tag, started } = PRESSES[first]
+      await answer(tag, outcome === "refused" ? stoppedBy("cancel") : started)
+      expect(said()).toEqual([...line])
+    },
+  )
 
   it.each([
     ["cancel", [STOPPED]],
