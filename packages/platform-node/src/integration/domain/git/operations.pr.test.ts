@@ -642,6 +642,94 @@ describe("createPullRequest retry (real git)", () => {
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 
+  it("leaves a folder with a .git entry that git takes for no repository out of the commit", async () => {
+    fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")
+    const half = path.join(work, "modules", "half")
+    fs.mkdirSync(path.join(half, ".git"), { recursive: true })
+    fs.writeFileSync(path.join(half, ".git", "HEAD"), "")
+    fs.mkdirSync(path.join(half, "src"))
+    fs.writeFileSync(path.join(half, "src", "main.tf"), "resource {}\n")
+    git(work, "remote", "add", "origin", hosted)
+
+    const logs: string[] = []
+    await Effect.runPromise(
+      openRequest("github", "tok", { ...params, repoPath: work }, (l) => logs.push(l)).pipe(
+        Effect.provide(layer),
+      ),
+    )
+
+    expect(logs).toContain(
+      "Skipping 1 embedded git repository (cloned into the workspace; not committed as submodules): modules/half",
+    )
+    expect(git(remote, "show", "--name-only", "--format=", "runbook/123").trim()).toBe(
+      "generated.tf",
+    )
+  })
+
+  const halfClone = (folder: string) => {
+    fs.mkdirSync(path.join(folder, ".git"), { recursive: true })
+    fs.writeFileSync(path.join(folder, ".git", "HEAD"), "")
+  }
+
+  it("commits a tracked file changed under a folder with a .git of its own, and nothing new there", async () => {
+    const modules = path.join(work, "modules")
+    fs.mkdirSync(modules)
+    fs.writeFileSync(path.join(modules, "vpc.tf"), "# vpc\n")
+    git(work, "add", "modules")
+    git(work, "commit", "-m", "add modules")
+    halfClone(modules)
+    fs.writeFileSync(path.join(modules, "vpc.tf"), "# changed\n")
+    fs.writeFileSync(path.join(modules, "new.tf"), "# new\n")
+    git(work, "remote", "add", "origin", hosted)
+
+    await Effect.runPromise(
+      openRequest("github", "tok", { ...params, repoPath: work }).pipe(Effect.provide(layer)),
+    )
+
+    expect(git(remote, "show", "--name-only", "--format=", "runbook/123").trim()).toBe(
+      "modules/vpc.tf",
+    )
+  })
+
+  it("says nothing changed when the only change is a folder with a .git entry", async () => {
+    const half = path.join(work, "half")
+    halfClone(half)
+    fs.writeFileSync(path.join(half, "main.tf"), "resource {}\n")
+    git(work, "remote", "add", "origin", hosted)
+
+    const result = await Effect.runPromise(
+      openRequest("github", "tok", { ...params, repoPath: work }).pipe(
+        Effect.provide(layer),
+        Effect.result,
+      ),
+    )
+
+    expect(result).toMatchObject({
+      failure: {
+        stderr:
+          "Nothing to commit: no files changed, and there are no commits that main doesn't already have.",
+      },
+    })
+  })
+
+  it("commits a submodule's new commit", async () => {
+    const dep = path.join(work, "dep")
+    git(work, "init", dep)
+    git(dep, "config", "user.name", "Test")
+    git(dep, "config", "user.email", "test@example.com")
+    git(dep, "commit", "--allow-empty", "-m", "first")
+    git(work, "add", "dep")
+    git(work, "commit", "-m", "add dep")
+    git(dep, "commit", "--allow-empty", "-m", "second")
+    git(work, "remote", "add", "origin", hosted)
+
+    await Effect.runPromise(
+      openRequest("github", "tok", { ...params, repoPath: work }).pipe(Effect.provide(layer)),
+    )
+
+    expect(git(remote, "rev-parse", "runbook/123:dep")).toBe(git(dep, "rev-parse", "HEAD"))
+  })
+
   it("resumes on the branch a failed push left behind and pushes it", async () => {
     const retryParams = { ...params, repoPath: work }
     fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")

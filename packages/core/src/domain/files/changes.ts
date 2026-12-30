@@ -18,6 +18,7 @@ import {
   type StatusEntry,
 } from "../../services/GitClient.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
+import { embeddedFolders } from "../git/embeddedFolders.ts"
 import { commitsAheadOfBase } from "../git/operations.ts"
 import { unreadableByGit } from "./unreadableByGit.ts"
 
@@ -47,6 +48,26 @@ const listedOf = (entries: ReadonlyArray<StatusEntry>): ReadonlyArray<Listed> =>
     return status.startsWith("R") && origPath !== undefined
       ? [created, { path: origPath, change: "deleted", folder: false, untracked: false }]
       : [created]
+  })
+
+const leavingOutEmbedded = (folder: string, listed: ReadonlyArray<Listed>) =>
+  Effect.gen(function* () {
+    const untracked = listed
+      .filter((file) => file.untracked)
+      .slice(0, LIMITS.maxRepositoryChanges)
+      .map((file) => (file.folder ? `${file.path}/` : file.path))
+    const embedded = yield* embeddedFolders(folder, untracked)
+    const inEmbedded = (file: Listed) =>
+      file.untracked && embedded.some((at) => file.path === at || file.path.startsWith(`${at}/`))
+    return [
+      ...listed.filter((file) => !inEmbedded(file)),
+      ...embedded.map((path): Listed => ({
+        path,
+        change: "created",
+        folder: true,
+        untracked: true,
+      })),
+    ]
   })
 
 const byPath = Order.mapInput(Order.String, (file: Listed) => file.path)
@@ -120,7 +141,7 @@ const diffOf = (folder: string, file: Listed, entry: DiffEntry | undefined, room
 
 const listChanges = (
   folder: string,
-): Effect.Effect<ReadonlyArray<Listed>, RepositoryUnreadable, GitClient> =>
+): Effect.Effect<ReadonlyArray<Listed>, RepositoryUnreadable, FileSystem | GitClient> =>
   Effect.gen(function* () {
     const git = yield* GitClient
     const status = yield* git
@@ -130,8 +151,9 @@ const listChanges = (
           unreadableByGit(folder, error, `git could not list the changes in ${folder}`),
         ),
       )
+    const listed = yield* leavingOutEmbedded(folder, listedOf(status))
     const seen = new Set<string>()
-    return [...listedOf(status)].sort(byPath).filter(({ path: at }) => {
+    return [...listed].sort(byPath).filter(({ path: at }) => {
       if (seen.has(at)) return false
       seen.add(at)
       return true

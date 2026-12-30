@@ -16,6 +16,7 @@ import { GIT_PROVIDER_FACTS, type GitProvider, type GitProviderFacts } from "./p
 import { isNoOrigin, isNoRepository } from "./failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import { MAX_SHELL_WORD, namedWord } from "../exec/blockEnv.ts"
+import { embeddedFolders } from "./embeddedFolders.ts"
 import { gitCredentialUsername } from "./url.ts"
 import { forgeClientFor } from "../vcs/forgeClient.ts"
 import { withTrustReread } from "../vcs/forge-failure.ts"
@@ -114,13 +115,9 @@ export const gitUnreadIn =
           isNoRepository(error) ? noRepositoryIn(folder) : gitUnread(lead, secrets)(error),
         )
 
-const inRepo = (repoPath: string, rel: string) =>
-  repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`
-
 const detectEmbeddedRepos = (repoPath: string) =>
   Effect.gen(function* () {
     const git = yield* GitClient
-    const fs = yield* FileSystem
     const entries = yield* git
       .status(repoPath)
       .pipe(
@@ -130,16 +127,14 @@ const detectEmbeddedRepos = (repoPath: string) =>
           ),
         ),
       )
-    const dirs = entries
-      .filter((e) => e.status === "??" && e.path.endsWith("/"))
-      .map((e) => e.path.replace(/\/+$/, ""))
-    const embedded: string[] = []
-    for (const rel of dirs) {
-      if (yield* fs.exists(inRepo(repoPath, `${rel}/.git`))) {
-        embedded.push(rel)
-      }
-    }
-    return embedded
+    const untracked = entries.filter((e) => e.status === "??").map((e) => e.path)
+    const tracked = entries.filter((e) => e.status !== "??").map((e) => e.path)
+    const folders = yield* embeddedFolders(repoPath, untracked)
+    const excluded = folders.flatMap((folder) => {
+      const within = (path: string) => path.startsWith(`${folder}/`)
+      return tracked.some(within) ? untracked.filter(within) : [folder]
+    })
+    return { folders, excluded }
   })
 
 const FALLBACK_COMMIT_EMAIL = "runbooks-noreply@gruntwork.io"
@@ -303,7 +298,7 @@ const runGitSteps = (
       )
     const resuming = current === params.headBranch
 
-    const embedded = yield* detectEmbeddedRepos(params.repoPath)
+    const { folders: embedded, excluded } = yield* detectEmbeddedRepos(params.repoPath)
     if (embedded.length > 0) {
       yield* report(
         `Skipping ${embedded.length} embedded git ${
@@ -313,7 +308,7 @@ const runGitSteps = (
     }
 
     yield* report("Staging changes…")
-    yield* gitClient.stageAll(params.repoPath, embedded)
+    yield* gitClient.stageAll(params.repoPath, excluded)
 
     const hasStaged = (yield* gitClient.status(params.repoPath)).some((e) => e.status !== "??")
     if (!hasStaged) {

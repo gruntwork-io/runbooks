@@ -272,6 +272,30 @@ describe("summarizing a repository's changes with real git", () => {
     git("commit", "-q", "-m", file)
   }
 
+  it("leaves the files of a half-made clone out, and names its folder as nested", async () => {
+    nodeFs.mkdirSync(at("repo", "vendor", "half", ".git"), { recursive: true })
+    nodeFs.writeFileSync(at("repo", "vendor", "half", ".git", "HEAD"), "")
+    nodeFs.mkdirSync(at("repo", "vendor", "half", "src"))
+    nodeFs.writeFileSync(at("repo", "vendor", "half", "src", "x.tf"), "x\n")
+    nodeFs.writeFileSync(at("repo", "vendor", "half", "y.tf"), "y\n")
+    nodeFs.writeFileSync(at("repo", "new.txt"), "one\n")
+
+    expect(await summarize(undefined)).toMatchObject({
+      files: 1,
+      counted: 1,
+      additions: 1,
+      nested: ["vendor/half"],
+      nestedCount: 1,
+      listed: [{ path: "new.txt", change: "created" }],
+    })
+    const changes = await read()
+    expect(changes.total).toBe(2)
+    expect(changes.files.map(({ path, diff }) => [path, diff._tag])).toEqual([
+      ["new.txt", "Lines"],
+      ["vendor/half", "Unreadable"],
+    ])
+  })
+
   it("counts the files and lines the commit would carry, names a repository of its own it leaves out, and counts the commits the branch has that main hasn't", async () => {
     git("switch", "-q", "-c", "work")
     commit("a.txt")
