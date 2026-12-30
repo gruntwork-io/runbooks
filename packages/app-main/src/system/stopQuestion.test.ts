@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import type { MessageBoxOptions } from "electron"
-import { Deferred, Effect, Exit, Fiber, Schema } from "effect"
+import { Deferred, Effect, Exit, Fiber, Queue, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockSummary, SessionId, type Stopping, UnknownSession } from "@runbooks/core/protocol"
 import { makeStopQuestion, type ScriptsClient, StopNotAsked } from "./stopQuestion.ts"
@@ -158,7 +158,7 @@ describe("the question before running scripts are stopped", () => {
         const client = clientOf([RUNNING])
         const first = yield* Effect.forkChild(question.mayStop(client, "close"))
         yield* Deferred.await(shown)
-        expect(yield* question.mayStop(client, "quit")).toBe(false)
+        expect(yield* question.mayStop(client, "close")).toBe(false)
         expect(did).toEqual(["front", "box", "front"])
         expect(yield* question.mayStop(clientOf([IDLE]), "quit")).toBe(true)
         yield* Deferred.succeed(answer, 1)
@@ -167,6 +167,166 @@ describe("the question before running scripts are stopped", () => {
         expect(did).toEqual(["front", "box", "front", "front", "box"])
       }),
     ))
+
+  const held = () => {
+    const up = Effect.runSync(Queue.unbounded<(answer: number) => void>())
+    const host = asking(
+      () =>
+        new Promise((resolve) => {
+          Queue.offerUnsafe(up, resolve)
+        }),
+    )
+    const answer = (response: number) => Effect.map(Queue.take(up), (put) => put(response))
+    const press = (client: ScriptsClient, stopping: Stopping) =>
+      Effect.forkChild(host.question.mayStop(client, stopping), { startImmediately: true })
+    return { ...host, answer, press }
+  }
+
+  it.each<Stopping>(["quit", "close", "open"])(
+    "asks about quitting once a quit has taken down the box of %s, which reads as Keep running",
+    (stopping) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const { press, answer, boxes } = held()
+          const client = clientOf([RUNNING])
+          const first = yield* press(client, stopping)
+          const quit = yield* press(client, "quit")
+          expect(boxes).toHaveLength(1)
+          yield* answer(0)
+          expect(yield* Fiber.join(first)).toBe(false)
+          yield* answer(1)
+          expect(yield* Fiber.join(quit)).toBe(true)
+          expect(boxes).toHaveLength(2)
+          expect(boxes[1]?.detail).toBe("A script is still running. Closing Runbooks stops it.")
+        }),
+      ),
+  )
+
+  it("says no to a second quit after a second, and adds no box, while the first box stays up", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const { press, answer, did } = held()
+        const client = clientOf([RUNNING])
+        const first = yield* press(client, "quit")
+        const second = yield* press(client, "quit")
+        expect(did).toEqual(["front", "box", "front"])
+        yield* TestClock.adjust("999 millis")
+        expect(second.pollUnsafe()).toBeUndefined()
+        yield* TestClock.adjust("1 millis")
+        expect(yield* Fiber.join(second)).toBe(false)
+        yield* answer(1)
+        expect(yield* Fiber.join(first)).toBe(true)
+        expect(did).toEqual(["front", "box", "front"])
+      }).pipe(Effect.provide(TestClock.layer())),
+    ))
+
+  it("holds an opening until the box that is up is answered, however long that takes, then asks", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const { press, answer, boxes } = held()
+        const client = clientOf([RUNNING])
+        yield* press(client, "close")
+        const opening = yield* press(client, "open")
+        yield* TestClock.adjust("1 hour")
+        expect(opening.pollUnsafe()).toBeUndefined()
+        expect(boxes).toHaveLength(1)
+        yield* answer(0)
+        yield* TestClock.adjust("1 second")
+        yield* answer(1)
+        expect(yield* Fiber.join(opening)).toBe(true)
+        expect(boxes[1]?.detail).toBe(
+          "A script is still running. Opening another runbook stops it.",
+        )
+      }).pipe(Effect.provide(TestClock.layer())),
+    ))
+
+  it("asks about quitting before an opening that waited on the same box, which then waits on", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const { press, answer, boxes } = held()
+        const client = clientOf([RUNNING])
+        yield* press(client, "quit")
+        const opening = yield* press(client, "open")
+        const quit = yield* press(client, "quit")
+        yield* answer(0)
+        yield* TestClock.adjust("1 second")
+        expect(boxes.map(({ detail }) => detail)).toEqual([
+          "A script is still running. Closing Runbooks stops it.",
+          "A script is still running. Closing Runbooks stops it.",
+        ])
+        yield* answer(0)
+        expect(yield* Fiber.join(quit)).toBe(false)
+        yield* TestClock.adjust("1 second")
+        yield* answer(1)
+        expect(yield* Fiber.join(opening)).toBe(true)
+        expect(boxes[2]?.detail).toBe(
+          "A script is still running. Opening another runbook stops it.",
+        )
+      }).pipe(Effect.provide(TestClock.layer())),
+    ))
+
+  it.each<Stopping>(["quit", "restart"])(
+    "asks nothing more once the person agreed to %s: a quit that waited is let go, an opening goes on",
+    (stopping) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const { press, answer, boxes } = held()
+          const client = clientOf([RUNNING])
+          const leave = yield* press(client, stopping)
+          const quit = yield* press(client, "quit")
+          const opening = yield* press(client, "open")
+          yield* answer(1)
+          expect(yield* Fiber.join(leave)).toBe(true)
+          expect(yield* Fiber.join(quit)).toBe(false)
+          yield* TestClock.adjust("1 second")
+          expect(yield* Fiber.join(opening)).toBe(true)
+          expect(boxes).toHaveLength(1)
+        }).pipe(Effect.provide(TestClock.layer())),
+      ),
+  )
+
+  const closingClient = (closing: () => boolean): ScriptsClient => ({
+    ...clientOf([RUNNING], [IDLE]),
+    ListSessions: () =>
+      Effect.sync(() => [
+        { session: id(0), ...(closing() ? { closing: true as const } : {}) },
+        { session: id(1) },
+      ]),
+  })
+
+  it("counts no script of a session that is closing, named or not", async () => {
+    for (const session of [undefined, id(0)]) {
+      const { may, boxes } = await ask(
+        closingClient(() => true),
+        session === undefined ? {} : { session },
+      )
+      expect([may, boxes]).toEqual([true, []])
+    }
+  })
+
+  it.each<Stopping>(["quit", "open"])(
+    "lets a waiting %s go on with no box of its own once Stop and close closes the session",
+    (stopping) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const { question, press, answer, boxes } = held()
+          let closing = false
+          const client = closingClient(() => closing)
+          const close = question.mayStop(client, "close", id(0))
+          yield* Effect.forkChild(
+            Effect.map(close, (may) => {
+              closing = may
+            }),
+            { startImmediately: true },
+          )
+          const waiting = yield* press(client, stopping)
+          yield* answer(1)
+          yield* TestClock.adjust("1 second")
+          expect(yield* Fiber.join(waiting)).toBe(true)
+          expect(boxes).toHaveLength(1)
+        }).pipe(Effect.provide(TestClock.layer())),
+      ),
+  )
 
   it("asks while another check, which may find nothing, is still under way", () =>
     Effect.runPromise(

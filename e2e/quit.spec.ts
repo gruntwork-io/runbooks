@@ -127,6 +127,43 @@ test.describe("quitting the app", () => {
     expect(fs.readdirSync(probe).sort()).toEqual(["started", "stopped"])
   })
 
+  test("asks again when a second quit takes the box down", async ({ launch }) => {
+    const { app, probe } = await running(launch, TRAPS_TERM)
+    const boxes = path.join(folder, "boxes")
+    await runInMain(
+      app,
+      ({ app: electronApp, dialog }, file) => {
+        const node = process.getBuiltinModule("node:fs")
+        let asked = 0
+        dialog.showMessageBox = (async (...args: unknown[]) => {
+          const { message, detail, buttons } = args.at(-1) as Electron.MessageBoxOptions
+          node.appendFileSync(file, `${JSON.stringify({ message, detail, buttons })}\n`)
+          if (++asked > 1) return { response: 1, checkboxChecked: false }
+          // macOS's sheet ends about this long after the quit that takes it down.
+          await new Promise<void>((resolve) => {
+            electronApp.once("before-quit", () => setTimeout(resolve, 100))
+          })
+          return { response: 0, checkboxChecked: false }
+        }) as typeof dialog.showMessageBox
+      },
+      boxes,
+    )
+    const quit = () =>
+      runInMain(
+        app,
+        ({ app: electronApp }) => void setImmediate(() => electronApp.quit()),
+        undefined,
+      )
+
+    await quit()
+    await expect.poll(() => boxesIn(boxes)).toEqual([ASKS_AT_CLOSE])
+    const exited = app.waitForEvent("close")
+    await quit()
+    await exited
+    expect(boxesIn(boxes)).toEqual([ASKS_AT_CLOSE, ASKS_AT_CLOSE])
+    expect(fs.readdirSync(probe).sort()).toEqual(["started", "stopped"])
+  })
+
   test("gives a running script its grace to clean up before the app exits", async ({ launch }) => {
     const { app, probe } = await running(launch, TRAPS_TERM)
     await app.close()
