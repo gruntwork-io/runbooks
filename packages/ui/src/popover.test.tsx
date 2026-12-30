@@ -222,3 +222,18 @@ describe("a press beside the kit's popover that has a cover", () => {
     expect(cover()).toBeNull()
   })
 })
+
+describe("a double click beside the kit's popover that has no cover", () => {
+  it("leaves it open, also at the next key's click", async () => {
+    render(<List />)
+    await userEvent.click(screen.getByRole("button", { name: "Choose" }))
+    await later()
+    const field = screen.getByRole("textbox", { name: "Field" })
+    fireEvent.pointerDown(field, { button: 0 })
+    fireEvent.mouseDown(field, { detail: 2 })
+    fireEvent.click(field, { detail: 2 })
+    fireEvent.click(field, { detail: 0 })
+    await later()
+    expect(screen.queryByRole("button", { name: "A row" })).not.toBeNull()
+  })
+})

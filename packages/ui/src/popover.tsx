@@ -31,7 +31,7 @@ import { cn } from "./cn.ts"
 import { unlessComposing } from "./composing.ts"
 import { onThePage } from "./openers.ts"
 import { passOn, PressCover } from "./press-cover.tsx"
-import { ignoreRepeatedClicks } from "./repeated-clicks.ts"
+import { ignoreRepeatedClicks, wasHeldBack } from "./repeated-clicks.ts"
 
 const OpenContext = React.createContext(false)
 const ChangeContext = React.createContext<((open: boolean) => void) | undefined>(undefined)
@@ -103,7 +103,7 @@ function PopoverContent({
           onEscapeKeyDown={unlessComposing(onEscapeKeyDown)}
           onPointerDownOutside={(event) => {
             onPointerDownOutside?.(event)
-            if (pressed.current) event.preventDefault()
+            if (pressed.current || wasHeldBack()) event.preventDefault()
           }}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event)
