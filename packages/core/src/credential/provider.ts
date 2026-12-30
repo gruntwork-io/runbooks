@@ -242,6 +242,7 @@ export interface ProviderConfig {
   readonly caBundleFile: Option.Option<string>
   readonly proxy: Option.Option<string>
   readonly settings: { readonly [name: string]: string }
+  readonly detectionOff?: true
 }
 
 export class CredentialProviders extends Context.Service<

@@ -291,6 +291,7 @@ export const openPluginProvider = (
       }),
       ...Option.match(config.proxy, { onNone: () => ({}), onSome: (proxy) => ({ proxy }) }),
       settings: config.settings,
+      ...(config.detectionOff && { detectionOff: config.detectionOff }),
     })
 
     const ensure: Effect.Effect<Running, CredentialError> = starting.withPermit(

@@ -2273,6 +2273,7 @@ export function makeCredentials(
         environment: yield* host.environmentNow(),
         ...network,
         settings: revealRequest(request).settings,
+        ...(request.detect.length === 0 && { detectionOff: true }),
       }
       const provider = yield* Scope.provide(bounded(open(block.provider, config)), scope).pipe(
         Effect.onError(() => Scope.close(scope, Exit.void)),

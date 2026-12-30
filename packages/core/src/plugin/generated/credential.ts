@@ -26,6 +26,12 @@ export const ConfigureParams = /* @__PURE__ */ Schema.StructWithRest(
           "The block's settings, neither secret nor identity: a default region, a default zone.",
       }),
     ),
+    detectionOff: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "True when the block looks for no login: the app calls detect only with values this block's own env returned. The plugin then answers configure without sending a request to any service, and leaves out what only a request could tell it, such as that a gcloud configuration is set up for another account. False when absent.",
+      }),
+    ),
     protocolVersion: Schema.String,
     caller: Schema.String.annotate({
       description: "The calling app and its version: runbooks/0.31.0.",
