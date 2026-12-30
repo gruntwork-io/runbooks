@@ -784,7 +784,7 @@ describe("trusting a runbook until it changes", () => {
         yield* trust(session, true)
         const remembered = yield* trustOf(session)
         yield* files.writeFile(RUNBOOK, `${FILES[RUNBOOK]}\n\nEdited.`)
-        yield* (yield* RunbookReloads).reload(session, "read")
+        yield* (yield* RunbookReloads).reload(session, "read", "watcher")
         const edited = yield* trustOf(session)
         yield* files.writeFile(RUNBOOK, FILES[RUNBOOK])
         yield* (yield* RunbookReloads).reload(session, "read", "reread")
@@ -902,7 +902,7 @@ describe("trusting a runbook until it changes", () => {
         const { session } = yield* open
         yield* trust(session, true)
         yield* (yield* FileSystem).writeFile(RUNBOOK, `${FILES[RUNBOOK]}\n\nEdited.`)
-        yield* (yield* RunbookReloads).reload(session, "read")
+        yield* (yield* RunbookReloads).reload(session, "read", "watcher")
         return yield* trustOf(session)
       }),
     )

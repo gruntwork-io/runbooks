@@ -455,7 +455,7 @@ describe("a task's next run", () => {
         const rb = yield* opened
         const before = yield* rb.nextRun
         yield* files.writeFile(RUNBOOK, runbookWith("b", "echo two\u200B"))
-        yield* (yield* RunbookReloads).reload(rb.session, "read")
+        yield* (yield* RunbookReloads).reload(rb.session, "read", "watcher")
         const reloaded = yield* rb.nextRun
         yield* rb.set("a", { x: "a0" })
         const afterA = yield* rb.nextRun
@@ -978,7 +978,7 @@ describe("a task's next run", () => {
           const was = yield* rb.nextRun
           const hash = (yield* engine.getSession({ session: rb.session })).trust.hash
           yield* (yield* FileSystem).writeFile("/rb/locked.sh", "echo locked", { mode: 0o200 })
-          const reloaded = yield* (yield* RunbookReloads).reload(rb.session, "read")
+          const reloaded = yield* (yield* RunbookReloads).reload(rb.session, "read", "watcher")
           const now = yield* rb.nextRun
           const rehashed = (yield* engine.getSession({ session: rb.session })).trust.hash
           const stale = yield* rb.start("deploy", was.version)

@@ -194,7 +194,7 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
       engine.resolveApproval({ session, approval, approve }),
     confirm: (block: string) => engine.confirmValues(target(block)),
     reset: (block: string) => engine.resetBlock(target(block)),
-    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "watcher")),
     changeSettings: (changes: SettingsChange) =>
       Effect.gen(function* () {
         return yield* (yield* SettingsStore).change(changes)

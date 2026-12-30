@@ -126,7 +126,7 @@ const withRunbook = (
               yield* files.writeFile(RUNBOOK, next.join("\n\n"))
               for (const [folder, text] of Object.entries(changed))
                 yield* files.writeFile(`/rb/${folder}/boilerplate.yml`, text)
-              return yield* reloads.reload(session.session, "read")
+              return yield* reloads.reload(session.session, "read", "watcher")
             }),
           agentSees: (block) =>
             Effect.map(agent.GetBlock({ ...form, block: blockId(block) }), (view) =>

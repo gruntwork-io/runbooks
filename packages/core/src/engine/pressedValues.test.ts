@@ -262,7 +262,7 @@ const pressing = (seed: number) => {
 
     const save = Effect.gen(function* () {
       yield* files.writeFile(RUNBOOK, page())
-      const said = yield* reloads.reload(session, "read")
+      const said = yield* reloads.reload(session, "read", "watcher")
       if (said._tag !== "Reloaded" && said._tag !== "Unchanged")
         wrong.push(`seed ${seed}: reload ${said._tag}`)
       yield* settle

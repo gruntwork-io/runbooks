@@ -266,7 +266,10 @@ const ordered = (seed: number, submitters: "person" | "both") => {
           excuseAll()
           return files
             .writeFile(RUNBOOK, page())
-            .pipe(Effect.andThen(reloads.reload(session, "read")), Effect.andThen(settle))
+            .pipe(
+              Effect.andThen(reloads.reload(session, "read", "watcher")),
+              Effect.andThen(settle),
+            )
         },
         signOut: () => {
           excuseAll()

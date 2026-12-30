@@ -145,7 +145,7 @@ const opened = Effect.gen(function* () {
     save: (text: string) =>
       Effect.andThen(
         files.writeFile(RUNBOOK, text),
-        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "watcher")),
       ),
     seen: (...paths: ReadonlyArray<string>) =>
       Effect.flatMap(RunbookReloads, (reloads) =>

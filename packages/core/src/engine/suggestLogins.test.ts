@@ -433,7 +433,7 @@ const runOrder = (seed: number, steps = 40) =>
         }),
         reload: Effect.gen(function* () {
           yield* files.writeFile(RUNBOOK, pageOf(pick(["", "Words.\n\n", "More.\n\n"])))
-          yield* reloads.reload(session, "read")
+          yield* reloads.reload(session, "read", "watcher")
         }),
         typeAccount: Effect.suspend(() =>
           person.SetValues({

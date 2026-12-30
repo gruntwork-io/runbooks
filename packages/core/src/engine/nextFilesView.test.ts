@@ -438,7 +438,7 @@ const commandsFor = (
       reload: (text: string) =>
         Effect.andThen(
           fs.writeFile(RUNBOOK, text),
-          Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+          Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "watcher")),
         ),
       confirm: engine.confirmValues(target("cfg")),
       start: (nextFilesVersion?: NextFilesVersion) =>

@@ -170,7 +170,7 @@ const session = Effect.gen(function* () {
     outputs: Effect.map(engine.getOutputs({ session: id }), (outputs) => outputs["job"]?.["url"]),
     settings: (change: SettingsChange) =>
       Effect.flatMap(SettingsStore, (settings) => settings.change(change)),
-    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(id, "read")),
+    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(id, "read", "watcher")),
     close: engine.closeSession({ session: id }),
     /** The questions and approvals as they came and went, in order. */
     asks: Effect.map(engine.readEvents({ session: id, timeoutMillis: 0 }), (page) =>

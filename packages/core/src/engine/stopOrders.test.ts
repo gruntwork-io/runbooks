@@ -310,7 +310,7 @@ const stoppingOrder = (seed: number, length = 40) => {
       else if (change === "words") layout.words += 1
       else layout.tenant = layout.tenant === "t" ? "u" : "t"
       yield* files.writeFile(RUNBOOK, page())
-      yield* send("reload", reloads.reload(session, "read"), "person")
+      yield* send("reload", reloads.reload(session, "read", "watcher"), "person")
     })
 
     for (let count = 0; count < length && wrong.length === 0 && !closed; count++) {

@@ -74,7 +74,7 @@ const opened = Effect.gen(function* () {
     save: (text: string) =>
       Effect.andThen(
         files.writeFile(RUNBOOK, text),
-        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "watcher")),
       ),
     record: Effect.forkChild(
       Stream.runCollect(engine.events({ session })).pipe(

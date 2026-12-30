@@ -319,7 +319,7 @@ const signingOutOrder = (seed: number, length = 45) => {
           if (random() < 0.5) layout.note = !layout.note
           else layout.region = layout.region === "eu" ? "us" : "eu"
           yield* files.writeFile(RUNBOOK, page())
-          yield* send("save", reloads.reload(session, "read"))
+          yield* send("save", reloads.reload(session, "read", "watcher"))
         } else if (what === "reopen") {
           yield* person.CloseSession({ session })
           if (random() < 0.5) yield* settle

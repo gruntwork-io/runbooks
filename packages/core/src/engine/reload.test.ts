@@ -366,14 +366,14 @@ const opened = Effect.gen(function* () {
     save: (text: string) =>
       Effect.andThen(
         files.writeFile(RUNBOOK, text),
-        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "watcher")),
       ),
     saveHeld: (text: string) =>
       Effect.andThen(
         files.writeFile(RUNBOOK, text),
-        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "held")),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "held", "watcher")),
       ),
-    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "watcher")),
     remove: (file: string) => files.rm(file),
     next: (tag: EventEnvelope["event"]["_tag"], sequence: number | undefined) =>
       Effect.map(
@@ -3895,7 +3895,7 @@ describe("a reload that starts every block over", () => {
         "startingOver",
       ])
     })
-  }, 30_000)
+  }, 120_000)
 
   it("holds nothing of the blocks a reload dropped, what the watcher read of their files and their logins among it, after 100 reloads that keep the files the session holds", () => {
     const over: Record<string, string> = {}

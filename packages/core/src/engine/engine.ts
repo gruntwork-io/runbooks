@@ -222,7 +222,7 @@ export class RunbookReloads extends Context.Service<
     readonly reload: (
       session: SessionId,
       from: ReloadFilesFrom,
-      by?: ReloadBy,
+      by: ReloadBy,
     ) => Effect.Effect<RunbookReload, UnknownSession>
     readonly filesChanged: (
       session: SessionId,
@@ -632,13 +632,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             }),
           )
 
-        const replace = <A extends { readonly _tag: string }>(
-          opened: A,
+        const replace = <A extends { readonly _tag: string }, E, Requires>(
+          opening: Effect.Effect<A, E, Requires>,
           replaced: { readonly id: SessionId; readonly found: Session } | undefined,
         ) =>
-          opened._tag === "Opened" && replaced !== undefined
-            ? Effect.as(closing(replaced.id, replaced.found), opened)
-            : Effect.succeed(opened)
+          Effect.uninterruptibleMask((restore) =>
+            Effect.flatMap(restore(opening), (opened) =>
+              opened._tag === "Opened" && replaced !== undefined
+                ? Effect.as(closing(replaced.id, replaced.found), opened)
+                : Effect.succeed(opened),
+            ),
+          )
 
         const withReplaced = <A, E, Requires>(
           session: SessionId,
@@ -728,7 +732,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
         const load = (file: string) => Effect.map(onDisk(file), ({ parsed }) => parsed)
 
-        const reloadOf = (session: Session, from: ReloadFilesFrom, by?: ReloadBy) =>
+        const reloadOf = (session: Session, from: ReloadFilesFrom, by: ReloadBy) =>
           session.fromDisk.reload(
             Effect.suspend(() => onDisk(session.summary().path)).pipe(
               Effect.catchTag("RunbookUnreadable", ({ message, missing }) =>
@@ -776,7 +780,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                           Effect.provideContext(fileSystem),
                         ),
                       ),
-                    reload: (from) => reloadOf(session, from),
+                    reload: (from) => reloadOf(session, from, "watcher"),
                     runbookSeen: session.fromDisk.runbookSeen,
                     isGone: session.fromDisk.isGone,
                     refusedAsMissing: session.fromDisk.refusedAsMissing,
@@ -1311,11 +1315,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               if (open !== undefined) {
                 showLast(session)
                 return yield* replace(
-                  { _tag: "Opened", session: open.session.view() } as const,
+                  Effect.succeed({ _tag: "Opened", session: open.session.view() } as const),
                   replaced,
                 )
               }
-              return yield* replace(yield* resumeSaved(session, appWatch, Option.none()), replaced)
+              return yield* replace(resumeSaved(session, appWatch, Option.none()), replaced)
             })
             return yield* replacing === undefined || replacing === session
               ? resume(undefined)
@@ -1334,7 +1338,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                     errors: result.errors,
                     warnings: result.warnings,
                   } as const
-                const started = yield* openedNew(
+                const started = openedNew(
                   file,
                   result,
                   Option.none(),

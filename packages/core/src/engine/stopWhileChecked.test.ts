@@ -747,7 +747,7 @@ describe("what else ends a check with nothing run", () => {
         const fs = yield* FileSystem
         yield* fs.writeFile(RUNBOOK, `${ONE}\n\nMore words.`)
         const reloads = yield* RunbookReloads
-        expect((yield* reloads.reload(rb.session, "read"))._tag).toBe("Reloaded")
+        expect((yield* reloads.reload(rb.session, "read", "watcher"))._tag).toBe("Reloaded")
         expect((yield* rb.view).checkingSignIns).toEqual([blockId("cloud")])
         yield* answer("t1")
         expect((yield* Fiber.join(running))._tag).toBe("Started")
@@ -880,7 +880,7 @@ describe("an `exclusive` step beside a run whose sign-in is checked", () => {
         const fs = yield* FileSystem
         yield* fs.writeFile(RUNBOOK, exclusive(`${ONE}\n\n${PLAIN}`))
         const reloads = yield* RunbookReloads
-        expect((yield* reloads.reload(rb.session, "read"))._tag).toBe("Reloaded")
+        expect((yield* reloads.reload(rb.session, "read", "watcher"))._tag).toBe("Reloaded")
         scriptEnds = yield* Deferred.make<void>()
         yield* answer("t1")
         expect(yield* Fiber.join(running)).toEqual({

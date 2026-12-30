@@ -331,7 +331,7 @@ const open = (on: Machine) =>
       save: (text: string) =>
         Effect.suspend(() => {
           on.files[RUNBOOK] = text
-          return reloads.reload(session, "read")
+          return reloads.reload(session, "read", "watcher")
         }),
       startOver: Effect.suspend(() =>
         Effect.gen(function* () {

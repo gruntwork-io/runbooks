@@ -357,7 +357,7 @@ const openedPage = (page: Page, shape: (page: Page) => Page) =>
       reload: (next: Page) =>
         Effect.gen(function* () {
           yield* fs.writeFile(RUNBOOK, pageOf(shape(next)))
-          const result = yield* reloads.reload(session, "read")
+          const result = yield* reloads.reload(session, "read", "watcher")
           if (result._tag !== "Reloaded") throw new Error(`not reloaded: ${JSON.stringify(result)}`)
           yield* settle
         }),

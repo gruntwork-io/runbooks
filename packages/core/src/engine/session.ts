@@ -2067,7 +2067,7 @@ export interface Session {
     readonly reload: (
       readDisk: Effect.Effect<RunbookRead>,
       files: ReloadFilesFrom,
-      by?: ReloadBy,
+      by: ReloadBy,
     ) => Effect.Effect<RunbookReload, UnknownSession>
     readonly filesChanged: (
       readDisk: Effect.Effect<ReadonlyMap<RunbookPath, FileFact>>,
@@ -2951,6 +2951,7 @@ const openSession = Effect.fnUntraced(function* (
       (statusOf(slot)?._tag === "Running" ||
         requestOf(block) !== undefined ||
         checkingSignIns(block) !== undefined ||
+        pendingRunOf(block).starting !== undefined ||
         records.get(slot.index)?.nextFiles?.shown._tag === "Rendering" ||
         startingOver.has(block) ||
         (isReloading() && runbook().credentialSlotAt.has(slot.index)))
