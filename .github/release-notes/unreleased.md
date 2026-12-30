@@ -346,5 +346,13 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - A template that turns a file into a folder, such as `app` into `app/main.tf`, is written, and so is one that turns it back: the files of the earlier run go first. A file the block didn't write stays, and the error names it. One you changed goes or stays as [your setting for changed files](https://runbooks.gruntwork.io/authoring/blocks/template/#a-file-you-changed) says.
 - A setting changed right before you quit Runbooks is saved, also while the save of an earlier change is still running.
 - With `--watch`, the notice that a runbook can't be read goes once it can be read again, with no save needed. [Docs](https://runbooks.gruntwork.io/commands/watch/)
+- A `<GitClone>` whose Git URL you typed over no longer waits for the sign-in that filled it in, and a step that reads a full form which waits for a sign-in says that it waits for the sign-in, where it said to fill the form in.
+- While an AI agent's run of a step has its sign-ins checked before you are asked, changing a form that was never submitted turns the step's **Run** off and names the form.
+- Each circle of forms that read each other is refused as the runbook opens, also when two circles share a block.
+- A `<Template>` inside a `<Command>` or `<Check>` no longer shows as done before it has run, and counts as a step done once it has.
+- A run pressed after a value changed two blocks up, through a block with fields of its own, is refused, so nothing runs with a value you didn't see.
+- The agent access line says **Asked to fill in** and **Asked to confirm** for what an agent asked, not **Filled in** and **Confirmed**. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
+- A screen reader no longer hears "No changes" for a plan in which units were left out, failed or stopped early.
+- GitClone's browser keeps the ref you picked when you pick a repository again after its URL was refused, and takes no default branch of the repository before.
 - **Git Push** pushes to the branch it showed when you pressed it. If an AI agent changes the block's form at the same moment, the push goes with your values or is refused. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitpullrequest/#after-a-run)
 - A script whose first line names `pwsh` runs on Windows, where its file had no `.ps1` extension and PowerShell refused it. On every system the script's file ends in `.ps1` and Runbooks passes it with `-File`, so it keeps its exit code and runs from a folder with a space in its path. Without `pwsh`, the step says how to install it. [Docs](https://runbooks.gruntwork.io/security/shell-execution-context/#powershell)

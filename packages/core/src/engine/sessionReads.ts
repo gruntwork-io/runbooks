@@ -51,7 +51,9 @@ export interface ReadsHost {
   >
   readonly trusted: () => boolean
   readonly instructionMode: () => boolean
-  readonly liveWaits: (block: BlockId) => ReadonlyArray<Pick<WaitingRun, "unsubmitted">>
+  readonly liveWaits: (
+    block: BlockId,
+  ) => ReadonlyArray<Pick<WaitingRun, "startsItself" | "unsubmitted">>
   readonly renderOfValue: (index: number) => LinkLookup["render"]
 }
 

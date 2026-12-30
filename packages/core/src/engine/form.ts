@@ -991,6 +991,14 @@ export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<str
   return read
 }
 
+export const isTypedOver = (form: Form, block: BlockId): boolean =>
+  form.every(
+    (entry) =>
+      entry.field.default === undefined ||
+      !outputsReadBy(entry.field.default).has(block) ||
+      !followsLink(entry),
+  )
+
 /** `fieldOutputsOf`, with what the values typed in the form read. */
 export function readByForm(form: Form): ReadonlyMap<BlockId, ReadonlySet<string>> {
   const read = new Map(fieldOutputsOf(form))

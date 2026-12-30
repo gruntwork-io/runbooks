@@ -66,9 +66,9 @@ export function actionWords({ command, block }: AgentAction): string {
     case "CloseSession":
       return "Closed a runbook"
     case "SetValues":
-      return `Filled in ${named}`
+      return `Asked to fill in ${named}`
     case "ConfirmValues":
-      return `Confirmed ${named}`
+      return `Asked to confirm ${named}`
     case "RunBlock":
       return `Asked to run ${named}`
     case "CancelBlock":
