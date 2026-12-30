@@ -79,6 +79,32 @@ const textOf = (notice: LaunchNotice): string => {
   }
 }
 
+const rowsOf = ({ errors }: Invalid) => errors.filter(({ rest }) => rest === undefined)
+
+const placeOf = (runbook: string, { location: { file, span } }: Invalid["errors"][number]) =>
+  `${fileIn(file, runbook)}, line ${span.start.line}`
+
+const errorLines = (notice: LaunchNotice): ReadonlyArray<string> =>
+  notice._tag === "NotOpened" && notice.reason._tag === "Invalid"
+    ? rowsOf(notice.reason).map(
+        (error) => `${placeOf(notice.runbook ?? "", error)}: ${markedOneLine(error.message)}`,
+      )
+    : []
+
+const seen = (notice: LaunchNotice): ReadonlyArray<string | undefined> => [
+  titleOf(notice),
+  textOf(notice),
+  notice._tag === "NotOpened" ? notice.from : undefined,
+]
+
+const newWords = (last: LaunchNotice, notice: LaunchNotice): string | undefined => {
+  const errors = errorLines(notice)
+  if (errors.join("\n") !== errorLines(last).join("\n") && errors[0] !== undefined)
+    return `${textOf(notice)} ${errors[0]}`
+  const before = seen(last)
+  return seen(notice).some((part, at) => part !== before[at]) ? textOf(notice) : undefined
+}
+
 const tries = (notice: LaunchNotice | null): boolean =>
   notice?._tag === "NotOpened" && notice.retry === "running"
 
@@ -94,7 +120,6 @@ const copied = (from: string | undefined, { errors }: Invalid): string =>
   ].join("\n")
 
 function Errors({ runbook, reason }: { readonly runbook: string; readonly reason: Invalid }) {
-  const rows = reason.errors.filter(({ rest }) => rest === undefined)
   const more = reason.errors.reduce((sum, { rest }) => sum + (rest ?? 0), 0)
   return (
     <>
@@ -103,12 +128,10 @@ function Errors({ runbook, reason }: { readonly runbook: string; readonly reason
         tabIndex={0}
         className="min-h-11 space-y-2 overflow-y-auto rounded-md border border-destructive/30 bg-destructive-muted p-3 text-sm text-destructive select-text"
       >
-        {rows.map(({ location: { file, span }, message }, at) => (
+        {rowsOf(reason).map((error, at) => (
           <li key={at} className="flex gap-3">
-            <span className="shrink-0 font-semibold">
-              {`${fileIn(file, runbook)}, line ${span.start.line}`}
-            </span>
-            <span className="min-w-0 wrap-anywhere">{markedOneLine(message)}</span>
+            <span className="shrink-0 font-semibold">{placeOf(runbook, error)}</span>
+            <span className="min-w-0 wrap-anywhere">{markedOneLine(error.message)}</span>
           </li>
         ))}
       </ul>
@@ -172,8 +195,10 @@ export function CannotOpenDialog({
     setLast(notice)
     // A screen reader reads the text itself as the dialog opens.
     if (!openings.open) setSaid(undefined)
-    else if (!tries(notice) && (tries(last) || last === null || textOf(notice) !== textOf(last)))
-      setSaid({ words: textOf(notice) })
+    else if (!tries(notice)) {
+      const words = last === null || tries(last) ? textOf(notice) : newWords(last, notice)
+      if (words !== undefined) setSaid({ words })
+    }
   }
   useEffect(() => {
     if (!open || footer === null || footer.contains(document.activeElement)) return
