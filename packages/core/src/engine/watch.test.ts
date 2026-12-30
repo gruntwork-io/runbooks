@@ -155,6 +155,10 @@ interface Watching {
   statFails?: FileReadError
   /** When the file at the runbook's path was last changed, in place of the fake's now. */
   mtime?: Date
+  /** Which folder is at the runbook's folder path, in place of the fake's one. */
+  folderIdentity?: string
+  /** The file the runbook's path leads to, in place of itself. */
+  leadsTo?: string
   /** What each watch started from now on fails with. */
   failing?: FileWatchLimitError
   /** What a read of the runbook's text fails with. */
@@ -235,10 +239,24 @@ const withWatch = async <A, E>(
         ? Effect.andThen(Deferred.await(slow.until), inner.readFileBuffer(file))
         : heldAt(file, inner.readFileBuffer(file))
     },
+    canonicalPath: (file) =>
+      Effect.suspend(() =>
+        file === RUNBOOK && watching.leadsTo !== undefined
+          ? Effect.succeed(watching.leadsTo)
+          : inner.canonicalPath(file),
+      ),
     stat: (file) =>
       Effect.suspend(() =>
         file !== RUNBOOK
-          ? inner.stat(file)
+          ? inner
+              .stat(file)
+              .pipe(
+                Effect.map((stat) =>
+                  file === "/rb" && watching.folderIdentity !== undefined
+                    ? { ...stat, identity: Option.some(watching.folderIdentity) }
+                    : stat,
+                ),
+              )
           : watching.statFails !== undefined
             ? Effect.fail(watching.statFails)
             : inner.stat(file).pipe(
@@ -1955,6 +1973,77 @@ describe("a session's watcher", () => {
       }),
     )
     expect(result?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+  })
+
+  describe.each([
+    ["folder is swapped for another", (watched: Watching) => (watched.folderIdentity = "other")],
+    ["link points elsewhere", (watched: Watching) => (watched.leadsTo = "/other/runbook.mdx")],
+  ])("a runbook whose %s", (_, swap) => {
+    const LOOKS_EVERY = 2_000
+    const SWAPPED = `${RUNBOOK_TEXT}\n\nSwapped.`
+    const swappedFor = (rb: Effect.Success<ReturnType<typeof followed>>, watched: Watching) =>
+      Effect.gen(function* () {
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        watched.dead = watched.calls.length
+        yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+        swap(watched)
+      })
+    const onDisk = (rb: Effect.Success<ReturnType<typeof followed>>) =>
+      Effect.gen(function* () {
+        const { runbookOnDisk, trust } = yield* rb.session
+        return { runbookOnDisk, hash: (yield* rb.document).hash, trusted: trust.trusted }
+      })
+
+    it.each(["notice", "runbook", "runbookAndFiles"] as const)(
+      "is noticed with `%s` within 2 seconds, trusted as after a save, and then has its saves seen",
+      async (mode) => {
+        const { result } = await withWatch((watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened(mode)
+            yield* rb.trust
+            yield* swappedFor(rb, watched)
+            yield* rb.write(RUNBOOK, SWAPPED)
+            yield* tick(LOOKS_EVERY)
+            yield* tick(DEBOUNCE)
+            const noticed = yield* onDisk(rb)
+            const script = (yield* rb.block("deploy")).filesOnDisk?.files
+            const ran = ranWith(asTask((yield* rb.run("deploy")).block))
+            yield* rb.write(RUNBOOK, `${SWAPPED}\n\nSaved.`)
+            yield* tick(DEBOUNCE)
+            return { noticed, script, ran, saved: yield* onDisk(rb) }
+          }),
+        )
+        const { noticed, saved } = result
+        expect(noticed.trusted).toBe(true)
+        if (mode === "notice") {
+          expect(noticed.runbookOnDisk?._tag).toBe("Changed")
+          expect(saved.runbookOnDisk).not.toEqual(noticed.runbookOnDisk)
+        } else expect(saved.hash).not.toEqual(noticed.hash)
+        if (mode === "runbookAndFiles")
+          expect(result.ran).toMatchObject({ value: "echo deploy v2\n" })
+        else {
+          expect(result.ran).toMatchObject(AS_OPENED)
+          expect(result.script).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+        }
+      },
+    )
+
+    it("brings no notice when its text is the same, and then has its saves seen", async () => {
+      const { result } = await withWatch((watched) =>
+        Effect.gen(function* () {
+          const rb = yield* opened("notice")
+          yield* swappedFor(rb, watched)
+          yield* tick(LOOKS_EVERY)
+          yield* tick(DEBOUNCE)
+          const same = (yield* rb.session).runbookOnDisk
+          yield* rb.write(RUNBOOK, SWAPPED)
+          yield* tick(DEBOUNCE)
+          return { same, saved: (yield* rb.session).runbookOnDisk?._tag }
+        }),
+      )
+      expect(result).toEqual({ same: undefined, saved: "Changed" })
+    })
   })
 
   describe("a runbook that is missing for a while, and is back", () => {

@@ -10,6 +10,7 @@ import {
   type FileChangeEvent,
   type FileStat,
   FileSystem,
+  type FileSystemShape,
   type WatchEvent,
 } from "../services/FileSystem.ts"
 import type { EventEnvelope, UnknownSequence, UnknownSession, WatchMode } from "./protocol.ts"
@@ -136,6 +137,15 @@ const restUnwatchedMessage = (
 export const reloadsRunbook = (mode: WatchMode): boolean =>
   mode === "runbook" || mode === "runbookAndFiles"
 
+/** Which folder the runbook is in and which file its path leads to, or none when that can't be told. A save changes neither. */
+const placeOf = (fs: FileSystemShape, runbook: string) =>
+  Effect.option(
+    Effect.map(
+      Effect.all([fs.stat(path.dirname(runbook)), fs.canonicalPath(runbook)]),
+      ([folder, file]) => JSON.stringify([Option.getOrNull(folder.identity), file]),
+    ),
+  )
+
 export const watchSession = (
   mode: Exclude<WatchMode, "off">,
   watched: Watched,
@@ -173,6 +183,15 @@ export const watchSession = (
       Effect.tap((gone) =>
         Effect.sync(() => {
           if (gone) lost = true
+        }),
+      ),
+    )
+    let place: string | undefined
+    const moved = Effect.suspend(() => placeOf(fs, watched.runbook)).pipe(
+      Effect.map(
+        Option.map((now) => {
+          if (place !== undefined && now !== place) lost = true
+          place = now
         }),
       ),
     )
@@ -301,7 +320,7 @@ export const watchSession = (
         ),
         Stream.map((wasMissing) => ({ _tag: "look", wasMissing }) as const),
       )
-      const isBack = Effect.map(missing, (gone) => {
+      const isBack = Effect.map(Effect.andThen(moved, missing), (gone) => {
         if (gone ? !watched.isGone() : unread || (!reloads && watched.refusedUnread()))
           lookUnlessLooking()
         return !gone && (lost || watched.isGone() || watched.refusedAsMissing())
