@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { createPortal } from "react-dom"
 import { useCopyToClipboard } from "./clipboard.ts"
 import { cn } from "./cn.ts"
 import { ignoreHeldKey } from "./held-key.ts"
@@ -205,15 +206,20 @@ export function CopyPath({
           <Icon aria-hidden className={iconClassName} />
         )}
       </button>
-      {menu === undefined ? null : (
-        <PathMenu
-          place={menu}
-          openers={() => (button.current === null ? [] : openersOf(button.current))}
-          onAsWritten={copyAsWritten}
-          onForShell={copyForShell}
-          onClose={close}
-        />
-      )}
+      {menu === undefined
+        ? null
+        : createPortal(
+            <div onKeyDown={({ key }) => key === "Tab" && button.current?.focus()}>
+              <PathMenu
+                place={menu}
+                openers={() => (button.current === null ? [] : openersOf(button.current))}
+                onAsWritten={copyAsWritten}
+                onForShell={copyForShell}
+                onClose={close}
+              />
+            </div>,
+            document.body,
+          )}
       {result === undefined ? null : copied ? (
         <span role="status" className="sr-only">
           Copied

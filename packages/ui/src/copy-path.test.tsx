@@ -168,6 +168,25 @@ describe("the kit's path copier", () => {
     expect(written).toEqual([])
   })
 
+  it("draws the menu in the page's body, so that a transform around the button doesn't move it", () => {
+    render(
+      <div style={{ transform: "translate(0)" }}>
+        <CopyPath path="/work/x" shown="/work/x" />
+      </div>,
+    )
+    fireEvent.contextMenu(button())
+    expect(screen.getByRole("menu").parentElement?.parentElement === document.body).toBe(true)
+  })
+
+  it("gives the focus back to the button on Tab, and lets Tab go on from there", () => {
+    draw()
+    fireEvent.contextMenu(button())
+    const tab = fireEvent.keyDown(screen.getByRole("menu"), { key: "Tab" })
+    expect(screen.queryByRole("menu")).toBeNull()
+    expect(document.activeElement === button()).toBe(true)
+    expect(tab).toBe(true)
+  })
+
   it("keeps the menu open on a press inside it", () => {
     draw()
     fireEvent.contextMenu(button())
