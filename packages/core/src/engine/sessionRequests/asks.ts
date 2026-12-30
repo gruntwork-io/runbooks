@@ -4,6 +4,7 @@ import { CredentialAction, targetText } from "../../credential/lifecycle.ts"
 import type { Identity } from "../../credential/provider.ts"
 import type { ShownState } from "../../credential/shownState.ts"
 import { shownQuestion } from "../blockWords.ts"
+import type { Credentials } from "../credentials.ts"
 import { repositoryPathOf } from "../nodeReads.ts"
 import {
   type Approval,
@@ -146,6 +147,14 @@ function targetOf(
     }
   }
 }
+
+export const cardTarget = (
+  { shown, shownAction }: Pick<Credentials, "shown" | "shownAction">,
+  { slot, asked }: Pick<Pending, "slot" | "asked">,
+): { readonly target?: ApprovalTarget } =>
+  asked._tag === "act"
+    ? targetOf(shownAction(slot.index, asked.action), shown(slot.index, asked.state))
+    : {}
 
 interface AsksHost
   extends
@@ -351,9 +360,7 @@ export const makeAsks = (host: AsksHost): Asks => {
           ...(choice?.does === undefined
             ? {}
             : { answer: { choice: choice.key, does: choice.does } }),
-          ...(asked._tag === "act"
-            ? targetOf(asked.action, credentials.shown(slot.index, asked.state))
-            : {}),
+          ...cardTarget(credentials, { slot, asked }),
           ...(nextFilesVersion === undefined ? {} : { nextFilesVersion }),
         }
         blockRecord.request = {

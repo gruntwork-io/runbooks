@@ -188,6 +188,12 @@ const PATTERN_SHAPES: ReadonlyArray<Hidden> = [
     `https://oauth2:${PLAIN_TOKEN}@gitlab.com/o/r.git`,
   ),
   inSentence(
+    "gitAsksPassword",
+    "the user name git asks a password for",
+    PLAIN_TOKEN,
+    `fatal: could not read Password for 'https://${PLAIN_TOKEN}@example.com': terminal prompts disabled`,
+  ),
+  inSentence(
     "userinfoZeroWidth",
     "the password in a URL's userinfo, split by a zero-width space",
     PLAIN_TOKEN,
@@ -388,7 +394,15 @@ export const SCRUBBERS = {
   redactSecrets: {
     label: "redactSecrets",
     file: "packages/core/src/domain/vcs/redact.ts",
-    cases: HIDDEN,
+    cases: [
+      ...HIDDEN,
+      inSentence(
+        "remoteLines",
+        "wrapped over two remote: lines",
+        PLAIN_TOKEN,
+        splitBy(PLAIN_TOKEN, "        \nremote: "),
+      ),
+    ],
     splits: true,
     fix: (how) => `make redactSecrets redact a value that is ${how}`,
   },
@@ -462,7 +476,7 @@ const REDACT_SECRETS_WHITESPACE: ReadonlyArray<number> = [
   0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f, 0x205f, 0x3000,
 ]
 const URL_USER_NOT_COVERED =
-  "not covered yet: a token in a URL's user name, with no password or an empty one, is not found, and the pattern for a URL's password needs user:password@"
+  "not covered yet: a token in a URL's user name, with no password or an empty one, is not found outside git's own question for its password, and the pattern for a URL's password needs user:password@"
 const EXACT_MATCH_ONLY = "exact match only: a template's error quotes the value as it was given"
 
 /** The cases in which a scrubber is known to let a run of a token through. */

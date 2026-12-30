@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Redacted, Ref, Result, Stream } from "effect"
+import { Clock, Effect, Option, Predicate, Queue, Redacted, Ref, Result, Stream } from "effect"
 import {
   type BlockId,
   type GitCredentialRef,
@@ -33,6 +33,7 @@ import {
   isNoCheckout,
   isNoOrigin,
   isNoRepository,
+  isRemoteLine,
   lastLineOf,
   reasonLinesOf,
 } from "@runbooks/core/domain/git/failure"
@@ -64,7 +65,7 @@ import {
   stripUrlCredentials,
 } from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
-import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
+import { endsInPartOf, redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import {
   MAX_SHELL_WORD,
   namedWord,
@@ -81,6 +82,7 @@ import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import {
   collectOutput,
   linesCut,
+  type CutLine,
   quoteLines,
   wholeLines,
 } from "@runbooks/core/services/ProcessSpawner"
@@ -165,11 +167,62 @@ const whyGitSaid = (stderr: string): string =>
     .map((line) => quoted(line, undefined))
     .join("\n")
 
+const HELD_MILLIS = 1_000
+
+/** A `remote:` line that ends in the start of a held token waits a second for the next, which may hold its rest. */
+const hidden = <E, R>(
+  output: Stream.Stream<CutLine, E, R>,
+  secrets: ReadonlyArray<string>,
+): Stream.Stream<CutLine, E, R> => {
+  const shown = (said: CutLine): ReadonlyArray<CutLine> =>
+    redactSecrets(said.line, secrets)
+      .split("\n")
+      .map((line, at, all) => ({ ...said, line, cut: at === all.length - 1 ? said.cut : 0 }))
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      const printed = yield* Stream.toQueue(output, { capacity: 64 })
+      let waiting: { readonly said: CutLine; readonly until: number } | undefined
+      const held = () => (waiting === undefined ? [] : shown(waiting.said))
+      const step = Effect.gen(function* () {
+        const take = Queue.take(printed)
+        const next =
+          waiting === undefined
+            ? yield* Effect.asSome(take)
+            : yield* Effect.timeoutOption(take, waiting.until - (yield* Clock.currentTimeMillis))
+        if (Option.isNone(next)) {
+          const late = held()
+          waiting = undefined
+          return late
+        }
+        const remote = next.value.source === "stderr" && isRemoteLine(next.value.line)
+        const joined = remote ? waiting : undefined
+        const said =
+          joined === undefined
+            ? next.value
+            : { ...next.value, line: `${joined.said.line}\n${next.value.line}` }
+        const before = joined === undefined ? held() : []
+        const waits =
+          remote &&
+          said.cut === 0 &&
+          said.line.length < LIMITS.maxLogLineLength &&
+          endsInPartOf(secrets, said.line)
+        const until = waiting?.until ?? (yield* Clock.currentTimeMillis) + HELD_MILLIS
+        waiting = waits ? { said, until } : undefined
+        return waits ? before : [...before, ...shown(said)]
+      })
+      return Stream.fromEffectRepeat(step).pipe(
+        Stream.flattenIterable,
+        Stream.concat(Stream.suspend(() => Stream.fromIterable(held()))),
+      )
+    }),
+  )
+}
+
 const gitStep = (
   args: ReadonlyArray<string>,
   env: GitEnvironment,
   what: string,
-  unsecret: (text: string) => string,
+  secrets: ReadonlyArray<string>,
   hint: (failure: GitFailure) => string = () => "",
   refusal: (failure: GitFailure) => AccessRefusal | undefined = () => undefined,
   cwd?: string,
@@ -187,8 +240,9 @@ const gitStep = (
               : failed(`Runbooks could not start git to ${what}. Install Git and try again.`),
           ),
         )
-      const lines = Stream.mapEffect(linesCut(running.output, LIMITS.maxLogLineLength), (cut) => {
-        const line = unsecret(cut.line)
+      const cutLines = linesCut(running.output, LIMITS.maxLogLineLength)
+      const lines = Stream.mapEffect(hidden(cutLines, secrets), (cut) => {
+        const { line } = cut
         return Effect.as(
           cut.source === "stderr" && line.trim() !== ""
             ? Ref.update(recent, (seen) => [...seen.slice(1 - HINT_LINES), line.trim()])
@@ -917,7 +971,7 @@ const clone = (
                   has
                     ? inClone(
                         "check out the repository",
-                        gitStep(step.args, env, "check out the repository", unsecret),
+                        gitStep(step.args, env, "check out the repository", heldTokens(input)),
                       )
                     : Stream.empty,
                 ),
@@ -926,7 +980,7 @@ const clone = (
               step.args,
               env,
               what,
-              unsecret,
+              heldTokens(input),
               adopted === undefined
                 ? (failure) =>
                     hostKeyHint(url)(failure) + signInHint(url, input.gitCredential)(failure)
@@ -956,7 +1010,7 @@ const clone = (
                     ["-C", folder, "remote", "set-url", "--", "origin", adopted.origin.url],
                     env,
                     "point the clone's origin",
-                    unsecret,
+                    heldTokens(input),
                   ),
                 ),
               ),

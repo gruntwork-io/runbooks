@@ -101,7 +101,7 @@ export interface RequestsHost
   readonly runAt: (index: number) => Run | undefined
   readonly credentials: Pick<
     Credentials,
-    "stateOf" | "shown" | "refusal" | "act" | "recheck" | "waitingFor"
+    "stateOf" | "shown" | "shownAction" | "refusal" | "act" | "recheck" | "waitingFor"
   >
   readonly startingOver: ReadonlySet<BlockId>
   readonly changed: PubSub.PubSub<void>

@@ -5503,6 +5503,35 @@ describe("resuming a credential", () => {
     expect(detectedIn(calls)).toEqual([["values"], ["env"]])
   })
 
+  it.each([
+    ["someone else's", { ...WHO, principal: "arn:cloud::111:role/Other" }, "SignedOut"],
+    ["the same person's", WHO, "Ready"],
+  ] as const)(
+    "takes up a saved login it cannot check only when its values find the same person: %s",
+    async (_case, identity, ends) => {
+      const on = machine(PINNED)
+      await start(on, signedIn, { providers: { cloud: inEnvironment } })
+      const calls: ProviderCall[] = []
+      const state = await start(
+        on,
+        Effect.flatMap(open, (rb) =>
+          Effect.race(rb.until("cloud", "Ready"), rb.until("cloud", "SignedOut")),
+        ),
+        {
+          providers: {
+            cloud: (): ScriptedProvider => ({
+              ...cloud((source) => source.kind === "values", identity)(),
+              env: Effect.fail(new CredentialError({ kind: "network", message: "Offline." })),
+            }),
+          },
+          calls,
+        },
+      )
+      expect(state._tag).toBe(ends)
+      expect(detectedIn(calls)).toEqual(ends === "Ready" ? [["values"]] : [["values"], ["env"]])
+    },
+  )
+
   it("gives the first run after such a resume the login it had, and the block stays Ready", async () => {
     const on = machine(`${PINNED}\n\n<Echo id="echo" envFrom={["cloud"]} />`)
     await start(on, signedIn, { providers: { cloud: inEnvironment } })

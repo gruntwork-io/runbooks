@@ -40,8 +40,8 @@ const ALWAYS: ReadonlyArray<CredentialStateTag> = [
 const WALKS: ReadonlyArray<Walk> = [
   {
     of: "a block that starts over",
-    lets: { inOrder: "all", startsOver: true, losesLogin: true, actions: 1 },
-    states: 500,
+    lets: { inOrder: "all", startsOver: true, losesLogin: true, actions: 1, findsOthers: true },
+    states: 1_000,
     reaches: [...ALWAYS, "ChoosingTarget"],
   },
   {
