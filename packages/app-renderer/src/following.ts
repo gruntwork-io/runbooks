@@ -102,8 +102,14 @@ export const lineOfEntry = (entered: Entered): string | undefined => {
   return lines.length === 0 ? undefined : lines.join(" ")
 }
 
-/** What a view asks the engine, but for values, which are entered. */
-type Command = Exclude<ViewRequest, { readonly _tag: "SetValues" }>
+type EnteredValues = Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"]
+
+export type Asking =
+  | Exclude<ViewRequest, { readonly _tag: "RunBlock" }>
+  | (Extract<ViewRequest, { readonly _tag: "RunBlock" }> & { readonly values?: EnteredValues })
+
+/** What a view asks the engine, but for values alone, which are entered. */
+type Command = Exclude<Asking, { readonly _tag: "SetValues" }>
 
 export interface Following {
   readonly live: LiveStore
@@ -117,7 +123,8 @@ export interface Following {
   readonly pressed: PressedStore
   readonly act: (
     block: BlockView["block"],
-    request: ViewRequest,
+    request: Asking,
+    rejected?: (lines: Refused) => void,
   ) => Effect.Effect<string | undefined>
   readonly enter: (
     block: BlockView["block"],
@@ -435,9 +442,12 @@ export function followingOf(
     notKept,
     sessionFolder,
     pressed,
-    act: (block, request) => {
+    act: (block, request, rejected) => {
       if (request._tag === "SetValues")
         return Effect.map(enter(block, request.values, request.parts), lineOfEntry)
+      const values = request._tag === "RunBlock" ? request.values : undefined
+      const long = values === undefined ? undefined : tooLongToEnter(values)
+      if (long !== undefined) return Effect.succeed(long)
       const kind = kindOf(request, classOf(block))
       const sent = inOrder(
         block,
@@ -451,8 +461,10 @@ export function followingOf(
             kind === "submit" ? "submit" : "run",
             order,
             blocksNow,
+            rejected,
           ),
         kind === "run" || kind === "submit" ? (line) => line : undefined,
+        values !== undefined,
       )
       const runs =
         (request._tag === "RunBlock" && kind !== "submit") || request._tag === "AcceptNextFiles"
@@ -660,6 +672,9 @@ function waitOf(
   }
 }
 
+const stricter = (one: ReturnType<typeof waitOf>, other: ReturnType<typeof waitOf>) =>
+  one === "answered" || other === undefined ? one : other
+
 interface OpenRequest {
   readonly block: BlockId | undefined
   readonly kind: RequestKind
@@ -719,6 +734,7 @@ function makeRequestOrder(held: ReturnType<typeof makePressed>["held"]) {
     kind: RequestKind,
     request: (order: Order) => Effect.Effect<A, E>,
     dropped?: (line: string | undefined) => A,
+    enters = false,
   ): Effect.Effect<A, E> =>
     Effect.suspend(() => {
       const runs = kind === "run" || kind === "submit"
@@ -728,7 +744,9 @@ function makeRequestOrder(held: ReturnType<typeof makePressed>["held"]) {
       const waits: Array<Deferred.Deferred<void>> = []
       const signIns = new Set<BlockId>()
       for (const before of open) {
-        const until = waitOf(before.kind, kind, before.block === block)
+        const same = before.block === block
+        const asKind = waitOf(before.kind, kind, same)
+        const until = enters ? stricter(waitOf(before.kind, "entry", same), asKind) : asKind
         if (until === undefined || Deferred.isDoneUnsafe(before[until])) continue
         waits.push(before[until])
         if (before.kind === "signIn" && before.block !== undefined) signIns.add(before.block)
@@ -848,6 +866,7 @@ const ask = (
   subject: Subject,
   order: Order,
   blocks: () => ReadonlyArray<DocumentBlock>,
+  rejected?: (lines: Refused) => void,
 ): Effect.Effect<string | undefined> => {
   const asked = (() => {
     switch (request._tag) {
@@ -859,6 +878,7 @@ const ask = (
             block,
             ...(order.name === undefined ? {} : { submit: order.name }),
             ...followsOf(order),
+            ...(request.values === undefined ? {} : { values: request.values }),
             ...(reply === undefined
               ? {}
               : { answer: { choice: reply.choice, subject: reply.subject } }),
@@ -870,9 +890,11 @@ const ask = (
               : { nextFilesVersion: request.nextFilesVersion }),
           }),
           (result) =>
-            saying(result, order, subject, () =>
-              ran(result, reply !== undefined, subject, blocks()),
-            ),
+            saying(result, order, subject, () => {
+              if (result._tag === "Refused" && result.reason._tag === "ValuesRejected")
+                rejected?.(linesByField(Object.entries(result.reason.rejected)))
+              return ran(result, reply !== undefined, subject, blocks())
+            }),
         )
       }
       case "CancelBlock":
@@ -925,7 +947,7 @@ const enterValues = (
   engine: EngineClient,
   session: SessionId,
   block: BlockId,
-  values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"],
+  values: EnteredValues,
   parts: Extract<ViewRequest, { readonly _tag: "SetValues" }>["parts"],
 ): Effect.Effect<Entered> =>
   answered(
@@ -1022,6 +1044,8 @@ function refused(
       return "It didn't run: it was hidden by then."
     case "NextRunChanged":
       return "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again."
+    case "ValuesRejected":
+      return undefined
     case "ValueChanged":
       return `${DIDNT[subject]}: a value it uses changed while it was waiting. Check the values, then try again.`
     case "QuestionGone":
