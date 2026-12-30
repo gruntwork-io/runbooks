@@ -236,6 +236,8 @@ Runbooks keeps what it writes for a block inside the folder it writes in, and ou
 | A file a script leaves in `$GENERATED_FILES` | One whose place in the generated folder leads outside it, or into a `.git` folder. The run fails. |
 | A change a `<GitPullRequest>` would commit | A file in a `.git` folder, or a symbolic link into one. The block fails before it commits. |
 
+On every system, a `<TemplateInline>`'s `outputPath`, a name a `<Template>` renders and a `<GitClone>`'s `prefilledLocalPath` or `prefilledRepoDir` are refused too when Windows reads a name in them as something else: one with a colon, one that ends in a dot or a space, or a device's name, such as `nul`.
+
 Runbooks reads a `.git` part as git does on any system: in any case, so `.GIT` counts too, and in the other spellings some file systems read as `.git`, such as Windows' `git~1`. It also follows the symbolic links in the path, so a link a cloned repository holds into its own `.git` is refused too.
 
 A script can still write anywhere your user can. Runbooks checks only what it writes itself: the files it copies from `$GENERATED_FILES`, a template's files, and a pull request's commit.

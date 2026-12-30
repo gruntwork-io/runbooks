@@ -5,6 +5,16 @@ export const pathParts = (written: string): ReadonlyArray<string> => written.spl
 
 export const goesUp = (part: string): boolean => /^[. ]*\.\.[. ]*$/.test(part)
 
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|(?:com|lpt)[1-9\u00b9\u00b2\u00b3]) *(?:\.|$)/i
+
+export const windowsNameProblem = (part: string): string | undefined => {
+  if (part === "" || part === "." || part === "..") return undefined
+  if (part.includes(":")) return "has a colon"
+  if (part.endsWith(".")) return "ends in a dot"
+  if (part.endsWith(" ")) return "ends in a space"
+  return WINDOWS_DEVICE.test(part) ? "is the name of a device on Windows" : undefined
+}
+
 export const isAbsoluteAnywhere = (written: string): boolean =>
   /^[/\\]/.test(written) || /^[A-Za-z]:/.test(written)
 

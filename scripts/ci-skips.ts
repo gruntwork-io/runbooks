@@ -24,6 +24,16 @@ export const SKIPPED_ON_LINUX: ReadonlyArray<Skip> = [
     why: ON_WINDOWS,
   },
   {
+    file: "packages/cli/src/windowsPrograms.test.ts",
+    title: "a pwsh script",
+    why: ON_WINDOWS,
+  },
+  {
+    file: "packages/cli/src/windowsPrograms.test.ts",
+    title: "the bash on PATH",
+    why: ON_WINDOWS,
+  },
+  {
     file: "e2e/command.spec.ts",
     title:
       "runs a script under the bash on PATH on Windows, not a bash.exe in the folder it runs in",

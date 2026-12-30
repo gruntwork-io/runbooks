@@ -4540,6 +4540,62 @@ describe("a sign-in no block names", () => {
   })
 })
 
+const inProp = (text: string) => `<Script id="a" command={${JSON.stringify(text)}} />`
+const fileOf = (text: string) =>
+  new Map<RunbookPath, FileFact>([
+    [
+      toPath("run.sh"),
+      {
+        _tag: "Found",
+        hash: toHash(`sha256:${"0".repeat(64)}`),
+        texts: [
+          {
+            path: "run.sh",
+            text,
+            bytes: new TextEncoder().encode(text),
+            mode: PermissionBits.make(0o755),
+          },
+        ],
+      },
+    ],
+  ])
+
+describe("a script that asks for a PowerShell Runbooks doesn't run", () => {
+  const refusals = (source: string, files?: ReadonlyMap<RunbookPath, FileFact>) => {
+    const result = parseRunbook(
+      source,
+      SCOPED,
+      { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+      files,
+    )
+    const found =
+      result._tag === "Invalid"
+        ? result.errors
+        : result.document.blocks.flatMap((node) =>
+            node._tag === "Misconfigured" ? node.errors : [],
+          )
+    return found.map(({ code, location }) => [code, location.prop, location.file])
+  }
+  const reading = (text: string) => [
+    refusals(inProp(text)),
+    refusals('<Script id="a" path="run.sh" />', fileOf(text)),
+  ]
+
+  it.each(["#!/usr/bin/env powershell\nGet-Date", "#!/usr/bin/env -S pwsh -c Get-Date\nGet-Date"])(
+    "is a configuration error for %j, in a prop and in a file",
+    (text) => {
+      expect(reading(text)).toEqual([
+        [["badProp", "command", "demo/runbook.mdx"]],
+        [["badProp", "path", "demo/run.sh"]],
+      ])
+    },
+  )
+
+  it("is no error for a pwsh script, in a prop or in a file", () => {
+    expect(reading("#!/usr/bin/env pwsh\nGet-Date")).toEqual([[], []])
+  })
+})
+
 describe("a script that reads $REPO_FILES and names no repository", () => {
   const unnamed = (source: string, files?: ReadonlyMap<RunbookPath, FileFact>) => {
     const result = parseRunbook(
@@ -4552,25 +4608,6 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
     return warnings.filter(({ code }) => code === "unnamedRepository")
   }
   const CLONE = '<Clone id="c" url="https://example.com/r.git" />'
-  const inProp = (text: string) => `<Script id="a" command={${JSON.stringify(text)}} />`
-  const fileOf = (text: string) =>
-    new Map<RunbookPath, FileFact>([
-      [
-        toPath("run.sh"),
-        {
-          _tag: "Found",
-          hash: toHash(`sha256:${"0".repeat(64)}`),
-          texts: [
-            {
-              path: "run.sh",
-              text,
-              bytes: new TextEncoder().encode(text),
-              mode: PermissionBits.make(0o755),
-            },
-          ],
-        },
-      ],
-    ])
   const reading = (text: string) => [
     unnamed(`${CLONE}\n\n${inProp(text)}`).length,
     unnamed(`${CLONE}\n\n<Script id="a" path="run.sh" />`, fileOf(text)).length,

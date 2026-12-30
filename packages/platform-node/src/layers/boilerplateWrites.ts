@@ -19,6 +19,7 @@ import {
 } from "@runbooks/core/domain/boilerplate/nameLookups"
 import { redactedUrl } from "@runbooks/core/domain/boilerplate/redactedUrl"
 import { OutputFolderNotEmptyError, RenderError } from "@runbooks/core/errors"
+import { pathParts, windowsNameProblem } from "@runbooks/core/relative-path"
 import type { FileSystemShape } from "@runbooks/core/services/FileSystem"
 
 const MAX_ENTRIES = 10_000
@@ -40,6 +41,7 @@ interface Scope {
   readonly outputFolder: string
   readonly given: Values
   readonly declared: ReadonlyArray<Variable>
+  readonly mayBeLeftOut: boolean
 }
 
 function textAt(values: Values, code: string): string | undefined {
@@ -87,6 +89,11 @@ function isLocal(url: string, templateFolder: string): boolean {
 }
 
 const refused = (message: string) => new RenderError({ message })
+
+const problemIn = (place: string): string | undefined =>
+  pathParts(place)
+    .map((part) => windowsNameProblem(part))
+    .find((found) => found !== undefined)
 
 function variablesOf(
   list: ReadonlyArray<BoilerplateVariable> | null | undefined,
@@ -145,11 +152,11 @@ export const checkWrites = (
   let templates = 0
   let entries = 0
 
-  const templated = new Map<string, ReadonlyArray<string>>()
+  const listed = new Map<string, ReadonlyArray<string>>()
 
   const namesIn = (folder: string): Effect.Effect<ReadonlyArray<string>, RenderError> =>
     Effect.gen(function* () {
-      const known = templated.get(folder)
+      const known = listed.get(folder)
       if (known !== undefined) return known
       const names: string[] = []
       yield* fs.walk(folder).pipe(
@@ -162,11 +169,11 @@ export const checkWrites = (
                 ),
               )
             : Effect.sync(() => {
-                if (holdsAction(entry.relativePath)) names.push(entry.relativePath)
+                names.push(entry.relativePath)
               }),
         ),
       )
-      templated.set(folder, names)
+      listed.set(folder, names)
       return names
     })
 
@@ -174,6 +181,7 @@ export const checkWrites = (
     scope: Scope,
     values: Values,
     skipped: ReadonlyArray<string>,
+    mayBeLeftOut: boolean,
   ): Effect.Effect<void, RenderError> =>
     Effect.gen(function* () {
       for (const written of yield* namesIn(scope.templateFolder)) {
@@ -189,11 +197,17 @@ export const checkWrites = (
             `${of} is one Runbooks cannot check before rendering. A file's or folder's name may use only a value by name whose text Runbooks knows before rendering, such as ${examples}, with no trim marker: not one with no default, one a dependency's var_files may set, or one its type converts from text.`,
           )
         }
-        if (path.isAbsolute(name))
+        const filled = holdsAction(written)
+        if (filled && path.isAbsolute(name))
           return yield* refused(
             `${of} is filled in to an absolute path. A file's or folder's name must stay inside the output folder.`,
           )
-        if (!(yield* fs.isContainedInReal(path.join(scope.outputFolder, name), root)))
+        const problem = problemIn(name)
+        if (problem !== undefined && !mayBeLeftOut)
+          return yield* refused(
+            `${of} gives a file or folder a name that ${problem}, so Windows reads it as something else.`,
+          )
+        if (filled && !(yield* fs.isContainedInReal(path.join(scope.outputFolder, name), root)))
           return yield* refused(
             `${of} is filled in to a path outside the output folder ${root}. A file's or folder's name must stay inside it.`,
           )
@@ -224,13 +238,20 @@ export const checkWrites = (
       const own = variablesOf(fields.variables)
       const values =
         scope.given === undefined ? undefined : valuesOf(scope.given, [...scope.declared, ...own])
-      yield* checkNames(scope, values, skippedFolders(fields.skip_files))
+      const skips = (fields.skip_files ?? []).length > 0
+      yield* checkNames(
+        scope,
+        values,
+        skippedFolders(fields.skip_files),
+        scope.mayBeLeftOut || skips,
+      )
 
       for (const dependency of fields.dependencies ?? []) {
         const of = `The dependency "${dependency.name}" in ${config}`
         const url = dependency["template-url"]
         const folder = dependency["output-folder"]
         const declared = variablesOf(dependency.variables)
+        const mayBeLeftOut = scope.mayBeLeftOut || (dependency.skip ?? "") !== ""
         const items = itemsOf(dependency, values)
         if (typeof items === "string") return yield* refused(`${of}: ${items}.`)
 
@@ -258,6 +279,11 @@ export const checkWrites = (
           if (!(yield* fs.isContainedInReal(written, root)))
             return yield* refused(
               `${of} writes to "${folder}", outside the output folder ${root}. A dependency's output-folder must stay inside it.`,
+            )
+          const problem = problemIn(path.relative(root, written))
+          if (problem !== undefined && !mayBeLeftOut)
+            return yield* refused(
+              `${of} writes to "${folder}", where a folder's name ${problem}, so Windows reads it as something else.`,
             )
 
           const from = filledName(url, fills)
@@ -292,6 +318,7 @@ export const checkWrites = (
                     ? undefined
                     : inherited(values, dependency.name, each),
               declared,
+              mayBeLeftOut,
             },
             depth + 1,
           )
@@ -307,6 +334,7 @@ export const checkWrites = (
         outputFolder: root,
         given: variables,
         declared: [],
+        mayBeLeftOut: false,
       },
       0,
     ),
