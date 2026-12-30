@@ -10,6 +10,7 @@ import {
   test,
   trust,
 } from "./fixtures.ts"
+import { runInMain } from "./main-process.ts"
 
 interface Written {
   readonly folder: string
@@ -141,4 +142,32 @@ test("a double click on the trust button presses nothing in the runbook it trust
   const { page } = await opened(launch, runbook, false)
   const yes = page.getByRole("button", { name: "I trust this runbook" })
   await pressesNothing(page, runbook, await middleOf(yes), "one", () => expect(yes).toHaveCount(0))
+})
+
+test("a double click on Find's close presses nothing in the page that moves up", async ({
+  launch,
+}, testInfo) => {
+  const runbook = written(testInfo)
+  const { app, page } = await opened(launch, runbook, true)
+  await runInMain(
+    app,
+    ({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(id)!.click(),
+    "find",
+  )
+  const close = page.getByRole("button", { name: "Close find bar" })
+  await pressesNothing(page, runbook, await middleOf(close), "one", () =>
+    expect(close).toHaveCount(0),
+  )
+})
+
+test("a double click on Hide files presses nothing in the runbook that widens", async ({
+  launch,
+}, testInfo) => {
+  const runbook = written(testInfo)
+  const { app, page } = await opened(launch, runbook, true)
+  await sizeWindow(app, page, 1300, 720)
+  await page.getByRole("button", { name: "Show files" }).click()
+  const files = page.getByRole("complementary", { name: "Files" })
+  const hide = files.getByRole("button", { name: "Hide files" })
+  await pressesNothing(page, runbook, await middleOf(hide), "one", () => expect(hide).toBeHidden())
 })

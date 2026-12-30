@@ -1143,7 +1143,7 @@ const opened = task({
 
 describe("Git Push, which enters its values and then runs", () => {
   const push = async (
-    button_: string,
+    button_: string | undefined,
     options: Omit<Options, "views" | "blocks"> & { readonly view?: Raw } = {},
   ) => {
     const { view = opened, ...rest } = options
@@ -1155,8 +1155,10 @@ describe("Git Push, which enters its values and then runs", () => {
     const state = { _tag: "State", state: "open", branchLocal: true }
     await turns()
     await engine.answer("Lookup", state)
-    await press(button_)
-    if (engine.holds("Lookup")) await engine.answer("Lookup", state)
+    if (button_ !== undefined) {
+      await press(button_)
+      if (engine.holds("Lookup")) await engine.answer("Lookup", state)
+    }
     const sent = () =>
       ["SetValues", "RunBlock", "ResetBlock"].flatMap((tag) => engine.asked(tag).map(() => tag))
     return { engine, sent }
@@ -1234,5 +1236,22 @@ describe("Git Push, which enters its values and then runs", () => {
     await turns()
     expect(engine.holds("Lookup")).toBe(false)
     expect(sent()).toEqual(["RunBlock"])
+  })
+
+  it("asks for no other PR on the second press of a double click on Git Push, once it was merged", async () => {
+    const { engine, sent } = await push(undefined)
+    const clickOf = async (name: string, detail: number) => {
+      const target = button(name)
+      fireEvent.mouseDown(target, { detail })
+      fireEvent.mouseUp(target, { detail })
+      fireEvent.click(target, { detail })
+      await turns()
+    }
+    await clickOf("Git Push", 1)
+    await engine.answer("Lookup", { _tag: "State", state: "merged", branchLocal: true })
+    await clickOf("Create another PR", 2)
+    expect(sent()).toEqual([])
+    await clickOf("Create another PR", 1)
+    expect(sent()).toEqual(["SetValues", "ResetBlock"])
   })
 })
