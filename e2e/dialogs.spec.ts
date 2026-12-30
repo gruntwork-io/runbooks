@@ -15,6 +15,7 @@ import {
   trust,
   zoomTo200,
 } from "./fixtures.ts"
+import { resizeMainWindow } from "./main-process.ts"
 
 const TLS = path.resolve(import.meta.dirname, "..", "testdata/test-fixtures/tls")
 const GAP = 16
@@ -235,6 +236,50 @@ test.describe("a dialog taller than the window", () => {
       ratio: 1,
     })
     await scrollToItsEnd(dialog)
+  })
+
+  test("keeps the focused button in view as it gets smaller, and leaves a person who scrolled away where they are", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch(ACCESS_ON)
+    await sizeWindow(app, page, 1024, 600)
+    const dialog = await openAgentAccess(page)
+    const copy = dialog.getByRole("button", { name: "Copy Claude Code command" })
+    await copy.focus()
+    await expect(copy).toBeInViewport({ ratio: 1 })
+    await zoomTo200(app, page)
+    await expectToFill(page, dialog)
+    await expect(copy).toBeInViewport({ ratio: 1 })
+
+    const resizeTo = async (height: number) => {
+      await resizeMainWindow(app, 1280, height)
+      await expect
+        .poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight]))
+        .toEqual([640, height / 2])
+      await expectToFill(page, dialog)
+      await page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => done()))
+          }),
+      )
+    }
+    await resizeTo(700)
+    const box = bodyOf(dialog)
+    await box.hover()
+    await page.mouse.wheel(0, 3000)
+    await expect
+      .poll(() =>
+        box.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight),
+      )
+      .toBeLessThanOrEqual(1)
+    await expect(copy).not.toBeInViewport()
+    const place = await box.evaluate((element) => element.scrollTop)
+
+    await resizeTo(600)
+    await expect(copy).toBeFocused()
+    await expect(copy).not.toBeInViewport()
+    expect(await box.evaluate((element) => element.scrollTop)).toBe(place)
   })
 
   test("takes the focus and Tab as before, scrolls from the keyboard, and clips neither a focus ring nor what floats over it", async ({
