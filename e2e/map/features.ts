@@ -34,7 +34,7 @@ export const FEATURES = {
         "menu: Open Runbook…",
       ],
       docs: ["authoring/opening-runbooks.mdx"],
-      commands: ["LaunchRunbook", "SendAppCommand", "WatchAppCommands"],
+      commands: ["LaunchRunbook", "CheckLaunch", "SendAppCommand", "WatchAppCommands"],
     },
     "open-from-terminal": {
       is: "Open a runbook with `runbooks open`",

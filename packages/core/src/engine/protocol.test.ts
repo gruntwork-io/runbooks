@@ -196,6 +196,7 @@ const Handlers = EngineProtocol.toLayer({
   RenameSession: unused,
   ListSavedSessions: unused,
   LaunchRunbook: unused,
+  CheckLaunch: unused,
   GetSessionFolder: unused,
   OpenSessionFolder: unused,
   ShowRunbookFile: unused,
@@ -3188,6 +3189,7 @@ describe("engine protocol", () => {
       expect(Schema.decodeUnknownSync(answered)(wire)).toEqual(answer)
     }
     expect(PERSON_ONLY).toContain("LaunchRunbook")
+    expect(PERSON_ONLY).toContain("CheckLaunch")
   })
 
   it("carries a remote source to open, of at most maxRemoteSourceLength characters, and why it can't open, for a person only, through JSON", () => {

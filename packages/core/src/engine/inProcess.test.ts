@@ -2515,6 +2515,7 @@ const everyCommand = (agent: EngineClient, view: SessionView) => {
     RenameSession: agent.RenameSession({ session, name: "agent-session" }),
     ListSavedSessions: agent.ListSavedSessions({ details: true }),
     LaunchRunbook: agent.LaunchRunbook({}),
+    CheckLaunch: agent.CheckLaunch({ path: RUNBOOK }),
     GetSessionFolder: agent.GetSessionFolder({ session }),
     OpenSessionFolder: agent.OpenSessionFolder({ session }),
     ShowRunbookFile: agent.ShowRunbookFile({ session }),
@@ -2629,6 +2630,7 @@ describe("agent access", () => {
     expect([...PERSON_ONLY].sort()).toEqual([
       "AcceptNextFiles",
       "ChangeSettings",
+      "CheckLaunch",
       "DeleteSavedSession",
       "EnterOutputs",
       "ForgetTrust",
@@ -3232,6 +3234,7 @@ const UNUSED = {
   RenameSession: unused,
   ListSavedSessions: unused,
   LaunchRunbook: unused,
+  CheckLaunch: unused,
   GetSessionFolder: unused,
   OpenSessionFolder: unused,
   ShowRunbookFile: unused,

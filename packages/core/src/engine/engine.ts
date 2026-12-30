@@ -93,6 +93,8 @@ import {
   type ReloadFiles,
   type RenameSession,
   type LaunchRunbook,
+  type CheckLaunch,
+  type OpenResult,
   type GetSessionFolder,
   type ListSavedSessions,
   type ResumeSession,
@@ -177,6 +179,7 @@ export interface EngineShape {
   readonly renameSession: Command<typeof RenameSession>
   readonly listSavedSessions: Command<typeof ListSavedSessions>
   readonly launchRunbook: Command<typeof LaunchRunbook>
+  readonly checkLaunch: Command<typeof CheckLaunch>
   readonly getSessionFolder: Command<typeof GetSessionFolder>
   readonly resumeSession: Command<typeof ResumeSession>
   readonly resetSession: Command<typeof ResetSession>
@@ -282,6 +285,11 @@ interface OpenEntry {
     readonly one: Semaphore.Semaphore
   }
 }
+
+type InvalidResult = Extract<OpenResult, { readonly _tag: "Invalid" }>
+
+const invalidOf = ({ errors, warnings }: Pick<InvalidResult, "errors" | "warnings">) =>
+  ({ _tag: "Invalid", errors, warnings }) as const
 
 type SessionEntry =
   | { readonly _tag: "Opening" }
@@ -552,7 +560,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }
           return found
         }
-        const answeredBy = Effect.fnUntraced(function* (
+        const answering = Effect.fnUntraced(function* (
           file: string,
           source: string | undefined,
           asker: Origin,
@@ -566,11 +574,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           const matches = answerable(file, source, asker).filter(
             ([, { session }]) => session.documentHash().combined === read.document.hash.combined,
           )
-          const answer = asker === "agent" ? matches[0] : matches.at(-1)
+          return asker === "agent" ? matches[0] : matches.at(-1)
+        })
+        const answeredBy = Effect.fnUntraced(function* (
+          file: string,
+          source: string | undefined,
+          asker: Origin,
+        ) {
+          const answer = yield* answering(file, source, asker)
           if (answer === undefined) return undefined
           const [id, open] = answer
-          if (asker === "agent") return open.session
-          showLast(id)
+          if (asker === "person") showLast(id)
           return open.session
         })
         const refusal = (session: SessionId, entry: SessionEntry | undefined) =>
@@ -962,8 +976,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           if (!isAbsolute(file))
             return yield* unreadable(file, `${saidPath(file)} is not an absolute path.`)
           const result = yield* load(file)
-          if (result._tag === "Invalid")
-            return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const
+          if (result._tag === "Invalid") return invalidOf(result)
           const forgotten = yield* forgottenMeanwhile
           const latest = yield* store.latest(file)
           const previousFinished =
@@ -1027,12 +1040,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 if (Option.isNone(saved)) return yield* new UnknownSession({ session })
                 const { runbook: file, name } = saved.value
                 const result = yield* load(file)
-                if (result._tag === "Invalid")
-                  return {
-                    _tag: "Invalid",
-                    errors: result.errors,
-                    warnings: result.warnings,
-                  } as const
+                if (result._tag === "Invalid") return invalidOf(result)
                 return yield* opened(
                   file,
                   result,
@@ -1265,6 +1273,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             )
           }),
 
+          checkLaunch: Effect.fn("Engine.checkLaunch")(function* ({ path: file, remote }) {
+            const answer = yield* answering(file, remote, "person")
+            if (answer !== undefined) return { _tag: "WouldOpen", session: answer[0] } as const
+            const result = yield* load(file)
+            return result._tag === "Invalid" ? invalidOf(result) : ({ _tag: "WouldOpen" } as const)
+          }),
+
           getSessionFolder: Effect.fn("Engine.getSessionFolder")(function* ({ session }) {
             const found = yield* lookup(session)
             return { folder: sessionRoots(found.summary().path, workingFolders, found.id).working }
@@ -1332,12 +1347,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               Effect.fnUntraced(function* (found: Session) {
                 const file = found.summary().path
                 const result = yield* load(file)
-                if (result._tag === "Invalid")
-                  return {
-                    _tag: "Invalid",
-                    errors: result.errors,
-                    warnings: result.warnings,
-                  } as const
+                if (result._tag === "Invalid") return invalidOf(result)
                 const started = openedNew(
                   file,
                   result,

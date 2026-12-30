@@ -1496,6 +1496,12 @@ export const RenameResult = Schema.Union([
   Schema.TaggedStruct("NameTaken", {}),
 ])
 export type RenameResult = typeof RenameResult.Type
+export const CheckLaunchResult = Schema.Union([
+  Schema.TaggedStruct("WouldOpen", { session: Schema.optionalKey(SessionId) }),
+  OpenResult.members[1],
+])
+export type CheckLaunchResult = typeof CheckLaunchResult.Type
+
 
 export const ReloadFilesResult = Schema.Union([
   Schema.TaggedStruct("Reloaded", {}),
@@ -1829,6 +1835,15 @@ export const SessionFolder = Schema.Struct({
 export type SessionFolder = typeof SessionFolder.Type
 
 export class GetSessionFolder extends Rpc.make("GetSessionFolder", {
+export class CheckLaunch extends Rpc.make("CheckLaunch", {
+  payload: {
+    path: AbsolutePath,
+    remote: LaunchRunbook.payloadSchema.fields.remote,
+  },
+  success: CheckLaunchResult,
+  error: Schema.Union([RunbookUnreadable, Forbidden]),
+}).middleware(PersonOnlyMiddleware) {}
+
   payload: session,
   success: SessionFolder,
   error: Schema.Union([UnknownSession, Forbidden]),
@@ -2366,6 +2381,7 @@ export const EngineProtocol = RpcGroup.make(
   Events,
   ReadEvents,
   GetBlock,
+  CheckLaunch,
   GetScriptFiles,
   GetGeneratedFiles,
   ReviewGeneratedFiles,
@@ -2474,6 +2490,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "Events":
     case "ReadEvents":
     case "GetBlock":
+    case "CheckLaunch":
     case "GetScriptFiles":
     case "GetGeneratedFiles":
     case "ReviewGeneratedFiles":
