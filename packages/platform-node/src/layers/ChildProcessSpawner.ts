@@ -152,7 +152,8 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         stdio: [needsStdin ? "pipe" : "ignore", "pipe", "pipe"],
         windowsVerbatimArguments: options?.windowsVerbatimArguments,
         // On POSIX, detached makes the child a process-group leader: kill(-pid) reaches its tree.
-        detached: true,
+        detached: process.platform !== "win32",
+        windowsHide: true,
       })
 
       // A write to a child that exited early fails (EPIPE): unhandled, it is an uncaught error.

@@ -12,6 +12,6 @@
 
 `exit-three` and `write` need `pwsh`.
 
-<Command id="exit-three" command={"#!/usr/bin/env pwsh\nexit 3"} />
+<Command id="exit-three" command={"#!/usr/bin/env pwsh\nWrite-Output 'before exit 3'\nexit 3"} />
 
 <Command id="write" outputs={["script"]} command={"#!/usr/bin/env pwsh\n\"script=$PSCommandPath\" >> $env:RUNBOOK_OUTPUT"} />
