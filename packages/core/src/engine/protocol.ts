@@ -1039,6 +1039,7 @@ export const SessionSummary = Schema.Struct({
   blocks: Schema.Int,
   openedBy: Origin,
   remote: Schema.optionalKey(Schema.Literal(true)),
+  closing: Schema.optionalKey(Schema.Literal(true)),
 })
 export type SessionSummary = typeof SessionSummary.Type
 
@@ -1106,7 +1107,7 @@ export const NotSaved = Schema.Struct({
 export type NotSaved = typeof NotSaved.Type
 
 export const SessionView = Schema.Struct({
-  ...Struct.omit(SessionSummary.fields, ["openedBy", "remote"]),
+  ...Struct.omit(SessionSummary.fields, ["openedBy", "remote", "closing"]),
   sequence: Schema.optionalKey(Sequence),
   trust: TrustState,
   blocks: Schema.Array(BlockSummary),

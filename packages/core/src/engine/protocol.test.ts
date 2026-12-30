@@ -4466,6 +4466,21 @@ describe("a session's trust, which a person may keep until its runbook changes",
     })
     expect(() => Schema.decodeUnknownSync(SessionSummary)({ ...summary, remote: false })).toThrow()
   })
+
+  it("says a session is closing only with `closing: true`, in the list of sessions and not in a session's view", () => {
+    const summary = {
+      session,
+      name: "demo",
+      path: "/rb/runbook.mdx",
+      blocks: 0,
+      openedBy: "person",
+    }
+    expect(
+      Schema.decodeUnknownSync(SessionSummary, STRICT)({ ...summary, closing: true }),
+    ).toEqual<unknown>({ ...summary, closing: true })
+    expect(() => Schema.decodeUnknownSync(SessionSummary)({ ...summary, closing: false })).toThrow()
+    expect(Object.keys(SessionView.fields)).not.toContain("closing")
+  })
 })
 
 describe("LIMITS, which come from one another", () => {

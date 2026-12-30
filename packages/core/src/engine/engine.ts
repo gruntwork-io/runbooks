@@ -291,6 +291,11 @@ type InvalidResult = Extract<OpenResult, { readonly _tag: "Invalid" }>
 const invalidOf = ({ errors, warnings }: Pick<InvalidResult, "errors" | "warnings">) =>
   ({ _tag: "Invalid", errors, warnings }) as const
 
+const listedMarks = (session: Session, remote: boolean) => ({
+  ...(remote ? { remote: true as const } : {}),
+  ...(session.closing() ? { closing: true as const } : {}),
+})
+
 type SessionEntry =
   | { readonly _tag: "Opening" }
   | { readonly _tag: "Open"; readonly open: OpenEntry }
@@ -1161,7 +1166,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               return {
                 ...summary,
                 openedBy: opener,
-                ...(remoteRunbooks.has(summary.path) ? { remote: true as const } : {}),
+                ...listedMarks(session, remoteRunbooks.has(summary.path)),
               }
             }),
           ),
