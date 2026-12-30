@@ -95,6 +95,52 @@ describe("the check of what a template writes, reading its boilerplate.yml", () 
     expect(await refusal(...text, outside, ...text, inside)).toContain("outside the output folder")
   })
 
+  const refusalFor = async (file: string, value: string) => {
+    const template = path.join(root, "template")
+    mkdirSync(path.dirname(path.join(template, file)), { recursive: true })
+    writeFileSync(path.join(template, file), "x")
+    const result = await checked("variables:\n  - name: Name\n    type: string", { Name: value })
+    return Result.isFailure(result) ? result.failure.message : "passed"
+  }
+
+  it.skipIf(process.platform === "win32").each([
+    ["a:b.tf", "has a colon"],
+    ["nul", "is the name of a device on Windows"],
+    ["envs./main.tf", "ends in a dot"],
+  ])("refuses a file written as %s", async (file, problem) => {
+    expect(await refusalFor(file, "")).toContain(`a name that ${problem}`)
+  })
+
+  it.each([
+    ["{{ .Name }}.tf", "a:b", "has a colon"],
+    ["{{ .Name }}/main.tf", "envs.", "ends in a dot"],
+  ])(
+    "refuses %s filled with %s, quoting the name and not the value",
+    async (file, value, problem) => {
+      const message = await refusalFor(file, value)
+      expect(message).toContain('The name "{{ .Name }}')
+      expect(message).toContain(`a name that ${problem}`)
+      expect(message).not.toContain(value)
+    },
+  )
+
+  it.each(["./envs/nul", "{{ outputFolder }}/a:b"])(
+    "refuses a dependency that writes to %s",
+    async (folder) => {
+      const result = await checked(
+        [
+          "dependencies:",
+          "  - name: a",
+          "    template-url: ./x",
+          `    output-folder: "${folder}"`,
+        ].join("\n"),
+      )
+      expect(Result.isFailure(result) ? result.failure.message : "passed").toContain(
+        `writes to "${folder}", where a folder's name`,
+      )
+    },
+  )
+
   const eachOver = (list: string) => [
     "dependencies:",
     "  - name: a",

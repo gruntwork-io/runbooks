@@ -408,6 +408,11 @@ describe("TemplateInline's contract", () => {
       ["empty", "", "not an empty one"],
       ["read_up", "{{ .inputs.Name }}/../x", "with no `..` in it"],
       ["ranged", "{{ range .inputs.Names }}x{{ end }}", "and no other part of a template"],
+      ["colon", "config/a:b.yaml", "its part `a:b.yaml` has a colon"],
+      ["device", "nul.tar.gz", "its part `nul.tar.gz` is the name of a device on Windows"],
+      ["dot", "config./app.yaml", "its part `config.` ends in a dot"],
+      ["blank", "config/app.yaml ", "its part `app.yaml ` ends in a space"],
+      ["read_dot", "{{ .inputs.Name }}./app.yaml", "ends in a dot"],
     ] as const
     const runbook = [
       APP,
@@ -1320,6 +1325,50 @@ describe("TemplateInline's Generate", () => {
       (r) => `${JSON.stringify(r)} ${r?._tag === "Failed" ? r.error.message : ""}`,
     )
     expect(said.join("\n")).not.toContain(SECRET)
+  })
+
+  it("writes nothing where a value fills in a name Windows reads as something else, and redacts a sensitive one", async () => {
+    const SECRET = "FAKE/SECRET:1234"
+    const runbook = [
+      [
+        '<Form id="where">',
+        "```yaml",
+        "- name: Dir",
+        "  type: string",
+        "  default: x",
+        "- name: Token",
+        "  type: string",
+        "  sensitive: true",
+        `  default: ${SECRET}`,
+        "```",
+        "</Form>",
+      ].join("\n"),
+      inline('id="gen" inputsId="where" outputPath="{{ .inputs.Dir }}/config" generateFile', "a"),
+    ].join("\n\n")
+    const ran = await withSession(runbook, (s) =>
+      Effect.forEach(["nul", SECRET], (Dir) =>
+        Effect.gen(function* () {
+          yield* s.enter("where", { Dir })
+          const status = yield* s.run("gen")
+          return [status, yield* s.fs.exists(`/work/${s.session}/generated/${Dir}/config`)] as const
+        }),
+      ),
+    )
+    const refused = (shownPath: string, why: string) =>
+      [
+        {
+          _tag: "Failed" as const,
+          error: expect.objectContaining({
+            _tag: "TaskFailed",
+            message: `The file's path \`${shownPath}\` is not one Runbooks writes: it must be a path that Windows can write too: its part ${why}.`,
+          }),
+        },
+        false,
+      ] as const
+    expect(ran).toEqual([
+      refused("nul/config", "`nul` is the name of a device on Windows"),
+      refused("<redacted>/config", "`<redacted>` has a colon"),
+    ])
   })
 
   it("shows a refused path a plain output fills as it is, with a sensitive output's text in it redacted", async () => {

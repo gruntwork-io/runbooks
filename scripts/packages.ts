@@ -147,6 +147,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "plugin/generated/base",
         "plugin/transport",
         "protocol",
+        "relative-path",
         "services/BoilerplateRenderer",
         "services/Environment",
         "services/FileSystem",
