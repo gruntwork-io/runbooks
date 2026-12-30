@@ -4257,6 +4257,27 @@ describe("Engine values", () => {
     )
   })
 
+  it("lists once an error a block earns twice with the same words at the same place", async () => {
+    const runbook = [
+      CONFIG,
+      '<Run id="deploy" command="record" inputsId={["config", "nope", "nope"]} />',
+      '<Run id="again" command="record" inputsId={["config", "nope", "nope"]} />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const [, ...runs] = (yield* rb.document).blocks
+        expect(
+          runs.map((run) =>
+            run._tag === "Misconfigured" ? run.errors.map((e) => e.location.block?.id) : [],
+          ),
+        ).toEqual([["deploy"], ["again"]])
+      }),
+    )
+  })
+
   it("refuses at open a block that reads a key of a field that isn't a map, which no value could give, at the prop that reads it", async () => {
     const runbook = [
       withFields('<Form id="config">', [
