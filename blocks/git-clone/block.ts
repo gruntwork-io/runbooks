@@ -365,7 +365,13 @@ export const gitClone = defineTask({
   question: {
     choices: [
       { key: "seed", label: "Create default branch", personOnly: true, effects: ["push"] },
-      { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+      {
+        key: "delete",
+        label: "Delete & Clone",
+        personOnly: true,
+        destructive: true,
+        effects: ["files"],
+      },
       {
         key: "use",
         label: "Use existing",

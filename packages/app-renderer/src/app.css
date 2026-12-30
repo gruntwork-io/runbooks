@@ -240,12 +240,22 @@
       display: none;
     }
   }
+  @container bar (width < 300px) {
+    .title-bar-right:has(.header-files-badge) > .header-next[data-to-trust] {
+      display: none;
+    }
+  }
   @container bar (width < 290px) {
     .title-bar-left:has(.title-bar-problem) > .progress-count {
       display: none;
     }
     .title-bar-runbook-name {
       @apply mr-0;
+    }
+  }
+  @container bar (width < 260px) {
+    .header-next[data-to-trust] {
+      display: none;
     }
   }
   @container bar (width < 230px) {
@@ -555,9 +565,6 @@
     flex: none;
     margin-top: 0.2rem;
     cursor: pointer;
-  }
-  .markdown-body .trust .trust-until p {
-    margin: 0 0 0 1.3125rem;
   }
   .trust button.trust-link,
   .block-blockers button.trust-link {

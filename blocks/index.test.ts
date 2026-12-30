@@ -702,7 +702,7 @@ describe("exclusive", () => {
 })
 
 describe("the effects the trust prompt counts", () => {
-  it("are each task's own, an alias's as its block's, and a push an answer adds, named for the answer", () => {
+  it("are each task's own, an alias's as its block's, and each effect an answer adds, named for the answer", () => {
     const declared = Object.keys(registry).flatMap((tag) =>
       blocksOf(registry, tag).flatMap((block) => {
         if (block.class !== "task") return []
@@ -716,7 +716,8 @@ describe("the effects the trust prompt counts", () => {
       check: "process",
       command: "process",
       finish: "process",
-      "git-clone": "process, network, repository, push if Create default branch",
+      "git-clone":
+        "process, network, repository, push if Create default branch, files if Delete & Clone",
       "git-hub-pull-request": "process, network, repository, push",
       "git-lab-merge-request": "process, network, repository, push",
       "git-pull-request": "process, network, repository, push",

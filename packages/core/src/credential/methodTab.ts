@@ -87,6 +87,12 @@ export const requestMethods = (
     ? Option.some(methods)
     : Option.none()
 
+export const noBrowserWithout = (
+  method: string,
+  methods: ReadonlyArray<string> | undefined,
+): ReadonlyArray<"browser"> =>
+  methods === undefined || methods.length === 0 || methods.includes(method) ? [] : ["browser"]
+
 export const openingMethod = <M extends string>(
   ids: ReadonlyArray<M>,
   fallback: M,

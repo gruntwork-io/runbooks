@@ -163,7 +163,7 @@ async function page(live: Partial<Live> = READ, fresh = false, drawn = DOCUMENT)
   return { commands, set }
 }
 
-const next = () => screen.queryByRole("button", { name: /next step/i })
+const next = () => screen.queryByRole("button", { name: /next step|trust notice/i })
 const menu = () => screen.getByRole("button", { name: "Menu" })
 const frame = (id: string) => document.getElementById(`runbook-block-${id}`)!
 const notice = () => screen.getByRole("region", { name: "Trust this runbook" })
@@ -247,7 +247,7 @@ describe("Next step", () => {
     ["Go to next step (Ctrl+J)", /next step/i, {}],
     [
       "Go to the trust notice (Ctrl+J)",
-      /next step/i,
+      "Go to trust notice",
       { trust: { trusted: false, hash: DOCUMENT.hash } },
     ],
     ["No step can be done now", /next step/i, { ended: "This session is closed." }],
@@ -259,16 +259,25 @@ describe("Next step", () => {
     expect((await screen.findByRole("tooltip")).textContent).toBe(tip)
   })
 
-  it("goes to the trust notice while it shows, and trusts nothing", async () => {
+  it("reads and is named Go to trust notice while the notice shows, goes there, and trusts nothing", async () => {
     await page({ ...READ, trust: { trusted: false, hash: DOCUMENT.hash } })
-    expect(next()!.getAttribute("aria-label")).toBe("Next step: go to the trust notice")
+    expect(next()!.getAttribute("aria-label")).toBe("Go to trust notice")
+    expect(next()!.textContent).toBe("Go to trust notice")
     await userEvent.setup().click(next()!)
     expect(focused()).toBe(notice())
-    expect(next()!.getAttribute("aria-label")).toBe("Next step: go to the trust notice")
+    expect(next()!.textContent).toBe("Go to trust notice")
+  })
+
+  it("reads Next step once the runbook is trusted", async () => {
+    const { set } = await page({ ...READ, trust: { trusted: false, hash: DOCUMENT.hash } })
+    set({ trust: TRUSTED })
+    expect(next()!.textContent).toBe("Next step")
+    expect(next()!.getAttribute("aria-label")).toBe("Go to next step: First")
   })
 
   it("is named only Next step, and does nothing, before the steps' states are known", async () => {
     await page({})
+    expect(next()!.textContent).toBe("Next step")
     expect(next()!.getAttribute("aria-label")).toBeNull()
     expect(next()!.hasAttribute("aria-disabled")).toBe(false)
     await userEvent.setup().click(next()!)

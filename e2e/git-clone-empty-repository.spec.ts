@@ -56,6 +56,7 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
       "run commands and scripts on this computer (3 steps)",
       "clone and change git repositories (1 step)",
       "connect over the network (1 step)",
+      "create, change and delete files if you choose Delete & Clone (1 step)",
       "push changes to remote repositories if you choose Create default branch (1 step)",
     ])
     await trust(page)

@@ -1,14 +1,6 @@
 import { Effect } from "effect"
 import { AlertTriangle } from "lucide-react"
-import {
-  createContext,
-  type ReactNode,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react"
+import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react"
 import type { DocumentView, TrustChanges } from "@runbooks/core/protocol"
 import { type Ability, abilitiesOf, choicesAllow } from "./abilities.ts"
 import {
@@ -122,8 +114,8 @@ function Advice({ remote }: { readonly remote: boolean }) {
   return (
     <>
       <p>
-        Trust it only if you trust its author and have reviewed its code. This window doesn't show
-        everything a runbook can run or write, so read the runbook's own files too.
+        Trust it only if you trust its author and have read its files: this window doesn't show all
+        it can run or write.
         {remote ? " This is a downloaded copy. Runbooks deletes it when it quits." : null}{" "}
         <button
           type="button"
@@ -167,7 +159,6 @@ export function TrustPrompt({
   const asked = useTrustAsked(document)
   const shown = useShownViews()
   const following = useContext(FollowingContext)
-  const note = useId()
   if (asked === undefined && remember) setRemember(false)
   if (asked !== undefined && !shownOnce) setShownOnce(true)
   // Where the notice was: what Tab reaches from here stood under it.
@@ -199,10 +190,7 @@ export function TrustPrompt({
         {changed !== undefined || trust.changed === undefined ? null : (
           <ChangedSince changes={trust.changed} />
         )}
-        <p>
-          A runbook can run any code on this computer, with your access. Until you trust this one,
-          nothing in it runs.
-        </p>
+        <p>A runbook can run any code on this computer, with your access.</p>
         {declaring.length === 0 ? (
           <p>None of its steps says that it changes this computer or uses the network.</p>
         ) : null}
@@ -244,12 +232,10 @@ export function TrustPrompt({
                 <input
                   type="checkbox"
                   checked={remember}
-                  aria-describedby={note}
                   onChange={(event) => setRemember(event.target.checked)}
                 />
                 <span>Trust this runbook until it changes, in all its sessions, new ones too.</span>
               </label>
-              <p id={note}>If not ticked, only this session stays trusted, even after you quit.</p>
             </div>
           )}
         </div>

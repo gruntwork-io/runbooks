@@ -50,6 +50,7 @@ const CHOICES = [
   ["blocks/core/registry.ts", "templatesOf"],
   ["blocks/core/registry.ts", "providesOf"],
   ["blocks/core/registry.ts", "effectsOf"],
+  ["blocks/core/registry.ts", "effectsFor"],
   ["blocks/core/registry.ts", "suggestsOf"],
   ["blocks/core/registry.ts", "outputDeclsOf"],
   ["blocks/core/registry.ts", "ownFieldsOf"],

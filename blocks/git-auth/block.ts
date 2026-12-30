@@ -25,6 +25,7 @@ import {
   methodList,
   methodsIssues,
   methodTab,
+  noBrowserWithout,
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
@@ -607,6 +608,16 @@ const offersOAuth = (p: GitAuthProps): boolean => {
   )
 }
 
+/** A template may turn out any value, blank too, and a blank host is one left out. */
+const blankWhereTemplated = (p: GitAuthProps): GitAuthProps => ({
+  ...p,
+  ...(isTemplateString(p.host) ? { host: "" } : {}),
+  ...(isTemplateString(p.instanceUrl) ? { instanceUrl: "" } : {}),
+})
+
+const mayOfferOAuth = (p: GitAuthProps): boolean =>
+  offersOAuth(p) || offersOAuth(blankWhereTemplated(p))
+
 const scopesOf = (p: GitAuthProps): ReadonlyArray<string> =>
   (p.oauthScopes ?? []).flatMap((scope) => given(scope) ?? [])
 
@@ -742,6 +753,8 @@ export const gitAuth = defineCredential({
     ),
   },
   effects: ["network", "browser"],
+  unusedEffects: (p) =>
+    mayOfferOAuth(p) ? noBrowserWithout(METHODS.oauth, p.methods) : ["browser"],
   scope: "git",
   provider: "git",
   taskProp: { name: "gitAuthId", older: "githubAuthId" },

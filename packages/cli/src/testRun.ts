@@ -568,7 +568,9 @@ const runBlock = (
         const view = yield* s.client.GetBlock({ session: s.session, block })
         const question = ifClass(view, "task")?.question
         const given = (question?.choices ?? []).flatMap((choice) =>
-          "effects" in choice && choice.effects !== undefined ? [] : [choice.key],
+          "effects" in choice && externalBecause(choice.effects ?? []) !== undefined
+            ? []
+            : [choice.key],
         )
         return {
           actual: "fail",

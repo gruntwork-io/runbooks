@@ -1861,7 +1861,13 @@ describe("a clone", () => {
         message:
           "The local path is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
         choices: [
-          { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+          {
+            key: "delete",
+            label: "Delete & Clone",
+            personOnly: true,
+            destructive: true,
+            effects: ["files"],
+          },
           {
             key: "use",
             label: "Use existing",
@@ -2500,7 +2506,13 @@ describe("a clone", () => {
         "An empty repository has no branch, so there is nothing to check out, nor for a pull request to target. Create default branch pushes a single empty commit to the repository at https://github.com/acme/infra.git, on main, the branch it names as its default, and finishes the clone. Delete & Clone deletes the empty clone and clones again.",
       choices: [
         { key: "seed", label: "Create default branch", personOnly: true, effects: ["push"] },
-        { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+        {
+          key: "delete",
+          label: "Delete & Clone",
+          personOnly: true,
+          destructive: true,
+          effects: ["files"],
+        },
       ],
       origin: "person",
     })

@@ -20,6 +20,7 @@ import {
   methodList,
   methodsIssues,
   methodTab,
+  noBrowserWithout,
   openingMethod,
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
@@ -396,6 +397,7 @@ export const googleAuth = defineCredential({
   children: { kind: "none" },
   references: { detectCredentials: sourceBlocks(() => NEEDS_ONE_OF) },
   effects: ["network", "browser"],
+  unusedEffects: (p) => noBrowserWithout("oauth", p.methods),
   scope: "google",
   provider: "google",
   taskProp: { name: "googleAuthId" },

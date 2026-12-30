@@ -35,7 +35,7 @@ export const MachineEffect = Schema.Literals([
 ])
 export type MachineEffect = typeof MachineEffect.Type
 
-export const ChoiceEffect = MachineEffect.pick(["push"])
+export const ChoiceEffect = MachineEffect.pick(["files", "push"])
 export type ChoiceEffect = typeof ChoiceEffect.Type
 
 export const TaskLabels = Schema.Struct({
@@ -732,6 +732,8 @@ export interface TaskBlock<
   /** What it gives a later block beyond having run. */
   readonly provides?: ReadonlyArray<TaskCapability>
   readonly effects: ReadonlyArray<MachineEffect>
+  /** What, of its `effects`, it can't do with these props. Never a push: `runbooks test` refuses to run what declares one. */
+  readonly unusedEffects?: (p: P) => ReadonlyArray<Exclude<MachineEffect, "push">>
   readonly icon?: IconName
   readonly outputs: (p: P) => OutputDecls<K>
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
@@ -1026,6 +1028,8 @@ export interface Suggests {
 export interface CredentialBlock<P> extends BlockBase<P> {
   readonly class: "credential"
   readonly effects: ReadonlyArray<MachineEffect>
+  /** What, of its `effects`, it can't do with these props. Never a push: `runbooks test` refuses to run what declares one. */
+  readonly unusedEffects?: (p: P) => ReadonlyArray<Exclude<MachineEffect, "push">>
   readonly scope: string
   readonly provider: string
   /** A task's prop that names one block of this scope: read as an `envFrom` source, with a warning. */
@@ -1135,6 +1139,7 @@ export const BEFORE_TRUST = {
   roles: true,
   idProblem: true,
   suggests: true,
+  unusedEffects: true,
   run: false,
   renderOutput: false,
   choose: true,

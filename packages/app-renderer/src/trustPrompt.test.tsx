@@ -186,7 +186,7 @@ const NEW_TEXT: Trusting = {
 
 const FINDS = "look for sign-ins already on this computer, and use them"
 const COMMANDS = "run commands and scripts on this computer"
-const FILES = "create and change files"
+const FILES = "create, change and delete files"
 const NETWORK = "connect over the network"
 const PUSH = "push changes to remote repositories"
 const BROWSER = "open your web browser"
@@ -593,7 +593,6 @@ describe("the trust prompt", () => {
     const shown = page([NOTE, COMMAND, FORM, SIGN_IN, BROKEN])
     expect(shown).toContain('aria-label="Trust this runbook"')
     expect(shown).toContain("Make sure you trust this runbook")
-    expect(shown).toContain("Until you trust this one, nothing in it runs.")
     expect(listedIn(shown)).toEqual([
       `${COMMANDS} (1 step)`,
       `${NETWORK} (1 step)`,
@@ -602,36 +601,43 @@ describe("the trust prompt", () => {
     expect(unstyled(shown)).toContain('<button type="button">I trust this runbook</button>')
   })
 
-  it("says its parts in their order: what a runbook is, what its steps can do, then the advice, the button and the box with its note", () => {
-    const text = noticeIn(page([COMMAND]))
-    expect(text).toBe(
-      "Make sure you trust this runbook" +
-        "A runbook can run any code on this computer, with your access. Until you trust this one, nothing in it runs." +
+  const HEAD =
+    "Make sure you trust this runbook" +
+    "A runbook can run any code on this computer, with your access."
+  const ADVICE =
+    "Trust it only if you trust its author and have read its files: this window doesn't show all it can run or write."
+
+  it("says its parts in their order: what a runbook is, what its steps can do, then the advice, the button and the box", () => {
+    expect(noticeIn(page([COMMAND]))).toBe(
+      HEAD +
         `If you trust it, its steps can: ${COMMANDS} (1 step)` +
-        "Trust it only if you trust its author and have reviewed its code. This window doesn't show everything a runbook can run or write, so read the runbook's own files too." +
+        ADVICE +
         " Open runbook folder" +
         "I trust this runbook" +
-        UNTIL +
-        "If not ticked, only this session stays trusted, even after you quit.",
+        UNTIL,
     )
   })
 
   it("says a runbook from a URL is a downloaded copy, and offers it no box", () => {
-    const shown = noticeIn(page([COMMAND], { remote: true }))
-    expect(shown).toContain(
-      "read the runbook's own files too. This is a downloaded copy. Runbooks deletes it when it quits. Open runbook folderI trust this runbook",
+    expect(noticeIn(page([COMMAND], { remote: true }))).toBe(
+      HEAD +
+        `If you trust it, its steps can: ${COMMANDS} (1 step)` +
+        ADVICE +
+        " This is a downloaded copy. Runbooks deletes it when it quits. Open runbook folder" +
+        "I trust this runbook",
     )
-    expect(shown).not.toContain("If not ticked")
-    expect(noticeIn(page([COMMAND]))).not.toContain("downloaded copy")
   })
 
-  it("describes the box with the note under it", () => {
+  it("says that no step declares an effect, between what a runbook is and the advice", () => {
+    expect(noticeIn(page([FORM]))).toBe(
+      HEAD + NOTHING + ADVICE + " Open runbook folder" + "I trust this runbook" + UNTIL,
+    )
+  })
+
+  it("gives the box its label and no description", () => {
     render(pageOf([COMMAND]))
     const box = screen.getByRole("checkbox", { name: UNTIL })
-    const note = document.getElementById(box.getAttribute("aria-describedby") ?? "")
-    expect(note?.textContent).toBe(
-      "If not ticked, only this session stays trusted, even after you quit.",
-    )
+    expect(box.hasAttribute("aria-describedby")).toBe(false)
   })
 
   it("lists each ability once, with the number of steps that have it, and names no tag", () => {
@@ -774,6 +780,26 @@ describe("the trust prompt", () => {
     expect(listedIn(onlyChoice)).toEqual([`${PUSH} if you choose Create default branch (1 step)`])
     expect(onlyChoice).not.toContain("None of its steps says")
   })
+
+  it.each([
+    ["files", "Delete & Clone", FILES],
+    ["push", "Create default branch", PUSH],
+  ])(
+    "counts a step that has %s only by a choice in the line of the steps that declare it",
+    (effect, label, words) => {
+      const choiceEffects = [{ label, effects: [effect] }]
+      const blocks = [
+        { tag: "Write", id: "write", effects: [effect] },
+        { tag: "Clone", id: "repo", effects: [], choiceEffects },
+        { tag: "Clone", id: "both", effects: [effect], choiceEffects },
+      ]
+      expect(listedIn(page(blocks))).toEqual([`${words} (3 steps)`])
+      expect(noticeIn(page(blocks))).not.toContain("if you choose")
+      expect(listedIn(page(blocks, { hidden: [1] }))).toEqual([
+        `${words} (3 steps, 1 hidden for now)`,
+      ])
+    },
+  )
 
   it("sits above the runbook's box, so nothing the author styles covers it", () => {
     const shown = page([COMMAND])

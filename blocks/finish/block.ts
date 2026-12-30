@@ -56,6 +56,7 @@ export const finish = defineTask({
   timeLimit: scriptTimeLimit,
   provides: ["env"],
   effects: ["process"],
+  unusedEffects: (p) => (hasFinalCheck(p) ? [] : ["process"]),
   icon: "flag",
   outputsProp: () => "outputs",
   outputs: declaredOutputs,
