@@ -1257,15 +1257,12 @@ describe("the focus once Find or a dialog has been over the panel", () => {
     await user.keyboard(withKey("f"))
     const field = screen.getByRole("textbox", { name: "Find in runbook" })
     await user.type(field, "Hand over")
-    await later(400)
-    expect(split().dataset.narrow).toBe("runbook")
+    await waitFor(() => expect(split().dataset.narrow).toBe("runbook"))
     await user.type(field, " nowhere")
-    await later(400)
-    expect(split().dataset.narrow).toBe("files")
+    await waitFor(() => expect(split().dataset.narrow).toBe("files"))
     expect(filesContents()).not.toBe(button)
     await user.keyboard("{Escape}")
-    await later()
-    expect(active()).toBe(inFiles().getByRole("heading", { name: "Files" }))
+    await waitFor(() => expect(active()).toBe(inFiles().getByRole("heading", { name: "Files" })))
   })
 
   it("leaves the panel's rows out of what Find counts", async () => {
