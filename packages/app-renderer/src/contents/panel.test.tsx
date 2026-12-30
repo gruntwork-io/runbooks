@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import type { Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
@@ -19,6 +19,8 @@ const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { onMac } = await import("../palette/shortcut.ts")
 const { tellJumped } = await import("../jumps.ts")
+const { coverRunbook } = await import("../find/opening.ts")
+type User = ReturnType<typeof userEvent.setup>
 quickTimers()
 
 // Radix keeps a closing menu on the page until its animation ends, which jsdom never runs.
@@ -1058,6 +1060,27 @@ describe("over the page", () => {
     }
     expect(panel()).toBeNull()
     expect(active()).toBe(globalThis.document.body)
+  })
+
+  it.each([
+    { by: "the Files button", cover: (user: User) => user.click(filesButton()) },
+    { by: "Find", cover: async () => act(() => coverRunbook(true)) },
+  ])("marks the step gone to while $by has Files over the runbook", async ({ cover }) => {
+    Object.defineProperty(window.Element.prototype, "checkVisibility", {
+      configurable: true,
+      value(this: Element) {
+        return this.closest("main") === null || split().dataset.narrow !== "files"
+      },
+    })
+    onTestFinished(() => void Reflect.deleteProperty(window.Element.prototype, "checkVisibility"))
+    const { user } = await roomless(ROOMLESS[0]!)
+    act(() => tellJumped(globalThis.document.getElementById("runbook-block-first")!))
+    await cover(user)
+    expect(split().dataset.narrow).toBe("files")
+    await commandB()
+    await later()
+    expect(marked()).toBe(row("First step"))
+    expect(active()).toBe(row("First step"))
   })
 
   it("stands beside the page once there is room and it is wanted, with the focus on its row", async () => {

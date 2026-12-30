@@ -37,6 +37,7 @@ import { makeStore } from "../store.ts"
 import { mediaStore } from "../mediaQuery.ts"
 import {
   type PanelChoice,
+  type WindowCommands,
   usePublished,
   usePublishedBeforePaint,
   WindowCommandsContext,
@@ -95,6 +96,10 @@ export const countText = (count: number): string =>
 const keptText = (count: number): string =>
   `${count} kept as you changed ${count === 1 ? "it" : "them"}`
 
+// While Files covers the runbook the contents mark the row read last, so it is read before.
+const readHere = (commands: WindowCommands | undefined) =>
+  void commands?.published.get().contents?.here()
+
 export function FilesSplit({
   engine,
   session,
@@ -125,8 +130,10 @@ export function FilesSplit({
   const [repositoriesStore] = useState(() => makeRepositoriesStore(engine, session, live))
   useEffect(() => repositoriesStore.start(), [repositoriesStore])
   const [opener] = useState(makeOpener)
+  const commands = useContext(WindowCommandsContext)
   const [reveals] = useState(() =>
     makeRevealStore(() => {
+      readHere(commands)
       opener.keep()
       repositoriesStore.refresh()
     }),
@@ -164,7 +171,6 @@ export function FilesSplit({
   const shown = shownBy(place, holds)
   const setOpen = (open: boolean) => setPlace((now) => ({ ...now, open }))
 
-  const commands = useContext(WindowCommandsContext)
   const runbook = useDocument() ?? opened
   const kind = rootPages(runbook).length > 1 ? "contentsWithChapters" : "contentsWithoutChapters"
   const selectSaved = () => settings.get()?.[kind]
@@ -263,6 +269,7 @@ export function FilesSplit({
     ignoreHeldKey()
     opener.forget()
     reveals.drop()
+    readHere(commands)
     flushSync(() => {
       setPresses(presses + 1)
       if (wide) setOpen(true)
@@ -282,8 +289,12 @@ export function FilesSplit({
   })
 
   useEffect(
-    () => onCoverRunbook((covered) => flushSync(() => setNarrow(covered ? "files" : "runbook"))),
-    [],
+    () =>
+      onCoverRunbook((covered) => {
+        if (covered) readHere(commands)
+        flushSync(() => setNarrow(covered ? "files" : "runbook"))
+      }),
+    [commands],
   )
 
   const save = (next: number | null) => {

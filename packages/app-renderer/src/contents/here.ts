@@ -87,6 +87,7 @@ export function useHere(
   rows: ReadonlyArray<ContentsRow> | undefined,
 ): Pick<Contents, "here" | "onMoved"> {
   const place = useRef<Element>(undefined)
+  const lastRead = useRef<string>(undefined)
   const [moves] = useState(makeMoves)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   useEffect(() => {
@@ -99,6 +100,7 @@ export function useHere(
   }, [article])
   useUserScrolls(scroller, () => {
     place.current = undefined
+    lastRead.current = undefined
     moves.tell()
   })
   const worked = useEffectEvent((event: Event) => {
@@ -108,6 +110,7 @@ export function useHere(
       const index = Number(frame.dataset["blockIndex"])
       if (rows?.some((row) => row.kind === "step" && row.index === index) === true) {
         place.current = frame
+        lastRead.current = undefined
         moves.tell()
         return
       }
@@ -122,6 +125,7 @@ export function useHere(
     box.addEventListener("input", listen, true)
     const went = (to: Element | undefined) => {
       place.current = to
+      lastRead.current = undefined
       moves.tell()
     }
     const sizes = new ResizeObserver(moves.tell)
@@ -137,7 +141,10 @@ export function useHere(
   return {
     here: () => {
       const box = article.current
-      return box === null || rows === undefined ? undefined : hereOf(box, rows, place.current)
+      if (box === null || rows === undefined) return undefined
+      if (isDrawn(box)) return (lastRead.current = hereOf(box, rows, place.current))
+      const kept = rows.find(({ key }) => key === lastRead.current)?.key
+      return kept ?? hereOf(box, rows, place.current)
     },
     onMoved: moves.on,
   }
