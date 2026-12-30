@@ -375,7 +375,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - The line that says why a step didn't run, or why a sign-in block didn't take what you sent, stays when something you entered or pressed before it is answered after it. It could go at once, for instance while a value you had just entered was still rendering.
 - A runbook saved with a byte order mark at its start has its title and its `runbooks:` version read.
 - `get_document` lists an error once when a block has it twice at the same place, such as for a missing block named twice in one prop.
-- A runbook that was just opened scrolls with Page Down, Page Up, the arrow keys and Space, before you press anything in it.
+- A runbook that was just opened scrolls with Page Down, Page Up, the arrow keys and Space, before you press or focus anything.
 - After **I trust this runbook**, the page goes back to where you were when the trust notice came, if a reload or a change to the file brought it. If you pressed **Next step** or opened Find before the notice was there, the page goes to the next step.
 - A reload right after a jump to a step, from **Contents**, **Next step** or a link, keeps that step.
 - On the notice about a changed file, × focuses the heading or step at the top, not the whole chapter, and the focus stays on its button when the window gets low. A dialog opened from its **Reload** gives the focus to the **Menu** if that button is gone.
