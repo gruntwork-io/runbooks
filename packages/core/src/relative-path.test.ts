@@ -6,6 +6,7 @@ import {
   labelInside,
   isAbsoluteAnywhere,
   staysInside,
+  windowsNameProblem,
 } from "./relative-path.ts"
 import { anyOf, holds, textOf } from "./test-utils/holds.ts"
 
@@ -23,6 +24,62 @@ describe("hasUpPart", () => {
   it("finds none in a name with two dots in it", () => {
     for (const p of ["foo/bar", "./foo", "foo/bar/baz", "file..txt", "v1..2/x", "a../b"])
       expect([p, hasUpPart(p)]).toEqual([p, false])
+  })
+})
+
+describe("windowsNameProblem", () => {
+  it("says why Windows reads a name as something else", () => {
+    const colon = "has a colon"
+    const dot = "ends in a dot"
+    const space = "ends in a space"
+    const device = "is the name of a device on Windows"
+    for (const [name, why] of [
+      ["a:b", colon],
+      ["C:", colon],
+      ["nul:", colon],
+      ["infra.", dot],
+      ["...", dot],
+      ["infra ", space],
+      [".. ", space],
+      [" ", space],
+      ["nul ", space],
+      ["CON", device],
+      ["prn", device],
+      ["Aux", device],
+      ["nul.txt", device],
+      ["nul.tar.gz", device],
+      ["con .txt", device],
+      ["COM1", device],
+      ["com9.log", device],
+      ["LPT1", device],
+      ["lpt9", device],
+      ["COM\u00b9", device],
+      ["com\u00b2.txt", device],
+      ["LPT\u00b3", device],
+    ] as const)
+      expect([name, windowsNameProblem(name)]).toEqual([name, why])
+  })
+
+  it("has nothing to say of any other name, nor of an empty, . or .. part", () => {
+    for (const name of [
+      "",
+      ".",
+      "..",
+      "infra",
+      ".github",
+      " infra",
+      "a b",
+      "COM0",
+      "LPT0",
+      "COM10",
+      "com",
+      "console",
+      "nul-1",
+      "xnul",
+      "a.nul",
+      ".nul",
+    ])
+      expect([name, windowsNameProblem(name)]).toEqual([name, undefined])
   })
 })
 

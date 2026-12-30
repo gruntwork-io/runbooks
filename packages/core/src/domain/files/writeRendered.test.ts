@@ -65,6 +65,34 @@ describe("writing a render into a task's output folder", () => {
     expect(await Effect.runPromise(fs.exists(`${OUTPUT}/old.tf`))).toBe(false)
   })
 
+  it("writes no file and removes none when a later one has a name Windows reads as something else", async () => {
+    const fs = testFileSystem(
+      {
+        ...under(RENDERED, { "main.tf": "new\n", "s3cret/a:b.tf": "v\n" }),
+        ...under(OUTPUT, { "old.tf": "mine\n" }),
+      },
+      [RENDERED, OUTPUT],
+    )
+    const got = await write(fs, ["old.tf"], ["main.tf", "s3cret/a:b.tf"])
+    expect(got._tag === "Failure" ? got.failure : got.success).toMatchObject({
+      _tag: "TaskFailed",
+      message: expect.stringContaining("<redacted>/a:b.tf has a colon"),
+    })
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/main.tf`))).toBe(false)
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/old.tf`))).toBe(true)
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "removes a file whose name Windows would read as something else",
+    async () => {
+      const fs = testFileSystem(under(OUTPUT, { "a:b": "old\n" }), [RENDERED, OUTPUT])
+      expect(events(await write(fs, ["a:b"], []))).toEqual([
+        { _tag: "File", path: `${OUTPUT}/a:b`, change: "deleted" },
+      ])
+      expect(await Effect.runPromise(fs.exists(`${OUTPUT}/a:b`))).toBe(false)
+    },
+  )
+
   it("writes only the files it lists, and leaves each other file of the render as it is there", async () => {
     const fs = testFileSystem(
       {
