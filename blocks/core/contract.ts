@@ -67,7 +67,6 @@ export type TaskMessages = typeof TaskMessages.Type
 export const TaskFold = Schema.Literals(["form", "outputs", "log"])
 export type TaskFold = typeof TaskFold.Type
 
-/** Each prop here is drawn, as markdown, and cosmetic: shownPropsOf, markdownPropsOf and cosmeticPropsOf add it. */
 export type TaskMessagesOf<P> = {
   readonly [K in keyof TaskMessages]?: StringPropOf<P>
 }
@@ -105,7 +104,6 @@ export type RunbookPath = typeof RunbookPath.Type
 
 export type RunbookTexts = ReadonlyMap<string, string>
 
-/** A file's mode with the bits for its type left out. */
 export const PermissionBits = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: 0o777 }),
 ).pipe(Schema.brand("PermissionBits"))
@@ -705,7 +703,6 @@ export interface FormBlock<
 
 export type TaskCapability = Exclude<Capability, "run" | "git-credential" | "repository">
 
-/** A folder a run takes files from, as the author wrote it, and where. */
 export interface SourceFolder {
   readonly folder: string
   readonly of: string
@@ -729,7 +726,6 @@ export interface TaskBlock<
   G = {},
 > extends BlockBase<P> {
   readonly class: "task"
-  /** What it gives a later block beyond having run. */
   readonly provides?: ReadonlyArray<TaskCapability>
   readonly effects: ReadonlyArray<MachineEffect>
   /** What, of its `effects`, it can't do with these props. Never a push: `runbooks test` refuses to run what declares one. */
@@ -774,7 +770,6 @@ export interface TaskBlock<
 
 export interface CredentialRequest {
   readonly detect: ReadonlyArray<DetectSource>
-  /** Keyed by the target levels the provider describes. */
   readonly pins: { readonly [level: string]: GivenText }
   readonly requirements: ReadonlyArray<Requirement>
   readonly settings: { readonly [name: string]: GivenText }
@@ -782,7 +777,6 @@ export interface CredentialRequest {
   readonly defaultMethod: Option.Option<string>
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
   readonly methodLooks?: { readonly [method: string]: MethodLook }
-  /** Keyed as `pins` is. */
   readonly levels?: { readonly [level: string]: LevelRequest }
   readonly nothingFoundHint?: string
 }
@@ -1005,15 +999,12 @@ export interface Reach<P> {
   readonly env: string
   readonly roles: (p: P) => ReadonlyArray<ReachRole>
   readonly idProblem?: (id: string) => string | undefined
-  /** A task's prop that an earlier version read the names from. */
   readonly taskPropBefore?: string
 }
 
-/** A list a credential block's sign-in offers, which a form's field may suggest from. */
 export interface SuggestList {
   /** "targets": a level the sign-in chooses at. "choices": a list its provider offers, read under its current target. */
   readonly from: "targets" | "choices"
-  /** The list it is read under: the level above it, or another list. Absent at the top. */
   readonly under?: string
   /** The outputs holding the sign-in's current item, which `prefill: current` reads. Absent when the sign-in has none. */
   readonly current?: { readonly id: string; readonly name?: string }
@@ -1021,14 +1012,12 @@ export interface SuggestList {
 
 export interface Suggests {
   readonly lists: { readonly [list: string]: SuggestList }
-  /** The output naming who signed in, which SUGGEST_PRINCIPAL reads. */
   readonly principal?: string
 }
 
 export interface CredentialBlock<P> extends BlockBase<P> {
   readonly class: "credential"
   readonly effects: ReadonlyArray<MachineEffect>
-  /** What, of its `effects`, it can't do with these props. Never a push: `runbooks test` refuses to run what declares one. */
   readonly unusedEffects?: (p: P) => ReadonlyArray<Exclude<MachineEffect, "push">>
   readonly scope: string
   readonly provider: string
@@ -1046,7 +1035,6 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly gitCredential?: (
     values: ReadonlyMap<string, Redacted.Redacted<string>>,
   ) => Option.Option<Omit<GitCredentialRef, "block">>
-  /** What a form's fields may suggest from this block. Absent: nothing. */
   readonly suggests?: (p: P) => Suggests
 }
 
@@ -1185,7 +1173,6 @@ type BlockTaking<P> =
   | TaskBlock<P, any, any, any, any, any, any, any, any>
   | CredentialBlock<P>
 
-/** Another tag of a block, with some of its props fixed. `S` is that block's props schema: props that conflict with the block's own fail the typecheck. */
 export interface Alias<S extends Schema.Top> {
   readonly name: string
   readonly since: string

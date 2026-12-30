@@ -465,7 +465,6 @@ function checkOnce(
       : given
   }
   const undecidedLinks = new Map<string, Linked<never>>()
-  /** Why nobody can say yet whether an `x-show-when` shows the field. */
   const undecided = (field: Field): Linked<never> => {
     const known = undecidedLinks.get(field.name)
     if (known !== undefined) return known
@@ -559,7 +558,6 @@ function checkOnce(
 const isLinkedDefault = (field: Field): boolean =>
   field.default !== undefined && isLinked(field.default)
 
-/** A field the form doesn't ask for holds nothing by itself. */
 const unasked = <A>(link: Linked<A | undefined>): Linked<A | undefined> => {
   if (link._tag !== "Waiting" || link.prefill === undefined) return link
   return link.prefill === "only"
@@ -927,7 +925,6 @@ export const renderingFieldsOf = (form: Form, sources: FormSources): ReadonlyArr
     gives._tag === "Rendering" ? [field.name] : [],
   )
 
-/** What a person can act on where a wait is for a prefill: a field to type in, or a block. */
 export function prefillWaits(
   form: Form,
   sources: FormSources,
@@ -1004,7 +1001,6 @@ export const isTypedOver = (form: Form, block: BlockId): boolean =>
       !followsLink(entry),
   )
 
-/** `fieldOutputsOf`, with what the values typed in the form read. */
 export function readByForm(form: Form): ReadonlyMap<BlockId, ReadonlySet<string>> {
   const read = new Map(fieldOutputsOf(form))
   for (const entry of form)

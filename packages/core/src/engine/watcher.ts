@@ -167,7 +167,6 @@ export const watchSession = (
         reloads ? watched.refusedFiles() : [],
         folderWatched(),
       )
-    /** The runbook's text on disk, or undefined when it can't be read whole. */
     const textOnDisk = Effect.suspend(() =>
       fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES),
     ).pipe(

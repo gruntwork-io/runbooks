@@ -16,12 +16,10 @@ import { trustAskedOf } from "./trust.ts"
 
 export type Opening =
   | { readonly _tag: "Unknown" }
-  /** At its top, until it is trusted. */
   | { readonly _tag: "Waits" }
   | { readonly _tag: "Next"; readonly step: number; readonly trusted: boolean }
   | {
       readonly _tag: "Stays"
-      /** The block an agent asks about, to bring into view. */
       readonly asked?: string | undefined
       /** Requests that don't move a person who was already using the page. */
       readonly left?: ReadonlySet<string> | undefined
@@ -29,11 +27,8 @@ export type Opening =
 
 export interface OpeningState {
   readonly at: Opening
-  /** Whether the steps' states are in, or the session has ended. */
   readonly known: boolean
-  /** Whether the page is drawn before that: it took too long, or a person asked for something on it. */
   readonly late: boolean
-  /** Next step was asked for before anything says where it is. */
   readonly nextAsked?: { readonly byShortcut: boolean } | undefined
 }
 
@@ -43,10 +38,8 @@ export interface OpeningStore extends Store<OpeningState> {
   readonly trusted: (go: boolean) => void
   /** The person went somewhere else while it waited for trust. */
   readonly forget: () => void
-  /** The person asked for something on the page: it is drawn now, and goes nowhere by itself. */
   readonly ask: () => void
   readonly askNext: (byShortcut: boolean) => void
-  /** Gives what was asked for once. Going on in any other way takes it back. */
   readonly takeNext: () => OpeningState["nextAsked"]
 }
 

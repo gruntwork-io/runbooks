@@ -1,4 +1,3 @@
-/** How long the typing has stopped for before the page goes somewhere else, and the count is said. */
 export const TYPING_STOPPED_MS = 300
 
 export interface Finding<Match> {
@@ -6,7 +5,6 @@ export interface Finding<Match> {
   readonly current: number
 }
 
-/** What Find asks of the page. */
 export interface Searched<Match> {
   readonly find: (query: string) => ReadonlyArray<Match>
   /** The first match from where the person is. */
@@ -22,9 +20,7 @@ export interface Searched<Match> {
   /** Whether going to it shows nothing the person wasn't looking at. */
   readonly atOnce: (match: Match) => boolean
   readonly inView: (match: Match) => boolean
-  /** Answers whether going there took Files, and its matches, off the screen. */
   readonly go: (match: Match) => boolean
-  /** The person is now where this match is. */
   readonly arriveAt: (match: Match) => void
   readonly back: () => void
   readonly forgetPlace: () => void
@@ -38,7 +34,6 @@ export function makeFinder<Match>({
 }: {
   readonly page: Searched<Match>
   readonly draw: (found: Finding<Match>, query: string) => void
-  /** What a screen reader hears, or nothing for an empty field. */
   readonly say: (found: Finding<Match> | undefined) => void
   readonly after: (milliseconds: number, then: () => void) => () => void
 }) {
@@ -117,7 +112,6 @@ export function makeFinder<Match>({
         said()
       })
     },
-    /** With words Find already had, it moves nothing unless it is asked to go. */
     open(text: string, goes: boolean) {
       search(text)
       if (matches.length > 0) {
@@ -142,7 +136,6 @@ export function makeFinder<Match>({
       keep(page.find(query))
       drawn()
     },
-    /** The person went somewhere by themselves. */
     moved(toAnotherChapter: boolean) {
       goesWhenTypingStops = false
       page.forgetPlace()
@@ -151,7 +144,6 @@ export function makeFinder<Match>({
       arrived = false
       drawn()
     },
-    /** The match in the count, and whether the page has gone to it. */
     close(): { readonly match: Match | undefined; readonly arrived: boolean } {
       if (goesWhenTypingStops) go()
       settle()

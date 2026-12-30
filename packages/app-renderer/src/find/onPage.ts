@@ -22,7 +22,6 @@ import {
   shownChapter,
 } from "./whereYouAre.ts"
 
-/** The closed `<details>` that keep a match from being drawn. */
 function shutAround(range: Range): HTMLDetailsElement[] {
   const shut: HTMLDetailsElement[] = []
   const node = range.startContainer
@@ -58,14 +57,12 @@ function inTitle(bar: Element, query: string): Range {
 const pageOf = (chapter: number | null) =>
   document.querySelector<HTMLElement>(`[data-runbook-page="${chapter}"]`)
 
-/** The chapter, or Files, that the count names. */
 export const placeOfMatch = ({ files, chapter }: Match): string | undefined => {
   if (files) return "Files"
   if (chapter === null) return undefined
   return pageOf(chapter)?.dataset["runbookName"]
 }
 
-/** Where the focus and the page are, to tell whether either has moved since. */
 interface Spot {
   readonly scrollTop: number
   readonly focused: Element | null
@@ -80,7 +77,6 @@ export function searchPage() {
   let place: Place | undefined
   let closedOn: (Spot & { readonly range: Range }) | undefined
   let openedFrom: Spot | undefined
-  // The chapter and the side of Files that the page was last seen on.
   let seen = { chapter: null as number | null, covered: false }
 
   const look = () => {
@@ -192,7 +188,6 @@ export function searchPage() {
       look()
       place = undefined
     },
-    /** What changed by hand since the page was last looked at. */
     wentElsewhere: (): { readonly toAnotherChapter: boolean } | undefined => {
       const before = seen
       look()
