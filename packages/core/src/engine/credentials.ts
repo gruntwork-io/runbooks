@@ -1217,6 +1217,25 @@ const outputsIn = (
   )
 }
 
+const showsAny = (
+  env: CredentialEnv | undefined,
+  states: ReadonlyArray<CredentialState | undefined>,
+  values: ReadonlyArray<string>,
+): boolean => {
+  const masked = redactor(values, { mark: MASK, valuesOnly: true })
+  return (
+    env?.values.some(
+      ({ value, to }) =>
+        to.includes("output") && masked(Redacted.value(value)) !== Redacted.value(value),
+    ) === true ||
+    states.some(
+      (each) =>
+        each !== undefined &&
+        JSON.stringify(shownState(each, values)) !== JSON.stringify(shownState(each, [])),
+    )
+  )
+}
+
 const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
 
 const SIGNED_IN_ALREADY = "The sign-in to it finished, and the plugin asks for it again."
@@ -1416,16 +1435,6 @@ export function makeCredentials(
     ...liveSourceSecretsOf(credential),
   ]
 
-  const showsAny = (
-    states: ReadonlyArray<CredentialState | undefined>,
-    values: ReadonlyArray<string>,
-  ): boolean =>
-    states.some(
-      (each) =>
-        each !== undefined &&
-        JSON.stringify(shownState(each, values)) !== JSON.stringify(shownState(each, [])),
-    )
-
   const shownWith = ({
     state,
     choices,
@@ -1435,9 +1444,10 @@ export function makeCredentials(
   ]
 
   const dropSourceSecrets = (credential: Credential) => {
+    const env = host.store.get(credential.slot.id)
     const states = shownWith(credential)
     credential.sourceSecrets = new Set(
-      Array.from(credential.sourceSecrets).filter((value) => showsAny(states, [value])),
+      Array.from(credential.sourceSecrets).filter((value) => showsAny(env, states, [value])),
     )
   }
 
@@ -1447,9 +1457,10 @@ export function makeCredentials(
       (value) => !sourceSecrets.has(value),
     )
     if (unkept.length === 0) return
+    const env = host.store.get(credential.slot.id)
     const states = shownWith(credential)
-    if (!showsAny(states, unkept)) return
-    const shown = unkept.filter((value) => showsAny(states, [value]))
+    if (!showsAny(env, states, unkept)) return
+    const shown = unkept.filter((value) => showsAny(env, states, [value]))
     credential.sourceSecrets = new Set([...sourceSecrets, ...shown])
   }
 
@@ -1463,10 +1474,11 @@ export function makeCredentials(
   /** The way out for an open provider: the choices it listed can stay after its `given` is gone. */
   const replaceOpened = (credential: Credential, next: Option.Option<Opened>) => {
     const { opened } = credential
+    const env = host.store.get(credential.slot.id)
     const choices = shownWith(credential).slice(1)
     credential.sourceSecrets = new Set([
       ...credential.sourceSecrets,
-      ...givenTo(credential).filter((value) => showsAny(choices, [value])),
+      ...givenTo(credential).filter((value) => showsAny(env, choices, [value])),
     ])
     credential.opened = next
     return opened
@@ -1481,11 +1493,13 @@ export function makeCredentials(
     ...givenTo(credential),
   ]
 
-  const savedSecretsOf = (credential: Credential): ReadonlySet<string> =>
-    new Set([
+  const savedSecretsOf = (credential: Credential): ReadonlySet<string> => {
+    const env = host.store.get(credential.slot.id)
+    return new Set([
       ...credential.sourceSecrets,
-      ...givenTo(credential).filter((value) => showsAny([credential.state], [value])),
+      ...givenTo(credential).filter((value) => showsAny(env, [credential.state], [value])),
     ])
+  }
 
   const madeWith = (of: Credential) => ({ secrets: savedSecretsOf(of), request: of.request })
   const maskerOf = (credential: Credential) => redactor(heldValuesOf(credential), { mark: MASK })

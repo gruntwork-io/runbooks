@@ -5001,6 +5001,102 @@ describe("resuming a credential", () => {
     expect(inClear(on.database, "held-tenant-SECRET")).toBe(false)
   })
 
+  const outputtingAccount = (account: string) => (): ScriptedProvider => ({
+    ...namingTenant("home")(),
+    env: Effect.succeed({
+      values: [
+        {
+          name: "account",
+          value: Redacted.make(account),
+          sensitive: false,
+          to: ["output"],
+          file: false,
+        },
+      ],
+      expiresAt: Option.none(),
+    }),
+  })
+  const TENANT_FROM_FORM =
+    '<Form id="config">\n```yaml\n- name: tenant\n  type: string\n  sensitive: true\n  default: tenant-one-SECRET\n```\n</Form>\n\n<HeldLogin id="cloud" tenants={[{ role: "prod", id: "{{ .inputs.tenant }}" }]} inputsId="config" />'
+  const changesTenantTwice = Effect.gen(function* () {
+    const rb = yield* open
+    yield* rb.trust
+    yield* rb.until("cloud", "Found")
+    yield* rb.act("cloud", { _tag: "Confirm" })
+    yield* rb.until("cloud", "Ready")
+    for (const tenant of ["tenant-two-SECRET", "tenant-three-SECRET"]) {
+      yield* rb.set("config", { tenant })
+      yield* rb.run("config")
+    }
+    return yield* rb.close
+  })
+  const readyAgain = Effect.gen(function* () {
+    const rb = yield* open
+    yield* rb.until("cloud", "Ready")
+    const person = yield* rb.credential("cloud")
+    const agent = yield* Effect.provideService(rb.credential("cloud"), Caller, { origin: "agent" })
+    return { person, agent, events: yield* rb.close }
+  })
+  const publishedIn = (events: ReadonlyArray<EventEnvelope>) =>
+    events.filter(({ event }) => event._tag === "OutputsPublished")
+
+  it("hides a sensitive role id that only the account output holds, changed twice, in a session opened again", async () => {
+    const on = machine(TENANT_FROM_FORM)
+    const providers = { cloud: outputtingAccount("tenant-two-SECRET") }
+    await start(on, changesTenantTwice, { providers, registry: WITH_TENANTS })
+
+    const again = await start(on, readyAgain, {
+      providers,
+      registry: WITH_TENANTS,
+      settings: { agentAccess: true },
+    })
+    expect(publishedIn(again.events)).not.toEqual([])
+    expect(JSON.stringify(again)).not.toContain("tenant-two-SECRET")
+    expect(inClear(on.database, "tenant-two-SECRET")).toBe(false)
+  })
+
+  it("hides a sensitive value that only the account output holds once its source block is reset, and in the session opened again", async () => {
+    const on = machine(
+      '<Run id="keys" command="tenant" outputs={["secretTenant"]} />\n\n<CloudLogin id="cloud" sources={["env", { block: "keys" }]} account="111" role="Admin" />',
+    )
+    const providers = {
+      cloud: (): ScriptedProvider => ({
+        ...cloud(() => true)(),
+        env: outputtingAccount("held-tenant-SECRET")().env!,
+      }),
+    }
+    const reset = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("cloud", "Ready")
+        yield* rb.run("keys")
+        yield* rb.reset("keys")
+        const view = yield* rb.credential("cloud")
+        yield* rb.close
+        return view
+      }),
+      { providers },
+    )
+    expect(JSON.stringify(reset)).not.toContain("held-tenant-SECRET")
+
+    const again = await start(on, readyAgain, { providers, settings: { agentAccess: true } })
+    expect(publishedIn(again.events)).not.toEqual([])
+    expect(JSON.stringify(again)).not.toContain("held-tenant-SECRET")
+    expect(inClear(on.database, "held-tenant-SECRET")).toBe(false)
+  })
+
+  it("saves no role id that neither the block nor its outputs show any more", async () => {
+    const on = machine(TENANT_FROM_FORM)
+    await start(on, changesTenantTwice, {
+      providers: { cloud: outputtingAccount("home") },
+      registry: WITH_TENANTS,
+    })
+    expect(savedLogins(on)).toHaveLength(1)
+    expect(JSON.stringify(savedLogin(on).payload)).not.toContain("tenant-two-SECRET")
+  })
+
   it("brings a Ready login back Ready once trusted, its provider finding it in the values it gave", async () => {
     const on = machine(PINNED)
     await start(on, signedIn, { providers: { cloud: inEnvironment } })
