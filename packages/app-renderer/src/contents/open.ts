@@ -1,7 +1,7 @@
 import { createContext, useSyncExternalStore } from "react"
 import type { Store } from "../store.ts"
 
-export type ContentsPlace = "bar" | "header"
+export type ContentsPlace = "bar" | "header" | "files"
 
 export type PanelStands = "beside" | "over" | "away"
 

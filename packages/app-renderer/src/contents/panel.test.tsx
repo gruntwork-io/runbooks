@@ -310,6 +310,8 @@ const count = () => screen.getByTestId("runbook-progress-count")
 const filesButton = () =>
   screen.getByText("Files", { selector: "button > span" }).closest("button")!
 const split = () => screen.getByTestId("files-split")
+const inFiles = () => within(screen.getByRole("complementary", { name: "Files" }))
+const filesContents = () => inFiles().getByRole("button", { name: "Contents" })
 const columns = () => screen.getByTestId("app-columns")
 const active = () => globalThis.document.activeElement as HTMLElement
 const rows = () => [...thePanel().querySelectorAll<HTMLElement>("[data-key]")]
@@ -456,8 +458,10 @@ describe("the icon in the panel's place", () => {
       await user.keyboard("{Escape}")
       await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
     }
-    for (const button of [count, () => barButton()!]) await says(button(), `Show contents ${keys}`)
-    for (const button of [count, () => barButton()!]) {
+    await user.click(filesButton())
+    const buttons = [count, () => barButton()!, filesContents]
+    for (const button of buttons) await says(button(), `Show contents ${keys}`)
+    for (const button of buttons) {
       if (panel() === null) await commandB()
       expect(hide().title).toBe(`Hide contents ${keys}`)
       await says(button(), "Go to contents")
@@ -576,6 +580,71 @@ describe("Files and the panel", () => {
     const { changes } = await reload(unwanted)
     expect(panel()).toBeNull()
     expect(changes()).toEqual([])
+  })
+})
+
+describe("the Contents button over Files", () => {
+  it("stands after Back to runbook, opens the contents over Files and takes a choice back to the runbook", async () => {
+    width = 1100
+    const { user } = await opened()
+    await user.click(filesButton())
+    const back = inFiles().getByRole("button", { name: "Back to runbook" })
+    const title = inFiles().getByRole("heading", { name: "Files" })
+    const button = filesContents()
+    const [first, second] = inFiles().getAllByRole("button")
+    expect(first).toBe(back)
+    expect(second).toBe(button)
+    expect(button.compareDocumentPosition(title)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(button.querySelector("svg")).not.toBeNull()
+    expect(button.hasAttribute("data-find-ignore")).toBe(true)
+
+    await user.click(button)
+    expect(isOver()).toBe(true)
+    expect(rows()).toContain(active())
+    expect(split().dataset.narrow).toBe("files")
+    await user.keyboard("{Escape}")
+    expect(panel()).toBeNull()
+    expect(active()).toBe(button)
+
+    await user.click(button)
+    await user.click(row("Hand over"))
+    expect(panel()).toBeNull()
+    expect(split().dataset.narrow).toBe("runbook")
+    expect(active().textContent).toBe("Hand over")
+    expect(inFiles().queryByRole("button", { name: "Contents" })).toBeNull()
+  })
+
+  it.each([
+    { where: "before Files covers the runbook", at: 1100, document: CHAPTERS, press: false },
+    { where: "over a runbook with no contents", at: 1100, document: NO_LIST, press: true },
+    { where: "with Files beside the runbook", at: 1440, document: CHAPTERS, press: true },
+  ])("isn't in the page $where", async ({ at, document, press }) => {
+    width = at
+    const { user } = await opened({ document })
+    if (press) {
+      await user.click(filesButton())
+      const { files, narrow } = split().dataset
+      expect([files, narrow]).toContainEqual(expect.stringMatching(/^(shown|files)$/))
+    }
+    expect(inFiles().queryByRole("button", { name: "Contents" })).toBeNull()
+  })
+
+  it("takes the focus as the panel closes, where nothing had it as the panel opened", async () => {
+    Object.defineProperty(window.Element.prototype, "checkVisibility", {
+      configurable: true,
+      value(this: Element) {
+        const inSplit = this.closest('[data-testid="files-split"]') !== null
+        return !inSplit || this.closest("aside") !== null || split().dataset.narrow !== "files"
+      },
+    })
+    onTestFinished(() => void Reflect.deleteProperty(window.Element.prototype, "checkVisibility"))
+    width = 1100
+    const { user } = await opened()
+    await user.click(filesButton())
+    act(() => active().blur())
+    await commandB()
+    await user.keyboard("{Escape}")
+    expect(active()).toBe(filesContents())
   })
 })
 
@@ -1169,6 +1238,31 @@ describe("the focus once Find or a dialog has been over the panel", () => {
     await user.keyboard("{Escape}")
     await commandB()
     expect(active()).toBe(row("Roll back"))
+  })
+
+  it("goes to the heading of Files as Find closes, where Find has drawn the Contents button anew", async () => {
+    Object.defineProperty(window.Element.prototype, "checkVisibility", {
+      configurable: true,
+      value(this: Element) {
+        return this.closest("main") === null || split().dataset.narrow !== "files"
+      },
+    })
+    onTestFinished(() => void Reflect.deleteProperty(window.Element.prototype, "checkVisibility"))
+    width = 1100
+    const { user } = await opened()
+    await user.click(filesButton())
+    await user.click(filesContents())
+    await user.keyboard("{Escape}")
+    const button = filesContents()
+    await user.keyboard(withKey("f"))
+    const field = screen.getByRole("textbox", { name: "Find in runbook" })
+    await user.type(field, "Hand over")
+    await waitFor(() => expect(split().dataset.narrow).toBe("runbook"))
+    await user.type(field, " nowhere")
+    await waitFor(() => expect(split().dataset.narrow).toBe("files"))
+    expect(filesContents()).not.toBe(button)
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(active()).toBe(inFiles().getByRole("heading", { name: "Files" })))
   })
 
   it("leaves the panel's rows out of what Find counts", async () => {

@@ -266,11 +266,17 @@ export const FEATURES = {
         "step count in the title bar",
         "button at the page's top left",
         "chapter bar",
+        "button beside Back to runbook in Files",
         "Cmd+B",
         "palette: jumpToSection",
         "palette: showContents",
       ],
-      docs: ["authoring/blocks.md", "intro/ui_tour.md", "blocks/chapter/docs.mdx"],
+      docs: [
+        "authoring/blocks.md",
+        "intro/ui_tour.md",
+        "intro/files_workspace.mdx",
+        "blocks/chapter/docs.mdx",
+      ],
       commands: ["GetDocument"],
     },
     "next-step": {

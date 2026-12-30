@@ -1,4 +1,4 @@
-import { ArrowLeft, CheckIcon, PanelRightClose } from "lucide-react"
+import { ArrowLeft, CheckIcon, List, PanelRightClose } from "lucide-react"
 import { Effect } from "effect"
 import { flushSync } from "react-dom"
 import {
@@ -24,6 +24,7 @@ import {
   type SessionId,
 } from "@runbooks/core/protocol"
 import { Announced } from "../announced.tsx"
+import { OpensContents } from "../contents/contentsButtons.tsx"
 import { ContentsPanel } from "../contents/contentsPanel.tsx"
 import { type PanelStands, PanelStandsContext } from "../contents/open.ts"
 import { usePanelFocus } from "../contents/panelFocus.ts"
@@ -43,6 +44,7 @@ import {
   WindowCommandsContext,
 } from "../palette/windowCommands.ts"
 import { type FilesKept, keepFiles } from "../place.ts"
+import { setOpeners } from "@runbooks/ui/openers"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { filesBadge } from "./badge.ts"
 import { focusFilesButton, makeOpener, useFocusAcross } from "./focus.ts"
@@ -104,6 +106,28 @@ const keptText = (count: number): string =>
 // While Files covers the runbook the contents mark the row read last, so it is read before.
 const readHere = (commands: WindowCommands | undefined) =>
   void commands?.published.get().contents?.here()
+
+/** Find draws the header's Contents anew, so what opened from it goes back to the heading. */
+function useHeadingAsOpener(headingRef: RefObject<HTMLHeadingElement | null>) {
+  const headerRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const heading = headingRef.current
+    if (headerRef.current !== null && heading !== null)
+      setOpeners(headerRef.current, () => [heading])
+  }, [headingRef])
+  return headerRef
+}
+
+function ContentsOverFiles() {
+  return (
+    <OpensContents place="files">
+      <button type="button" className="files-contents" {...FIND_IGNORE}>
+        <List aria-hidden />
+        Contents
+      </button>
+    </OpensContents>
+  )
+}
 
 export function FilesSplit({
   engine,
@@ -371,6 +395,7 @@ export function FilesSplit({
                   presses={presses}
                   waits={waits}
                   wide={wide}
+                  contents={listed && !wide && visible}
                   headingRef={heading}
                 />
               </div>
@@ -463,6 +488,7 @@ export function FilesPanel({
   presses,
   waits,
   wide,
+  contents,
   headingRef,
 }: {
   readonly engine: EngineClient
@@ -476,10 +502,12 @@ export function FilesPanel({
   readonly presses: number
   readonly waits: boolean
   readonly wide: boolean
+  readonly contents: boolean
   readonly headingRef: RefObject<HTMLHeadingElement | null>
 }) {
   const [chosen, setChosen] = useState<Context | undefined>(undefined)
   const [tab, setTab] = useState<Tab>("all")
+  const headerRef = useHeadingAsOpener(headingRef)
   const layout = useTreeLayout()
   const generated = read._tag === "Read" ? read.generated.files.length : 0
   const changed = read._tag === "Read" && read.generated.files.some(({ review }) => review)
@@ -573,7 +601,7 @@ export function FilesPanel({
         }
         onChangeCapture={reveals.drop}
       >
-        <header className="files-panel-header">
+        <header ref={headerRef} className="files-panel-header">
           {wide ? null : (
             <button
               type="button"
@@ -588,6 +616,7 @@ export function FilesPanel({
               Back to runbook
             </button>
           )}
+          {contents ? <ContentsOverFiles /> : null}
           <h2 ref={headingRef} tabIndex={-1}>
             Files
           </h2>
