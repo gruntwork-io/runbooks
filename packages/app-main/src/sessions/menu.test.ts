@@ -26,9 +26,12 @@ const noActions = {
   actualSize: () => {},
 }
 
-function fileMenu(send: (command: WindowCommand) => void): MenuItemConstructorOptions[] {
+function fileMenu(
+  platform: NodeJS.Platform,
+  send: (command: WindowCommand) => void,
+): MenuItemConstructorOptions[] {
   const template = applicationMenu(
-    [...systemMenu("linux", noActions), ...SESSIONS_MENU],
+    [...systemMenu(platform, noActions), ...SESSIONS_MENU],
     "Runbooks",
     send,
   )
@@ -37,34 +40,43 @@ function fileMenu(send: (command: WindowCommand) => void): MenuItemConstructorOp
 }
 
 describe("the sessions package's menu entries", () => {
-  it("go in File between Open from URL… and Close Runbook, with the ids switch-session, rename-session and reset-session and no accelerator", () => {
-    const items = fileMenu(() => {})
-    expect(items.map((item) => (item.type === "separator" ? "-" : item.label))).toEqual([
-      "Open Runbook…",
-      "Open from URL…",
-      "-",
-      "Switch Session…",
-      "Rename Session",
-      "Start New Session",
-      "Close Runbook",
-      "-",
-      undefined,
-    ])
-    expect(items.filter((item) => item.id !== undefined).map((item) => item.id)).toEqual([
-      "switch-session",
-      "rename-session",
-      "reset-session",
-    ])
-    expect(items.filter((item) => item.id !== undefined).map((item) => item.accelerator)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-    ])
-  })
+  it.each<[NodeJS.Platform, string[]]>([
+    ["darwin", ["role:close"]],
+    ["linux", ["Preferences…", "role:quit"]],
+    ["win32", ["Preferences…", "role:quit"]],
+  ])(
+    "go in File between Open from URL… and Close Runbook on %s, with the ids switch-session, rename-session and reset-session and no accelerator",
+    (platform, last) => {
+      const items = fileMenu(platform, () => {})
+      expect(
+        items.map((item) =>
+          item.type === "separator" ? "-" : (item.label ?? `role:${item.role}`),
+        ),
+      ).toEqual([
+        "Open Runbook…",
+        "Open from URL…",
+        "-",
+        "Switch Session…",
+        "Rename Session",
+        "Start New Session",
+        "Close Runbook",
+        "-",
+        ...last,
+      ])
+      expect(items.filter((item) => item.id !== undefined).map((item) => item.id)).toEqual([
+        "switch-session",
+        "rename-session",
+        "reset-session",
+      ])
+      expect(items.filter((item) => item.id !== undefined).map((item) => item.accelerator)).toEqual(
+        [undefined, undefined, undefined],
+      )
+    },
+  )
 
   it("send the window its command when clicked", () => {
     const sent: WindowCommand[] = []
-    const items = fileMenu((command) => sent.push(command))
+    const items = fileMenu("linux", (command) => sent.push(command))
     for (const label of ["Switch Session…", "Rename Session", "Start New Session"]) {
       const click = items.find((item) => item.label === label)?.click
       if (click === undefined) throw new Error(`${label} does nothing`)

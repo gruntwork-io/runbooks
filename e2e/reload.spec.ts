@@ -336,3 +336,25 @@ test.describe("Reload keeps your place", () => {
     })
   })
 })
+
+test("an edit with many errors in a narrow column gives a notice at most a third of the window high", async ({
+  launch,
+}, testInfo) => {
+  const folder = written(testInfo.outputPath("broken"), unchaptered())
+  const { app, page } = await launch({ args: [folder] })
+  await sizeWindow(app, page, 1024, 1000)
+  await trust(page)
+  // Narrow enough for the button to wrap, and not so low that the notice goes into the page.
+  await runInMain(
+    app,
+    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomLevel(4.3),
+    undefined,
+  )
+  save(folder, Array.from({ length: 30 }, (_, at) => `<Nope${at} />`).join("\n\n"))
+  const notice = page.locator(".runbook-column-notice > .session-notice")
+  await notice.getByRole("button", { name: "Reload" }).click()
+  await expect(notice.getByRole("listitem")).toHaveCount(30)
+  await expect
+    .poll(() => notice.evaluate((box) => box.getBoundingClientRect().height / window.innerHeight))
+    .toBeLessThanOrEqual(1 / 3)
+})

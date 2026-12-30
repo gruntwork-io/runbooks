@@ -6,12 +6,14 @@ test.describe("the Menu and the palette's commands", () => {
     test(`Preferences… puts the focus on the ${theme} theme, in view at 1024x600`, async ({
       launch,
     }) => {
-      test.skip(process.platform !== "darwin", "Only macOS has a Preferences… menu item.")
       const { app, page } = await launch({ settings: { theme } })
       await sizeWindow(app, page, 1024, 600)
-      const appName = await readFromMain(app, ({ app: electron }) => electron.name, undefined)
+      const menu =
+        process.platform === "darwin"
+          ? await readFromMain(app, ({ app: electron }) => electron.name, undefined)
+          : "File"
 
-      await clickMenuItem(app, [appName, "Preferences…"])
+      await clickMenuItem(app, [menu, "Preferences…"])
       const themeRow = page.getByRole("group", { name: "Theme" })
       const inUse = themeRow.getByRole("menuitemradio", { checked: true })
       await expect(inUse).toHaveText(new RegExp(theme, "i"))

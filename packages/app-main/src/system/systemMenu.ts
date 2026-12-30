@@ -24,17 +24,17 @@ export interface SystemActions extends ZoomActions {
   readonly openInBrowser: (url: string) => void
 }
 
+const PREFERENCES = {
+  command: "preferences",
+  item: { label: "Preferences…", accelerator: "CmdOrCtrl+," },
+} as const
+
 export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): MenuEntry[] {
   const mac = platform === "darwin"
   const appMenu: MenuEntry[] = mac
     ? [
         { menu: "app", section: "about", item: { role: "about" } },
-        {
-          menu: "app",
-          section: "settings",
-          command: "preferences",
-          item: { label: "Preferences…", accelerator: "CmdOrCtrl+," },
-        },
+        { menu: "app", section: "settings", ...PREFERENCES },
         { menu: "app", section: "services", item: { role: "services" } },
         { menu: "app", section: "hide", item: { role: "hide" } },
         { menu: "app", section: "hide", item: { role: "hideOthers" } },
@@ -42,6 +42,9 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
         { menu: "app", section: "quit", item: { role: "quit" } },
       ]
     : []
+  const filePreferences: MenuEntry[] = mac
+    ? []
+    : [{ menu: "File", section: "window", ...PREFERENCES }]
   const windowMenu: MenuEntry[] = mac
     ? [
         { menu: "Window", section: "arrange", item: { role: "minimize" } },
@@ -75,6 +78,7 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
         click: actions.closeRunbook,
       },
     },
+    ...filePreferences,
     { menu: "File", section: "window", item: mac ? { role: "close" } : { role: "quit" } },
     { menu: "Edit", section: "history", item: { role: "undo" } },
     { menu: "Edit", section: "history", item: { role: "redo" } },

@@ -39,11 +39,6 @@ export const SKIPPED_ON_LINUX: ReadonlyArray<Skip> = [
       "runs a script under the bash on PATH on Windows, not a bash.exe in the folder it runs in",
     why: ON_WINDOWS,
   },
-  ...["light", "dark", "system"].map((theme) => ({
-    file: "e2e/menu-commands.spec.ts",
-    title: `Preferences… puts the focus on the ${theme} theme, in view at 1024x600`,
-    why: ON_A_MAC,
-  })),
   {
     file: "e2e/window-state.spec.ts",
     title: "saves a later size after opening maximized with an earlier one that filled the screen",

@@ -350,6 +350,22 @@ describe("the dialog for a runbook that can't be opened", () => {
     expect(heard).toEqual([text, text, "It is still opening or closing. Try again in a moment."])
   })
 
+  it("says a change to the errors with the first one's place, once, when their count is the same", async () => {
+    const { change } = await launched(invalid([error(11, "one")]))
+    const region = within(await dialog()).getAllByRole("status")[0] as HTMLElement
+    const heard: string[] = []
+    new MutationObserver(() => {
+      if (region.textContent) heard.push(region.textContent)
+    }).observe(region, { childList: true, characterData: true, subtree: true })
+    for (const message of ["one", "a\u202Eb", "a\u202Eb"]) {
+      await change(invalid([error(11, message)]))
+      await longerThanAnnounced()
+    }
+    expect(heard).toEqual([
+      "This runbook has 1 error. Fix it and save the file, then try again. runbook.mdx, line 11: a[U+202E]b",
+    ])
+  })
+
   it("says Copied, and not the button's own words again", async () => {
     await launched(invalid([error(11, "one")]))
     installClipboard()
