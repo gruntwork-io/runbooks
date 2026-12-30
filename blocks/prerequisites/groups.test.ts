@@ -145,17 +145,17 @@ describe("the words of a tool", () => {
     [
       "that printed why it doesn't run",
       { ...broken, how: "printed", more: true },
-      { words: "Installed, but it doesn't run.", path, printed: "it failed", more: true },
+      { words: "Found, but it doesn't run.", path, printed: "it failed", more: true },
     ],
     [
       "that doesn't run and said nothing",
       { ...broken, how: "silent" },
-      { words: "Installed, but it doesn't run.", path, error: "it failed" },
+      { words: "Found, but it doesn't run.", path, error: "it failed" },
     ],
     [
       "that doesn't run, with no record of how",
       { ...broken, error: "a\nb" },
-      { words: "Installed, but it doesn't run.", path, printed: "a\nb" },
+      { words: "Found, but it doesn't run.", path, printed: "a\nb" },
     ],
   ])("says of a tool %s", (_, finding, expected) => {
     const fault = faultOf(finding)

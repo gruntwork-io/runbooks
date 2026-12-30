@@ -203,7 +203,7 @@ function faultyOf({ tool, place }: Checked, fault: Fault, advice: Advice | undef
         ...common,
         status: fault.status,
         path: fault.path,
-        words: "Installed, but it doesn't run.",
+        words: "Found, but it doesn't run.",
         ...(how === undefined || how === "printed"
           ? { printed: markedInvisible(error) }
           : { error: markedOneLine(error) }),

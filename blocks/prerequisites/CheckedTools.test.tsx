@@ -97,7 +97,7 @@ describe("the tools after a check", () => {
       "Wrong version: you have 1.5.7, and this runbook needs >= 1.6./opt/bin/tofu",
     )
     expect(textOf("install-tofu")).toBe("The runbook's install hint: brew install opentofu")
-    expect(textOf("tool-bash")).toContain("Installed, but it doesn't run./bin/bash")
+    expect(textOf("tool-bash")).toContain("Found, but it doesn't run./bin/bash")
     expect(textOf("tool-error-bash")).toBe('"bash --version" exited with code 2.')
     expect(textOf("tool-glab")).toBe("glabOK: 1.41.0/opt/bin/glab")
   })
