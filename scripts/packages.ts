@@ -137,6 +137,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "domain/git/github-host",
         "domain/git/github-name",
         "domain/git/gitlab-host",
+        "domain/git/pathEntries",
         "domain/plan/summary",
         "domain/tls/system-ca",
         "errors",

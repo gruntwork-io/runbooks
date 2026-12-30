@@ -31,6 +31,7 @@ export class FileWatchLimitError extends Data.TaggedError("FileWatchLimitError")
 export class SpawnError extends Data.TaggedError("SpawnError")<{
   readonly command: string
   readonly cause: unknown
+  readonly reason?: string
 }> {}
 
 export class OutputTooLarge extends Data.TaggedError("OutputTooLarge")<{
