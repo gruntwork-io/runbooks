@@ -153,14 +153,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install the shells whose quoting the tests check
+        id: shells
+        background: true
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y zsh ksh
+
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Install the shells whose quoting the tests check
-        timeout-minutes: 10
-        run: .github/scripts/ci/apt-tries.sh apt-get install -y zsh ksh
+      - name: Wait for the shells
+        wait: shells
 
       # Numbered from the matrix itself, so every shard runs however long its list is.
       - name: Run unit tests
