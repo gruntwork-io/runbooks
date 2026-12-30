@@ -230,11 +230,6 @@ export const NextRunVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32
 )
 export type NextRunVersion = typeof NextRunVersion.Type
 
-export const SubmitName = Schema.String.check(
-  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
-).pipe(Schema.brand("SubmitName"))
-export type SubmitName = typeof SubmitName.Type
-
 const LogLimit = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
   Schema.isLessThanOrEqualTo(LIMITS.maxLogLimit),
@@ -2142,11 +2137,6 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
   error: ClassError,
 }) {}
 
-const Follows = Schema.Array(Schema.Struct({ form: BlockId, submit: SubmitName })).check(
-  Schema.isMaxLength(LIMITS.maxFollowedSubmits),
-)
-export type Follows = typeof Follows.Type
-
 export class RunBlock extends Rpc.make("RunBlock", {
   payload: {
     ...block,
@@ -2158,8 +2148,6 @@ export class RunBlock extends Rpc.make("RunBlock", {
       }),
     ),
     nextFilesVersion: Schema.optionalKey(NextFilesVersion),
-    submit: Schema.optionalKey(SubmitName),
-    follows: Schema.optionalKey(Follows),
     values: Schema.optionalKey(Values),
   },
   success: RunResult,
@@ -2173,7 +2161,7 @@ const nextFilesNamed = {
 }
 
 export class AcceptNextFiles extends Rpc.make("AcceptNextFiles", {
-  payload: { ...nextFilesNamed, follows: Schema.optionalKey(Follows) },
+  payload: nextFilesNamed,
   success: RunResult,
   error: StartError,
 }).middleware(PersonOnlyMiddleware) {}
@@ -2239,12 +2227,7 @@ export class ActOnCredential extends Rpc.make("ActOnCredential", {
 }) {}
 
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
-  payload: {
-    ...session,
-    approval: ApprovalId,
-    approve: Schema.Boolean,
-    follows: Schema.optionalKey(Follows),
-  },
+  payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },
   success: ResolveResult,
   error: Schema.Union([UnknownSession, UnknownApproval, Forbidden, InstructionModeOn]),
 }).middleware(PersonOnlyMiddleware) {}

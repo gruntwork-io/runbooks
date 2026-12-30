@@ -192,7 +192,7 @@ const encodedAs = <A>(schema: Schema.Codec<A, unknown>) => ({
 })
 
 export const AGENT_PAYLOADS: { readonly [C in AgentCommand]?: Schema.Codec<unknown, unknown> } = {
-  RunBlock: RunBlock.payloadSchema.mapFields(Struct.omit(["submit", "follows", "values"])),
+  RunBlock: RunBlock.payloadSchema.mapFields(Struct.omit(["values"])),
 }
 
 export const AGENT_RESULTS: { readonly [C in AgentCommand]?: AgentResult<SuccessOf<C>> } = {
