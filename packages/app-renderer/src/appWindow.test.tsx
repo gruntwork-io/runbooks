@@ -5,6 +5,7 @@ import { fakeMain, type FakeMain, SETTINGS_VIEW } from "./fakeMain.ts"
 import { installDom } from "./testDom.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -372,7 +373,7 @@ describe("a run that waits for a sign-in", () => {
     fireEvent.change(await screen.findByRole("textbox"), { target: { value: "us-east" } })
     await waitFor(() => expect(main.asked.some(({ tag }) => tag === "SetValues")).toBe(true))
     await user.click(screen.getByRole("button", { name: "Sign out" }))
-    await user.click(screen.getByRole("button", { name: "Run" }))
+    await user.click(screen.getByRole("button", seenAs("Run")))
     expect(await strip()).toContain("Waiting for azure to be done.")
 
     await switchTo(/^calm-crane/)

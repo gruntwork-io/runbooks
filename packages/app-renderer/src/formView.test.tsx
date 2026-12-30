@@ -23,6 +23,7 @@ import { installDom } from "./testDom.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -269,7 +270,7 @@ describe("FormView", () => {
       </FollowingContext>,
     )
     await user.click(box("Region"))
-    const held = screen.getByRole("button", { name: "Submit" })
+    const held = screen.getByRole("button", seenAs("Submit"))
     expect(held.getAttribute("aria-disabled")).toBe("true")
     expect(screen.queryByTestId("form-error")).toBeNull()
     // jsdom has no :active, which a browser gives a button while the mouse holds it down.

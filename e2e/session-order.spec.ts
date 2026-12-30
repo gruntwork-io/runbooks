@@ -11,6 +11,7 @@ import {
   test,
   trust,
 } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const SCRIPTS = {
   "generate.sh": `#!/bin/bash
@@ -54,7 +55,7 @@ const shown = (page: Page, name: string) =>
 const block = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 async function generate(page: Page) {
-  await block(page, "generate").getByRole("button", { name: "Run", exact: true }).click()
+  await block(page, "generate").getByRole("button", seenAs("Run")).click()
   await expect(block(page, "generate").locator(".block-status")).toHaveText("Done")
 }
 

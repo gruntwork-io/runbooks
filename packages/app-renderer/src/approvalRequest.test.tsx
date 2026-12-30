@@ -7,6 +7,7 @@ import { installDom } from "./testDom.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
 import { stateOf } from "./test-utils/parts.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -344,7 +345,7 @@ describe("an agent's request in its block's frame", () => {
       block: placed("task", { autoCollapse: true }),
     })
     expect(screen.getByRole("button", { name: "Open" })).toBeDefined()
-    expect(screen.queryByRole("button", { name: "Run" })).toBeNull()
+    expect(screen.queryByRole("button", seenAs("Run"))).toBeNull()
     expect(request()?.textContent).toContain("An AI agent asks to run this block.")
   })
 

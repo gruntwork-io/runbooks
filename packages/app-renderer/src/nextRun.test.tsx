@@ -20,6 +20,7 @@ import { installDom } from "./testDom.ts"
 import { copyFired } from "./test-utils/copy.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -205,7 +206,7 @@ describe("a task's next run, in its frame", () => {
       "linked",
       "setup.region: The output of setup. Click to enter a value.",
     ])
-    const run = screen.getByRole("button", { name: "Run" })
+    const run = screen.getByRole("button", seenAs("Run"))
     const env = screen.getByRole("region", { name: "Environment variables" })
     expect(env.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
@@ -553,7 +554,7 @@ describe("a task's next run, in its frame", () => {
       screen.getByRole("button", { name: "fetch.title: Waiting for fetch to be done." }),
     )
     await user.type(screen.getByLabelText("Value for fetch.title"), "x{Enter}")
-    await user.click(within(frameOf("greet")).getByRole("button", { name: "Run" }))
+    await user.click(within(frameOf("greet")).getByRole("button", seenAs("Run")))
     const said = () => partIn(frameOf("greet"), "block-said")?.textContent
     expect(said()).toBe("It is already running.")
     await inReact(async () => answer(undefined))
@@ -745,7 +746,7 @@ describe("a task's next run, in its frame", () => {
     )
     expect(sources).toEqual(["Source of scripts/consume.sh", "Source of scripts/lib.sh"])
     const source = screen.getByRole("region", { name: "Source of scripts/consume.sh" })
-    const run = screen.getByRole("button", { name: "Run" })
+    const run = screen.getByRole("button", seenAs("Run"))
     expect(run.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(source.closest('[data-testid="block-foot"]')).not.toBeNull()
     expect(source.firstElementChild?.textContent).toBe("View Source CodePath: scripts/consume.sh")
@@ -1094,11 +1095,11 @@ describe("a Run of the next run its frame drew", () => {
       placed({ id: "who", class: "form" }),
     )
     expect([signalled("greet"), signalled("later")]).toEqual([VERSION, OTHER])
-    await user.click(within(frameOf("greet")).getByRole("button", { name: "Run" }))
-    await user.click(within(frameOf("greet")).getByRole("button", { name: "Reset" }))
-    await user.click(within(frameOf("later")).getByRole("button", { name: "Run" }))
-    await user.click(within(frameOf("plain")).getByRole("button", { name: "Run" }))
-    await user.click(within(frameOf("who")).getByRole("button", { name: "Submit" }))
+    await user.click(within(frameOf("greet")).getByRole("button", seenAs("Run")))
+    await user.click(within(frameOf("greet")).getByRole("button", seenAs("Reset")))
+    await user.click(within(frameOf("later")).getByRole("button", seenAs("Run")))
+    await user.click(within(frameOf("plain")).getByRole("button", seenAs("Run")))
+    await user.click(within(frameOf("who")).getByRole("button", seenAs("Submit")))
     expect(asked).toEqual([
       ["greet", { _tag: "RunBlock", nextRunVersion: VERSION }],
       ["greet", { _tag: "ResetBlock" }],
@@ -1176,7 +1177,7 @@ describe("a Run of the next run its frame drew", () => {
         }),
     })
     drawn(with_, GREET)
-    await user.click(screen.getByRole("button", { name: "Run" }))
+    await user.click(screen.getByRole("button", seenAs("Run")))
     expect(within(frameOf("greet")).getByRole("status").textContent).toBe(refused)
     inReact(() =>
       with_.live.set({ ...with_.live.get(), shown: new Map([[0, named("Bob", OTHER)]]) }),
@@ -1184,7 +1185,7 @@ describe("a Run of the next run its frame drew", () => {
     expect(variablesIn("greet")).toEqual([["NAME", "Bob"]])
     expect(signalled("greet")).toBe(OTHER)
     expect(partIn(frameOf("greet"), "block-said")?.textContent).toBe(refused)
-    await user.click(screen.getByRole("button", { name: "Run" }))
+    await user.click(screen.getByRole("button", seenAs("Run")))
     expect(asked).toEqual([
       { _tag: "RunBlock", nextRunVersion: VERSION },
       { _tag: "RunBlock", nextRunVersion: OTHER },

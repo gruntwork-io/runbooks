@@ -13,6 +13,7 @@ import {
   trust,
 } from "./fixtures.ts"
 import { resizeMainWindow } from "./main-process.ts"
+import { seenAs } from "./seenAs.ts"
 
 const MOD = process.platform === "darwin" ? "Meta" : "Control"
 
@@ -114,10 +115,7 @@ async function hold(page: Page, key: string) {
 }
 
 async function run(page: Page, id: string, button: string) {
-  await page
-    .locator(`#runbook-block-${id}`)
-    .getByRole("button", { name: button, exact: true })
-    .click()
+  await page.locator(`#runbook-block-${id}`).getByRole("button", seenAs(button)).click()
 }
 
 test("the contents panel: there from the start, goes where a row says, follows the reader and takes the keys", async ({
@@ -359,7 +357,7 @@ test("Files takes the panel's room under 1600 px, gives it back, and the step st
     const { app, page } = await opened(launch, folder, { width })
     await row(page, "Manifests").click()
     await page.locator("#runbook-block-app").scrollIntoViewIfNeeded()
-    const button = page.locator("#runbook-block-app").getByRole("button", { name: "Generate" })
+    const button = page.locator("#runbook-block-app").getByRole("button", seenAs("Generate"))
     await button.scrollIntoViewIfNeeded()
     const before = await stepTop(page, "app")
 

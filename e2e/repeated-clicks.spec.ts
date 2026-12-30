@@ -12,6 +12,7 @@ import {
 } from "./fixtures.ts"
 import { forgeStandIn } from "./forge-stand-in.ts"
 import { runInMain } from "./main-process.ts"
+import { seenAs } from "./seenAs.ts"
 
 interface Written {
   readonly folder: string
@@ -74,8 +75,7 @@ async function opened(
 }
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
-const runOf = (page: Page, id: string) =>
-  blockOf(page, id).getByRole("button", { name: "Run", exact: true })
+const runOf = (page: Page, id: string) => blockOf(page, id).getByRole("button", seenAs("Run"))
 const signInOf = (page: Page, id: string) =>
   blockOf(page, `sign_in_${id}`).getByRole("button", { name: "Continue" })
 

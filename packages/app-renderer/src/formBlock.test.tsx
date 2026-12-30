@@ -8,6 +8,7 @@ import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -130,8 +131,8 @@ describe("a form block's frame", () => {
     )
     expect(screen.getByTestId("block-status").textContent).toBe("Done")
     await user.type(screen.getByRole("textbox", { name: "Region*" }), "eu")
-    await user.click(screen.getByRole("button", { name: "Submit" }))
-    await user.click(screen.getByRole("button", { name: "Undo Submit" }))
+    await user.click(screen.getByRole("button", seenAs("Submit")))
+    await user.click(screen.getByRole("button", seenAs("Undo Submit")))
     expect(asked).toEqual([
       { _tag: "SetValues", values: { region: "e" } },
       { _tag: "SetValues", values: { region: "eu" } },
@@ -214,9 +215,9 @@ describe("a task's own form", () => {
     const user = userEvent.setup()
     const { asked } = page(viewOf({ _tag: "Idle" }, ["run", "setValues"], { class: "task" }))
     const region = screen.getByRole("textbox", { name: "Region*" })
-    const run = screen.getByRole("button", { name: "Run" })
+    const run = screen.getByRole("button", seenAs("Run"))
     expect(region.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.queryByRole("button", { name: "Submit" })).toBeNull()
+    expect(screen.queryByRole("button", seenAs("Submit"))).toBeNull()
     await user.type(region, "e")
     await user.click(run)
     expect(asked).toEqual([{ _tag: "SetValues", values: { region: "e" } }, { _tag: "RunBlock" }])

@@ -12,6 +12,7 @@ import {
   WIDE_WINDOW,
   zoomTo200,
 } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const RUNBOOK = `# Find in page
 
@@ -262,7 +263,7 @@ test.describe("Find in page", () => {
     await launchOn(launch, testInfo, LOG_RUNBOOK, "Log search", "logs")
     await trust(page)
     const block = page.locator("#runbook-block-print_lines")
-    await block.getByRole("button", { name: "Run", exact: true }).click()
+    await block.getByRole("button", seenAs("Run")).click()
     await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
 
     await block.getByRole("button", { name: "Maximize logs" }).click()
@@ -303,7 +304,7 @@ test.describe("Find in page", () => {
     await launchOn(launch, testInfo, LOG_RUNBOOK, "Log search", "logs")
     await trust(page)
     const block = page.locator("#runbook-block-print_lines")
-    await block.getByRole("button", { name: "Run", exact: true }).click()
+    await block.getByRole("button", seenAs("Run")).click()
     await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
     const log = block.getByRole("region", { name: "Log output" })
     const input = page.getByRole("textbox", { name: "Find in runbook" })

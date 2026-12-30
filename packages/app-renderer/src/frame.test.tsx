@@ -37,6 +37,7 @@ import { SETTINGS } from "./test-utils/settings.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -2303,11 +2304,11 @@ describe("a block's frame, as the engine has the block", () => {
       </FollowingContext>,
     )
     const said = () => screen.queryByTestId("block-said")?.textContent
-    await user.click(screen.getByRole("button", { name: "Reset" }))
+    await user.click(screen.getByRole("button", seenAs("Reset")))
     expect(said()).toBe(refusal)
     set({ _tag: "Idle" }, ["run"])
     expect(said()).toBeUndefined()
-    await user.click(screen.getByRole("button", { name: "Run" }))
+    await user.click(screen.getByRole("button", seenAs("Run")))
     expect(said()).toBe(refusal)
     set({ _tag: "Idle" }, ["run"])
     expect(said()).toBe(refusal)
@@ -2998,7 +2999,7 @@ describe("a task's default view", () => {
         />
       </FollowingContext>,
     )
-    await userEvent.setup().click(screen.getByRole("button", { name: "Reset" }))
+    await userEvent.setup().click(screen.getByRole("button", seenAs("Reset")))
     expect(asked).toEqual(["ResetBlock"])
   })
 
@@ -3061,7 +3062,7 @@ describe("a task's default view", () => {
         />
       </FollowingContext>,
     )
-    await userEvent.setup().click(screen.getByRole("button", { name: "Clone again" }))
+    await userEvent.setup().click(screen.getByRole("button", seenAs("Clone again")))
     expect(asked).toEqual(["ResetBlock"])
   })
 
@@ -4194,7 +4195,7 @@ describe("a task's default view", () => {
     )
     const { asked, show, errors, count } = heldBy(placed({ id: "config", class: "form" }), config)
     expect([errors(), count()]).toEqual([[], undefined])
-    await userEvent.setup().click(screen.getByRole("button", { name: "Submit" }))
+    await userEvent.setup().click(screen.getByRole("button", seenAs("Submit")))
     expect([errors(), count(), asked]).toEqual([
       ["Region is required", "Zone is required"],
       "There are 2 validation errors above. Please fix them before generating.",
@@ -4218,7 +4219,7 @@ describe("a task's default view", () => {
       },
     )
     const { asked, errors, count } = heldBy(placed({ id: "clone" }), clone)
-    await userEvent.setup().click(screen.getByRole("button", { name: "Run" }))
+    await userEvent.setup().click(screen.getByRole("button", seenAs("Run")))
     expect([errors(), count(), asked]).toEqual([
       ["Region is required"],
       "There is 1 validation error above. Please fix it before generating.",
@@ -4242,11 +4243,11 @@ describe("a task's default view", () => {
     await user.click(screen.getByRole("textbox", { name: /^Region/ }))
     await user.click(globalThis.document.body)
     expect(errors()).toEqual(["Region is required"])
-    await user.click(screen.getByRole("button", { name: "Undo Submit" }))
+    await user.click(screen.getByRole("button", seenAs("Undo Submit")))
     expect([errors(), asked]).toEqual([[], ["ResetBlock"]])
-    await user.click(screen.getByRole("button", { name: "Submit" }))
+    await user.click(screen.getByRole("button", seenAs("Submit")))
     expect(errors()).toEqual(["Region is required", "Zone is required"])
-    await user.click(screen.getByRole("button", { name: "Undo Submit" }))
+    await user.click(screen.getByRole("button", seenAs("Undo Submit")))
     expect([errors(), count(), asked]).toEqual([[], undefined, ["ResetBlock", "ResetBlock"]])
   })
 
@@ -4267,7 +4268,7 @@ describe("a task's default view", () => {
       await user.type(screen.getByRole("textbox", { name: /^Region/ }), "ab")
       return held
     }
-    const submit = () => screen.getByRole("button", { name: "Submit" })
+    const submit = () => screen.getByRole("button", seenAs("Submit"))
     const byKeys = await typedIn()
     expect(byKeys.errors()).toEqual([])
     await user.tab()
@@ -4402,8 +4403,8 @@ describe("a task's default view", () => {
     )
     const drawn = () => ({
       form: globalThis.document.querySelector('[data-testid="field-region"]') !== null,
-      run: screen.queryByRole("button", { name: "Clone" }) !== null,
-      cancel: screen.queryByRole("button", { name: "Stop" }) !== null,
+      run: screen.queryByRole("button", seenAs("Clone")) !== null,
+      cancel: screen.queryByRole("button", seenAs("Stop")) !== null,
       given: given.at(-1),
     })
     expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: FOUND })
@@ -4548,7 +4549,7 @@ describe("a task's default view", () => {
       )
       return {
         outputs: screen.queryByRole("button", { name: /^View Outputs/ })?.textContent,
-        submit: screen.queryByRole("button", { name: "Submit" }) !== null,
+        submit: screen.queryByRole("button", seenAs("Submit")) !== null,
         boxes: screen.queryAllByRole("textbox").length,
         text: globalThis.document.body.textContent,
       }
@@ -5449,7 +5450,7 @@ describe("a block's frame, following the engine", () => {
             await user.click(screen.getByRole("textbox", { name: /^region/i }))
             await user.paste("eu-west-1")
             expect(document.activeElement).toHaveProperty("readOnly", false)
-            await user.click(screen.getByRole("button", { name: "Submit" }))
+            await user.click(screen.getByRole("button", seenAs("Submit")))
           })
           const before = asked()
           yield* Effect.promise(() =>
@@ -5620,7 +5621,7 @@ describe("a block's frame, following the engine", () => {
               }),
             )
           const pressed = Effect.promise(async () => {
-            await user.click(screen.getByRole("button", { name: "Submit" }))
+            await user.click(screen.getByRole("button", seenAs("Submit")))
             await inReact(() => Effect.runPromise(Effect.sleep("50 millis")))
             return { asked: asked(), count: count() }
           })

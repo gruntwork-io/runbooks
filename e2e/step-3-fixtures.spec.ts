@@ -4,6 +4,7 @@ import type { Locator, Page } from "@playwright/test"
 import YAML from "yaml"
 import { blockFolderOf, NOT_DRIVEN, STEP_3_FIXTURES } from "../baseline/step3.ts"
 import { expect, FIRST_DRAW, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const ROOT = path.join(import.meta.dirname, "..")
 
@@ -263,7 +264,7 @@ async function take(page: Page, step: Step) {
     case "blocked":
       if (kind !== "task" && kind !== "form") break
       await expect(frame.locator(".block-blockers")).toBeVisible()
-      await expect(frame.getByRole("button", { name: action, exact: true })).toBeDisabled()
+      await expect(frame.getByRole("button", seenAs(action))).toBeDisabled()
       return
     case "success":
     case "fail": {
@@ -293,13 +294,13 @@ async function take(page: Page, step: Step) {
       }
       if (kind === "form" && step.expect === "fail") {
         await expect(frame).toHaveAttribute("data-status", "NeedsInput")
-        await frame.getByRole("button", { name: action, exact: true }).click()
+        await frame.getByRole("button", seenAs(action)).click()
         await expect(frame.getByRole("alert")).toContainText("above. Please fix")
         await expect(frame).toHaveAttribute("data-status", "NeedsInput")
         return
       }
       if (kind !== "task" && kind !== "form") break
-      await frame.getByRole("button", { name: action, exact: true }).click()
+      await frame.getByRole("button", seenAs(action)).click()
       if (step.expect === "success") {
         await expect(frame).toHaveAttribute("data-status", "Done")
         await expect(frame).toHaveAttribute("data-outcome", "success")

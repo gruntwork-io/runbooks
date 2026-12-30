@@ -8,6 +8,7 @@ import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
 import { stateOf } from "./test-utils/parts.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -165,7 +166,7 @@ const page = async (view = task(), followed = false) => {
   return engine
 }
 
-const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", seenAs(name))
 const press = async (name: string) => {
   fireEvent.click(button(name))
   await turns()
@@ -416,7 +417,7 @@ describe("a step stopped while its sign-in was checked", () => {
     await press("Reset")
     expect(said()).toEqual([])
     await show(task({ ...done, ...CHECKING, actions: ["cancel", "reset"] }))
-    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull()
+    expect(screen.queryByRole("button", seenAs("Reset"))).toBeNull()
     for (const tag of order) await answer(tag, tag === "RunBlock" ? stoppedBy("reset") : "reset")
     await show(task())
     expect(said()).toEqual([])
@@ -737,7 +738,7 @@ describe("a held run that was sent", () => {
     )
     expect(lines()).toEqual(["Waiting for azure to be done."])
     expect(stateOf(button("Run"))).toBe("off")
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull()
+    expect(screen.queryByRole("button", seenAs("Stop"))).toBeNull()
   })
 })
 

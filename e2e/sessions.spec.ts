@@ -17,6 +17,7 @@ import {
   chooseInSessionMenu,
   offItsPlace,
 } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const RUNBOOK = `# Session runbook
 
@@ -101,7 +102,7 @@ test.describe("Saved sessions", () => {
 
   async function run(page: Page, id: string): Promise<Locator> {
     const block = blockOf(page, id)
-    await block.getByRole("button", { name: "Run", exact: true }).click()
+    await block.getByRole("button", seenAs("Run")).click()
     await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
     return block
   }
@@ -216,7 +217,7 @@ test.describe("Saved sessions", () => {
       expect(await showSession(page, "from-first-run")).toBe(firstDir)
 
       const wait = blockOf(page, "wait")
-      await wait.getByRole("button", { name: "Run", exact: true }).click()
+      await wait.getByRole("button", seenAs("Run")).click()
       await expect(wait.getByLabel("Log output", { exact: true })).toContainText("waiting", {
         timeout: 30_000,
       })
@@ -403,7 +404,7 @@ test.describe("Saved sessions", () => {
       await expectRunbook(page)
       const name = await sessionName(page)
       const wait = blockOf(page, "wait")
-      await wait.getByRole("button", { name: "Run", exact: true }).click()
+      await wait.getByRole("button", seenAs("Run")).click()
       await expect(wait.getByLabel("Log output", { exact: true })).toContainText("waiting", {
         timeout: 30_000,
       })
@@ -734,7 +735,7 @@ test.describe("Saved sessions", () => {
       await expectRunbook(page, "Steps")
       const localName = await sessionName(page)
       await openStepsRunbook(launched, service)
-      await blockOf(page, "wait").getByRole("button", { name: "Run", exact: true }).click()
+      await blockOf(page, "wait").getByRole("button", seenAs("Run")).click()
       await expect(blockOf(page, "wait").getByLabel("Log output", { exact: true })).toContainText(
         "waiting",
         { timeout: 30_000 },
@@ -837,7 +838,7 @@ test.describe("Saved sessions", () => {
       await page.keyboard.press("Escape")
       await expect(menu).toHaveCount(0)
 
-      await blockOf(page, "wait").getByRole("button", { name: "Run", exact: true }).click()
+      await blockOf(page, "wait").getByRole("button", seenAs("Run")).click()
       await expect(blockOf(page, "wait").getByLabel("Log output", { exact: true })).toContainText(
         "waiting",
         { timeout: 30_000 },
@@ -1172,7 +1173,7 @@ test("choosing a session open behind shows it, its script still running, by Open
   await shown("local-setup")
   await trust(page)
   const localName = await sessionName()
-  await wait.getByRole("button", { name: "Run", exact: true }).click()
+  await wait.getByRole("button", seenAs("Run")).click()
   await stillRunning()
   await openFileEvent(app, path.join(webhook, "runbook.mdx"))
   await shown("webhook-key-rotation")

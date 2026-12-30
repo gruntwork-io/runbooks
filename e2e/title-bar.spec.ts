@@ -10,6 +10,7 @@ import {
   trust,
 } from "./fixtures.ts"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
+import { seenAs } from "./seenAs.ts"
 
 const WALK = path.join(import.meta.dirname, "runbooks", "walk")
 
@@ -151,10 +152,7 @@ test.describe("the window's title bar", () => {
     await expect(bar).toHaveAttribute("aria-valuenow", "0")
 
     await trust(page)
-    await page
-      .locator("#runbook-block-first")
-      .getByRole("button", { name: "Run", exact: true })
-      .click()
+    await page.locator("#runbook-block-first").getByRole("button", seenAs("Run")).click()
     await expect(count).toHaveText("1 of 2 steps done")
     await expect(bar).toHaveAttribute("aria-valuenow", "1")
     const header = await boxOf(banner)
@@ -171,10 +169,7 @@ test.describe("the window's title bar", () => {
     await expect(banner.getByText("1 of 2 steps done").first()).toBeVisible()
     await expect(bar).toBeVisible()
 
-    await page
-      .locator("#runbook-block-second")
-      .getByRole("button", { name: "Run", exact: true })
-      .focus()
+    await page.locator("#runbook-block-second").getByRole("button", seenAs("Run")).focus()
     await page.keyboard.press("Enter")
     await banner.getByRole("button", { name: /next step/i }).focus()
     fs.writeFileSync(go, "")

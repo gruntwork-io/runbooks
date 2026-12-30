@@ -27,6 +27,7 @@ import { partIn, partsIn, stateOf } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -578,7 +579,7 @@ describe("what a task's block says of its files, above its buttons", () => {
     expect(partIn(frame(), "next-files-note")?.textContent).toBe(
       "Can't show what the template would change: The template could not be rendered: no such key",
     )
-    await user.click(screen.getByRole("button", { name: "Update" }))
+    await user.click(screen.getByRole("button", seenAs("Update")))
     expect(asked).toEqual([{ _tag: "RunBlock" }])
   })
 
@@ -609,7 +610,7 @@ describe("what a task's block says of its files, above its buttons", () => {
     expect(partIn(frame(), "next-files-note")?.textContent).toBe(
       `Nothing to update: the files in ${FOLDER} are as it would write them.`,
     )
-    await user.click(screen.getByRole("button", { name: "Update" }))
+    await user.click(screen.getByRole("button", seenAs("Update")))
     expect(again).toEqual([{ _tag: "RunBlock" }])
   })
 
@@ -619,7 +620,7 @@ describe("what a task's block says of its files, above its buttons", () => {
     const opened: string[] = []
     draw(following(undefined, storeShowing(undefined, opened), asked))
     expect(frame().querySelector("[data-testid^='next-file']")).toBeNull()
-    await user.click(screen.getByRole("button", { name: "Update" }))
+    await user.click(screen.getByRole("button", seenAs("Update")))
     expect(asked).toEqual([{ _tag: "RunBlock" }])
     expect(opened).toEqual([])
   })

@@ -10,6 +10,7 @@ import {
   cardOf,
 } from "./fixtures.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
+import { seenAs } from "./seenAs.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "azure-auth", "testdata", name))
@@ -66,7 +67,7 @@ test.describe("AzureAuth in the window", () => {
     )
 
     const deploy = blockOf(page, "deploy")
-    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
+    await expect(deploy.getByRole("button", seenAs("Run"))).toBeDisabled()
 
     await sp.getByLabel(/^Client ID/).fill(CLIENT_ID)
     await sp.getByLabel(/^Client Secret/).fill(WRONG_SECRET)
@@ -98,7 +99,7 @@ test.describe("AzureAuth in the window", () => {
       named("Fake Management", MANAGEMENT),
     ])
 
-    await deploy.getByRole("button", { name: "Run" }).click()
+    await deploy.getByRole("button", seenAs("Run")).click()
     await expect(deploy).toHaveAttribute("data-status", "Done")
     await expect(deploy).toHaveAttribute("data-outcome", "success")
 
@@ -174,7 +175,7 @@ test.describe("AzureAuth in the window", () => {
     await expect(
       azure.getByText("A service principal can't sign in to another tenant here."),
     ).toBeVisible()
-    await expect(billing.getByRole("button", { name: "Run" })).toBeDisabled()
+    await expect(billing.getByRole("button", seenAs("Run"))).toBeDisabled()
     await expect(billing.getByText("to reach the billing tenant")).toBeVisible()
   })
 })

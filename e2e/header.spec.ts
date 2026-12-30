@@ -13,6 +13,7 @@ import {
   zoomTo200,
 } from "./fixtures.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
+import { seenAs } from "./seenAs.ts"
 
 const NEXT = process.platform === "darwin" ? "Meta+j" : "Control+j"
 
@@ -61,8 +62,7 @@ const next = (page: Page) =>
 const count = (page: Page) => banner(page).getByTestId("runbook-progress-count").locator(".sr-only")
 const failed = (page: Page) => banner(page).getByRole("button", { name: /^\d+ failed/ })
 const frame = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
-const run = (page: Page, id: string) =>
-  frame(page, id).getByRole("button", { name: "Run", exact: true })
+const run = (page: Page, id: string) => frame(page, id).getByRole("button", seenAs("Run"))
 
 const flashOf = (locator: Locator) =>
   locator.evaluate((element) =>
@@ -114,7 +114,7 @@ test.describe("Next step", () => {
     await expect.poll(() => holdsFocus(notice)).toBe(true)
 
     await trust(page)
-    await page.getByRole("button", { name: "Submit" }).click()
+    await page.getByRole("button", seenAs("Submit")).click()
     await run(page, "build").click()
     await expect(count(page)).toHaveText("2 of 5 steps done")
     const step = frame(page, "manifests")

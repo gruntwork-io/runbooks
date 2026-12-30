@@ -11,6 +11,7 @@ import { makeStore } from "./store.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -183,7 +184,7 @@ const page = async (
     release: () => act(async () => presses.set(new Map())),
     press: (name: string) =>
       act(async () => {
-        const button = screen.getByRole("button", { name })
+        const button = screen.getByRole("button", seenAs(name))
         button.focus()
         fireEvent.click(button)
       }),
@@ -279,7 +280,7 @@ it("draws a question in place of a view's buttons, and gives them back at once",
   await drawn.show(done({ question }))
   await drawn.release()
   expect(screen.getByRole("region", { name: "Earlier changes" })).not.toBeNull()
-  expect(screen.queryByRole("button", { name: "Git Push" })).toBeNull()
+  expect(screen.queryByRole("button", seenAs("Git Push"))).toBeNull()
   await drawn.press("Cancel")
   await drawn.show(done())
   expect(drawn.row()).toEqual(["Git Push", "or create another PR"])

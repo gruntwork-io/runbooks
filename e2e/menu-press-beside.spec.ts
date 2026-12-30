@@ -12,6 +12,7 @@ import {
 } from "./fixtures.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
 import { guestUrls, inGuest } from "./webview-guests.ts"
+import { seenAs } from "./seenAs.ts"
 
 interface Opened extends Launched {
   /** The steps whose scripts have run, in order. */
@@ -59,8 +60,7 @@ async function opened(
 }
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
-const runOf = (page: Page, id: string) =>
-  blockOf(page, id).getByRole("button", { name: "Run", exact: true })
+const runOf = (page: Page, id: string) => blockOf(page, id).getByRole("button", seenAs("Run"))
 const headerMenu = (page: Page) => page.getByRole("button", { name: "Menu", exact: true })
 const sessionMenu = (page: Page) => page.locator(".title-bar-session")
 const logsMenu = (page: Page) => blockOf(page, "a").getByRole("button", { name: "Download Logs" })

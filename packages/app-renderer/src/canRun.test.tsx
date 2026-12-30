@@ -5,6 +5,7 @@ import { makeLiveStore } from "./live.ts"
 import { installDom } from "./testDom.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { stateOf } from "./test-utils/parts.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -296,7 +297,7 @@ const documentFor = (kind: string, canRun: Row["canRun"]) =>
   })
 
 const drawn = (): Drawn => {
-  const name = /^(Run|Submit)$/
+  const name = /^(Run|Submit)(: |$)/
   const button =
     screen.queryByRole<HTMLButtonElement>("button", { name }) ??
     screen.queryByRole<HTMLButtonElement>("button", { name, hidden: true })
@@ -313,7 +314,7 @@ const drawn = (): Drawn => {
             : "off",
     line: strip?.textContent ?? null,
     quiet: strip?.hasAttribute("data-quiet") || undefined,
-    stop: screen.queryByRole("button", { name: "Stop" }) !== null || undefined,
+    stop: screen.queryByRole("button", seenAs("Stop")) !== null || undefined,
   }
 }
 

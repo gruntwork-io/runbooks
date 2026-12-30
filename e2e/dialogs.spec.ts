@@ -16,6 +16,7 @@ import {
   zoomTo200,
 } from "./fixtures.ts"
 import { resizeMainWindow } from "./main-process.ts"
+import { seenAs } from "./seenAs.ts"
 
 const TLS = path.resolve(import.meta.dirname, "..", "testdata/test-fixtures/tls")
 const GAP = 16
@@ -521,7 +522,7 @@ test.describe("in a 1024x600 window at 200% zoom", () => {
     await expect(runbookHeading(page, "Running")).toBeVisible()
     await saveSessions(page, testInfo, 4)
     await trust(page)
-    await page.getByRole("button", { name: "Run", exact: true }).click()
+    await page.getByRole("button", seenAs("Run")).click()
     await expect(page.locator("#runbook-block-wait .block-status")).toHaveText(/Running/)
 
     await sizeWindow(app, page, 1024, 600)

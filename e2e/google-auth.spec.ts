@@ -12,6 +12,7 @@ import {
   cardOf,
 } from "./fixtures.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
+import { seenAs } from "./seenAs.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "google-auth", "testdata", name))
@@ -68,7 +69,7 @@ test.describe("GoogleAuth in the window", () => {
     await expect(key.getByRole("button", { name: "Authenticate" })).toBeDisabled()
 
     const deploy = blockOf(page, "deploy")
-    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
+    await expect(deploy.getByRole("button", seenAs("Run"))).toBeDisabled()
 
     await key.getByLabel(/^Service account key/).fill(WRONG_KEY)
     await key.getByRole("button", { name: "Authenticate" }).click()
@@ -89,7 +90,7 @@ test.describe("GoogleAuth in the window", () => {
       "Fake Production (fake-project-prod)",
     ])
 
-    await deploy.getByRole("button", { name: "Run" }).click()
+    await deploy.getByRole("button", seenAs("Run")).click()
     await expect(deploy).toHaveAttribute("data-status", "Done")
     await expect(deploy).toHaveAttribute("data-outcome", "success")
 

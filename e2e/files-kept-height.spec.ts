@@ -12,6 +12,7 @@ import {
   trust,
 } from "./fixtures.ts"
 import { heightOf, nextFrame, paneOf, putAt } from "./heights.ts"
+import { seenAs } from "./seenAs.ts"
 
 const words = (count: number, about: string) =>
   Array.from(
@@ -242,7 +243,7 @@ async function staysPut(page: Page, what: string, target: Locator) {
 }
 
 async function generate(page: Page) {
-  await frameOf(page, "staging").getByRole("button", { name: "Generate", exact: true }).click()
+  await frameOf(page, "staging").getByRole("button", seenAs("Generate")).click()
   await expect(filesOf(page)).toBeVisible({ timeout: 30_000 })
   await expect(frameOf(page, "staging")).toHaveAttribute("data-status", "Done")
   await expect(frameOf(page, "staging")).toHaveAttribute("data-look", "done")
@@ -254,7 +255,7 @@ for (const width of [1440, 1280]) {
     test("as it opens by itself for Generate", async ({ launch }, testInfo) => {
       const { app, page } = await opened(launch, testInfo, width)
       const step = frameOf(page, "staging")
-      const button = step.getByRole("button", { name: "Generate", exact: true })
+      const button = step.getByRole("button", seenAs("Generate"))
       await putAt(page, button, 400)
       // So the step has ended by the time Files opens, and only Files can move it.
       await answerLate(app, "GetGeneratedFiles")
@@ -313,7 +314,7 @@ for (const width of [1440, 1280]) {
       const { page } = await opened(launch, testInfo, width, TWO_STEPS)
       await showFiles(page)
       for (const id of ["first", "second"]) {
-        await frameOf(page, id).getByRole("button", { name: "Run", exact: true }).click()
+        await frameOf(page, id).getByRole("button", seenAs("Run")).click()
         await expect(frameOf(page, id)).toHaveAttribute("data-status", "Done")
         await expect(frameOf(page, id)).toHaveAttribute("data-look", "done")
       }

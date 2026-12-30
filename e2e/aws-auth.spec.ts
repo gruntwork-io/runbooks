@@ -10,6 +10,7 @@ import {
   cardOf,
 } from "./fixtures.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
+import { seenAs } from "./seenAs.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "aws-auth", "testdata", name))
@@ -62,7 +63,7 @@ test.describe("AwsAuth in the window", () => {
     await expect(keys.getByLabel(/^Secret Access Key/)).toHaveAttribute("type", "password")
 
     const deploy = blockOf(page, "deploy")
-    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
+    await expect(deploy.getByRole("button", seenAs("Run"))).toBeDisabled()
 
     const authenticate = keys.getByRole("button", { name: "Authenticate" })
     await expect(authenticate).toBeDisabled()
@@ -96,7 +97,7 @@ test.describe("AwsAuth in the window", () => {
       "fake-alias-production (111111111111)",
     ])
 
-    await deploy.getByRole("button", { name: "Run" }).click()
+    await deploy.getByRole("button", seenAs("Run")).click()
     await expect(deploy).toHaveAttribute("data-status", "Done")
     await expect(deploy).toHaveAttribute("data-outcome", "success")
     await expect(deploy.getByLabel("Log output", { exact: true })).toContainText(

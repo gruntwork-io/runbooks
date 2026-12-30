@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const HELD_MILLIS = 3_000
 const REPEAT_MILLIS = 50
@@ -19,7 +20,7 @@ test("an Enter held for three seconds on a quick step's button starts one run, a
   await expectCleanRunbook(page)
   await trust(page)
   const step = page.locator("#runbook-block-quick")
-  const run = step.getByRole("button", { name: "Run", exact: true })
+  const run = step.getByRole("button", seenAs("Run"))
   await run.focus()
   // Playwright sends each press after the first as a repeat, as a keyboard does.
   for (let held = 0; held < HELD_MILLIS; held += REPEAT_MILLIS) {
@@ -89,7 +90,7 @@ test("the focus stays with a tool's link and copy button as a check ends, and go
       "runbooks-e2e-stand-in",
       `while [ ! -e '${go}' ]; do sleep 0.05; done\necho "runbooks-e2e-stand-in ${version}"`,
     )
-    await block.getByRole("button", { name: /^Check (the tools|again)$/ }).click()
+    await block.getByRole("button", { name: /^Check (the tools|again)(: |$)/ }).click()
     await expect(block).toHaveAttribute("data-status", "Running")
     await focus()
     fs.writeFileSync(go, "")
@@ -110,7 +111,7 @@ test("the focus stays with a tool's link and copy button as a check ends, and go
   await expect(fine).toHaveCount(0)
   await expect(block.getByRole("group", { name: TITLE, exact: true })).toBeFocused()
   await page.keyboard.press("Tab")
-  await expect(block.getByRole("button", { name: "Check again", exact: true })).toBeFocused()
+  await expect(block.getByRole("button", seenAs("Check again"))).toBeFocused()
 })
 
 const FORM = `# Form

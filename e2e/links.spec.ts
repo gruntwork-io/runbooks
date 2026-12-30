@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
 import { expect, type Launched, type LaunchOptions, sizeWindow, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const MOD = process.platform === "darwin" ? "Meta" : "Control"
 
@@ -248,7 +249,7 @@ test.describe("links inside a runbook", () => {
       await next.click()
       const form = page.locator("#runbook-block-pick")
       await form.getByRole("combobox").selectOption(side)
-      await form.getByRole("button", { name: "Submit", exact: true }).click()
+      await form.getByRole("button", seenAs("Submit")).click()
     }
     const run = async () => {
       const button = page

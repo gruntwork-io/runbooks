@@ -25,6 +25,7 @@ import { partIn, partsIn } from "./test-utils/parts.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { installDom } from "./testDom.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -391,9 +392,9 @@ describe("the step's result line", () => {
     }
     const failed = view(FAILED, fields)
     const page = shownPage(failed, { following: { act: () => Effect.succeed(REFUSAL) } })
-    await user.click(screen.getByRole("button", { name: "Run" }))
+    await user.click(screen.getByRole("button", seenAs("Run")))
     page.set(view(FAILED, { ...fields, canRun: { _tag: "NeedsInput", fields: ["region"] } }))
-    fireEvent.click(screen.getByRole("button", { name: "Run" }))
+    fireEvent.click(screen.getByRole("button", seenAs("Run")))
     const parts = [
       partIn(document.body, "block-actions"),
       screen.getByRole("alert"),

@@ -11,6 +11,7 @@ import {
   test,
   trust,
 } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 function runbook(heading: string, message: string): string {
   return `# ${heading}\n\n<Command id="greet" command="echo ${message}" />\n`
@@ -77,7 +78,7 @@ async function editRunbook(page: Page, file: string): Promise<void> {
 
 async function runGreet(page: Page): Promise<Locator> {
   const block = page.locator("#runbook-block-greet")
-  await block.getByRole("button", { name: "Run" }).click()
+  await block.getByRole("button", seenAs("Run")).click()
   await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
   await expect(block).toHaveAttribute("data-outcome", "success")
   return block

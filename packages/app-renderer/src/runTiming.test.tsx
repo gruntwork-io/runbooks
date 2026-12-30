@@ -16,6 +16,7 @@ import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { partIn, partsIn, stateOf } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -457,7 +458,7 @@ const buttons = () =>
   partsIn(frame(), "block-actions").flatMap((actions) => [...actions.querySelectorAll("button")])
 const row = () =>
   buttons().map((button) => `${button.textContent} ${button.dataset["stop"] ?? stateOf(button)}`)
-const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", seenAs(name))
 
 interface Page {
   readonly block?: Record<string, unknown>

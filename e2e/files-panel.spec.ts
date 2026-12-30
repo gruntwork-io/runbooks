@@ -21,6 +21,7 @@ import {
   contentsPanel,
   sizeWindow,
 } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const TEMPLATE_FILES: Record<string, string> = {
   "boilerplate.yml": `variables:
@@ -248,12 +249,12 @@ async function settled(page: Page): Promise<void> {
 }
 
 async function generate(page: Page): Promise<void> {
-  await block(page, "app").getByRole("button", { name: "Generate", exact: true }).click()
+  await block(page, "app").getByRole("button", seenAs("Generate")).click()
 }
 
 async function run(page: Page, id: string, successMessage: string): Promise<void> {
   const ran = block(page, id)
-  await ran.getByRole("button", { name: "Run" }).click()
+  await ran.getByRole("button", seenAs("Run")).click()
   await expect(ran).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
   await expect(ran).toHaveAttribute("data-outcome", "success")
   await expect(ran.locator(".block-status")).toHaveText(successMessage)
@@ -262,7 +263,7 @@ async function run(page: Page, id: string, successMessage: string): Promise<void
 
 async function useRepo(page: Page, id: string): Promise<void> {
   const repo = block(page, id)
-  await repo.getByRole("button", { name: "Use This Repo", exact: true }).click()
+  await repo.getByRole("button", seenAs("Use This Repo")).click()
   await expect(repo).toHaveAttribute("data-status", "Done", { timeout: 20_000 })
   await expect(repo).toHaveAttribute("data-outcome", "success")
 }
@@ -572,7 +573,7 @@ test("in a narrow window, new files put a blue number on the Files button, which
   await expect(badgeOf(page)).toHaveCount(0)
   const chapters = (await contentsPanel(page)).locator('[data-kind="chapter"]')
   await chapters.filter({ hasText: "Build" }).click()
-  const button = block(page, "app").getByRole("button", { name: "Generate", exact: true })
+  const button = block(page, "app").getByRole("button", seenAs("Generate"))
   await button.scrollIntoViewIfNeeded()
 
   await button.click()

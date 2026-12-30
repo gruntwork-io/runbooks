@@ -42,7 +42,7 @@ const reportedIn = (file: string): string[] =>
 async function gitCaInfo(page: Page, file: string): Promise<string | undefined> {
   const before = reportedIn(file).length
   const step = page.locator("#runbook-block-ca")
-  await step.getByRole("button", { name: /^(Run|Run again)$/ }).click()
+  await step.getByRole("button", { name: /^Run( again)?(: |$)/ }).click()
   await expect.poll(() => reportedIn(file)).toHaveLength(before + 1)
   await expect(step).toHaveAttribute("data-status", "Done")
   return reportedIn(file).at(-1)

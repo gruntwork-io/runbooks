@@ -3,6 +3,7 @@ import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "./main-process.ts"
 import { clickMenuItem, expect, runbookHeading, test, trust, dialogPicks } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const UNIX_LAUNCHER_PATH = "/usr/local/bin/runbooks"
 const INSTALL_CLI = "Install 'runbooks' Command in PATH"
@@ -174,7 +175,7 @@ test.describe("the application menu", () => {
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
     const hello = page.locator("#runbook-block-hello")
     await expect(hello.getByText("Nothing runs until you trust this runbook.")).toBeVisible()
-    await expect(hello.getByRole("button", { name: "Run" })).toBeDisabled()
+    await expect(hello.getByRole("button", seenAs("Run"))).toBeDisabled()
   })
 
   test("a drop that isn't a runbook, or doesn't open, keeps the one shown and says why in a dialog; of several files the first opens, and a dialog says so", async ({
@@ -266,7 +267,7 @@ set -euo pipefail
     await expectRunbook(page, "Shell environment")
     await trust(page)
     const block = page.locator("#runbook-block-observe")
-    await block.getByRole("button", { name: "Run", exact: true }).click()
+    await block.getByRole("button", seenAs("Run")).click()
     await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
     await expect(block).toHaveAttribute("data-outcome", "success")
     expect(fs.readFileSync(observed, "utf8").trimEnd().split("\n")).toEqual([
@@ -338,20 +339,20 @@ tools:
     await trust(page)
     const block = page.locator("#runbook-block-tools")
     const found = block.getByTestId(`tool-${tool}`)
-    await block.getByRole("button", { name: "Check the tools", exact: true }).click()
+    await block.getByRole("button", seenAs("Check the tools")).click()
     await expect(found).toHaveAttribute("data-status", "wrongVersion", { timeout: 30_000 })
     await expect(found).toContainText("Wrong version: you have 1.0.0, and this runbook needs >= 2.")
     await expect(found.getByText(path.join(old, tool), { exact: true })).toBeVisible()
 
     loginShellGives(next)
-    await block.getByRole("button", { name: "Check again", exact: true }).click()
+    await block.getByRole("button", seenAs("Check again")).click()
     await expect(found).toHaveAttribute("data-status", "found", { timeout: 30_000 })
     await expect(found.getByText("OK: 2.0.0", { exact: true })).toBeVisible()
     await expect(found.getByText(path.join(next, tool), { exact: true })).toBeVisible()
     await expect(block).toHaveAttribute("data-status", "Done")
 
     const which = page.locator("#runbook-block-which")
-    await which.getByRole("button", { name: "Run", exact: true }).click()
+    await which.getByRole("button", seenAs("Run")).click()
     await expect(which).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
     await expect(which).toHaveAttribute("data-outcome", "success")
     expect(fs.readFileSync(observed, "utf8").trimEnd().split("\n")).toEqual([
@@ -387,7 +388,7 @@ tools:
     await trust(page)
     const run = async (id: string) => {
       const block = page.locator(`#runbook-block-${id}`)
-      await block.getByRole("button", { name: "Run", exact: true }).click()
+      await block.getByRole("button", seenAs("Run")).click()
       await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
       await expect(block).toHaveAttribute("data-outcome", "success")
     }
@@ -448,7 +449,7 @@ tools:
     await trust(page)
     const block = page.locator("#runbook-block-tools")
     const tool = block.locator('[data-testid="tool-runbooks-e2e-profile-tool"]')
-    await block.getByRole("button", { name: "Check the tools", exact: true }).click()
+    await block.getByRole("button", seenAs("Check the tools")).click()
     await expect(block).toHaveAttribute("data-status", "Failed", { timeout: 30_000 })
     await expect(tool).toHaveAttribute("data-status", "missing")
 
@@ -458,7 +459,7 @@ tools:
       mode: 0o755,
     })
     fs.writeFileSync(path.join(home, ".bash_profile"), 'export PATH="$HOME/profile-bin:$PATH"\n')
-    const again = block.getByRole("button", { name: "Check again", exact: true })
+    const again = block.getByRole("button", seenAs("Check again"))
     await again.click()
     await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
     await expect(block).toHaveAttribute("data-outcome", "success")
@@ -527,7 +528,7 @@ tools:
     const noPath = "printed no PATH."
     const tooMuch = "printed more than 1048576 bytes, the most a read of PATH takes."
 
-    await block.getByRole("button", { name: "Check the tools", exact: true }).click()
+    await block.getByRole("button", seenAs("Check the tools")).click()
     await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
     await expect(notice).toBeVisible()
     await expect(notice).toContainText(
@@ -539,7 +540,7 @@ tools:
     await expect(notice).toContainText("run $SHELL -ilc env in a terminal")
 
     writeProfile("")
-    const again = block.getByRole("button", { name: "Check again", exact: true })
+    const again = block.getByRole("button", seenAs("Check again"))
     await again.click()
     await expect(said(noPath)).toHaveCount(0, { timeout: 30_000 })
     await expect(block).toHaveAttribute("data-status", "Done")

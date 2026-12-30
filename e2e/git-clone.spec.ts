@@ -1,6 +1,7 @@
 import path from "node:path"
 import type { Locator } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust, dialogPicks, dialogShown } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-clone", "testdata", name)
@@ -22,9 +23,9 @@ test.describe("GitClone in the window", () => {
     const checkout = page.locator("#runbook-block-checkout")
     const missing = page.locator("#runbook-block-missing")
     await trust(page)
-    await origin.getByRole("button", { name: "Run", exact: true }).click()
+    await origin.getByRole("button", seenAs("Run")).click()
     await expect(origin).toHaveAttribute("data-status", "Done")
-    await clone.getByRole("button", { name: "Clone", exact: true }).click()
+    await clone.getByRole("button", seenAs("Clone")).click()
     await expect(clone).toHaveAttribute("data-status", "Done")
     await expect(clone).toHaveAttribute("data-outcome", "success")
     const cloned = await clonePathOf(clone)
@@ -48,7 +49,7 @@ test.describe("GitClone in the window", () => {
     await browse.click()
     await expect(field).toHaveValue(path.basename(cloned))
     await expect(checkout.locator(".form-error")).toHaveCount(0)
-    await checkout.getByRole("button", { name: "Use This Repo", exact: true }).click()
+    await checkout.getByRole("button", seenAs("Use This Repo")).click()
     await expect(checkout).toHaveAttribute("data-status", "Done")
     await expect(checkout).toHaveAttribute("data-outcome", "success")
 

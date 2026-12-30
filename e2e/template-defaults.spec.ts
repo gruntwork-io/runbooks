@@ -1,6 +1,7 @@
 import path from "node:path"
 import type { Locator } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const DEMO = path.join(import.meta.dirname, "..", "testdata", "feature-demos", "template-defaults")
 
@@ -54,7 +55,7 @@ test.describe("Linked defaults in the window", () => {
     await naming.getByRole("textbox", { name: "App Name" }).fill("api")
     await expect(serviceName).toHaveText("api-service")
     await expect(preview).toContainText("Service name: web-service")
-    await naming.getByRole("button", { name: "Submit" }).click()
+    await naming.getByRole("button", seenAs("Submit")).click()
     await expect(preview).toContainText("Service name: api-service")
 
     const alias = linkedValue(page.locator("#runbook-block-account"), "Account Alias")
@@ -86,7 +87,7 @@ test.describe("Linked defaults in the window", () => {
     await expect(accountId).toHaveAttribute("data-state", "entered")
     await alias.getByRole("button", { name: "Reset create_account.account_id" }).click()
     await expect(waiting).toBeVisible()
-    await createAccount.getByRole("button", { name: "Run" }).click()
+    await createAccount.getByRole("button", seenAs("Run")).click()
     await expect(createAccount.locator(".block-status")).toHaveText("Done")
     await expect(alias).toHaveText("acme-123456789012")
 

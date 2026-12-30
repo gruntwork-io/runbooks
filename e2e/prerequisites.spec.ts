@@ -2,9 +2,10 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Locator } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
-const CHECK = { name: "Check the tools", exact: true } as const
-const AGAIN = { name: "Check again", exact: true } as const
+const CHECK = seenAs("Check the tools")
+const AGAIN = seenAs("Check again")
 
 const STEADY = `# Steady tools
 

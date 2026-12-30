@@ -1,5 +1,6 @@
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const DEMO = path.join(import.meta.dirname, "..", "testdata", "feature-demos", "script-env")
 
@@ -14,7 +15,7 @@ test.describe("A block's env in the window", () => {
     const fetch = page.locator("#runbook-block-fetch_title")
     const print = page.locator("#runbook-block-print_title")
     const env = print.getByRole("region", { name: "Environment variables" })
-    const check = print.getByRole("button", { name: "Check", exact: true })
+    const check = print.getByRole("button", seenAs("Check"))
     const field = env.getByLabel("Value for fetch_title.title")
 
     const waiting = env.getByRole("button", {
@@ -45,7 +46,7 @@ test.describe("A block's env in the window", () => {
     await expect(env.locator("dd")).toHaveText([
       "fetch_title.title waits for Fetch a pull request title",
     ])
-    await fetch.getByRole("button", { name: "Run", exact: true }).click()
+    await fetch.getByRole("button", seenAs("Run")).click()
     await expect(fetch.locator(".block-status")).toHaveText("Done")
     const linked = env.getByRole("button", { name: /^fetch_title\.title: Fix typo/ })
     await expect(linked).toBeVisible()

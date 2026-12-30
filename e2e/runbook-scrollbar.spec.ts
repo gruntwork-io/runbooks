@@ -11,6 +11,7 @@ import {
   test,
   trust,
 } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const paragraphs = (chapter: string) =>
   Array.from({ length: 60 }, (_, i) => `${chapter} paragraph ${i + 1}.`).join("\n\n")
@@ -236,7 +237,7 @@ test.describe("runbook scrollbar", () => {
     await page.emulateMedia({ colorScheme: "light" })
     await trust(page)
     const generate = page.locator("#runbook-block-generate")
-    await generate.getByRole("button", { name: "Run", exact: true }).click()
+    await generate.getByRole("button", seenAs("Run")).click()
     await expect(generate).toHaveAttribute("data-status", "Done")
     await expect(page.locator(".files-split")).toHaveAttribute("data-files", "shown")
     await page.getByRole("button", { name: "Load page" }).click()

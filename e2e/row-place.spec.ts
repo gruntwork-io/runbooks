@@ -4,6 +4,7 @@ import type { Page, TestInfo } from "@playwright/test"
 import { resizeMainWindow } from "./main-process.ts"
 import { expect, type Launched, type LaunchOptions, test, trust } from "./fixtures.ts"
 import { heightOf, nextFrame, paneOf, putAt } from "./heights.ts"
+import { seenAs } from "./seenAs.ts"
 
 const words = (count: number, about: string) =>
   Array.from(
@@ -151,7 +152,7 @@ async function checkStaysThroughResult(page: Page, release: () => void, height: 
   const row = rowOf(page, "tools")
   await putAt(page, row, height)
   const read = await record(page, "tools")
-  await row.getByRole("button", { name: "Check the tools", exact: true }).click()
+  await row.getByRole("button", seenAs("Check the tools")).click()
   await expect(stepOf(page, "tools")).toHaveAttribute("data-look", "running")
   release()
   await ended(page, "tools", "fail")
@@ -207,7 +208,7 @@ test.describe("a step's row of buttons keeps its place", () => {
     const { page, release } = await opened(launch, testInfo, command)
     const row = rowOf(page, "run")
     await putAt(page, row, 200)
-    await row.getByRole("button", { name: "Run", exact: true }).click()
+    await row.getByRole("button", seenAs("Run")).click()
     await expect(stepOf(page, "run")).toHaveAttribute("data-look", "running")
     const from = await scrollTopOf(page)
     await paneOf(page).hover()
@@ -226,7 +227,7 @@ test.describe("a step's row of buttons keeps its place", () => {
   test("but not where it is partly out of view at the press", async ({ launch }, testInfo) => {
     const { page, release } = await opened(launch, testInfo, command)
     const row = rowOf(page, "run")
-    const run = row.getByRole("button", { name: "Run", exact: true })
+    const run = row.getByRole("button", seenAs("Run"))
     await run.focus()
     await putAt(page, row, -8)
     expect(await heightOf(page, row)).toBeLessThan(0)
@@ -250,7 +251,7 @@ test.describe("a step's row of buttons keeps its place", () => {
     await putAt(page, row, 300)
     const read = await record(page, "service")
 
-    await row.getByRole("button", { name: "Generate", exact: true }).click()
+    await row.getByRole("button", seenAs("Generate")).click()
     await ended(page, "service", "success")
     await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
     const frames = await read()
@@ -267,7 +268,7 @@ test.describe("a step's row of buttons keeps its place", () => {
     await putAt(page, row, 150)
     const read = await record(page, "tools")
 
-    await row.getByRole("button", { name: "Check the tools", exact: true }).click()
+    await row.getByRole("button", seenAs("Check the tools")).click()
     await expect(stepOf(page, "tools")).toHaveAttribute("data-look", "running")
     save()
     await expect(page.getByRole("region", { name: "Runbook changed" })).toBeVisible()

@@ -12,6 +12,7 @@ import {
   trust,
   zoomTo200,
 } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const filler = (about: string, count: number) =>
   Array.from({ length: count }, (_, at) => `Line ${at + 1} about ${about}.`).join("\n\n")
@@ -180,7 +181,7 @@ test.describe("The notice about the runbook's file", () => {
     })
     await nextFrame(page)
     await staysPut(page, last, async () => {
-      await last.getByRole("button", { name: "Run", exact: true }).click()
+      await last.getByRole("button", seenAs("Run")).click()
       await expect(last).toHaveAttribute("data-status", "Done")
       await expect(last).toHaveAttribute("data-look", "done")
     })
