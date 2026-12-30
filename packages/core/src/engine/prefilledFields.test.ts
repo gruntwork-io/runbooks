@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Schema, type Scope, Stream } from "effect"
-import { BlockId, CredentialError, defineTask } from "@runbooks/blocks-core/contract"
+import { BlockId, CredentialError, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
 import { fill } from "../document/fill.ts"
 import { templateText } from "@runbooks/blocks-core/form"
 import type { CredentialAction, CredentialStateTag } from "../credential/lifecycle.ts"
@@ -36,11 +36,13 @@ const probe = defineTask({
     as: Schema.String,
     text: Schema.String,
     variables: Schema.optionalKey(Schema.Array(ToyField)),
+    file: Schema.optionalKey(RunbookPath),
   }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
   ignoredSettings: () => [],
   inheritsFields: true,
+  runbookFiles: (p) => (p.file === undefined ? [] : [p.file]),
   effects: [],
   outputs: () => ({}),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables ?? [])),
@@ -614,6 +616,55 @@ describe("a field that starts with the sign-in's current item", () => {
         expect(yield* rb.run("own")).toMatchObject({ _tag: "Refused", reason: held })
         yield* rb.type({ On: "no" }, "own")
         expect(yield* rb.status("own")).toMatchObject({ _tag: "Done" })
+      }),
+    )
+  })
+})
+
+const CLOUD = '<CloudLogin id="cloud" detect={false} />'
+const URL_FIELD = { name: "Url", type: "string", default: LINKED }
+const waitsForCloud = {
+  _tag: "Blocked",
+  by: [{ _tag: "WaitingFor", block: "cloud", capability: "run" }],
+}
+
+describe("a task with a form of its own that reads a sign-in", () => {
+  const clone = (text = "{{ .inputs.Url }}", props = "", more: ReadonlyArray<object> = []) =>
+    tag("Probe", `id="clone" as="clone" text="${text}" ${props}`, [URL_FIELD, ...more])
+
+  it("runs with a value typed over the field that reads the sign-in", () => {
+    const on = machine([CLOUD, clone()].join("\n\n"))
+    return on.start(
+      Effect.gen(function* () {
+        const rb = yield* open(on)
+        yield* rb.trust
+        expect(yield* rb.status("clone")).toMatchObject(waitsForCloud)
+        yield* rb.type({ Url: "typed" }, "clone")
+        expect(yield* rb.status("clone")).toEqual({ _tag: "Idle" })
+        expect(yield* rb.run("clone")).toBe("typed")
+      }),
+    )
+  })
+
+  const pick = {
+    name: "Pick",
+    type: "enum",
+    options: { _tag: "FromOutput", block: "cloud", output: "account" },
+  }
+
+  it.each([
+    ["a prop", clone(`{{ .inputs.Url }} ${LINKED}`)],
+    ["a file", clone(undefined, 'file="read.txt"')],
+    ["a list of options", clone(undefined, "", [pick])],
+  ])("goes on waiting when %s reads the sign-in too", (_reader, task) => {
+    const on = machine([CLOUD, task].join("\n\n"))
+    on.files["/rb/read.txt"] = LINKED
+    return on.start(
+      Effect.gen(function* () {
+        const rb = yield* open(on)
+        yield* rb.trust
+        yield* rb.type({ Url: "typed" }, "clone")
+        expect(yield* rb.status("clone")).toMatchObject(waitsForCloud)
       }),
     )
   })

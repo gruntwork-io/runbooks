@@ -1,9 +1,17 @@
 import { type BlockId, ifClass, roleKey } from "@runbooks/blocks-core/contract"
 import { Blocker } from "@runbooks/blocks-core/status"
-import { Array as Arr, Option, Schema } from "effect"
+import { Array as Arr, Option, Predicate, Schema } from "effect"
 import { type CredentialState, holdsRun, whyUnreached } from "../../credential/lifecycle.ts"
 import { outputsRead } from "../../document/templateReferences.ts"
-import { fieldOutputsOf, isReadable, optionsWaitFor, prefillWaits, typedWaits } from "../form.ts"
+import {
+  fieldOutputsOf,
+  type Form,
+  isReadable,
+  isTypedOver,
+  optionsWaitFor,
+  prefillWaits,
+  typedWaits,
+} from "../form.ts"
 import type { Refusal } from "../protocol.ts"
 import type { ConfiguredCredential, Run, Slot, Wait } from "../session.ts"
 import type { ReadsHost } from "../sessionReads.ts"
@@ -14,6 +22,12 @@ import type { ReadPass } from "./pass.ts"
 import type { SignInReads } from "./signIns.ts"
 
 const sameBlocker = Schema.toEquivalence(Blocker)
+
+const textsIn = (value: unknown): ReadonlyArray<string> => {
+  if (Predicate.isString(value)) return [value]
+  if (Arr.isArray(value)) return value.flatMap(textsIn)
+  return Predicate.isObject(value) ? Object.values(value).flatMap(textsIn) : []
+}
 
 interface BlockerReadsHost
   extends
@@ -102,16 +116,31 @@ export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
     })
   }
 
-  const waitsOnlyForFields = (slot: Slot, { target, blocker }: Wait): boolean => {
+  const readBesideFields = (slot: Slot, form: Form, block: BlockId): boolean => {
+    const defaults = new Set<unknown>(form.map(({ field }) => field.default))
+    const texts = [
+      ...slot.node.templates.map(({ text }) => text),
+      ...textsIn([slot.node._tag === "Configured" && slot.node.props, slot.node.shared]).filter(
+        (text) => !defaults.has(text),
+      ),
+      ...(runbook().texts.get(slot.index)?.values() ?? []),
+    ]
+    return outputsRead(...texts).some((read) => read.block === block)
+  }
+
+  const waitsOnlyForFields = (slot: Slot, { target, blocker, outputsOnly }: Wait): boolean => {
     const form = formNowAt(slot.index)
     const read = slot.readsOutputs.find(({ index }) => index === target)
-    if (ifClass(slot.node, "form") === undefined || blocker.capability !== "run") return false
+    const ofForm = ifClass(slot.node, "form") !== undefined
+    const ofTask = ifClass(slot.node, "task") !== undefined && outputsOnly
+    if ((!ofForm && !ofTask) || blocker.capability !== "run") return false
     if (form === undefined || read === undefined) return false
     const byFields = fieldOutputsOf(form).get(blocker.block)
     return (
       byFields !== undefined &&
       Array.from(read.keys).every((key) => byFields.has(key)) &&
-      !optionsWaitFor(form, formSourcesOf(slot.index)).has(blocker.block)
+      !optionsWaitFor(form, formSourcesOf(slot.index)).has(blocker.block) &&
+      (ofForm || (isTypedOver(form, blocker.block) && !readBesideFields(slot, form, blocker.block)))
     )
   }
 
