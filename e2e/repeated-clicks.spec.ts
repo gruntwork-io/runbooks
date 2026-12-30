@@ -10,6 +10,8 @@ import {
   test,
   trust,
 } from "./fixtures.ts"
+import { forgeStandIn } from "./forge-stand-in.ts"
+import { runInMain } from "./main-process.ts"
 
 interface Written {
   readonly folder: string
@@ -17,7 +19,7 @@ interface Written {
   readonly ran: () => ReadonlyArray<string>
 }
 
-function written(testInfo: TestInfo): Written {
+function written(testInfo: TestInfo, ...blocks: ReadonlyArray<string>): Written {
   const folder = testInfo.outputPath("clicks")
   const log = testInfo.outputPath("clicks.log")
   const step = (id: string, more = "") =>
@@ -41,6 +43,7 @@ function written(testInfo: TestInfo): Written {
         "The end of two.",
       ),
       chapter("Three", step("three"), signIn("sign_in_three"), uses("three")),
+      ...blocks,
     ].join("\n\n"),
   )
   return {
@@ -53,8 +56,17 @@ type Launch = (options?: LaunchOptions) => Promise<Launched>
 
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
-async function opened(launch: Launch, { folder }: Written, trusted: boolean): Promise<Launched> {
-  const launched = await launch({ args: [folder], cwd: path.dirname(folder), env: DEV_MODE })
+async function opened(
+  launch: Launch,
+  { folder }: Written,
+  trusted: boolean,
+  env: Readonly<Record<string, string>> = {},
+): Promise<Launched> {
+  const launched = await launch({
+    args: [folder],
+    cwd: path.dirname(folder),
+    env: { ...DEV_MODE, ...env },
+  })
   await expectCleanRunbook(launched.page, { timeout: 60_000 })
   await sizeWindow(launched.app, launched.page, 1152, 720)
   if (trusted) await trust(launched.page)
@@ -141,4 +153,68 @@ test("a double click on the trust button presses nothing in the runbook it trust
   const { page } = await opened(launch, runbook, false)
   const yes = page.getByRole("button", { name: "I trust this runbook" })
   await pressesNothing(page, runbook, await middleOf(yes), "one", () => expect(yes).toHaveCount(0))
+})
+
+test("a double click on Find's close presses nothing in the page that moves up", async ({
+  launch,
+}, testInfo) => {
+  const runbook = written(testInfo)
+  const { app, page } = await opened(launch, runbook, true)
+  await runInMain(
+    app,
+    ({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(id)!.click(),
+    "find",
+  )
+  const close = page.getByRole("button", { name: "Close find bar" })
+  await pressesNothing(page, runbook, await middleOf(close), "one", () =>
+    expect(close).toHaveCount(0),
+  )
+})
+
+test("a double click on Hide files presses nothing in the runbook that widens", async ({
+  launch,
+}, testInfo) => {
+  const runbook = written(testInfo)
+  const { app, page } = await opened(launch, runbook, true)
+  await sizeWindow(app, page, 1300, 720)
+  await page.getByRole("button", { name: "Show files" }).click()
+  const files = page.getByRole("complementary", { name: "Files" })
+  const hide = files.getByRole("button", { name: "Hide files" })
+  await pressesNothing(page, runbook, await middleOf(hide), "one", () => expect(hide).toBeHidden())
+})
+
+const signInToGit = async (page: Page, host: string) => {
+  const git = blockOf(page, "git")
+  await git.getByRole("tab", { name: "Personal Access Token" }).click()
+  await git.getByLabel("GitHub host:").selectOption({ label: "Other instance…" })
+  await git.getByRole("textbox", { name: "GitHub host" }).fill(host)
+  await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill("fake-typed-token-4c1a")
+  await git.getByRole("button", { name: "Authenticate" }).click()
+  await expect(git.getByText("Signed in.")).toBeVisible()
+}
+
+test("a double click on Use HTTPS URL presses nothing in the form that moves up", async ({
+  launch,
+}, testInfo) => {
+  const runbook = written(
+    testInfo,
+    '<GitHubAuth id="git" title="Git" detectCredentials={false} />',
+    '<GitClone id="clone" title="Clone" gitAuthId="git" />',
+  )
+  const forge = await forgeStandIn(({ url }) =>
+    url === "/api/v3/user" ? [200, { login: "octo" }] : [404, { message: "Not Found" }],
+  )
+  try {
+    const { page } = await opened(launch, runbook, true, { NODE_EXTRA_CA_CERTS: forge.ca })
+    await signInToGit(page, forge.host)
+    const clone = blockOf(page, "clone")
+    await clone.getByRole("textbox", { name: /^Git URL/ }).fill("git@127.0.0.1:acme/infra.git")
+    const use = clone.getByRole("button", { name: "Use HTTPS URL" })
+    await use.scrollIntoViewIfNeeded()
+    await pressesNothing(page, runbook, await middleOf(use), "one", () =>
+      expect(use).toHaveCount(0),
+    )
+  } finally {
+    await forge.close()
+  }
 })

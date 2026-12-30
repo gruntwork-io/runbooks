@@ -20,6 +20,7 @@ const {
   DropdownMenuTrigger,
 } = await import("./dropdown-menu.tsx")
 const { openerLeft, openersOf } = await import("./openers.ts")
+const { COVER } = await import("./press-cover.tsx")
 afterEach(cleanup)
 
 // Radix keeps a closing menu on the page until its animation ends, which jsdom never runs.
@@ -218,7 +219,7 @@ const later = () =>
 const repeat = (key: string) => fireEvent.keyDown(document.activeElement!, { key, repeat: true })
 
 describe("a press beside the kit's menu", () => {
-  const cover = () => document.querySelector('[data-slot="dropdown-menu-cover"]')
+  const cover = () => document.querySelector(COVER)
   const drawn = () => document.querySelector("[data-radix-menu-content]")!
   const opened = async () => {
     render(<Menu chosen={[]} />)
@@ -259,6 +260,33 @@ describe("a press beside the kit's menu", () => {
       expect(cover()).toBeNull()
       cleanup()
     }
+  })
+
+  it("costs no press when it is held while another menu opens and is released over that one", async () => {
+    render(
+      <>
+        {["First", "Second"].map((name) => (
+          <DropdownMenu key={name} modal={false}>
+            <DropdownMenuTrigger>{name}</DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem>Row</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ))}
+      </>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "First" }))
+    await later()
+    pressCover()
+    act(() => screen.getByRole("button", { name: "Second" }).focus())
+    await user.keyboard("{Enter}")
+    await later()
+    const covers = () => document.querySelectorAll(COVER)
+    expect(covers().length).toBe(2)
+    fireEvent.pointerUp([...covers()].at(-1)!)
+    await later()
+    expect(covers().length).toBe(1)
   })
 
   it("asks for no menu of the system, and ends a tap before its click", async () => {
@@ -385,6 +413,19 @@ describe("a key held down on the kit's menu", () => {
       expect(chosen).toEqual([choice])
     },
   )
+
+  it.each(["Enter", " "])("chooses nothing while it fades out (%j)", async (key) => {
+    const chosen: string[] = []
+    render(<Rows chosen={chosen} />)
+    const user = userEvent.setup()
+    await user.click(trigger())
+    const row = screen.getByRole("menuitem", { name: "Plain" })
+    act(() => row.focus())
+    await user.keyboard("{Escape}")
+    expect(fading()).not.toBeNull()
+    expect(fireEvent.keyDown(row, { key })).toBe(false)
+    expect(chosen).toEqual([])
+  })
 
   it("moves on through the rows when it is an arrow", async () => {
     render(<Rows chosen={[]} />)

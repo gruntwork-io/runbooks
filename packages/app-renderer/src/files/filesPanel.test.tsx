@@ -566,6 +566,27 @@ describe("the Files panel", () => {
     await screen.findByText("Not copied: denied")
   })
 
+  it("stays open through a double click on the header's Files", async () => {
+    const { split } = await shown()
+    await screen.findByText(APPEAR)
+    await userEvent.dblClick(headerButton())
+    expect(split.dataset.files).toBe("shown")
+  })
+
+  it("opens and closes on each of two separate presses of the header's Files, by mouse or key", async () => {
+    const user = userEvent.setup()
+    const { split } = await shown()
+    await screen.findByText(APPEAR)
+    await user.click(headerButton())
+    await user.click(headerButton())
+    expect(split.dataset.files).toBe("hidden")
+    headerButton().focus()
+    await user.keyboard("{Enter}")
+    expect(split.dataset.files).toBe("shown")
+    await user.keyboard("{Enter}")
+    expect(split.dataset.files).toBe("hidden")
+  })
+
   it("shows the runbook or its files, one at a time, when narrow", async () => {
     narrow()
     const { split } = await shown()

@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import { useEffect } from "react"
 import { FieldView } from "@runbooks/core/protocol"
 import { installDom } from "./testDom.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -468,5 +469,63 @@ describe("a view's slot options for a list field in its block's form", () => {
     ])
     expect(entries()).toEqual(["aU+202EbU+200Bc"])
     expect(document.documentElement.outerHTML).not.toMatch(new RegExp(`[${rlo}${zwsp}]`, "u"))
+  })
+})
+
+const partField = (state: unknown) =>
+  Schema.decodeUnknownSync(FieldView)({
+    name: "bucket",
+    type: "string",
+    description: { type: "root", children: [] },
+    required: false,
+    sensitive: false,
+    validations: [],
+    reviewed: false,
+    linkedDefault: true,
+    unresolved: [],
+    default: "{{ .outputs.mint.name }}",
+    value: { _tag: "Shown", value: "{{ .outputs.mint.name }}" },
+    parts: [
+      {
+        value: [
+          {
+            _tag: "Part",
+            key: "outputs.mint.name",
+            label: "mint.name",
+            written: "{{ .outputs.mint.name }}",
+            sensitive: false,
+            state,
+          },
+        ],
+      },
+    ],
+  })
+
+const drawnPart = (state: unknown) => (
+  <FormView
+    shownErrors={{ _tag: "All" }}
+    onLeave={() => {}}
+    fields={[partField(state)]}
+    sections={[]}
+    sequence={undefined}
+    enter={() => Effect.succeed(undefined)}
+    pick={() => Effect.succeed({ _tag: "Cancelled" })}
+    preview={() => Effect.succeed({ _tag: "Failed", said: "" })}
+    runbook="/work/runbook.mdx"
+    session="00000000-0000-7000-8000-000000000001"
+    onPage={new Set()}
+  />
+)
+
+describe("a part of a linked value that a person typed over", () => {
+  it("opens no entry box on the second click of a double click on its Reset", async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(
+      drawnPart({ _tag: "Entered", value: { _tag: "Shown", value: "web" } }),
+    )
+    await user.click(screen.getByRole("button", { name: "Reset mint.name" }))
+    rerender(drawnPart({ _tag: "Waiting", block: "mint", key: "name" }))
+    const enter = screen.getByRole("button", { name: "Enter a value in place of mint.name" })
+    expect(secondClickArrives(enter)).toBe(false)
   })
 })

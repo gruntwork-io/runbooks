@@ -228,6 +228,7 @@ export function ValueChip({
         {link}
         {disabled ? null : (
           <button
+            key="enter"
             type="button"
             aria-disabled={locked || undefined}
             onClick={() => (locked ? undefined : setDraft(initial))}
@@ -300,6 +301,7 @@ export function ValueChip({
       )}
       {look === "entered" ? (
         <button
+          key="reset"
           type="button"
           aria-disabled={locked || undefined}
           onClick={() => (locked ? undefined : onReset())}
