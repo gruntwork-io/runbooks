@@ -446,6 +446,38 @@ describe("ViewPlan", () => {
     ])
   })
 
+  describe("the header bar of a plan with no counts and a unit that has no plan", () => {
+    const none = { add: 0, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 }
+    const unit = (name: string, outcome: PlanUnit["outcome"]): PlanUnit => ({
+      name,
+      planned: outcome === "noChanges",
+      outcome,
+      counts: none,
+      resources: [],
+      outputs: [],
+    })
+    const prod = unit("prod", "noChanges")
+
+    it.each(["excluded", "failed", "stoppedEarly"] as const)(
+      "is named No changes in the units planned beside a unit that is %s",
+      (outcome) => {
+        renderPlan({ totals: none, units: [prod, unit("qa", outcome)] }, [])
+        expect(nameOf(totalsBar())).toBe("No changes in the units planned")
+      },
+    )
+
+    it("is named No units planned when every unit was left out, failed or stopped", () => {
+      const units = [unit("sandbox", "excluded"), unit("qa", "failed"), unit("dr", "stoppedEarly")]
+      renderPlan({ totals: none, units }, [])
+      expect(nameOf(totalsBar())).toBe("No units planned")
+    })
+
+    it("does not say No units planned when the plan omits units it may have planned", () => {
+      renderPlan({ totals: none, units: [unit("qa", "failed")], omittedUnits: 1 }, [])
+      expect(nameOf(totalsBar())).toBe("No changes in the units planned")
+    })
+  })
+
   it("opens a plan of one unit on that unit", () => {
     const vpc: PlanUnit = {
       name: "vpc",
