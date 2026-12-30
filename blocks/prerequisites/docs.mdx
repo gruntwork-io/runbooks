@@ -174,7 +174,7 @@ If the version isn't installed, the tool doesn't run. What mise prints then can 
 
 To let the check install, set the variable in the block's `env`: `env={{ MISE_OFFLINE: false }}` for mise, `TFENV_AUTO_INSTALL: true` for tfenv, `RUSTUP_AUTO_INSTALL: 1` for rustup. The install has to finish within the tool's 15 seconds. A value from the environment Runbooks started with, or from a block named in `envFrom`, counts too.
 
-mise has some tools installed by another program, as with its npm, cargo, pipx, gem, go, asdf and vfox backends. A check can still install those. Before mise 2026.2.10, a check can pass on another copy on PATH of a `node` or `github:` tool whose version isn't installed.
+mise has some tools installed by another program, as with its npm, cargo, pipx, gem, go, asdf and vfox backends. A check can still install those. rustup before 1.28 doesn't know `RUSTUP_AUTO_INSTALL`, so a check can still install a toolchain there. Before mise 2026.2.10, a check can pass on another copy on PATH of a `node` or `github:` tool whose version isn't installed.
 
 ### The log
 
