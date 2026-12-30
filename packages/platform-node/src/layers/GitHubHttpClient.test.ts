@@ -198,6 +198,46 @@ describe("GitHubHttpClient bounds", () => {
     expect(pages).toBe(FORGE_HTTP.maxPages)
   })
 
+  const refusalOf = async (body: string) => {
+    mockFetch(() => new Response(body, { status: 422 }))
+    return (await Effect.runPromise(Effect.flip(withClient(getRepo)))).message
+  }
+
+  it.each([
+    [
+      "its message",
+      { message: "Resource not accessible by integration", documentation_url: "https://docs" },
+      "Resource not accessible by integration",
+    ],
+    [
+      "its message, then each of its errors",
+      {
+        message: "Validation Failed",
+        errors: [
+          { resource: "PullRequest", code: "custom", message: "No commits between main and x" },
+          { resource: "PullRequest", field: "base", code: "invalid" },
+          "Name is too long",
+        ],
+      },
+      "Validation Failed: No commits between main and x; base invalid; Name is too long",
+    ],
+  ])("gives a refusal as %s", async (_, body, message) => {
+    expect(await refusalOf(JSON.stringify(body))).toBe(message)
+  })
+
+  it.each(["<html>Forbidden</html>", '{"documentation_url":"https://docs"}', '{"message":""}'])(
+    "gives a refusal with no words as its body: %s",
+    async (body) => {
+      expect(await refusalOf(body)).toBe(body)
+    },
+  )
+
+  it("cuts a refusal's long message as ERROR_TEXT_BOUNDS cuts a line", async () => {
+    const { lineChars } = ERROR_TEXT_BOUNDS
+    const message = await refusalOf(JSON.stringify({ message: "x".repeat(lineChars + 9) }))
+    expect(message).toBe(`${"x".repeat(lineChars)} [9 more characters]`)
+  })
+
   it("quotes a refused answer's body as ERROR_TEXT_BOUNDS keeps a failure's text", async () => {
     const lines = Array.from({ length: 200 }, (_, i) => `${i}:${"x".repeat(5_000)}`)
     mockFetch(() => new Response(lines.join("\n"), { status: 500 }))
@@ -756,11 +796,22 @@ describe("GitHubHttpClient pull requests", () => {
     ])
   })
 
+  it("says a pull request is open already, in GitHub's words", async () => {
+    mockFetch(() => createAnswer("alreadyOpen"))
+    const failure = await Effect.runPromise(
+      Effect.flip(withClient(makeGitHubHttpClient().createPullRequest("ghp_test", params))),
+    )
+    expect(failure).toMatchObject({
+      _tag: "OpenRequestExists",
+      refusal: "Validation Failed: A pull request already exists for acme:add-vpc.",
+    })
+  })
+
   it("answers with the pull request it opened, and why, when GitHub refuses its labels", async () => {
     recordPr(() => json({ message: "Validation Failed" }, 422))
     expect(await create({ ...params, labels: ["enhancement"] })).toEqual({
       ...opened,
-      labelsRefused: '{"message":"Validation Failed"}',
+      labelsRefused: "Validation Failed",
     })
 
     recordPr(() => new Response(null, { status: 502, statusText: "Bad Gateway" }))

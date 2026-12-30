@@ -645,6 +645,45 @@ describe("GitLabHttpClient.createPullRequest", () => {
     ])
   })
 
+  it.each([
+    ["text", { message: "403 Forbidden" }, "403 Forbidden"],
+    [
+      "a list",
+      { message: ["Title is blank", "Branch is blank"] },
+      "Title is blank; Branch is blank",
+    ],
+    [
+      "fields",
+      { message: { target_branch: ["does not exist"], title: ["is blank", "is short"] } },
+      "target_branch does not exist; title is blank; title is short",
+    ],
+    [
+      "an error and its description",
+      { error: "insufficient_scope", error_description: "It needs the api scope." },
+      "insufficient_scope: It needs the api scope.",
+    ],
+    ["an error alone", { error: "title is missing" }, "title is missing"],
+  ])("gives a refusal of %s as its words", async (_, body, message) => {
+    mockFetch(() => json(body, 400))
+
+    const failure = await Effect.runPromise(Effect.flip(createMR("glpat-abc")))
+
+    expect(failure.message).toBe(message)
+  })
+
+  it("says a merge request is open already, in GitLab's words", async () => {
+    mockFetch(() => createAnswer("alreadyOpen"))
+
+    const failure = await Effect.runPromise(
+      Effect.flip(makeGitLabHttpClient().createPullRequest("glpat-abc", baseParams)),
+    )
+
+    expect(failure).toMatchObject({
+      _tag: "OpenRequestExists",
+      refusal: "Another open merge request already exists for this source branch: !7",
+    })
+  })
+
   it("gives GitLab's words for a 409 that isn't a duplicate", async () => {
     mockFetch(() => json({ message: "409 Conflict: Resource lock" }, 409))
 

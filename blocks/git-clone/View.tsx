@@ -96,6 +96,7 @@ export function GitCloneView({
                   locked={locked}
                   seed={seedOf(textOf("gitUrl", "default"), forge.host)}
                   named={seedOf(gitUrl, forge.host)}
+                  enteredRef={enteredText(fields, "ref")}
                   onRepository={(url) => set({ gitUrl: url })}
                   onRef={(ref) => set({ ref })}
                 />

@@ -3844,8 +3844,10 @@ export function makeCredentials(
           }
           let back = readyBefore(credential)
           if (back !== undefined && credential.switched && !credential.settled.isOpen()) {
+            const { turn } = credential
             yield* host.unlocked(credential.settled.await)
-            back = stillAt(credential) ? readyBefore(credential) : undefined
+            back =
+              stillAt(credential) && credential.turn === turn ? readyBefore(credential) : undefined
             if (back === undefined) return notAllowedNow(credential)
           }
           if (back !== undefined) {

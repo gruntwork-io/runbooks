@@ -207,12 +207,60 @@ const CutNote = ({ children }: { readonly children: ReactNode }) => (
 
 const muted = (text: string) => <span className="text-muted-foreground">{text}</span>
 
+function useOwedDefault({
+  defaultListed,
+  pickedDefault,
+  chosenRef,
+  repository,
+  named,
+  enteredRef,
+  locked,
+  onRef,
+}: {
+  readonly defaultListed: boolean
+  readonly pickedDefault: string
+  readonly chosenRef: string | undefined
+  readonly repository: string
+  readonly named: string | undefined
+  readonly enteredRef: string | undefined
+  readonly locked: boolean
+  readonly onRef: (ref: string) => void
+}) {
+  const owesDefault = useRef(false)
+  const refBefore = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (enteredRef === "") refBefore.current = undefined
+  }, [enteredRef])
+  useEffect(() => {
+    if (defaultListed && chosenRef === undefined) owesDefault.current = true
+  }, [defaultListed, repository, chosenRef])
+  const takeOwedDefault = useEffectEvent(() => {
+    if (!owesDefault.current || !defaultListed || locked) return
+    if (repository.toLowerCase() !== named?.toLowerCase()) return
+    if (enteredRef && enteredRef !== refBefore.current) return
+    owesDefault.current = false
+    onRef(pickedDefault)
+  })
+  useEffect(() => {
+    takeOwedDefault()
+  }, [defaultListed, repository, locked, named])
+  return {
+    repositoryChanged: () => {
+      refBefore.current = enteredRef
+    },
+    refChosen: () => {
+      owesDefault.current = false
+    },
+  }
+}
+
 export function RepositoryBrowser({
   forge,
   lookup,
   locked,
   seed,
   named,
+  enteredRef,
   onRepository,
   onRef,
 }: {
@@ -221,6 +269,7 @@ export function RepositoryBrowser({
   readonly locked: boolean
   readonly seed: string | undefined
   readonly named: string | undefined
+  readonly enteredRef: string | undefined
   readonly onRepository: (url: string) => void
   readonly onRef: (ref: string) => void
 }) {
@@ -285,19 +334,16 @@ export function RepositoryBrowser({
     pickedDefault !== "" &&
     listedRefs.some(({ type, name }) => type === "branch" && name === pickedDefault)
   const selectedRef = chosenRef ?? (defaultListed ? pickedDefault : "")
-  const owesDefault = useRef(false)
-  useEffect(() => {
-    if (defaultListed) owesDefault.current = true
-  }, [defaultListed, repository])
-  const takeOwedDefault = useEffectEvent(() => {
-    if (!owesDefault.current || !defaultListed || locked) return
-    if (repository.toLowerCase() !== named?.toLowerCase()) return
-    owesDefault.current = false
-    onRef(pickedDefault)
+  const owed = useOwedDefault({
+    defaultListed,
+    pickedDefault,
+    chosenRef,
+    repository,
+    named,
+    enteredRef,
+    locked,
+    onRef,
   })
-  useEffect(() => {
-    takeOwedDefault()
-  }, [defaultListed, repository, locked, named])
 
   const pickOwner = (next: Owner) => {
     setOwnerOpen(false)
@@ -322,10 +368,11 @@ export function RepositoryBrowser({
     setRepository(next.path)
     setPickedDefault(next.defaultBranch ?? "")
     setChosenRef(undefined)
+    owed.repositoryChanged()
     onRef("")
   }
   const pickRef = (name: string) => {
-    owesDefault.current = false
+    owed.refChosen()
     setChosenRef(name)
     onRef(name)
   }

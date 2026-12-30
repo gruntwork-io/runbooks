@@ -162,6 +162,7 @@ interface World {
   readonly hangs?: boolean
   readonly cloneError?: string | ReadonlyArray<string>
   readonly pushError?: ReadonlyArray<string>
+  readonly commitError?: ReadonlyArray<string>
   readonly reaches?: Checkout["reaches"]
   readonly identity?: { readonly name: string; readonly email: string }
   readonly unreadableConfig?: boolean
@@ -276,6 +277,8 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         return answer(text === "" ? [] : text.split("\n"))
       }
       const inClone = cwd === undefined ? undefined : cloned.get(cwd)
+      if (args[0] === "commit" && world.commitError !== undefined)
+        return answer([], 128, world.commitError)
       if (args[0] === "commit" && cwd !== undefined && inClone !== undefined) {
         cloned.set(cwd, { ...inClone, commits: true })
         return answer([`[main (root-commit) ${"a".repeat(7)}] Initial commit`])
@@ -2755,7 +2758,7 @@ describe("a clone", () => {
     expect(ended).toMatchObject({
       _tag: "Failed",
       error: {
-        message: `git could not push main to ${REPO_URL} (exit 1): fatal: unable to access.`,
+        message: `git could not push main to ${REPO_URL} (exit 1): remote: Permission to acme/infra.git denied.\nfatal: unable to access.`,
       },
     })
     expect(spawns.map((g) => g.args)).toContainEqual([
@@ -2766,6 +2769,88 @@ describe("a clone", () => {
       "refs/heads/main",
     ])
     expect(asked).toEqual({ _tag: "Asked", subject: folder })
+  })
+
+  const seedingFails = (world: World, env: Record<string, string> = {}) =>
+    withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          yield* s.ask("c", "seed", `${s.working}/infra`)
+          return messageOf(yield* s.wait("c"))
+        }),
+      { remotes: { [REPO_URL]: { commits: false } }, ...world },
+      { env },
+    )
+
+  it("says why the host refused the first push, in git's last lines that give a reason", async () => {
+    const message = await seedingFails({
+      pushError: [
+        "remote: error: GH006: Protected branch update failed for refs/heads/main.        ",
+        "remote: ",
+        "remote: —— Branch rules ——————————————        ",
+        "remote: -------------------------------",
+        "remote: - Changes must be made through a pull request.        ",
+        "To https://github.com/acme/infra.git",
+        " ! [remote rejected] main -> main (protected branch hook declined)",
+        "error: failed to push some refs to 'https://github.com/acme/infra.git'",
+      ],
+    })
+    expect(message).toBe(
+      `git could not push main to ${REPO_URL} (exit 1): remote: error: GH006: Protected branch update failed for refs/heads/main.\nremote: - Changes must be made through a pull request.\nerror: failed to push some refs to 'https://github.com/acme/infra.git'.`,
+    )
+  })
+
+  it("hides a token in the lines that say why the first push failed", async () => {
+    const message = await seedingFails(
+      {
+        pushError: [
+          `remote: error: ${TOKEN} may not update https://x-access-token:${TOKEN}@github.com/acme/infra.git`,
+          "error: failed to push some refs",
+        ],
+      },
+      { GITHUB_TOKEN: TOKEN },
+    )
+    expect(message).toContain("remote: error: [REDACTED] may not update")
+    expect(message).not.toContain(TOKEN)
+  })
+
+  it("hides a sign-in's encoded form in git's lines", async () => {
+    const sent = Buffer.from(`x-access-token:${TOKEN}`).toString("base64")
+    const message = await seedingFails(
+      { pushError: [`remote: denied: Basic ${sent}`, "error: failed to push some refs"] },
+      { GITHUB_TOKEN: TOKEN },
+    )
+    expect(message).toContain("remote: denied: Basic [REDACTED]")
+    expect(message).not.toContain(sent.replace(/=+$/, ""))
+  })
+
+  it("says why the first commit could not be signed", async () => {
+    for (const [printed, reason] of [
+      [
+        [
+          "error: gpg failed to sign the data:",
+          'gpg: skipped "DEADBEEF": No secret key',
+          "[GNUPG:] INV_SGNR 9 DEADBEEF",
+          "[GNUPG:] FAILURE sign 17",
+          "gpg: signing failed: No secret key",
+        ],
+        'error: gpg failed to sign the data:\ngpg: skipped "DEADBEEF": No secret key\ngpg: signing failed: No secret key',
+      ],
+      [
+        ["error: Couldn't load public key /home/me/nokey: No such file or directory?"],
+        "error: Couldn't load public key /home/me/nokey: No such file or directory?",
+      ],
+    ] as const)
+      expect(
+        await seedingFails({
+          commitError: [...printed, "", "fatal: failed to write commit object"],
+        }),
+      ).toBe(
+        `git could not make the first commit on main (exit 128): ${reason}\nfatal: failed to write commit object.`,
+      )
   })
 
   it("pushes nothing to a folder that has commits by the time it runs, or whose origin is another repository", async () => {
@@ -2998,6 +3083,22 @@ describe("a clone", () => {
     expect(left).toBe(false)
   })
 
+  it("quotes what the host said before git's last line when a clone fails", async () => {
+    const ended = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) => Effect.map(s.run("c"), messageOf),
+      {
+        cloneError: [
+          "remote: Your account is suspended.",
+          `fatal: unable to access '${REPO_URL}/': The requested URL returned error: 403`,
+        ],
+      },
+    )
+    expect(ended).toContain(
+      `(exit 128): remote: Your account is suspended.\nfatal: unable to access '${REPO_URL}/'`,
+    )
+  })
+
   // What git 2.54 prints on standard error when ssh doesn't know the host's key: ssh's line, then git's own.
   const HOST_KEY_FAILURE = [
     "Host key verification failed.",
@@ -3007,7 +3108,7 @@ describe("a clone", () => {
     "and the repository exists.",
   ]
 
-  it("quotes git's last line with no control or bidi character, cut, and reads the lines before it for a hint", async () => {
+  it("quotes git's reason lines with no control or bidi character, cut, and reads the lines before it for a hint", async () => {
     const ended = await withSession(
       '<GitClone id="c" title="Clone" prefilledUrl="git@git.example.com:acme/infra.git" />',
       (s) => s.run("c"),
@@ -3020,8 +3121,8 @@ describe("a clone", () => {
     )
     expect(ended).toMatchObject({ _tag: "Failed" })
     const message = ended?._tag === "Failed" ? messageOf(ended) : ""
-    expect(message).toContain("(exit 128): remote: [31mdone evil ")
-    expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    expect(message).toContain("repository.\nremote: [31mdone evil ")
+    expect(message.replaceAll("\n", " ")).not.toMatch(/[\p{Cc}\p{Cf}]/u)
     expect(message).not.toContain("y".repeat(250))
     expect(message).toContain("Add it to known_hosts")
   })

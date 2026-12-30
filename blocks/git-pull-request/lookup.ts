@@ -2,6 +2,7 @@ import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/
 import { Effect, Option, Order } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
+import { GIT_VERSION_CHECK } from "@runbooks/core/domain/git/env"
 import { isNoOrigin, isNoRepository } from "@runbooks/core/domain/git/failure"
 import { couldNotStart, noRepositoryIn } from "@runbooks/core/domain/git/operations"
 import type { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
@@ -66,7 +67,9 @@ const gitUnread = (folder: string) => (error: GitError | SpawnError) =>
     : Effect.flatMap(
         error._tag === "SpawnError"
           ? couldNotStart(error, folder)
-          : Effect.succeed(`${error.command} failed.`),
+          : Effect.succeed(
+              error.command === GIT_VERSION_CHECK ? error.stderr : `${error.command} failed.`,
+            ),
         (why) => Effect.fail(new LookupFailed({ message: quoted(why, undefined) })),
       )
 
