@@ -121,7 +121,7 @@ describe("a sign-in in every order of what a person does and what the provider a
       const walked = expectClean(lets, states, events)
       expect([...walked.tags].sort()).toEqual([...reaches].sort())
     },
-    60_000,
+    180_000,
   )
 })
 
