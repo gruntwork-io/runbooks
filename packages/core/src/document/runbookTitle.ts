@@ -3,7 +3,7 @@ import type { TreeNode } from "./tree.ts"
 import { holdsAction } from "./valueTemplate.ts"
 
 function firstHeading(node: TreeNode): TreeNode | undefined {
-  if (node.type === "heading" && node["depth"] === 1) return node
+  if ((node.type === "heading" && node["depth"] === 1) || node["name"] === "h1") return node
   if (node.type === "block") return undefined
   for (const child of node.children ?? []) {
     const found = firstHeading(child)
