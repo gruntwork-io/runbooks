@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
-import { tmpdir } from "node:os"
+import { tmpdir, userInfo } from "node:os"
 import path from "node:path"
 import {
   Client,
@@ -249,5 +249,6 @@ describe("runbooks mcp --app's forwarding", () => {
     expect(appDataFolder("linux", { XDG_CONFIG_HOME: "relative" }, home)).toBe(
       path.join(home, ".config"),
     )
+    expect(appDataFolder("linux", {}, "")).toBe(path.join(userInfo().homedir, ".config"))
   })
 })
