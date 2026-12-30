@@ -39,6 +39,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { Popover, PopoverTrigger } from "@runbooks/ui/popover"
+import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import { ChoicesContent } from "./choicesPopover.tsx"
 import { EarlierRunHint } from "./earlierRun.tsx"
@@ -1212,6 +1213,10 @@ function EntryList({
 }) {
   if (entries.length === 0)
     return readOnly || none === undefined ? null : <p className="form-entries-none">{none}</p>
+  const remove = (index: number) => {
+    ignoreRepeatedClicks()
+    onRemove(index)
+  }
   return (
     <div className="form-entry-box">
       <p className="form-entry-count">
@@ -1228,7 +1233,7 @@ function EntryList({
                 type="button"
                 aria-label={`Remove ${markedOneLine(name)}`}
                 aria-disabled={locked || undefined}
-                onClick={() => onRemove(index)}
+                onClick={() => remove(index)}
               >
                 <X aria-hidden="true" />
               </button>
@@ -1240,7 +1245,7 @@ function EntryList({
                 className={REMOVE}
                 aria-label={`Remove ${markedOneLine(name)}`}
                 aria-disabled={locked || undefined}
-                onClick={() => onRemove(index)}
+                onClick={() => remove(index)}
               >
                 <X aria-hidden="true" />
               </Button>

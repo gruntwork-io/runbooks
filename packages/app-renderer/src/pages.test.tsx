@@ -369,6 +369,15 @@ describe("a runbook's pages", () => {
     expect(fireEvent.keyDown(inFocus()!, { key: "Enter" })).toBe(true)
   })
 
+  it("moves a part at each press of a double click on ›", async () => {
+    const user = userEvent.setup()
+    page()
+    const next = screen.getByRole("button", { name: /^Next part/ })
+    await user.click(next)
+    expect(secondClickArrives(next)).toBe(true)
+    expect(position()).toBe("Part 3 of 3 · Three")
+  })
+
   it.each([
     ["Previous", "Part 1 of 3 · One"],
     ["Next", "Part 3 of 3 · Three"],
@@ -376,10 +385,17 @@ describe("a runbook's pages", () => {
     const user = userEvent.setup()
     page()
     await user.click(screen.getByRole("button", { name: /^Next part/ }))
-    expect(secondClickArrives()).toBe(true)
     await user.click(pageLink(new RegExp(link)))
     expect(position()).toBe(to)
     expect(secondClickArrives()).toBe(false)
+  })
+
+  it("stays on the part a press of the foot's Next shows, through a second click on it", async () => {
+    const user = userEvent.setup()
+    page()
+    await user.click(pageLink(/Next/))
+    expect(secondClickArrives(pageLink(/Next/))).toBe(false)
+    expect(position()).toBe("Part 2 of 3 · Part 2")
   })
 
   it("moves with the links, the bar's buttons and Contents, and puts focus on the page shown, or at the start of the first", async () => {

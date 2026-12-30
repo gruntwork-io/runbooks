@@ -1,4 +1,5 @@
 import { JSDOM } from "jsdom"
+import { followPresses } from "../repeated-clicks.ts"
 
 let installed: (Window & typeof globalThis) | undefined
 
@@ -81,6 +82,7 @@ export function installDom(): () => Promise<void> {
   // React's `act` warns unless the test environment says it uses it.
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
   const compareAsBefore = refuseElementsByShape(window)
+  followPresses()
   return async () => {
     compareAsBefore()
     await eventLoopTurns()

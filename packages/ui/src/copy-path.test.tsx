@@ -7,8 +7,10 @@ const { act, cleanup, fireEvent, render, screen } = await import("@testing-libra
 const { userEvent } = await import("@testing-library/user-event")
 const { CopyPath, copyShellForm, PathCopyingContext, PathMenu } = await import("./copy-path.tsx")
 const { AppModal } = await import("./app-modal.tsx")
+const { COVER } = await import("./press-cover.tsx")
 const { DialogTitle } = await import("./dialog.tsx")
 const { useState } = await import("react")
+const { flushSync } = await import("react-dom")
 afterEach(cleanup)
 
 const OVERRIDE = String.fromCodePoint(0x202e)
@@ -166,25 +168,25 @@ describe("the kit's path copier", () => {
     expect(focus.mock.calls).toEqual([[{ preventScroll: true }]])
   })
 
-  it("takes no focus back when a press elsewhere closes the menu", async () => {
-    render(
-      <>
-        <CopyPath path="/work/x" shown="/work/x" />
-        <input aria-label="Name" />
-        <p>Text</p>
-      </>,
-    )
+  it("only closes the menu on a press beside it, which a cover under it takes until its click, and focuses the button", async () => {
+    const written = installClipboard()
+    draw()
+    fireEvent.contextMenu(button())
+    const cover = document.querySelector(COVER)!
+    const menu = screen.getByRole("menu")
+    expect(cover.compareDocumentPosition(menu)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    // A browser draws between the document's listeners and React's; jsdom in act doesn't.
+    const drawnBetween = () => flushSync(() => {})
+    document.body.addEventListener("pointerdown", drawnBetween, true)
     const user = userEvent.setup()
-    const opener = screen.getByRole("button")
-    for (const [spot, focused] of [
-      [screen.getByRole("textbox"), screen.getByRole("textbox")],
-      [screen.getByText("Text"), document.body],
-    ] as const) {
-      fireEvent.contextMenu(opener)
-      await user.click(spot)
-      expect(screen.queryByRole("menu")).toBeNull()
-      expect(document.activeElement === focused).toBe(true)
-    }
+    await user.pointer({ keys: "[MouseLeft>]", target: cover })
+    document.body.removeEventListener("pointerdown", drawnBetween, true)
+    expect(screen.queryByRole("menu")).toBeNull()
+    expect(document.querySelector(COVER) === cover).toBe(true)
+    await user.pointer({ keys: "[/MouseLeft]", target: cover })
+    expect(document.querySelector(COVER)).toBeNull()
+    expect(document.activeElement === button()).toBe(true)
+    expect(written).toEqual([])
   })
 
   it("closes the menu on a press outside it, on Tab, and when the window loses focus, copying nothing", () => {

@@ -1,5 +1,6 @@
 import { Check as CheckIcon, Copy, type LucideIcon } from "lucide-react"
 import {
+  type ComponentProps,
   createContext,
   type KeyboardEvent,
   type MouseEvent,
@@ -14,6 +15,7 @@ import { useCopyToClipboard } from "./clipboard.ts"
 import { cn } from "./cn.ts"
 import { ignoreHeldKey } from "./held-key.ts"
 import { openersOf, setOpeners } from "./openers.ts"
+import { COVER, PressCover } from "./press-cover.tsx"
 import { ignoreRepeatedClicks } from "./repeated-clicks.ts"
 
 export type ShellForm =
@@ -48,20 +50,40 @@ interface Place {
   readonly left: number
 }
 
-export function PathMenu({
-  place,
-  openers,
-  onAsWritten,
-  onForShell,
-  onClose,
-}: {
+interface PathMenuProps {
   readonly place: Place
   /** What gets the focus once the menu is gone, best first. */
   readonly openers: () => ReadonlyArray<Element>
   readonly onAsWritten: () => void
   readonly onForShell: () => void
   readonly onClose: (refocus: boolean) => void
+}
+
+/** Drawn while closed too, with no `place`: what lies under an open menu stays until the press that closed it is over. */
+export function PathMenu({
+  place,
+  box,
+  ...menu
+}: Omit<PathMenuProps, "place"> & {
+  readonly place: Place | undefined
+  readonly box?: ComponentProps<"div">
 }) {
+  return (
+    <>
+      <PressCover open={place !== undefined} onPress={() => menu.onClose(true)} />
+      {place === undefined
+        ? null
+        : createPortal(
+            <div {...box}>
+              <OpenPathMenu {...menu} place={place} />
+            </div>,
+            document.body,
+          )}
+    </>
+  )
+}
+
+function OpenPathMenu({ place, openers, onAsWritten, onForShell, onClose }: PathMenuProps) {
   const list = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const menu = list.current
@@ -83,8 +105,10 @@ export function PathMenu({
   useEffect(() => list.current?.querySelector("button")?.focus(), [])
   useEffect(() => {
     const outside = (event: Event) => {
-      if (!(event.target instanceof Node && list.current?.contains(event.target) === true))
-        onClose(false)
+      const at = event.target
+      if (at instanceof Element && (list.current?.contains(at) === true || at.matches(COVER)))
+        return
+      onClose(false)
     }
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return
@@ -205,26 +229,20 @@ export function CopyPath({
           <Icon aria-hidden className={iconClassName} />
         )}
       </button>
-      {menu === undefined
-        ? null
-        : createPortal(
-            <div ref={drawn}>
-              <PathMenu
-                place={menu}
-                openers={() => (button.current === null ? [] : openersOf(button.current))}
-                onAsWritten={() => {
-                  chosen()
-                  void copy(path)
-                }}
-                onForShell={() => {
-                  chosen()
-                  copyForShell()
-                }}
-                onClose={close}
-              />
-            </div>,
-            document.body,
-          )}
+      <PathMenu
+        place={menu}
+        box={{ ref: drawn }}
+        openers={() => (button.current === null ? [] : openersOf(button.current))}
+        onAsWritten={() => {
+          chosen()
+          void copy(path)
+        }}
+        onForShell={() => {
+          chosen()
+          copyForShell()
+        }}
+        onClose={close}
+      />
       {result === undefined ? null : copied ? (
         <span role="status" className="sr-only">
           Copied
