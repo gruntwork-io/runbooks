@@ -814,12 +814,44 @@ describe("a notice about the reload comes first", () => {
     stays(change)
   })
 
-  it("stays at the notice when trusted there, after a held reload that was back at its place already", () => {
+  it("goes back from the notice to where the person was, after a held reload that was back at its place already", () => {
     const change = open({ place, live: { trust: trusted, reloadHeld: HELD } })
     change({ reloadHeld: undefined, trust: untrusted })
     returned()
     scroll(0, "wheel", "scroll")
-    stays(change)
+    change({ trust: trusted })
+    returned()
+  })
+
+  it.each([
+    ["a held reload", { reloadHeld: HELD }, { reloadHeld: undefined }],
+    ["a save", {}, {}],
+  ] as const)(
+    "goes back to where the person was when trust is asked for after %s",
+    async (_, held, gone) => {
+      const change = open()
+      await goTo("Two")
+      scroll(under(600))
+      change(held)
+      change({ ...gone, document: documentOf(...THREE.tree.children!), trust: untrusted })
+      scroll(0, "wheel", "scroll")
+      change({ trust: trusted })
+      expect([chapter(), scrollTop]).toEqual(["Part 2", under(600)])
+    },
+  )
+
+  it("stays in the chapter an agent's request shows from the notice that a save brought", () => {
+    const change = open()
+    scroll(under(800))
+    change({ document: documentOf(...THREE.tree.children!), trust: untrusted })
+    change({
+      blocks: new Map([
+        ["third", viewOf("third", { approval: { block: "third", approval: "a", action: "run" } })],
+      ]),
+    })
+    const before = scrollTop
+    change({ trust: trusted })
+    expect([chapter(), scrollTop]).toEqual(["Part 2", before])
   })
 
   it("drops the place once the page goes to another chapter for an agent's request", () => {
@@ -1398,6 +1430,15 @@ describe("after you trust", () => {
     landOnTrust({ files: undefined })
     await trustNow(change)
     expect(focused()).toBe("runbook-block-second")
+  })
+
+  it("goes to the step whose link was pressed rather than where a save found the person", async () => {
+    const change = open()
+    scroll(under(1200))
+    change({ ...notTrusted, document: documentOf(...THREE.tree.children!) })
+    await toNotice("first")
+    await trustNow(change)
+    expect(focused()).toBe("runbook-block-first")
   })
 
   it("keeps the step through a page loaded again", async () => {

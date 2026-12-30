@@ -17,6 +17,7 @@ import { type KeptHeight, keepHeight } from "./keptHeight.ts"
 import { lendFocus } from "./lendFocus.ts"
 import { movesOn, type Opening } from "./opening.ts"
 import type { PageMoves } from "./pages.tsx"
+import type { Published } from "./palette/commands.ts"
 import type { Sections } from "./palette/sections.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { type At, keepPlace, type Place } from "./place.ts"
@@ -142,6 +143,14 @@ const focusIsFree = (): boolean => {
   return active === null || active === globalThis.document.body || active.matches("main.app-main")
 }
 
+interface Remembered {
+  readonly place: Place
+  readonly time: number
+}
+
+const recent = (last: Remembered | undefined): Place | undefined =>
+  last !== undefined && performance.now() - last.time < REMEMBERED_MILLIS ? last.place : undefined
+
 interface Landing {
   readonly element: HTMLElement
   readonly height: number
@@ -198,6 +207,35 @@ function returnTo(
   return { element, height: bar + GAP, place }
 }
 
+/** Where the runbook was opened on its next step, and holds it there as the page fills. */
+function openOnStep(
+  box: HTMLElement,
+  { step, trusted }: Extract<Opening, { _tag: "Next" }>,
+  published: Published | undefined,
+  holdAs: (hold: Hold) => void,
+): void {
+  // The notice above the page names the step, so a screen reader isn't told it twice.
+  const named = box
+    .closest(".runbook-column")
+    ?.querySelector('.runbook-column-notice [data-notice="opened"]')
+  const reached = { files: published?.files, navigation: published?.navigation }
+  queueMicrotask(() => {
+    ignoreHeldKey()
+    if (trusted) return landOnStep(reached, step, "info", false, TRUSTED)
+    landOnStep(reached, step, "info", false, undefined, { atOnce: true, quiet: named != null })
+    const element = elementOf(box.ownerDocument, step)
+    const scroller = scrollParent(box)
+    if (element === null || scroller === null || !isDrawn(element)) return
+    const height = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    const chapter = element.closest("[data-runbook-page]")?.getAttribute("data-runbook-page")
+    holdAs({
+      kept: keepHeight(scroller, element, height),
+      chapter: Number(chapter ?? 0),
+      place: undefined,
+    })
+  })
+}
+
 export function useReturning({
   session,
   document,
@@ -220,7 +258,8 @@ export function useReturning({
   const noticed = useRef(false)
   const noticeSeen = useRef(true)
   const rested = useRef<Pick<Place, "page" | "at">>(undefined)
-  const remembered = useRef<{ readonly place: Place; readonly time: number }>(undefined)
+  const remembered = useRef<Remembered>(undefined)
+  const keptAtNotice = useRef<number>(undefined)
   const hold = useRef<Hold>(undefined)
   // The step whose link led to the trust notice.
   const stepLeft = useRef<{ readonly at: Landmark["at"]; readonly chapter: number }>(undefined)
@@ -253,11 +292,21 @@ export function useReturning({
     hold.current = undefined
   }
 
+  const keepForNotice = () => {
+    noticeSeen.current = true
+    if (kept.current !== undefined) return
+    const now = shown()
+    if (now === undefined) return
+    const last = recent(remembered.current)
+    kept.current = last ?? { session, page: current, at: measured(now) }
+    keptAtNotice.current = current
+  }
+
   /** Gives whether it announced a landing, with `before` ahead of it. */
   const comeBack = (before?: string): boolean => {
     const returning = kept.current
     if (returning === undefined) return false
-    if (moved) {
+    if (moved && keptAtNotice.current === undefined) {
       kept.current = undefined
       return false
     }
@@ -271,12 +320,14 @@ export function useReturning({
     const now = shown()
     if (now === undefined) return false
     kept.current = undefined
+    keptAtNotice.current = undefined
     if (!noticeSeen.current || (noticed.current && typing())) {
       remembered.current = undefined
       return false
     }
     const landing = returnTo(now, returning, current, before)
     if (landing === undefined) return false
+    letGo()
     hold.current = {
       kept: keepHeight(now.scroller, landing.element, landing.height),
       chapter: current,
@@ -310,32 +361,6 @@ export function useReturning({
     return true
   }
 
-  /** Where the runbook was opened on its next step, and holds it there as the page fills. */
-  const openAt = (box: HTMLElement, { step, trusted }: Extract<Opening, { _tag: "Next" }>) => {
-    const published = commands?.published.get()
-    // The notice above the page names the step, so a screen reader isn't told it twice.
-    const named = box
-      .closest(".runbook-column")
-      ?.querySelector('.runbook-column-notice [data-notice="opened"]')
-    const reached = { files: published?.files, navigation: published?.navigation }
-    queueMicrotask(() => {
-      ignoreHeldKey()
-      if (trusted) return landOnStep(reached, step, "info", false, TRUSTED)
-      landOnStep(reached, step, "info", false, undefined, { atOnce: true, quiet: named != null })
-      const element = elementOf(box.ownerDocument, step)
-      const scroller = scrollParent(box)
-      if (element === null || scroller === null || !isDrawn(element)) return
-      const height = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-      const chapter = element.closest("[data-runbook-page]")?.getAttribute("data-runbook-page")
-      letGo()
-      hold.current = {
-        kept: keepHeight(scroller, element, height),
-        chapter: Number(chapter ?? 0),
-        place: undefined,
-      }
-    })
-  }
-
   const showAsked = (box: HTMLElement, block: string) =>
     queueMicrotask(() => {
       const element = box.ownerDocument.getElementById(frameId(block))
@@ -347,7 +372,11 @@ export function useReturning({
     if (at._tag === "Next" || (at._tag === "Stays" && at.asked !== undefined)) {
       if (!arrived.current) {
         arrived.current = true
-        if (at._tag === "Next") openAt(box, at)
+        if (at._tag === "Next")
+          openOnStep(box, at, commands?.published.get(), (opened) => {
+            letGo()
+            hold.current = opened
+          })
         else if (at.asked !== undefined) showAsked(box, at.asked)
       }
       if (at._tag === "Next") unsaid.current = false
@@ -376,7 +405,10 @@ export function useReturning({
     if (chapterWaited.current !== undefined && chapterWaited.current !== current) opening.forget()
     chapterWaited.current = current
     const notice = box.querySelector(":scope > .trust") !== null
-    if (notice && noticeThere.current === false) tellSaid(TRUST_TITLE)
+    if (notice && noticeThere.current === false) {
+      tellSaid(TRUST_TITLE)
+      keepForNotice()
+    }
     noticeThere.current = notice
     if (notice) toTrust.current = true
     if (notice || !toTrust.current || !trust.trusted) comeBack()
@@ -405,6 +437,10 @@ export function useReturning({
     if (hold.current !== undefined && hold.current.chapter !== current) letGo()
     if (stepLeft.current !== undefined && stepLeft.current.chapter !== current)
       stepLeft.current = undefined
+    if (keptAtNotice.current !== undefined && keptAtNotice.current !== current) {
+      kept.current = undefined
+      keptAtNotice.current = undefined
+    }
     const forget = () => {
       letGo()
       kept.current = undefined
@@ -432,21 +468,15 @@ export function useReturning({
       const at = covered ? (last ?? (now.section === null ? TOP : PAGE_START)) : measured(now)
       return { session, page: current, at }
     }
-    const fresh = (): Place | undefined => {
-      const last = remembered.current
-      return last !== undefined && performance.now() - last.time < REMEMBERED_MILLIS
-        ? last.place
-        : undefined
-    }
     const leaving = () => {
-      const left = fresh() ?? placeNow()
+      const left = recent(remembered.current) ?? placeNow()
       if (left !== undefined) keepPlace({ ...left, introduction: unfolded || undefined })
     }
     // A store's listener runs before React draws what changed, so this measures the old page.
     const redrawing = () => {
       const next = live.get()
       if (trust === undefined || (next.document === document && next.reloadHeld === held)) return
-      if (fresh() !== undefined) return
+      if (recent(remembered.current) !== undefined) return
       const before = placeNow()
       if (before !== undefined) remembered.current = { place: before, time: performance.now() }
     }
