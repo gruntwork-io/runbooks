@@ -23,9 +23,9 @@ export const SIGNS: Readonly<Record<Sign, { readonly icon: LucideIcon; readonly 
     waiting: { icon: CircleDashed, words: "waiting" },
     running: { icon: LoaderCircle, words: "running" },
     done: { icon: CircleCheck, words: "done" },
-    warnings: { icon: TriangleAlert, words: "done, with warnings" },
+    warnings: { icon: TriangleAlert, words: "done, with a warning" },
     failed: { icon: CircleX, words: "failed" },
-    cancelled: { icon: CircleMinus, words: "cancelled" },
+    stopped: { icon: CircleMinus, words: "stopped" },
     cantRun: { icon: CircleAlert, words: "can't run" },
   }
 

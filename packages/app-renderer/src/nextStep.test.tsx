@@ -375,7 +375,7 @@ describe("Next step", () => {
           },
         }),
       },
-      ["warnings", "cancelled", "waiting"],
+      ["warnings", "stopped", "waiting"],
       "Waits for First",
     ],
   ])(

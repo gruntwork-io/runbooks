@@ -9,6 +9,7 @@ import {
   statusOf,
   stepNameOf,
 } from "@runbooks/core/protocol"
+import { lookOf } from "../look.ts"
 import type { Section, Sections } from "../palette/sections.ts"
 
 export type Sign =
@@ -18,7 +19,7 @@ export type Sign =
   | "done"
   | "warnings"
   | "failed"
-  | "cancelled"
+  | "stopped"
   | "cantRun"
 
 export interface ChapterRow {
@@ -94,15 +95,13 @@ const viewOf = (views: RowsSource["views"], block: DocumentBlock) =>
 function signOf({ state, running, failed, block }: CountedStep, views: RowsSource["views"]): Sign {
   if (state === "cantRun") return "cantRun"
   if (running) return "running"
-  const status = statusOf(viewOf(views, block))
+  const look = lookOf(statusOf(viewOf(views, block)))
   if (state === "done") {
     const finishes = block._tag === "Configured" && ifClass(block, "task")?.finishesSession === true
-    return status?._tag === "Done" && status.outcome === "warning" && !finishes
-      ? "warnings"
-      : "done"
+    return look === "warning" && !finishes ? "warnings" : "done"
   }
   if (failed) return "failed"
-  if (status?._tag === "Failed") return "cancelled"
+  if (look === "stopped") return "stopped"
   return state === "waiting" ? "waiting" : "notDone"
 }
 

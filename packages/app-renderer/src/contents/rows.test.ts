@@ -281,7 +281,8 @@ describe("the rows of the contents list", () => {
     [DONE, "done"],
     [WARNED, "warnings"],
     [FAILED, "failed"],
-    [STOPPED, "cancelled"],
+    [STOPPED, "stopped"],
+    [{ _tag: "Done", outcome: "warning", optional: true }, "done"],
   ] as const)("shows how a step stands (%#)", (status, sign) => {
     const document = documentOf([step("a")], [at(0)])
     expect(signs(rowsOf(document, { views: [viewOf("a", status)] }))).toEqual([sign])

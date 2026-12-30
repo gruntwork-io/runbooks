@@ -16,7 +16,7 @@ const steps = (config: string, ...told: ReadonlyArray<string>) => [
 const ON = "Idle, Run on"
 const DONE = "Done, Run on"
 const OFF = "Blocked, Run off"
-const CUT = "Cancelled, Run on"
+const CUT = "Stopped. It may already have changed things., Run on"
 const SENT = "Done, Greeting bonjour, Submit on, Undo Submit on"
 const REPLY_WAITS = "Waiting for: greet to run successfully"
 const READY = "Chapter 1 of 2 · Get ready"

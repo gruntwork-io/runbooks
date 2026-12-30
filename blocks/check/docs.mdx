@@ -180,7 +180,7 @@ A script that runs past `timeoutMs` fails too.
 
 ### Messages
 
-The block's status line says how the check stands: "Checking...", "Done", "Done, with warnings" and what exit code 2 means, or "Failed:" and why. The log holds only what the check printed. `runningMessage`, `successMessage`, `warnMessage` and `failMessage` put your own words in its place, in the same line:
+The block's status line says how the check stands: "Checking...", "Done", "Done, with warnings" and what exit code 2 means, "Stopped" and that it may already have changed things, or "Failed:" and why. The log holds only what the check printed. `runningMessage`, `successMessage`, `warnMessage` and `failMessage` put your own words in its place, in the same line:
 
 ```mdx
 <Check
@@ -193,7 +193,7 @@ The block's status line says how the check stands: "Checking...", "Done", "Done,
 />
 ```
 
-A message reads values and waits for none, as a Command's does: a [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>`, a value that isn't there yet shows as written, and the check can run with a field a message reads empty. `failMessage` is for the script's failure: a check that is stopped, runs past `timeoutMs`, or fails before its script starts says what happened in Runbooks' own words. A check stopped while it runs again after it passed is cancelled, not done, and keeps that pass's outputs for the blocks that read them, as a Command does (see [Run order](/authoring/blocks/command/#run-order)). An empty message keeps Runbooks' words. See [Messages](/authoring/blocks/command/#messages) in the Command block docs.
+A message reads values and waits for none, as a Command's does: a [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>`, a value that isn't there yet shows as written, and the check can run with a field a message reads empty. `failMessage` is for the script's failure: a check that is stopped, runs past `timeoutMs`, or fails before its script starts says what happened in Runbooks' own words. A check stopped while it runs again after it passed is stopped, not done, and keeps that pass's outputs for the blocks that read them, as a Command does (see [Run order](/authoring/blocks/command/#run-order)). An empty message keeps Runbooks' words. See [Messages](/authoring/blocks/command/#messages) in the Command block docs.
 
 ### Logging
 

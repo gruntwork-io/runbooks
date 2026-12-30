@@ -204,14 +204,14 @@ describe("how a run went, in the window", () => {
           yield* run([running])
           expect(line?.querySelector("strong") !== null).toBe(attributes !== "")
           yield* stop(window, "tools")
-          yield* shows("tools", ["Cancelled", STOPPED_WORDS])
+          yield* shows("tools", ["Stopped. It may already have changed things.", STOPPED_WORDS])
           expect(frameOf("tools")?.querySelectorAll("[aria-live]").length).toBe(1)
           on.lookup = "answers"
           yield* run([failure])
           on.lookup = "hangs"
           yield* run([running])
           yield* stop(window, "tools")
-          yield* shows("tools", ["Cancelled", STOPPED_AGAIN])
+          yield* shows("tools", ["Stopped. It may already have changed things.", STOPPED_AGAIN])
           expect(frameOf("tools")?.textContent).toContain("Fix these")
           on.lookup = "answers"
           on.installed = ["needed"]

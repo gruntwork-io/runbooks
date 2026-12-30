@@ -78,7 +78,7 @@ describe("the contents list's rows", () => {
       { ...stepRow, sign: "failed", next: true },
       { ...stepRow, key: "4", sign: "warnings" },
       { ...stepRow, key: "5", sign: "cantRun" },
-      { ...stepRow, key: "6", sign: "cancelled" },
+      { ...stepRow, key: "6", sign: "stopped" },
       { ...stepRow, key: "7", sign: "running" },
       { ...stepRow, key: "8", sign: "done" },
     ])
@@ -88,9 +88,9 @@ describe("the contents list's rows", () => {
       "Part 3: Plan",
       "Notes",
       "Build, failed, next step",
-      "Build, done, with warnings",
+      "Build, done, with a warning",
       "Build, can't run",
-      "Build, cancelled",
+      "Build, stopped",
       "Build, running",
       "Build, done",
     ])

@@ -587,12 +587,17 @@ describe("a task's maximized log", () => {
       [
         "a run that ended with warnings and no exit code",
         { _tag: "Done", outcome: "warning" },
-        "Done, with warnings",
+        "Done, with a warning",
       ],
       [
         "a run that ended with warnings and an exit code",
         { _tag: "Done", outcome: "warning", exitCode: 3 },
-        "Done, with warnings: exit code 3",
+        "Done, with a warning: exit code 3",
+      ],
+      [
+        "a run whose only warnings are optional",
+        { _tag: "Done", outcome: "warning", optional: true },
+        "Done",
       ],
       [
         "a failed run with an exit code",
@@ -604,7 +609,7 @@ describe("a task's maximized log", () => {
         { _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } },
         "Failed",
       ],
-      ["a cancelled run", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, "Cancelled"],
+      ["a stopped run", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, "Stopped"],
       [
         "a run that timed out",
         { _tag: "Failed", error: { _tag: "TaskTimedOut", afterMillis: 1000 } },
@@ -634,6 +639,17 @@ describe("a task's maximized log", () => {
           { status },
         ),
       )
+
+    it("draws a stopped run's chip in grey", () =>
+      withLog(
+        APPLY,
+        async () => {
+          const user = userEvent.setup()
+          await user.click(button("Maximize logs"))
+          expect(chipOf()?.className).toContain("bg-muted text-muted-foreground")
+        },
+        { status: { _tag: "Failed", error: { _tag: "TaskCancelled" } } },
+      ))
 
     it("says Running while the run goes on, whatever the status before it", () =>
       withLog(

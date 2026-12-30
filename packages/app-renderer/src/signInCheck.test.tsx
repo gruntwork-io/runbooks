@@ -416,7 +416,7 @@ describe("a step stopped while its sign-in was checked", () => {
     await show(task(CHECKING))
     await press("Stop")
     await answer("CancelBlock", "notRunning")
-    const line = "It wasn't running, so nothing was cancelled."
+    const line = "It wasn't running, so nothing was stopped."
     expect(said()).toEqual([line])
     await answer(tag, { _tag: "Refused", reason: { _tag: "AlreadyRunning" } })
     expect(said()).toEqual([line])

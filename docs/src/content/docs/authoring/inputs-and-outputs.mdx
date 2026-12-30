@@ -337,7 +337,7 @@ Use `fromJson` to parse JSON output values, then `range` to iterate:
 
 When a block references outputs from a block that isn't done, it says "Waiting for:" and names that block, with a link to it, and its Run or Generate button is disabled. Text it shows keeps the `{{ }}` of an output that isn't there yet as written. A block that is done says "It can't run again yet." above its Run button first, then the reasons.
 
-A Command or Check block's button is also disabled while the upstream block is running again. If that run is stopped, the upstream block says "Cancelled", and it keeps the outputs its earlier run gave: the block can run with them. See [Run order](/authoring/blocks/command/#run-order). A field whose options come from an output waits for its block too.
+A Command or Check block's button is also disabled while the upstream block is running again. If that run is stopped, the upstream block says "Stopped." and what that means, and it keeps the outputs its earlier run gave: the block can run with them. See [Run order](/authoring/blocks/command/#run-order). A field whose options come from an output waits for its block too.
 
 A path typed in a [`<DirPicker>`](/authoring/blocks/dirpicker/), or a value an [`<Iframe>`](/authoring/blocks/iframe/)'s page sets, can use another block's output. A block that reads it waits for the block that gives that output, and names it. A block that reads only the Iframe's other outputs doesn't wait.
 
