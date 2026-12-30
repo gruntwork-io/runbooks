@@ -18,6 +18,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { cn } from "@runbooks/ui/cn"
+import { setOpeners } from "@runbooks/ui/openers"
 import { type Said, StatusRegion } from "../announced.tsx"
 import { FIND_IGNORE, isDrawn } from "../find/matches.ts"
 import type { Opened } from "../live.ts"
@@ -277,9 +278,18 @@ const movedOn = (before: Seen, now: Seen): boolean =>
   now.failed > before.failed ||
   now.running.some((step) => !before.running.includes(step))
 
-/** Where the focus goes from a notice that is gone, and not only drawn elsewhere: nothing scrolls. */
-function focusInView(column: Element, of: NoticeOf): void {
-  if (!column.isConnected || column.querySelector(`[data-notice="${of}"]`) !== null) return
+const nameOfControl = (control: Element | null): string | null | undefined =>
+  control?.getAttribute("aria-label") ?? control?.textContent
+
+/** Where the focus goes from a notice that was taken away, drawn elsewhere or not: nothing scrolls. */
+function focusInView(column: Element, of: NoticeOf, held: string | null | undefined): void {
+  if (!column.isConnected) return
+  const drawn = column.querySelector(`[data-notice="${of}"]`)
+  if (drawn !== null) {
+    const controls = [...drawn.querySelectorAll<HTMLElement>("button, a[href]")]
+    controls.find((each) => nameOfControl(each) === held)?.focus({ preventScroll: true })
+    return
+  }
   const scroller = column.querySelector<HTMLElement>(":scope > .app-main")
   const body = scroller?.querySelector<HTMLElement>(".runbook-body")
   if (!scroller || !body) return
@@ -288,7 +298,7 @@ function focusInView(column: Element, of: NoticeOf): void {
   const line = Math.max(view.top, bar ?? view.top)
   const marks = [
     ...body.querySelectorAll<HTMLElement>(":is(h1, h2, h3, h4, h5, h6), [data-block-index]"),
-  ].filter(isDrawn)
+  ].filter((mark) => isDrawn(mark) && !mark.matches("[data-runbook-page] > [data-block-index]"))
   const inView = marks.find((mark) => {
     const { top } = mark.getBoundingClientRect()
     return top >= line - 1 && top < view.bottom
@@ -298,6 +308,11 @@ function focusInView(column: Element, of: NoticeOf): void {
     line,
   )
   lendFocus(inView ?? reached?.element ?? body)
+}
+
+const menuButton = (): ReadonlyArray<Element> => {
+  const menu = globalThis.document.querySelector(".header-menu")
+  return menu === null ? [] : [menu]
 }
 
 type NoticeOf = "opened" | "file"
@@ -334,10 +349,13 @@ export function SessionNotice({
   const box = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const notice = box.current
+    if (notice !== null) setOpeners(notice, menuButton)
     return () => {
-      if (!notice?.contains(globalThis.document.activeElement)) return
+      const active = globalThis.document.activeElement
+      if (!notice?.contains(active)) return
       const column = notice.closest(".runbook-column")
-      if (column !== null) queueMicrotask(() => focusInView(column, of))
+      const held = nameOfControl(active)
+      if (column !== null) queueMicrotask(() => focusInView(column, of, held))
     }
   }, [of])
   return (
