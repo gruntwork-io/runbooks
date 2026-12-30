@@ -51,7 +51,6 @@ import {
   BLOCK_ENV,
   ifClass,
   LookupFailed,
-  nestedMarkdownKey,
   PropError,
   type PropErrors,
   TaskFailed,
@@ -66,7 +65,6 @@ import {
 import {
   type AnyBlock,
   lookupOf,
-  markdownPropsOf,
   ownFieldsOf,
   type Registry,
   scriptSourcesOf,
@@ -105,7 +103,6 @@ import {
   fillJson,
   fillMarkdown,
   fillProps,
-  isJsonObject,
   jsonHoldsReference,
   type FilledMarkdown,
 } from "../document/fill.ts"
@@ -115,7 +112,7 @@ import { type PatternScope, withPatternScope } from "../domain/boilerplate/goReg
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
-import { tickedItemsIn, tickedTree } from "../document/ticks.ts"
+import { tickedItemsIn } from "../document/ticks.ts"
 import { nearest } from "../document/nearest.ts"
 import { prefillOf, signInFor, suggestsOfSignIn } from "../document/suggestFrom.ts"
 import { noListOf } from "../document/suggestParents.ts"
@@ -141,7 +138,18 @@ import {
 } from "../domain/plan/summary.ts"
 import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
 import { enclosingConditions } from "../document/showCondition.ts"
-import { configuredAs, inputsReadBy, lookupOrder } from "./nodeReads.ts"
+import {
+  configuredAs,
+  descriptionTreeOf,
+  type EncodedProps,
+  inputsReadBy,
+  lookupOrder,
+  markdownOf,
+  ownerOf,
+  pickedProps,
+  propsIn,
+  sentProps,
+} from "./nodeReads.ts"
 import {
   type ActResult,
   type Approval,
@@ -152,7 +160,6 @@ import {
   type CancelResult,
   type Answer,
   type DocumentBlock,
-  type MarkdownTrees,
   type DocumentView,
   type EngineEvent,
   type EnvVariable,
@@ -901,11 +908,6 @@ function keyedReadProblem(
   )
 }
 
-const sentProps = (block: AnyBlock, props: unknown) =>
-  Result.flatMap(Schema.encodeUnknownResult(block.props)(props), (encoded) =>
-    Schema.decodeUnknownResult(Schema.Json)(encoded),
-  )
-
 function readProps(document: RunbookDocument, node: ConfiguredNode): BlockRead {
   return Result.match(sentProps(node.block, node.props), {
     onSuccess: (props) => ({ node, form: Option.none(), props: Option.some(props), problems: [] }),
@@ -933,14 +935,6 @@ function withShownProps(document: RunbookDocument, read: BlockRead): BlockRead {
   const picked = pickedProps(sent.props.value, shown)
   return Object.keys(picked).length === 0 ? read : { ...read, props: Option.some(picked) }
 }
-
-type EncodedProps = { readonly [name: string]: Schema.Json }
-
-const propsIn = (props: Schema.Json): EncodedProps =>
-  isJsonObject(props) ? Object.fromEntries(Object.entries(props)) : {}
-
-const pickedProps = (props: Schema.Json, names: ReadonlyArray<string>): EncodedProps =>
-  Object.fromEntries(Object.entries(propsIn(props)).filter(([name]) => names.includes(name)))
 
 const openProblem = (
   document: RunbookDocument,
@@ -1074,62 +1068,6 @@ function withNextRunShown(
   }
 }
 
-const ownerOf = (node: {
-  readonly id?: BlockId
-  readonly tag: string
-  readonly index: number
-}): string => node.id ?? `${node.tag}@${node.index}`
-
-function markdownOf(
-  owner: string,
-  block: AnyBlock,
-  props: Schema.Json | undefined,
-  decoded: unknown,
-  tree: (text: string) => TreeNode | undefined,
-): MarkdownTrees | undefined {
-  if (!Predicate.isObjectOrArray(props)) return undefined
-  const entries = new Map(Object.entries(props))
-  const trees = markdownPropsOf(block).flatMap((name) => {
-    const text = entries.get(name)
-    const made = typeof text === "string" ? tree(text) : undefined
-    return made === undefined ? [] : [[name, made] as const]
-  })
-  const all = [...trees, ...nestedMarkdownOf(block, decoded, tree)]
-  return all.length === 0
-    ? undefined
-    : Object.fromEntries(
-        all.map(([name, made]) => [name, tickedTree(made, { block: owner, prop: name })]),
-      )
-}
-
-function nestedMarkdownOf(
-  block: AnyBlock,
-  decoded: unknown,
-  tree: (text: string) => TreeNode | undefined,
-): ReadonlyArray<readonly [string, TreeNode]> {
-  switch (block.class) {
-    case "form":
-    case "task":
-      break
-    case "display":
-    case "credential":
-      return []
-  }
-  const nested = block.shown?.nestedMarkdown
-  if (nested === undefined || !Predicate.isObjectOrArray(decoded)) return []
-  const values = new Map(Object.entries(decoded))
-  return Object.entries(nested).flatMap(([prop, textsOf]) => {
-    const value = values.get(prop)
-    if (textsOf === undefined || value === undefined || value === null) return []
-    return Object.entries(textsOf(value)).flatMap(([key, text]) => {
-      const made = tree(text)
-      return made === undefined
-        ? []
-        : [[nestedMarkdownKey<Readonly<Record<string, unknown>>>(prop, key), made] as const]
-    })
-  })
-}
-
 const tickedItemsOf = (trees: ReadonlyArray<TreeNode | undefined>): ReadonlyMap<TickKey, boolean> =>
   new Map(trees.flatMap((tree) => (tree === undefined ? [] : [...tickedItemsIn(tree)])))
 
@@ -1149,29 +1087,6 @@ const authoredTicksOf = ({
       ...Object.values(block._tag === "Configured" ? (block.markdown ?? {}) : {}),
     ]),
   ])
-
-const tickedAt = (tree: TreeNode | undefined, block: string, prop: string): TreeNode | undefined =>
-  tree === undefined ? undefined : tickedTree(tree, { block, prop })
-
-function drawsOwnDescription(kind: BlockNode["class"]): boolean {
-  switch (kind) {
-    case "display":
-      return true
-    case "form":
-    case "task":
-    case "credential":
-      return false
-  }
-}
-
-const descriptionTreeOf = (
-  node: BlockNode,
-  description: string | undefined,
-  tree: (description: string) => TreeNode | undefined,
-): TreeNode | undefined =>
-  description === undefined || (node._tag === "Configured" && drawsOwnDescription(node.class))
-    ? undefined
-    : tickedAt(tree(description), ownerOf(node), "description")
 
 function documentViewOf(
   document: RunbookDocument,

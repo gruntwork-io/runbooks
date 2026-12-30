@@ -67,7 +67,7 @@ const CHOICES = [
   ["packages/core/src/engine/byClass.ts", "outputsOf"],
   ["packages/core/src/engine/byClass.ts", "fieldsOf"],
   ["packages/core/src/engine/byClass.ts", "drawsChildrenWithErrors"],
-  ["packages/core/src/engine/session.ts", "drawsOwnDescription"],
+  ["packages/core/src/engine/nodeReads.ts", "drawsOwnDescription"],
   ["packages/core/src/engine/sessionReads/forms.ts", "formReaderOf"],
   ["packages/core/src/engine/sessionReads/forms.ts", "submittedOrLive"],
   ["packages/core/src/engine/sessionReads/inputs.ts", "heldByInputs"],
