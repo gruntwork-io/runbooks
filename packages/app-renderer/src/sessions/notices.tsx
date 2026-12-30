@@ -18,6 +18,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { cn } from "@runbooks/ui/cn"
+import { setOpeners } from "@runbooks/ui/openers"
 import { type Said, StatusRegion } from "../announced.tsx"
 import { FIND_IGNORE, isDrawn } from "../find/matches.ts"
 import type { Opened } from "../live.ts"
@@ -309,6 +310,11 @@ function focusInView(column: Element, of: NoticeOf, held: string | null | undefi
   lendFocus(inView ?? reached?.element ?? body)
 }
 
+const menuButton = (): ReadonlyArray<Element> => {
+  const menu = globalThis.document.querySelector(".header-menu")
+  return menu === null ? [] : [menu]
+}
+
 type NoticeOf = "opened" | "file"
 
 interface NoticeAction {
@@ -343,6 +349,7 @@ export function SessionNotice({
   const box = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const notice = box.current
+    if (notice !== null) setOpeners(notice, menuButton)
     return () => {
       const active = globalThis.document.activeElement
       if (!notice?.contains(active)) return

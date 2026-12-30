@@ -13,8 +13,10 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { RunbookFileNotice } = await import("./fileNotice.tsx")
 const { SessionNotice } = await import("./sessions/notices.tsx")
+const { openerLeft, openersOf } = await import("@runbooks/ui/openers")
 const { RunbookColumn } = await import("./runbookColumn.tsx")
 const { makeStore } = await import("./store.ts")
+const { HeaderMenu } = await import("./palette/headerMenu.tsx")
 const { WindowCommandsContext, makeWindowCommands } = await import("./palette/windowCommands.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
@@ -479,6 +481,18 @@ describe("the keyboard in the notice", () => {
       }
     },
   )
+
+  it("goes back to the Menu from a dialog whose opener on the notice is gone", () => {
+    const { becomes } = show(
+      { runbookOnDisk: changed(1) },
+      { body: <HeaderMenu commands={makeWindowCommands({} as never)} /> },
+    )
+    const reload = button("Reload")
+    const openers = openersOf(reload)
+    expect(openerLeft(openers)).toBe(reload)
+    becomes({})
+    expect(openerLeft(openers)).toBe(screen.getByRole("button", { name: "Menu" }))
+  })
 
   it("goes to the × when only the button with the focus goes", async () => {
     const { becomes } = show({ runbookOnDisk: changed(1) })
