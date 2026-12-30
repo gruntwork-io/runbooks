@@ -36,6 +36,7 @@ import {
   type SavedOwned,
   type SavedReview,
   type SavedRun,
+  savedEarlierChangesOf,
   savedTicksOf,
   type SaveOutcome,
   type SessionSaver,
@@ -145,7 +146,7 @@ export interface Rows {
 export interface SavingHost {
   readonly rows: Rows
   readonly saver: SessionSaver
-  readonly resume: Pick<Resume, "overview"> | undefined
+  readonly resume: Pick<Resume, "overview" | "earlierChanges"> | undefined
   readonly runbook: () => Pick<
     HeldRunbook,
     "document" | "slots" | "blockIndices" | "credentialSlotAt" | "fileHashes"
@@ -158,6 +159,7 @@ export interface SavingHost {
   readonly store: Pick<CredentialStore, "get">
   readonly sessionName: () => SessionName
   readonly ticks: () => ReadonlyMap<TickKey, boolean>
+  readonly earlierChanges: () => Resume["earlierChanges"]
   readonly overviewToSave: () => SavedOverview
   readonly finished: () => Finished | undefined
   readonly trustChosen: () => boolean
@@ -176,9 +178,32 @@ export interface Saving {
   readonly storeSizes: () => Readonly<Record<string, number>>
 }
 
+interface StateChange {
+  readonly kind: SavedKind
+  readonly save: () => Effect.Effect<SaveOutcome, SessionDatabaseError>
+  readonly done: () => void
+}
+
+const changesOfState = <A>(
+  kind: SavedKind,
+  now: () => A,
+  last: A | undefined,
+  save: (state: A) => Effect.Effect<SaveOutcome, SessionDatabaseError>,
+): (() => ReadonlyArray<StateChange>) => {
+  let saved = last ?? now()
+  return () => {
+    const state = now()
+    if (state === saved) return []
+    const done = () => {
+      saved = state
+    }
+    return [{ kind, save: () => save(state), done }]
+  }
+}
+
 export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
   const { rows, saver, resume, runbook, recordOf, credentials, store, sessionName, ticks } = host
-  const { overviewToSave, finished, trustChosen, closing, updateRunning } = host
+  const { earlierChanges, overviewToSave, finished, trustChosen, closing, updateRunning } = host
   let notSaved: NotSaved | undefined = saver.locked() ? UNENCRYPTED_NOT_SAVED : undefined
   let saved: {
     trust: boolean
@@ -186,7 +211,12 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
   } = { trust: false, blocks: new Map() }
   let review: SavedReview | undefined
   let savedReview: SavedReview | undefined
-  let savedTicks = ticks()
+  const states = [
+    changesOfState("ticks", ticks, undefined, (now) => saver.ticks(savedTicksOf(now))),
+    changesOfState("earlierChanges", earlierChanges, resume?.earlierChanges, (now) =>
+      saver.earlierChanges(savedEarlierChangesOf(now)),
+    ),
+  ]
   let savedOverview: SavedOverview = resume?.overview ?? {}
   let savedRunbook = runbook().document.hash.runbook
   let savedName = sessionName()
@@ -335,9 +365,9 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
     }
     if (locked) {
       savedReview = review
-      if (ticks() !== savedTicks) {
-        savedTicks = ticks()
-        forsakeState("ticks")
+      for (const { kind, done } of states.flatMap((changes) => changes())) {
+        done()
+        forsakeState(kind)
       }
       removedSaved.clear()
       for (const slot of runbook().slots) {
@@ -358,12 +388,7 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
           savedReview = reviewed
         })
       }
-      if (ticks() !== savedTicks) {
-        const ticked = ticks()
-        writeState(saver.ticks(savedTicksOf(ticked)), () => {
-          savedTicks = ticked
-        })
-      }
+      for (const { save, done } of states.flatMap((changes) => changes())) writeState(save(), done)
       for (const block of removedSaved)
         writeState(
           Effect.forEach(SAVED_BLOCK_KINDS, (kind) => saver.drop(block, kind), {

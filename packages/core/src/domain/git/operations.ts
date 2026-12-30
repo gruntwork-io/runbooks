@@ -1,6 +1,6 @@
 import { Effect, Option, Result } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
-import type { GitClientShape, GitIdentity } from "../../services/GitClient.ts"
+import type { GitClientShape, GitIdentity, StatusEntry } from "../../services/GitClient.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type {
   ForgeApiError,
@@ -115,12 +115,16 @@ export const gitUnreadIn =
           isNoRepository(error) ? noRepositoryIn(folder) : gitUnread(lead, secrets)(error),
         )
 
+export const embeddedAmong = (repoPath: string, entries: ReadonlyArray<StatusEntry>) =>
+  embeddedFolders(
+    repoPath,
+    entries.filter((e) => e.status === "??").map((e) => e.path),
+  )
+
 const detectEmbeddedRepos = (repoPath: string) =>
   Effect.gen(function* () {
     const git = yield* GitClient
-    const entries = yield* git.status(repoPath)
-    const untracked = entries.filter((e) => e.status === "??").map((e) => e.path)
-    return yield* embeddedFolders(repoPath, untracked)
+    return yield* embeddedAmong(repoPath, yield* git.status(repoPath))
   }).pipe(
     Effect.mapError(
       whileAsking(
@@ -262,6 +266,7 @@ const runGitSteps = (
   params: CreatePullRequestParams,
   author: GitIdentity | undefined,
   onProgress?: (line: string) => void,
+  onCommitted?: (committed: ReadonlyArray<StatusEntry>) => void,
 ) =>
   Effect.gen(function* () {
     const gitClient = yield* GitClient
@@ -302,7 +307,8 @@ const runGitSteps = (
     yield* report("Staging changes…")
     yield* gitClient.stageAll(params.repoPath, embedded)
 
-    const hasStaged = (yield* gitClient.status(params.repoPath)).some((e) => e.status !== "??")
+    const staged = (yield* gitClient.status(params.repoPath)).filter((e) => e.status !== "??")
+    const hasStaged = staged.length > 0
     if (!hasStaged) {
       const onBase = yield* againstBase(params.repoPath, params.baseBranch, false, (git, ref) =>
         git.hasCommitsNotIn(params.repoPath, ref),
@@ -353,6 +359,7 @@ const runGitSteps = (
     if (hasStaged) {
       yield* report("Committing changes…")
       yield* gitClient.commit(params.repoPath, params.commitMessage, { author })
+      yield* Effect.sync(() => onCommitted?.(staged))
     } else {
       yield* report(
         changed
@@ -374,6 +381,7 @@ export const openRequest = (
   token: string,
   params: CreatePullRequestParams,
   onProgress?: (line: string) => void,
+  onCommitted?: (committed: ReadonlyArray<StatusEntry>) => void,
 ) =>
   Effect.gen(function* () {
     const facts = GIT_PROVIDER_FACTS[provider]
@@ -385,7 +393,7 @@ export const openRequest = (
         : yield* instanceFromOrigin(params.repoPath, facts, instanceOfOrigin)
 
     const author = yield* resolveAuthor(forge, token, host)
-    const changed = yield* runGitSteps(token, provider, params, author, onProgress)
+    const changed = yield* runGitSteps(token, provider, params, author, onProgress, onCommitted)
 
     const report = makeReport(onProgress)
 

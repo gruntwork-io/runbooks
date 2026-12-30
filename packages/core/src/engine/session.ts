@@ -229,6 +229,7 @@ import {
   type SourceRun,
 } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
+import { makeEarlierChanges } from "./earlierChanges.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
 import { makeNextFiles } from "./sessionNextFiles.ts"
 import { makeReload } from "./sessionReload.ts"
@@ -441,6 +442,7 @@ export interface Run {
   fromEarlierRun: boolean
   /** Started to write a change, not asked for by anybody. */
   readonly byItself: boolean
+  repositoryFolder?: string | undefined
 }
 
 export interface Wrote {
@@ -1611,6 +1613,17 @@ const restoredWrote = (saved: SavedRun, owned: SavedOwned | undefined): Wrote | 
   }
 }
 
+const restoredReadsChanged = (owned: SavedOwned | undefined): ReadsChanged | undefined =>
+  owned?.agentChange === true
+    ? {
+        seen: "",
+        sources: [],
+        repository: undefined,
+        signIns: new Map(),
+        by: new Set<Origin>(["agent"]),
+      }
+    : undefined
+
 function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined): Run | undefined {
   if (Option.isNone(slot.runnable)) return undefined
   const restore = (
@@ -2329,14 +2342,7 @@ const openSession = Effect.fnUntraced(function* (
     if (isTask) {
       const alone = resume?.ownedAlone.get(slot.id)
       if (alone !== undefined) record.wrote = wroteFromOwned(alone)
-      if (owned?.agentChange === true)
-        record.readsChanged = {
-          seen: "",
-          sources: [],
-          repository: undefined,
-          signIns: new Map(),
-          by: new Set<Origin>(["agent"]),
-        }
+      record.readsChanged = restoredReadsChanged(owned)
     }
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
@@ -2360,6 +2366,7 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
   let ticks: ReadonlyMap<TickKey, boolean> = resume?.ticks ?? new Map()
+  const earlierChanges = makeEarlierChanges(resume?.earlierChanges, records.values())
   let sessionName = options.name
 
   const titleNow = (index: number): ShownView | undefined => {
@@ -3178,6 +3185,7 @@ const openSession = Effect.fnUntraced(function* (
     store,
     sessionName: () => sessionName,
     ticks: () => ticks,
+    ...earlierChanges,
     overviewToSave,
     finished: () => finishedBy?.finished,
     trustChosen: () => trust._tag === "Trusted" && trust.chosen,
@@ -3200,6 +3208,7 @@ const openSession = Effect.fnUntraced(function* (
     finishBy,
     repositoryRunOf,
     repositoryFor,
+    ...earlierChanges,
     readsFor,
     referenceReaderOf,
     sensitiveNameRefusal,
@@ -3351,6 +3360,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const sessionRequests = makeRequests({
     ...sessionReads,
+    ...earlierChanges,
     runReadsOf,
     start,
     stop,

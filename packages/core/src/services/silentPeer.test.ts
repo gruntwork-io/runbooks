@@ -163,6 +163,7 @@ const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone 
   diff: givesUp(git((c) => c.diff(REPO))),
   diffCounts: givesUp(git((c) => c.diffCounts(REPO, ["a"]))),
   status: givesUp(git((c) => c.status(REPO))),
+  statusOf: givesUp(git((c) => c.statusOf(REPO, ["a"]))),
   hasCommitsNotIn: givesUp(git((c) => c.hasCommitsNotIn(REPO, "main"))),
   countCommitsNotIn: givesUp(git((c) => c.countCommitsNotIn(REPO, "main"))),
   hasCommitsNotOnRemote: givesUp(git((c) => c.hasCommitsNotOnRemote(REPO, "origin"))),

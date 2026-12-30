@@ -10,7 +10,7 @@ import {
   SchemaGetter,
   Semaphore,
 } from "effect"
-import { type BlockId, TaskError } from "@runbooks/blocks-core/contract"
+import { type BlockId, type EarlierChanges, TaskError } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import { Outcome } from "@runbooks/blocks-core/status"
 import { Identity } from "../credential/provider.ts"
@@ -143,6 +143,20 @@ export const reviewedOf = (saved: SavedReview): ReadonlyMap<string, Seen> =>
 
 export const SavedTicks = Schema.Struct({ ticks: Schema.Record(TickKey, Schema.Boolean) })
 export type SavedTicks = typeof SavedTicks.Type
+
+export const SavedEarlierChanges = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    files: Schema.Array(
+      Schema.Struct({
+        path: Schema.String,
+        change: Schema.Literals(["created", "modified", "deleted"]),
+      }),
+    ),
+    more: Schema.optionalKey(Schema.Literal(true)),
+  }),
+)
+export type SavedEarlierChanges = typeof SavedEarlierChanges.Type
 
 export const SavedOverview = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
@@ -313,6 +327,7 @@ export type Saved =
   | { readonly kind: "credential"; readonly payload: SavedCredential }
   | { readonly kind: "review"; readonly payload: SavedReview }
   | { readonly kind: "ticks"; readonly payload: SavedTicks }
+  | { readonly kind: "earlierChanges"; readonly payload: SavedEarlierChanges }
   | { readonly kind: "overview"; readonly payload: SavedOverview }
 export type SavedKind = Saved["kind"]
 
@@ -327,6 +342,7 @@ const ownedJson = jsonOf(SavedOwned)
 const credentialJson = jsonOf(SavedCredential)
 const reviewJson = jsonOf(SavedReview)
 const ticksJson = jsonOf(SavedTicks)
+const earlierChangesJson = jsonOf(SavedEarlierChanges)
 const overviewJson = jsonOf(SavedOverview)
 
 function encodePayload(saved: Saved): string {
@@ -347,6 +363,8 @@ function encodePayload(saved: Saved): string {
       return Schema.encodeSync(reviewJson)(saved.payload)
     case "ticks":
       return Schema.encodeSync(ticksJson)(saved.payload)
+    case "earlierChanges":
+      return Schema.encodeSync(earlierChangesJson)(saved.payload)
     case "overview":
       return Schema.encodeSync(overviewJson)(saved.payload)
   }
@@ -391,6 +409,11 @@ function decodePayload(kind: string, json: string): Option.Option<Saved> {
       }))
     case "ticks":
       return Option.map(Schema.decodeUnknownOption(ticksJson)(json), (payload): Saved => ({
+        kind,
+        payload,
+      }))
+    case "earlierChanges":
+      return Option.map(Schema.decodeUnknownOption(earlierChangesJson)(json), (payload): Saved => ({
         kind,
         payload,
       }))
@@ -466,6 +489,17 @@ export function savedTicksIn(saved: SavedSession): ReadonlyMap<TickKey, boolean>
   return new Map()
 }
 
+function savedEarlierChangesIn(saved: SavedSession): ReadonlyMap<string, EarlierChanges> {
+  for (const { block, content } of saved.events)
+    if (
+      block === SESSION_STATES &&
+      content._tag === "Read" &&
+      content.saved.kind === "earlierChanges"
+    )
+      return new Map(Object.entries(content.saved.payload))
+  return new Map()
+}
+
 export function savedOverviewIn(saved: SavedSession): SavedOverview {
   for (const { block, content } of saved.events)
     if (block === SESSION_STATES && content._tag === "Read" && content.saved.kind === "overview")
@@ -477,6 +511,12 @@ export function savedTicksOf(ticks: ReadonlyMap<TickKey, boolean>): SavedTicks {
   return { ticks: Object.fromEntries(ticks) }
 }
 
+export function savedEarlierChangesOf(
+  earlierChanges: ReadonlyMap<string, EarlierChanges>,
+): SavedEarlierChanges {
+  return Object.fromEntries(earlierChanges)
+}
+
 export interface Resume {
   readonly values: ReadonlyMap<BlockId, SavedValues>
   readonly entered: ReadonlyMap<BlockId, SavedEntered>
@@ -485,6 +525,7 @@ export interface Resume {
   readonly owned: ReadonlyMap<BlockId, SavedOwned>
   readonly credentials: ReadonlyMap<BlockId, SavedCredential>
   readonly ticks: ReadonlyMap<TickKey, boolean>
+  readonly earlierChanges: ReadonlyMap<string, EarlierChanges>
   readonly overview: SavedOverview
   readonly ownedAlone: ReadonlyMap<BlockId, SavedOwned>
   readonly resumed: Resumed
@@ -589,6 +630,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
         break
       case "review":
       case "ticks":
+      case "earlierChanges":
       case "overview":
         break
     }
@@ -625,6 +667,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
     owned,
     credentials,
     ticks: savedTicksIn(saved),
+    earlierChanges: savedEarlierChangesIn(saved),
     overview: savedOverviewIn(saved),
     ownedAlone: new Map(Array.from(owned).filter(([block]) => !ran.has(block))),
     resumed: {
@@ -656,6 +699,9 @@ export interface SessionSaver {
   ) => Effect.Effect<void, SessionDatabaseError>
   readonly review: (saved: SavedReview) => Effect.Effect<SaveOutcome, SessionDatabaseError>
   readonly ticks: (saved: SavedTicks) => Effect.Effect<SaveOutcome, SessionDatabaseError>
+  readonly earlierChanges: (
+    saved: SavedEarlierChanges,
+  ) => Effect.Effect<SaveOutcome, SessionDatabaseError>
   /** One that can't be encrypted now is deleted: an older one may count steps since lost. */
   readonly overview: (saved: SavedOverview) => Effect.Effect<SaveOutcome, SessionDatabaseError>
   readonly trust: (hash: ContentHash) => Effect.Effect<void, SessionDatabaseError>
@@ -918,6 +964,11 @@ const make = Effect.gen(function* () {
           return "saved" as const
         })
 
+      const putUnlessEmpty = (saved: Saved, held: object) =>
+        Object.keys(held).length === 0
+          ? Effect.as(drop(SESSION_STATES, saved.kind), "saved" as const)
+          : put(SESSION_STATES, saved, {})
+
       return {
         saveRow: Effect.suspend(() => (rowSaved ? Effect.void : changeRow((unsaved) => unsaved))),
         locked: () => locked,
@@ -931,18 +982,13 @@ const make = Effect.gen(function* () {
             ),
           ),
         review: (saved) => put(SESSION_STATES, { kind: "review", payload: saved }, {}),
-        ticks: (saved) =>
-          Object.keys(saved.ticks).length === 0
-            ? Effect.as(drop(SESSION_STATES, "ticks"), "saved" as const)
-            : put(SESSION_STATES, { kind: "ticks", payload: saved }, {}),
+        ticks: (saved) => putUnlessEmpty({ kind: "ticks", payload: saved }, saved.ticks),
+        earlierChanges: (saved) =>
+          putUnlessEmpty({ kind: "earlierChanges", payload: saved }, saved),
         overview: (saved) =>
-          Object.keys(saved).length === 0
-            ? Effect.as(drop(SESSION_STATES, "overview"), "saved" as const)
-            : put(SESSION_STATES, { kind: "overview", payload: saved }, {}).pipe(
-                Effect.tap((outcome) =>
-                  outcome === "locked" ? drop(SESSION_STATES, "overview") : Effect.void,
-                ),
-              ),
+          Effect.tap(putUnlessEmpty({ kind: "overview", payload: saved }, saved), (outcome) =>
+            outcome === "locked" ? drop(SESSION_STATES, "overview") : Effect.void,
+          ),
         trust: (hash) => changeRow((saved) => ({ ...saved, trusted: Option.some(hash) })),
         untrust: rowWrites.withPermit(
           Effect.suspend(() => {
@@ -1122,6 +1168,7 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
       forsake: () => Effect.void,
       review: () => Effect.succeed("saved" as const),
       ticks: () => Effect.succeed("saved" as const),
+      earlierChanges: () => Effect.succeed("saved" as const),
       overview: () => Effect.succeed("saved" as const),
       trust: () => Effect.void,
       untrust: Effect.void,

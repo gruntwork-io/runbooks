@@ -21,7 +21,7 @@ const LONGER: Readonly<Record<string, number>> = {
   "packages/app-renderer/src/suggestInput.tsx SuggestInput": 306,
   "packages/core/src/credential/plugin.ts openPluginProvider": 450,
   "packages/core/src/credential/plugin.ts openPluginProvider > Effect.gen": 446,
-  "packages/core/src/domain/git/gitCliClient.ts makeGitClient": 437,
+  "packages/core/src/domain/git/gitCliClient.ts makeGitClient": 419,
   "packages/core/src/domain/gitAuth/provider.ts makeGitProvider": 655,
   "packages/core/src/domain/gitAuth/provider.ts makeGitProvider > (inline)": 654,
   "packages/core/src/domain/gitAuth/provider.ts makeGitProvider > (inline) > Effect.gen": 653,

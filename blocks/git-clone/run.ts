@@ -19,6 +19,11 @@ import {
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { labelInside } from "@runbooks/core/relative-path"
 import { redactSourceCredentials } from "@runbooks/core/remote-source"
+import {
+  changeWord,
+  stillUncommitted,
+  uncommittedFiles,
+} from "@runbooks/core/domain/git/earlierChanges"
 import { GIT_VERSION_CHECK, stopped } from "@runbooks/core/domain/git/env"
 import { type AccessRefusal, accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
 import {
@@ -82,7 +87,7 @@ import type { GitCloneReferenced } from "./block.ts"
 import { isCloneUrl } from "./cloneFolder.ts"
 import { FIELD, sourceOf, textOf } from "./fields.ts"
 import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
-import type { CloneFindings } from "./findings.ts"
+import { type CloneFindings, earlierChangesSaid } from "./findings.ts"
 
 export const OUTPUTS = {
   clone_path: { sensitive: false },
@@ -362,6 +367,38 @@ const changedFiles = (folder: string, env: GitEnvironment) =>
     ["-C", folder, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal"],
     env,
   )
+
+const EARLIER_UNKNOWN =
+  "Runbooks couldn't tell which files here already had uncommitted changes, so a pull request won't ask before it takes them in."
+
+const earlierChangesIn = (input: CloneInput, folder: string) =>
+  Effect.gen(function* () {
+    const recorded = input.earlierChanges
+    const none: ReadonlyArray<Event> = []
+    if (recorded?.files.length === 0) return { events: none, found: {} }
+    const git = yield* GitClient
+    const read = yield* Effect.result(
+      recorded === undefined
+        ? uncommittedFiles(folder)
+        : Effect.map(git.status(folder), (entries) => ({
+            files: stillUncommitted(recorded.files, entries),
+          })),
+    )
+    if (Result.isFailure(read)) {
+      const warning: Event = { _tag: "Warning", message: EARLIER_UNKNOWN }
+      return { events: recorded === undefined ? [warning] : none, found: {} }
+    }
+    const { files } = read.success
+    const kept: ReadonlyArray<Event> =
+      recorded === undefined ? [{ _tag: "EarlierChanges", ...read.success }] : none
+    if (files.length === 0) return { events: kept, found: {} }
+    const events: ReadonlyArray<Event> = [
+      ...kept,
+      log(earlierChangesSaid(files.length)),
+      ...files.map(({ path, change }) => log(`  ${namedPath(path)} (${changeWord(change)})`)),
+    ]
+    return { events, found: { earlier: files.length } }
+  })
 
 const checkedOutEvents = (branch: string | undefined): ReadonlyArray<Event> =>
   branch === undefined || branch === "" ? [] : [{ _tag: "CheckedOut", branch }]
@@ -965,6 +1002,7 @@ const clone = (
             ...outputEvents({ clone_path: folder, ...ownerAndName(url) }),
             ...ids,
             ...branch,
+            { _tag: "EarlierChanges", files: [] } satisfies Event,
             { _tag: "Findings", findings: found } satisfies Event,
           ])
         }),
@@ -1257,6 +1295,7 @@ const checkout = (
             secrets,
           )(read.failure)
         : undefined
+      const earlier = yield* earlierChangesIn(input, folder)
       const files = yield* trackedFiles(folder, env)
       const branch = yield* branchCheckedOut(folder, env)
       const ids = yield* githubIdsOf(remote, input, "any")
@@ -1266,6 +1305,7 @@ const checkout = (
         ...(files === undefined ? {} : { files }),
         path: folder,
         ...(inWorkingFolder === undefined ? {} : { inWorkingFolder }),
+        ...earlier.found,
         local: shown === undefined ? {} : { remote: shown },
       }
       return Stream.fromIterable([
@@ -1279,6 +1319,7 @@ const checkout = (
           }.`,
         ),
         ...(unreadRemote?.split("\n").map(log) ?? []),
+        ...earlier.events,
         ...outputEvents({ clone_path: folder, ...ownerAndName(remote) }),
         ...ids,
         ...branch,
@@ -1432,6 +1473,7 @@ const useExisting = (
           `${namedPath(folder)} is already there, and it isn't a checkout of ${shown}: ${found}. ${otherwise}`,
         )
       }
+      const earlier = yield* earlierChangesIn(input, folder)
       const files = yield* trackedFiles(folder, env)
       const branch = yield* branchOf(folder, env)
       const changes = yield* changedFiles(folder, env)
@@ -1457,6 +1499,7 @@ const useExisting = (
                   : `${changes} files changed or not tracked stay as they are.`
           }`,
         ),
+        ...earlier.events,
         ...outputEvents({ clone_path: folder, ...ownerAndName(url) }),
         ...ids,
         ...checkedOutEvents(branch),
@@ -1598,6 +1641,7 @@ const seeded = (
             refusal,
           )
         }
+      const earlier = yield* earlierChangesIn(input, folder)
       const git = yield* GitClient
       const undo = Effect.ignore(
         Effect.andThen(
@@ -1638,6 +1682,7 @@ const seeded = (
         ...(files === undefined ? {} : { files }),
         path: folder,
         ...(inWorkingFolder === undefined ? {} : { inWorkingFolder }),
+        ...earlier.found,
       }
       return Stream.fromIterable([
         ...(note === undefined ? [] : [log(note)]),
@@ -1645,6 +1690,7 @@ const seeded = (
           `Created the default branch ${named} of ${shown}: one empty commit, "${INITIAL_COMMIT_MESSAGE}", pushed to origin${auth ? ` with the token for ${auth.host}` : ""}.`,
         ),
         log(`Clone complete${counted(files)}.`),
+        ...earlier.events,
         ...outputEvents({ clone_path: folder, ...ownerAndName(url) }),
         ...ids,
         ...checkedOutEvents(branch),

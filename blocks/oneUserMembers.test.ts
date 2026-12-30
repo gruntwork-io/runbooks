@@ -15,7 +15,6 @@ const ONE_USER: Readonly<Record<string, string>> = {
   inheritsFields: "one block's: the forms a Template names win over its own values",
   outsideState: "a task whose outputs tell of a cloud's resources, which change after its run",
   page: "one block's: a Chapter splits the document into pages",
-  question: "GitPullRequest, for a branch that is already there",
   reach: "AwsAuth, for the accounts one sign-in reaches",
   repository: "a block that makes a repository from a template",
   runbookFileNoun: "Inputs, for a path that names a template's folder",
@@ -72,7 +71,7 @@ const saysWho = (member: string, why: string): boolean => {
 }
 
 it("only shrinks the list of members of the block contract one block alone sets", () => {
-  shrinkOnly(Object.keys(ONE_USER), 21, INSTEAD)
+  shrinkOnly(Object.keys(ONE_USER), 20, INSTEAD)
 })
 
 it("names each member of the block contract only one block sets, with its next user or why it has none", () => {

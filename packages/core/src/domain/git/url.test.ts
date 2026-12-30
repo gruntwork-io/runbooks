@@ -76,6 +76,11 @@ describe("stripUrlCredentials", () => {
     ],
     [`ssh://git:${TOKEN}/@example.com/x.git`, "ssh://[REDACTED]/@example.com/x.git"],
     [`https://github.com:acme/repo.git?token=${TOKEN}`, "https://github.com:acme/repo.git"],
+    [`git::https://user:${TOKEN}@host/r`, "git::https://host/r"],
+    [` \tG\tiT::https://user:${TOKEN}@host/r`, "GiT::https://host/r"],
+    [`git:: https://user:${TOKEN}@host/r`, "git:: https://host/r"],
+    [`git::git::ssh://git:${TOKEN}@host/r`, "git::git::ssh://git@host/r"],
+    [`git::https://user:${TOKEN}/@host/r`, "git::https://[REDACTED]/@host/r"],
   ])("removes what may be a secret from %s", (input, expected) => {
     const result = stripUrlCredentials(input)
     expect(result).toBe(expected)

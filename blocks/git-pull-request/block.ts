@@ -16,6 +16,7 @@ import { branchProblem } from "./branch.ts"
 import { COMMIT_SECTION, fieldsFor, formNoun, unescapeNewlines } from "./fields.ts"
 import { PullRequestFindings } from "./findings.ts"
 import { pullRequestLookup } from "./lookup.ts"
+import { askAboutEarlierChanges } from "./question.ts"
 import { checkResumed } from "./resumed.ts"
 import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
 import { gitPullRequestShape } from "./shape.ts"
@@ -214,6 +215,10 @@ export const gitPullRequest = defineTask({
   icon: "git-pull-request",
   outputs: () => OUTPUTS,
   fields: (p) => Effect.succeed(formOf(p)),
+  question: {
+    choices: [{ key: "include", label: "Include earlier changes", personOnly: true }],
+    ask: askAboutEarlierChanges,
+  },
   run: runPullRequest,
   findings: PullRequestFindings,
   folds: ["form"],

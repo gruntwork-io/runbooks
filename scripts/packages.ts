@@ -70,6 +70,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "domain/git/accessRefusal",
         "domain/git/cloneBounds",
         "domain/git/cloneSteps",
+        "domain/git/earlierChanges",
         "domain/git/env",
         "domain/git/failure",
         "domain/git/git-folder",
