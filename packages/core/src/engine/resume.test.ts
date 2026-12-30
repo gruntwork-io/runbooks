@@ -5285,6 +5285,152 @@ describe("resuming a credential", () => {
     expect(await reopenedOffline(on)).toBe(UNPINNED)
   })
 
+  const OTHER: Identity = { ...WHO, principal: "arn:cloud::222:role/Admin" }
+
+  const byPin =
+    (asked: Array<unknown>, { offline = false, both = false } = {}) =>
+    (): ScriptedProvider => ({
+      ...inEnvironment(),
+      detect: (sources, constraints) => {
+        const account = constraints.pins?.account
+        asked.push(account)
+        if (offline && sources.some(({ kind }) => kind === "values"))
+          return Effect.fail(new CredentialError({ kind: "network", message: "Offline." }))
+        const identity =
+          account === undefined || account === "111"
+            ? WHO
+            : both && sources.some(({ kind }) => kind === "env")
+              ? OTHER
+              : undefined
+        return Effect.succeed(
+          Option.fromUndefinedOr(identity && { identity, source: "env" as const }),
+        )
+      },
+    })
+
+  const BY_ACCOUNT = `${FORM}\n\n<CloudLogin id="cloud" account="{{ .inputs.region }}" role="Admin" inputsId="form" />`
+  const BY_SETTING = `${FORM}\n\n<CloudLogin id="cloud" account="111" role="Admin" region="{{ .inputs.region }}" inputsId="form" />`
+
+  const editedAfterSubmit = (edit = true) =>
+    Effect.gen(function* () {
+      const rb = yield* open
+      yield* rb.trust
+      yield* rb.set("form", { region: "111", token: "form-SECRET" })
+      yield* rb.run("form")
+      yield* rb.until("cloud", "Ready")
+      if (edit) yield* rb.set("form", { region: "222" })
+    })
+
+  const openedAgain = Effect.gen(function* () {
+    const rb = yield* open
+    const state = yield* Effect.race(rb.until("cloud", "Ready"), rb.until("cloud", "SignedOut"))
+    return {
+      rb,
+      signedIn: state._tag === "Ready" ? state.identity.principal : state._tag,
+      region: valuesOf((yield* rb.form("form")).fields).region,
+      says: (yield* rb.credential("cloud")).instruction?.map((part) =>
+        part.kind === "text" ? part.markdown : part.kind,
+      ),
+    }
+  })
+
+  it.each([
+    ["pin", "made", BY_ACCOUNT, false, []],
+    ["pin", "offline", BY_ACCOUNT, true, []],
+    ["setting", "made", BY_SETTING, false, ["Signs in to 111."]],
+    ["setting", "offline", BY_SETTING, true, ["Signs in to 111."]],
+  ])(
+    "keeps a sign-in to the values last submitted when a later edit was not (%s, the check %s)",
+    async (_, __, block, offline, says) => {
+      const on = machine(block)
+      await start(on, editedAfterSubmit(), { providers: { cloud: byPin([]) } })
+      const asked: unknown[] = []
+      const again = { providers: { cloud: byPin(asked, { offline }) } }
+      const reopened = await start(
+        on,
+        Effect.gen(function* () {
+          const { rb, ...seen } = yield* openedAgain
+          yield* rb.reset("form")
+          return seen
+        }),
+        again,
+      )
+      expect(reopened).toEqual({
+        signedIn: WHO.principal,
+        region: { _tag: "Shown", value: "222" },
+        says,
+      })
+      const { rb: _rb, ...reset } = await start(on, openedAgain, again)
+      expect(reset).toEqual({
+        signedIn: WHO.principal,
+        region: { _tag: "Shown", value: "222" },
+        says,
+      })
+      expect(asked).not.toContain("222")
+      expect(savedLogin(on).row.kind).toBe("credential")
+    },
+  )
+
+  it("keeps a sign-in to the values last submitted where the environment has a login for the edited account too", async () => {
+    const on = machine(BY_ACCOUNT)
+    const providers = { cloud: byPin([], { both: true }) }
+    await start(on, editedAfterSubmit(), { providers })
+    const { signedIn: principal } = await start(on, openedAgain, { providers })
+    expect(principal).toBe(WHO.principal)
+  })
+
+  it("signs in to the edit once it is submitted after the session opened again", async () => {
+    const on = machine(BY_ACCOUNT)
+    await start(on, editedAfterSubmit(), { providers: { cloud: byPin([]) } })
+    const asked: unknown[] = []
+    await start(
+      on,
+      Effect.gen(function* () {
+        const { rb, signedIn: principal } = yield* openedAgain
+        expect(principal).toBe(WHO.principal)
+        expect(asked).not.toContain("222")
+        yield* rb.run("form")
+        yield* rb.until("cloud", "SignedOut")
+      }),
+      { providers: { cloud: byPin(asked) } },
+    )
+    expect(asked).toContain("222")
+  })
+
+  it("takes the form's values as submitted from a session saved without the submitted ones", async () => {
+    const on = machine(BY_ACCOUNT)
+    await start(on, editedAfterSubmit(), { providers: { cloud: byPin([]) } })
+    const row = on.database.events().find(({ kind }) => kind === "values")!
+    const payload = JSON.parse(Option.getOrThrow(testPlaintext(row.payload))) as object
+    expect(payload).toHaveProperty("submitted")
+    on.database.put({
+      ...row,
+      payload: testCiphertext(JSON.stringify({ ...payload, submitted: undefined })),
+    })
+    const asked: unknown[] = []
+    await start(on, openedAgain, { providers: { cloud: byPin(asked) } })
+    expect(asked).toContain("222")
+  })
+
+  it("reopens as before when nothing was edited since the Submit", async () => {
+    const on = machine(BY_ACCOUNT)
+    await start(on, editedAfterSubmit(false), { providers: { cloud: byPin([]) } })
+    const asked: unknown[] = []
+    const { rb: _rb, ...seen } = await start(on, openedAgain, {
+      providers: { cloud: byPin(asked) },
+    })
+    expect(seen).toEqual({
+      signedIn: WHO.principal,
+      region: { _tag: "Shown", value: "111" },
+      says: [],
+    })
+    expect(asked).toEqual(["111"])
+    const row = on.database.events().find(({ kind }) => kind === "values")!
+    expect(JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))).not.toHaveProperty(
+      "submitted",
+    )
+  })
+
   it("detects anew, and forgets the saved login, when the provider refuses it or fails in a way that says nothing of the check", async () => {
     expect(REFUSED).toContain("notSignedIn")
     expect(REFUSED).toContain("accessDenied")

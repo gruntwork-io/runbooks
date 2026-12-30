@@ -217,6 +217,7 @@ import {
   renderingFieldsOf,
   viewValuesOf,
   makeForm,
+  resumeLast,
   resumeValues,
   unreviewedOf,
 } from "./form.ts"
@@ -2349,10 +2350,10 @@ const openSession = Effect.fnUntraced(function* (
     if (configuredAs(slot.node, "form") !== undefined && form !== undefined)
       switch (saved._tag) {
         case "Submitted":
-          form.submit = { state: "submitted", last: form.now, by: saved.startedBy }
+          form.submit = { state: "submitted", last: resumeLast(form, values), by: saved.startedBy }
           break
         case "ResetAfterSubmit":
-          form.submit = { state: "reset", last: form.now }
+          form.submit = { state: "reset", last: resumeLast(form, values) }
           break
         case "Reset":
         case "Running":

@@ -56,7 +56,7 @@ export const MAX_REMEMBERED_RUNBOOKS = 100
 export const MAX_REMEMBERED_HASHES_CHARS = 1_048_576
 export const MAX_EXPIRED_PER_START = 50
 
-export const SavedValues = Schema.Struct({
+const FORM_VALUES = {
   values: Schema.Record(Schema.String, Schema.NullOr(FieldValue)),
   parts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
@@ -64,6 +64,10 @@ export const SavedValues = Schema.Struct({
   unedited: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The names in `parts` whose value is the link of their `prefill`. */
   prefilled: Schema.optionalKey(Schema.Array(Schema.String)),
+}
+export const SavedValues = Schema.Struct({
+  ...FORM_VALUES,
+  submitted: Schema.optionalKey(Schema.Struct(FORM_VALUES)),
 })
 export type SavedValues = typeof SavedValues.Type
 
