@@ -379,6 +379,7 @@ describe("a step's own form while its step runs", () => {
     Hidden: {},
     NextRunChanged: {},
     ValueChanged: {},
+    ValuesRejected: { rejected: {} },
     QuestionGone: {},
     QuestionUnchecked: {},
     NotOffered: { offered: [] },
@@ -1107,36 +1108,59 @@ describe("Git Push, which enters its values and then runs", () => {
     refused: () => ({ ...TAKEN, rejected: { branchName: REASON }, sequence: 2 }),
     failed: () => fails({ _tag: "UnknownSession", session: SESSION }),
   }
+  const VALUES = { branchName: "runbook/1", replaceExistingBranch: false }
 
-  it.each([
-    ["Git Push", "RunBlock"],
-    ["or create another PR", "ResetBlock"],
-  ])("%s asks for nothing more until its values are taken", async (name, next) => {
+  it("Git Push asks once, for a run with its values", async () => {
+    const { engine, sent } = await push("Git Push")
+    expect(sent()).toEqual(["RunBlock"])
+    expect(engine.asked("RunBlock")[0]?.payload).toMatchObject({ block: "open", values: VALUES })
+  })
+
+  it("Git Push does nothing when a value is refused, and says why", async () => {
+    const { engine, sent } = await push("Git Push")
+    await engine.answer(
+      "RunBlock",
+      refusedWith({ _tag: "ValuesRejected", rejected: { branchName: REASON } }),
+    )
+    expect(sent()).toEqual(["RunBlock"])
+    expect(refusedLine()).toBe(`branchName: ${REASON}`)
+    expect(screen.queryByTestId("block-said")).toBeNull()
+  })
+
+  it("Git Push says why when its run can't be asked for", async () => {
+    const { engine, sent } = await push("Git Push")
+    await engine.answer("RunBlock", fails({ _tag: "UnknownSession", session: SESSION }))
+    expect(sent()).toEqual(["RunBlock"])
+    expect(screen.getByTestId("block-said").textContent).not.toBe("")
+  })
+
+  it("Git Push enters its values alone where the run waits for input", async () => {
+    const { sent } = await push("Git Push", {
+      view: { ...opened, canRun: { _tag: "NeedsInput", fields: ["branchName"] } },
+    })
+    expect(sent()).toEqual(["SetValues"])
+  })
+
+  it("or create another PR asks for nothing more until its values are taken", async () => {
     const later = answeredLater()
-    const { sent } = await push(name, { values: later.values })
+    const { sent } = await push("or create another PR", { values: later.values })
     expect(sent()).toEqual(["SetValues"])
     await act(async () => later.answer({ ...TAKEN, sequence: 2 }))
     await turns()
-    expect(sent()).toEqual(["SetValues", next])
+    expect(sent()).toEqual(["SetValues", "ResetBlock"])
   })
 
-  it.each(["Git Push", "or create another PR"])(
-    "%s does nothing when a value is refused, and says why",
-    async (name) => {
-      const { sent } = await push(name, { values: answers.refused })
-      expect(sent()).toEqual(["SetValues"])
-      expect(refusedLine()).toBe(`branchName: ${REASON}`)
-    },
-  )
+  it("or create another PR does nothing when a value is refused, and says why", async () => {
+    const { sent } = await push("or create another PR", { values: answers.refused })
+    expect(sent()).toEqual(["SetValues"])
+    expect(refusedLine()).toBe(`branchName: ${REASON}`)
+  })
 
-  it.each(["Git Push", "or create another PR"])(
-    "%s does nothing when its values can't be asked for, and says why",
-    async (name) => {
-      const { sent } = await push(name, { values: answers.failed })
-      expect(sent()).toEqual(["SetValues"])
-      expect(screen.getByTestId("block-said").textContent).not.toBe("")
-    },
-  )
+  it("or create another PR does nothing when its values can't be asked for, and says why", async () => {
+    const { sent } = await push("or create another PR", { values: answers.failed })
+    expect(sent()).toEqual(["SetValues"])
+    expect(screen.getByTestId("block-said").textContent).not.toBe("")
+  })
 
   it("sends nothing while the engine takes no values, and says why of each", async () => {
     const { sent } = await push("Git Push", {
@@ -1146,11 +1170,11 @@ describe("Git Push, which enters its values and then runs", () => {
     expect(refusedLine()).toBe(`branchName: ${NOT_SENT} replaceExistingBranch: ${NOT_SENT}`)
   })
 
-  it("sends the two once for a second click while the values are on their way", async () => {
-    const { engine, sent } = await push("Git Push", { values: () => new Promise(() => {}) })
+  it("sends the run once for a second click while it is on its way", async () => {
+    const { engine, sent } = await push("Git Push")
     fireEvent.click(button("Git Push"), { detail: 2 })
     await turns()
     expect(engine.holds("Lookup")).toBe(false)
-    expect(sent()).toEqual(["SetValues"])
+    expect(sent()).toEqual(["RunBlock"])
   })
 })

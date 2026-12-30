@@ -1558,8 +1558,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             nextRunVersion,
             answer,
             nextFilesVersion,
-            submit,
-            follows,
+            ...order
           }) {
             const { origin, found } = yield* askedOf(session)
             return yield* found.runBlock(
@@ -1569,7 +1568,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               answer,
               nextFilesVersion,
               undefined,
-              { submit, follows },
+              order,
             )
           }),
 

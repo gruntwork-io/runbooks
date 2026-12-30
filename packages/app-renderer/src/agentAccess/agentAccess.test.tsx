@@ -427,7 +427,7 @@ describe("the agent access indicator", () => {
       listener: listening,
       agent: { lastAction: { command: "SetValues", block: "config" } },
     })
-    expect(line()).toBe("AI agent connected · Filled in config")
+    expect(line()).toBe("AI agent connected · Asked to fill in config")
     await streamed(main, "WatchAgentListener", quiet(listening))
     expect(line()).toBe("AI agent access is on")
   })
@@ -439,8 +439,8 @@ describe("the agent access indicator", () => {
     ).toEqual([
       "Opened a runbook",
       "Closed a runbook",
-      "Filled in greet",
-      "Confirmed greet",
+      "Asked to fill in greet",
+      "Asked to confirm greet",
       "Asked to run greet",
       "Asked to stop greet",
       "Asked to reset greet",

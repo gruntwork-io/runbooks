@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test"
-import { Effect, Queue, Schema } from "effect"
+import { Effect, Fiber, Queue, Schema } from "effect"
 import { BlockId, DocumentView, LIMITS, SessionId, TickKey } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fakeMain, fails } from "./fakeMain.ts"
@@ -301,5 +301,59 @@ describe("entering a form's values", () => {
       tooLong({ name: [{ key: "k", value: long }] }),
       tooLong({ name: long }),
     ])
+  })
+
+  const RUN = { _tag: "RunBlock", values: { name: "vpc" } } as const
+  const blockId = Schema.decodeSync(BlockId)
+  const enteringMain = (entry: Promise<unknown>) =>
+    mainPicking(
+      { _tag: "Cancelled" },
+      { SetValues: entry, RunBlock: { _tag: "Started", run: "r-1" }, CancelBlock: "cancelled" },
+    )
+  const arrived = (main: FakeMain, name: string) =>
+    Effect.gen(function* () {
+      while (!main.asked.some(({ tag }) => tag === name)) yield* Effect.yieldNow
+    })
+  const runs = (main: FakeMain) =>
+    main.asked.filter(({ tag }) => tag === "RunBlock").map(({ payload }) => payload)
+  const fork = <A>(asked: Effect.Effect<A>) => Effect.forkChild(asked, { startImmediately: true })
+
+  it("sends a run with values once the entry before it in its block is answered", async () => {
+    const entry = Promise.withResolvers<unknown>()
+    const main = enteringMain(entry.promise)
+    await following(main, (followed) =>
+      Effect.gen(function* () {
+        yield* fork(followed.enter(blockId("cfg"), { name: "old" }))
+        const run = yield* fork(followed.act(blockId("cfg"), RUN))
+        yield* fork(followed.act(blockId("other"), { _tag: "CancelBlock" }))
+        yield* arrived(main, "CancelBlock")
+        expect(runs(main)).toEqual([])
+        entry.resolve({ errors: {}, rejected: {}, unreviewed: [], sequence: 1 })
+        yield* Fiber.join(run)
+        expect(runs(main)).toEqual([{ session: SESSION, block: "cfg", values: RUN.values }])
+      }),
+    )
+  })
+
+  it("sends a run with values without waiting for another block's entry to be answered", async () => {
+    const main = enteringMain(new Promise(() => {}))
+    await following(main, (followed) =>
+      Effect.gen(function* () {
+        yield* fork(followed.enter(blockId("cfg"), { name: "old" }))
+        yield* fork(followed.act(blockId("other"), RUN))
+        yield* arrived(main, "RunBlock")
+        expect(runs(main)).toEqual([{ session: SESSION, block: "other", values: RUN.values }])
+      }),
+    )
+  })
+
+  it("sends no run whose values come to more than the values cap as JSON, and says so", async () => {
+    const main = mainPicking({ _tag: "Cancelled" })
+    const values = { name: "a".repeat(LIMITS.maxValuesChars) }
+    const said = await following(main, (followed) =>
+      followed.act(Schema.decodeSync(BlockId)("cfg"), { _tag: "RunBlock", values }),
+    )
+    expect(main.asked.filter(({ tag }) => tag === "RunBlock")).toEqual([])
+    expect(said).toContain(`more than the ${CAP_SAID} Runbooks takes`)
   })
 })

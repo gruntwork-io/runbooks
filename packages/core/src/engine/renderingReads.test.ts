@@ -1829,6 +1829,35 @@ describe("a field shown by a field that renders", () => {
   })
 })
 
+describe("a run pressed with the version drawn before a value two steps away changed", () => {
+  const BETWEEN = [
+    ["a form", MID, ["src", "mid"]],
+    ["a task that has a form", yaml('<OwnGot id="mid">', "</OwnGot>", PATH_FIELD), ["src"]],
+  ] as const
+
+  for (const [name, between, forms] of BETWEEN)
+    it(`is refused NextRunChanged, and nothing runs: through ${name}`, async () => {
+      await withEngine(
+        page(
+          source(),
+          between,
+          '<Scripted id="gen" command="echo {{ .inputs.Path }}" inputsId={["mid"]} />',
+        ),
+        Effect.gen(function* () {
+          const rb = yield* opened(forms)
+          const drawn = (yield* rb.shown("gen"))!.nextRun!.version
+          yield* rb.set("src", { Name: "api" })
+          const answer = yield* rb.engine.runBlock({ ...rb.target("gen"), nextRunVersion: drawn })
+          yield* settle
+          expect([answer, ran]).toEqual([
+            { _tag: "Refused", reason: { _tag: "NextRunChanged" } },
+            [],
+          ])
+        }),
+      )
+    })
+})
+
 describe("a sign-in block whose prop reads an output that renders", () => {
   const cloud = (): ScriptedProvider => {
     let pinned = ""
@@ -3065,11 +3094,12 @@ describe("a step where a form reads a form further down the page", () => {
     await withEngine(
       page(
         form("p", text("Name", read("a", "X"))),
-        form("a", text("Req", read("s", "account"), true), text("X", "111"), text("P", read("p"))),
+        form("a", text("Req", "r", true), text("X", "111"), text("P", "none")),
         `<CloudLogin id="s" account="${read("a", "X")}" />`,
       ),
       Effect.gen(function* () {
         const rb = yield* opened(["a"])
+        yield* rb.set("a", { Req: read("s", "account"), P: read("p") })
         yield* rb.set("a", { X: "222" })
         const logged = yield* stepOf(rb.events, rb.run("a"))
         expect(

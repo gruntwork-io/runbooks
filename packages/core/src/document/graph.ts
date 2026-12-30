@@ -367,26 +367,32 @@ function reportCycles(
   for (const [position, edge] of edges.entries()) {
     out.set(edge.from, [...(out.get(edge.from) ?? []), position])
   }
-  for (const component of stronglyConnected(blocks.length, edges, out)) {
-    const start = Math.min(...component)
-    const loop = shortestLoop(start, new Set(component), edges, out)
-    const [first] = loop
-    if (first === undefined) continue
-    const reference = madeBy[first]
-    const from = blocks[start]
-    if (reference === undefined || from === undefined) continue
-    const message = () => {
-      if (loop.length === 1)
-        return `${what(reference, from)}: that is this block. A block can't wait for itself.`
-      const chain = [...loop.map((position) => edges[position]?.from), start]
-        .map((index) => {
-          const written = index === undefined ? undefined : blocks[index]?.idAsWritten
-          return written === undefined ? "" : said(written)
-        })
-        .join(" → ")
-      return `These blocks wait for each other, so none of them can go first: ${chain}.`
+  let refused = true
+  while (refused) {
+    refused = false
+    for (const component of stronglyConnected(blocks.length, edges, out)) {
+      const start = Math.min(...component)
+      const loop = shortestLoop(start, new Set(component), edges, out)
+      const [first] = loop
+      if (first === undefined) continue
+      out.delete(start)
+      refused = true
+      const reference = madeBy[first]
+      const from = blocks[start]
+      if (reference === undefined || from === undefined) continue
+      const message = () => {
+        if (loop.length === 1)
+          return `${what(reference, from)}: that is this block. A block can't wait for itself.`
+        const chain = [...loop.map((position) => edges[position]?.from), start]
+          .map((index) => {
+            const written = index === undefined ? undefined : blocks[index]?.idAsWritten
+            return written === undefined ? "" : said(written)
+          })
+          .join(" → ")
+        return `These blocks wait for each other, so none of them can go first: ${chain}.`
+      }
+      report("cycle", message, reference.span, at(reference, from))
     }
-    report("cycle", message, reference.span, at(reference, from))
   }
 }
 

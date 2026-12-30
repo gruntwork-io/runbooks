@@ -20,6 +20,7 @@ import { type Asked, makeAsked } from "./sessionRequests/asked.ts"
 import { makeAsks } from "./sessionRequests/asks.ts"
 import { makeRequestChanges, type RequestChanges } from "./sessionRequests/changes.ts"
 import { type Commands, makeCommands } from "./sessionRequests/commands.ts"
+import type { EnterValues } from "./sessionRequests/enterValues.ts"
 import { makeNewWaits } from "./sessionRequests/newWaits.ts"
 import { makePresses } from "./sessionRequests/presses.ts"
 import { makeRefusals } from "./sessionRequests/refusals.ts"
@@ -112,6 +113,7 @@ export interface RequestsHost
   readonly propsKeyOf: (node: ConfiguredNode) => string
   readonly submitForm: (index: number, last: Form, by: Origin | undefined) => void
   readonly reset: (slot: Slot) => Effect.Effect<void>
+  readonly enterValues: EnterValues
 }
 
 export interface SessionRequests

@@ -302,7 +302,9 @@ export const makeInputReads = (host: InputReadsHost): InputReads => {
 
   // A run that was let through keeps what it was pressed with: nothing typed since holds its step.
   const unsubmittedHolding = (slot: Slot): ReadonlyArray<Blocker> =>
-    liveWaits(slot.id).some(({ unsubmitted }) => unsubmitted.length === 0)
+    liveWaits(slot.id).some(
+      ({ startsItself, unsubmitted }) => startsItself && unsubmitted.length === 0,
+    )
       ? []
       : unsubmittedReadBy(slot)
 

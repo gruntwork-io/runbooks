@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, jest } from "bun:test"
 import { Schema } from "effect"
-import type { ReactNode } from "react"
+import { type ReactNode, useState } from "react"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { FieldView } from "@runbooks/core/protocol"
 import type { LookedUp } from "@runbooks/ui/lookup"
@@ -202,6 +202,7 @@ interface DrawOptions {
   readonly instructionMode?: boolean
   readonly locked?: boolean
   readonly holds?: (request: BrowseRequest) => boolean
+  readonly refusesUrl?: boolean
 }
 
 interface Drawn {
@@ -212,36 +213,49 @@ interface Drawn {
   readonly redraw: (options: DrawOptions) => void
 }
 
+const slotted = (name: string, content: { node?: ReactNode; placeholder?: string }) => (
+  <div data-testid={`slot-${name}`} data-placeholder={content.placeholder}>
+    {content.node}
+  </div>
+)
+
 function draw(answers: Answers, options: DrawOptions = {}): Drawn {
   const sent: ViewRequest[] = []
   const { lookup, asked, stopped, reply } = lookingUp(answers, options.holds ?? (() => false))
-  const view = ({
+  function View({
     urlValue = "",
     refValue = "",
     prefilled,
     shown = IDLE,
     instructionMode = false,
     locked = false,
-  }: DrawOptions) => (
-    <GitCloneView
-      status={shown}
-      oneLine={(text) => text}
-      instructionMode={instructionMode}
-      locked={locked}
-      act={(request) => sent.push(request)}
-      lookup={lookup}
-      fields={[field("gitUrl", urlValue, prefilled), field("ref", refValue)]}
-      slot={(name, content: { node?: ReactNode; placeholder?: string }) => (
-        <div data-testid={`slot-${name}`} data-placeholder={content.placeholder}>
-          {content.node}
-        </div>
-      )}
-    >
-      <p>Clone it.</p>
-    </GitCloneView>
-  )
-  const { rerender } = render(view(options))
-  return { sent, asked, stopped, reply, redraw: (next) => rerender(view(next)) }
+    refusesUrl = false,
+  }: DrawOptions) {
+    const [entered, setEntered] = useState<{ readonly over: string; readonly url: string }>()
+    return (
+      <GitCloneView
+        status={shown}
+        oneLine={(text) => text}
+        instructionMode={instructionMode}
+        locked={locked}
+        act={(request: ViewRequest) => {
+          sent.push(request)
+          const url = request.values["gitUrl"]
+          if (url !== undefined && !refusesUrl) setEntered({ over: urlValue, url })
+        }}
+        lookup={lookup}
+        fields={[
+          field("gitUrl", entered?.over === urlValue ? entered.url : urlValue, prefilled),
+          field("ref", refValue),
+        ]}
+        slot={slotted}
+      >
+        <p>Clone it.</p>
+      </GitCloneView>
+    )
+  }
+  const { rerender } = render(<View {...options} />)
+  return { sent, asked, stopped, reply, redraw: (next) => rerender(<View {...next} />) }
 }
 
 const sentValues = (sent: ReadonlyArray<ViewRequest>) => sent.map((request) => request.values)
@@ -336,13 +350,9 @@ describe("the GitHub browser", () => {
     await waitFor(() => expect(sentValues(sent)).toContainEqual({ ref: "main" }))
     await user.click(await screen.findByRole("combobox", { name: /main/ }))
     await user.click(await screen.findByRole("option", { name: "release" }))
+    const count = sent.length
     await pickIn(user, /infra/, /infra/)
-    expect(sentValues(sent).at(-1)).toEqual({ gitUrl: "https://github.com/acme/infra" })
-    expect(
-      sentValues(sent)
-        .filter((values) => "ref" in values)
-        .at(-1),
-    ).toEqual({ ref: "release" })
+    expect(sent).toHaveLength(count)
     await pickIn(user, /infra/, /secrets/)
     await waitFor(() => expect(sentValues(sent).at(-1)).toEqual({ ref: "trunk" }))
   })
@@ -470,7 +480,7 @@ describe("the GitHub browser", () => {
   it("drops an owed default branch when the form's Git URL isn't the picked repository", async () => {
     const user = userEvent.setup()
     const { redraw, reply, sent } = draw(GITHUB, { holds: (request) => request._tag === "Refs" })
-    const refused = { urlValue: "https://github.com/acme/app" }
+    const refused = { urlValue: "https://github.com/acme/app", refusesUrl: true }
     redraw(refused)
     await user.click(await browserButton("Browse GitHub repositories"))
     await pickIn(user, /Select organization/, /^acme$/)
@@ -481,6 +491,48 @@ describe("the GitHub browser", () => {
     redraw(refused)
     expect(sent.slice(count)).toEqual([])
   })
+
+  it.each([
+    ["the Git URL names it and then its refs are listed", ["url", "refs"]],
+    ["its refs are listed and then the Git URL names it", ["refs", "url"]],
+  ])("takes a picked repository's default branch once, when %s", async (_order, events) => {
+    const user = userEvent.setup()
+    const holds = (request: BrowseRequest) => request._tag === "Refs"
+    const before = { urlValue: "https://github.com/acme/app", refusesUrl: true, holds }
+    const { redraw, reply, sent } = draw(GITHUB, before)
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /Select repository/, /infra/)
+    const count = sent.length
+    for (const [at, event] of events.entries()) {
+      if (event === "url") redraw({ ...before, urlValue: "https://github.com/acme/infra" })
+      else await reply(ofRefs("acme/infra"), fromAccount(GITHUB))
+      if (at === 0) expect(sent.slice(count)).toEqual([])
+    }
+    expect(sentValues(sent).slice(count)).toEqual([{ ref: "main" }])
+  })
+
+  it.each([
+    ["the default branch", undefined, "main"],
+    ["a branch picked since", /^release$/, "release"],
+  ])(
+    "enters %s with the URL when a repository whose URL was refused is picked again",
+    async (_which, branch, ref) => {
+      const user = userEvent.setup()
+      const { redraw, sent } = draw(GITHUB, { refusesUrl: true })
+      await user.click(await browserButton("Browse GitHub repositories"))
+      await pickIn(user, /Select organization/, /^acme$/)
+      await pickIn(user, /Select repository/, /infra/)
+      await waitFor(() => expect(screen.getByRole("combobox", { name: /^Ref/ })).toBeTruthy())
+      if (branch !== undefined) await pickIn(user, /^Ref/, branch)
+      const count = sent.length
+      await pickIn(user, /^Repository/, /infra/)
+      const url = "https://github.com/acme/infra"
+      expect(sentValues(sent).slice(count)).toEqual([{ gitUrl: url }, { ref }])
+      redraw({ urlValue: url })
+      expect(sent).toHaveLength(count + 2)
+    },
+  )
 
   it("draws no browser in instruction mode, which asks for no trust and so lists nothing", () => {
     const { asked } = draw(GITHUB, { instructionMode: true })
@@ -748,8 +800,8 @@ describe("the browsers, for names a forge gives", () => {
     await user.click(await browserButton("Browse GitHub repositories"))
     await pickIn(user, /Select organization/, /^ac/)
     await pickIn(user, /Select repository/, /in/)
-    await waitFor(() => expect(sentValues(sent)).toContainEqual({ ref: "main" }))
     const ref = () => screen.getByRole("combobox", { name: /^Ref/ })
+    await waitFor(() => expect(ref().textContent).toBe("maindefault"))
     await user.click(ref())
     expect((await optionsListed()).slice(1)).toEqual([
       "rel[U+202E]e-gnp",

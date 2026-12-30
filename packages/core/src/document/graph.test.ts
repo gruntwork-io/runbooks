@@ -367,7 +367,7 @@ describe("the reference graph", () => {
       expect(found[0]?.suggestion).toBe("path")
     })
 
-    it("refuses a cycle once, at its first block, with the shortest loop", () => {
+    it("refuses a cycle at its first block with the shortest loop, then a cycle left without that block", () => {
       expect(
         brief(
           errors([
@@ -382,6 +382,23 @@ describe("the reference graph", () => {
           1,
           "These blocks wait for each other, so none of them can go first: a → b → c → a.",
         ],
+        ["cycle", 3, "These blocks wait for each other, so none of them can go first: b → c → b."],
+      ])
+    })
+
+    it("refuses each of two cycles that share a block", () => {
+      const chain = "These blocks wait for each other, so none of them can go first:"
+      expect(
+        brief(
+          errors([
+            '<Run id="a" command="ls" dependsOn={["b"]} />',
+            '<Run id="b" command="ls" dependsOn={["a", "c"]} />',
+            '<Run id="c" command="ls" dependsOn={["b"]} />',
+          ]),
+        ),
+      ).toEqual([
+        ["cycle", 1, `${chain} a → b → a.`],
+        ["cycle", 3, `${chain} b → c → b.`],
       ])
     })
 
