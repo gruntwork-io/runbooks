@@ -23,14 +23,8 @@ async function seenOnPage(rest: typeof REST) {
       ((labelled ?? element).textContent.trim() || "an empty place")
     return step === null ? name : `${name} in step ${idOf(step)}`
   }
-  // The look leaves out the focus on the Run of a step that is done.
   const focusOf = (focused: Element | null) =>
-    focused === null ||
-    focused === document.body ||
-    (focused.textContent.trim() === "Run" &&
-      focused.closest<HTMLElement>(FRAME)?.dataset["status"] === "Done")
-      ? "nothing"
-      : nameOf(focused)
+    focused === null || focused === document.body ? "nothing" : nameOf(focused)
   const whereItWas = () => {
     const { at, top } = (Reflect.get(globalThis, "walkAt") ?? {}) as { at?: Element; top?: number }
     const stays = at?.getClientRects().length !== 0 && at?.getBoundingClientRect().top === top

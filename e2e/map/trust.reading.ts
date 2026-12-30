@@ -131,9 +131,6 @@ async function drawnPage(rest: typeof REST) {
     if (active.classList.contains("trust-after")) return "where the notice was"
     const step = stepOf(active)
     if (active.matches("section[id]")) return `step ${step}`
-    // The look leaves out the focus on the Run of a step that is done.
-    const own = active.closest<HTMLElement>("section[id]")?.dataset["status"]
-    if (text(active) === "Run" && own === "Done") return "nothing"
     const name =
       active.getAttribute("aria-label") ??
       (active instanceof HTMLInputElement

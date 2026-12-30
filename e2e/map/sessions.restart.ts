@@ -121,7 +121,7 @@ export const restart: Leg<SessionsLook> = {
       changes: {
         count: "3 of 6 steps done",
         chapter: TRY,
-        focus: "nothing",
+        focus: "Run in step greet",
         steps: steps(SENT, DONE, DONE, ON, ON, ON),
         waits: [],
         logs: ["greet: bonjour from greet"],
@@ -139,6 +139,7 @@ export const restart: Leg<SessionsLook> = {
         steps: steps(SENT, DONE, DONE, "Running, Run off", ON, ON),
         logs: ["greet: bonjour from greet", "wait: waiting"],
         heard: [],
+        focus: "Run in step wait",
       },
     },
     {
@@ -162,6 +163,7 @@ export const restart: Leg<SessionsLook> = {
         heard: ["Runbook trusted"],
         openRecent: ["2", "1"],
         ran: ["order"],
+        focus: "Run in step order",
       },
     },
     {
@@ -200,7 +202,7 @@ export const restart: Leg<SessionsLook> = {
         count: "5 of 6 steps done",
         notice: [],
         place: "between",
-        focus: "nothing",
+        focus: "Run in step reply",
         steps: steps(SENT, DONE, DONE, CUT, DONE, DONE),
         logs: [
           "greet: bonjour from greet",

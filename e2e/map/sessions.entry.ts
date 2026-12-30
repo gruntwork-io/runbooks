@@ -146,6 +146,7 @@ export const sessions: Entry<SessionsLook> = {
             files: [...FILES, "session 1/"],
             heard: ["Runbook trusted"],
             ran: ["create"],
+            focus: "Run in step create",
           },
         },
         {
@@ -158,6 +159,7 @@ export const sessions: Entry<SessionsLook> = {
             steps: released("on", "Done", "Done", "Idle", "Idle", "Idle", "Idle"),
             heard: ["Before step 2 of 6"],
             ran: ["build", "create"],
+            focus: "Run in step build",
           },
         },
         {
@@ -170,6 +172,7 @@ export const sessions: Entry<SessionsLook> = {
             steps: FOUR,
             heard: ["Before step 4 of 6"],
             ran: ["announce", "build", "create", "tag"],
+            focus: "Run in step announce",
           },
         },
         {
@@ -315,7 +318,7 @@ export const sessions: Entry<SessionsLook> = {
             count: "5 of 6 steps done",
             notice: [],
             place: STOOD,
-            focus: "nothing",
+            focus: "Run in step staging",
             steps: released("on", "Done", "Done", "Done", "Done", "Done", "Idle"),
             heard: [],
             ran: ["announce", "build", "create", "staging", "tag"],

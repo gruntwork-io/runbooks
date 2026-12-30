@@ -229,7 +229,7 @@ const waits: Leg<ReloadLook> = {
         steps: withWait("Idle", "Running"),
         chapter: OPERATE,
         place: "Rollback plan",
-        focus: "nothing",
+        focus: "Run in step wait",
         notices: [CHANGED],
       },
     },
@@ -377,7 +377,7 @@ const refused: Leg<ReloadLook> = {
         steps: ["outline: Idle", "tag: Idle", "restore: Done", "verify: Idle"],
         ran: ["restore"],
         place: "between",
-        focus: "nothing",
+        focus: "Run in step restore",
       },
     },
     {
@@ -634,6 +634,7 @@ const other: Leg<ReloadLook> = {
         ran: ["outline", "outline"],
         place: "between",
         scriptChange: SCRIPT_CHANGE,
+        focus: "Run in step outline",
       },
     },
     {
@@ -652,6 +653,7 @@ const other: Leg<ReloadLook> = {
           "list: Blocked",
           "verify: Blocked",
         ],
+        focus: "nothing",
       },
     },
     {
@@ -782,7 +784,7 @@ const watched: Leg<ReloadLook> = {
       why: "and that is what runs",
       do: [press("Run", "tag")],
       changes: {
-        focus: "nothing",
+        focus: "Run in step tag",
         steps: ["outline: Idle", "tag: Done", "restore: Idle", "verify: Idle"],
         ran: ["tag, as edited"],
       },
@@ -801,6 +803,7 @@ const watched: Leg<ReloadLook> = {
         notices: [RESUMED],
         asksForTrust: true,
         steps: ["outline: Blocked", "tag: Done", "restore: Blocked", "verify: Blocked"],
+        focus: "nothing",
       },
     },
     {

@@ -91,7 +91,7 @@ export const reload: Entry<ReloadLook> = {
             ran: ["outline"],
             steps: ["outline: Done", "tag: Idle", "restore: Idle", "verify: Idle"],
             place: "between",
-            focus: "nothing",
+            focus: "Run in step outline",
           },
         },
         {
@@ -199,7 +199,7 @@ export const reload: Entry<ReloadLook> = {
           changes: {
             chapter: "Chapter 1 of 5 · Plan",
             place: "between",
-            focus: "nothing",
+            focus: "Run in step tag",
             steps: ["outline: Done", "tag: Done", "restore: Idle", "verify: Idle"],
             ran: ["outline", "tag, as opened"],
           },
@@ -211,6 +211,7 @@ export const reload: Entry<ReloadLook> = {
           changes: {
             scriptChange: [],
             steps: ["outline: Done", "tag: Idle", "restore: Idle", "verify: Idle"],
+            focus: "The tag step in step tag",
           },
         },
         {
@@ -220,6 +221,7 @@ export const reload: Entry<ReloadLook> = {
           changes: {
             steps: ["outline: Done", "tag: Done", "restore: Idle", "verify: Idle"],
             ran: ["outline", "tag, as opened", "tag, as edited"],
+            focus: "Run in step tag",
           },
         },
         {
