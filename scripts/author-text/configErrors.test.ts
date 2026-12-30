@@ -485,7 +485,7 @@ describe("cases that list no message", () => {
     const tagOf = (line: string) => line.slice(0, line.indexOf(" "))
     shrinkOnly(
       FOLDERS.flatMap(listIn).filter((line) => Object.hasOwn(frozenProps, tagOf(line))),
-      289,
+      287,
     )
   })
 })

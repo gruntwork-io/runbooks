@@ -5,6 +5,7 @@ import {
   referencesInScripts,
   sourcesOutsideRunbook,
   unnamedRepositories,
+  unrunnableScripts,
 } from "./checks/scripts.ts"
 import {
   envNameConflicts,
@@ -33,6 +34,7 @@ const CHECKS: ReadonlyArray<{
   { check: unnamedGitCredentials, runs: "whenItOpens" },
   { check: unnamedRepositories, runs: "whenItOpens" },
   { check: sourcesOutsideRunbook, runs: "whenItOpens" },
+  { check: unrunnableScripts, runs: "whenItOpens" },
   { check: unlistedTargets, runs: "whenItOpens" },
   { check: unknownFields, runs: "whenItOpens" },
   { check: sensitiveNames, runs: "whenItOpens" },

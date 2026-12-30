@@ -3,6 +3,7 @@ import {
   closeSync,
   createWriteStream,
   fstatSync,
+  lstatSync,
   openSync,
   readSync,
   type WriteStream,
@@ -25,6 +26,7 @@ import { neverRejects } from "@runbooks/core/errors/bug"
 import { lineSplitter } from "./lineSplitter.ts"
 import { childEnvironment } from "./ProcessEnvironment.ts"
 import { watchMemory } from "./watchMemory.ts"
+import { wslBash } from "./wslBash.ts"
 
 const LOG_CHANNEL_POLL_MS = 100
 
@@ -121,18 +123,37 @@ export function openFileTail(
   return { read, finish, close }
 }
 
+const isThere = (file: string): boolean => {
+  try {
+    // lstat: the alias in WindowsApps is no ordinary file, and stat can't open it.
+    return !lstatSync(file).isDirectory()
+  } catch {
+    return false
+  }
+}
+
 const start: StartProcess = (command: string, args: string[], options?: SpawnOptions) =>
   // Node reports a missing binary (ENOENT) by the child's error event, not by a throw from spawn.
   Effect.callback<SpawnedProcess, SpawnError>((resume) => {
     try {
+      const env = (options?.env as NodeJS.ProcessEnv | undefined) ?? childEnvironment()
+      if (process.platform === "win32" && /^bash(?:\.exe)?$/i.test(command)) {
+        const wsl = wslBash(env, isThere)
+        if (wsl !== undefined) {
+          const reason = `the bash on PATH is WSL's (${wsl}), which can't read the scripts that Runbooks writes. Put Git's or MSYS2's bash before it on PATH, then restart Runbooks`
+          resume(Effect.fail(new SpawnError({ command, cause: new Error(reason), reason })))
+          return
+        }
+      }
       const needsStdin = Boolean(options?.stdin)
       const proc = cpSpawn(command, args, {
         cwd: options?.cwd,
-        env: (options?.env as NodeJS.ProcessEnv | undefined) ?? childEnvironment(),
+        env,
         stdio: [needsStdin ? "pipe" : "ignore", "pipe", "pipe"],
         windowsVerbatimArguments: options?.windowsVerbatimArguments,
         // On POSIX, detached makes the child a process-group leader: kill(-pid) reaches its tree.
-        detached: true,
+        detached: process.platform !== "win32",
+        windowsHide: true,
       })
 
       // A write to a child that exited early fails (EPIPE): unhandled, it is an uncaught error.

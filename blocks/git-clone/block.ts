@@ -14,7 +14,12 @@ import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { folderIn, refusalClause } from "@runbooks/core/domain/files/folderInside"
 import { stripUrlCredentials } from "@runbooks/core/domain/git/url"
-import { isAbsoluteAnywhere, labelInside } from "@runbooks/core/relative-path"
+import {
+  isAbsoluteAnywhere,
+  labelInside,
+  pathParts,
+  windowsNameProblem,
+} from "@runbooks/core/relative-path"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { CLONE_DEADLINE_MS, type GitClient } from "@runbooks/core/services/GitClient"
 import {
@@ -44,9 +49,14 @@ const notInWorkingFolder = (written: string): string | undefined => {
     return "it is an absolute path: name a folder in the session's working folder, relative to it, such as infra-live"
   if (refusals.length > 0)
     return "it leads above the session's working folder: name a folder inside it, such as infra-live"
-  return placed.some((each) => Result.isSuccess(each) && each.success.length === 0)
-    ? "it is the session's working folder itself: name a folder inside it, such as infra-live"
-    : undefined
+  if (placed.some((each) => Result.isSuccess(each) && each.success.length === 0))
+    return "it is the session's working folder itself: name a folder inside it, such as infra-live"
+  for (const part of pathParts(written)) {
+    const why = windowsNameProblem(part)
+    if (why !== undefined)
+      return `Windows can't use it as written, as its part ${inlineCode(part)} ${why}: name another folder, such as infra-live`
+  }
+  return undefined
 }
 
 const WorkingFolderPath = Schema.String.check(

@@ -2,6 +2,7 @@ import { ifClass } from "@runbooks/blocks-core/contract"
 import { redactedUrl } from "../../domain/boilerplate/redactedUrl.ts"
 import { said, saidPath } from "../../domain/boilerplate/said.ts"
 import { type ConfigWarningCode, MAX_BUILT_PER_SOURCE, type Span } from "../configError.ts"
+import { scriptProblem } from "../../domain/exec/script.ts"
 import { envNameProblem } from "../envName.ts"
 import {
   inRepository,
@@ -17,7 +18,7 @@ import {
   type Where,
   whereOf,
 } from "../facts.ts"
-import { error, type Finding, warning } from "../findings.ts"
+import { error, type ErrorDetail, type Finding, warning } from "../findings.ts"
 import { folderWarnings } from "../folderWarnings.ts"
 import { blockName, provides, referenceCapabilities } from "../graph.ts"
 import { rootReads } from "../templateReferences.ts"
@@ -79,6 +80,35 @@ export function* sourcesOutsideRunbook({ file, blocks, texts }: RunbookFacts): G
       )
     }
   }
+}
+
+export function* unrunnableScripts({
+  file,
+  blocks,
+  scriptFiles,
+}: RunbookFacts): Generator<Finding> {
+  const refused = (
+    where: Where,
+    problem: string,
+    span: Span,
+    more: ErrorDetail & { readonly index: number },
+  ) => error("badProp", `${nameOf(where)}'s script ${problem}`, span, { ...more, block: where })
+  for (const { node, scriptProps } of blocks)
+    for (const { prop, text, span } of scriptProps) {
+      const problem = scriptProblem(text)
+      if (problem !== undefined)
+        yield refused(whereOf(node), problem, span, { index: node.index, prop })
+    }
+  for (const { named, texts } of scriptFiles)
+    for (const [relative, text] of texts) {
+      const problem = scriptProblem(text)
+      if (problem === undefined) continue
+      yield refused(named.where, problem, LINE_ONE, {
+        index: named.index,
+        ...(named.prop === undefined ? {} : { prop: named.prop }),
+        file: namedFileLocation(file, relative),
+      })
+    }
 }
 
 export function* folderChecks({ blocks, folder }: RunbookFacts): Generator<Finding> {
@@ -201,8 +231,11 @@ function* distinctReferences(references: Iterable<ScriptReference>): Generator<S
 
 const variableFor = (name: string): string => (envNameProblem(name) === undefined ? name : "VALUE")
 
+const nameOf = ({ tag, id }: Where): string =>
+  blockName({ tag, ...(id === undefined ? {} : { idAsWritten: id }) })
+
 const referenceInScript = (where: Where, { shown, whole, entry }: ScriptReference): string =>
-  `${blockName({ tag: where.tag, ...(where.id === undefined ? {} : { idAsWritten: where.id }) })}'s script ${whole ? `reads \`${shown}\` in a \`{{ }}\`` : `holds \`${shown}\``}, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass ${whole ? "each value it reads" : "the value"} in \`env\`${
+  `${nameOf(where)}'s script ${whole ? `reads \`${shown}\` in a \`{{ }}\`` : `holds \`${shown}\``}, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass ${whole ? "each value it reads" : "the value"} in \`env\`${
     entry === undefined
       ? ", and read its variable in the script. A name in it is too long to show the entry."
       : `, as env={{ ${entry.variable}: "${entry.value}" }}, and read the variable ${entry.variable} in the script.`
