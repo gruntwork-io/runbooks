@@ -1959,7 +1959,7 @@ function TaskView({
         shown={read}
         act={act}
       />
-      {hasEnded(view) && !runDrawn ? null : blockers}
+      {hasEnded(view) && !runDrawn && view?.canRun._tag === "Blocked" ? null : blockers}
       {view === undefined ? null : view.question === undefined ? (
         <Actions buttons={buttons} act={act} />
       ) : (

@@ -43,6 +43,7 @@ const BLOCKED = { _tag: "Blocked", by: [WAITS] } as const
 const WAITS_LINE = "Waiting for:other to run successfully"
 const CHECKED_LINE = "Waiting for:azure, which is being checked"
 const AGAIN_LINE = "It can't run again yet."
+const AGENT_LINE = "An AI agent asks to run this block. Checking azure first."
 const UNSUBMITTED_LINE =
   "config has changes that aren't submitted. Submit it first, or change it back."
 const FAILED = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
@@ -107,7 +108,7 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
       canRun: { _tag: "Ready", checking: ["azure"] },
       status: IDLE,
       button: "on",
-      line: "An AI agent asks to run this block. Checking azure first.",
+      line: AGENT_LINE,
     },
   ],
   [
@@ -192,6 +193,38 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
       more: { question: QUESTION },
       button: "absent",
       line: null,
+    },
+  ],
+  [
+    "Ready on a Done step with no Run button, a sign-in being checked",
+    "task",
+    {
+      canRun: { _tag: "Ready", checking: ["azure"] },
+      status: DONE,
+      more: {
+        actions: ["run", "reset", "cancel"],
+        fields: [],
+        labels: { ...LABELS, reset: "Start over" },
+      },
+      button: "absent",
+      line: AGENT_LINE,
+    },
+  ],
+  [
+    "Ready on a Failed step whose question stands where its buttons do, a sign-in being checked",
+    "task",
+    {
+      canRun: { _tag: "Ready", checking: ["azure"] },
+      status: FAILED,
+      more: {
+        actions: ["run", "cancel"],
+        question: {
+          ...QUESTION,
+          choices: [{ key: "delete", label: "Delete & Clone", does: "Clones again." }],
+        },
+      },
+      button: "absent",
+      line: AGENT_LINE,
     },
   ],
 ]
