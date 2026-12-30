@@ -132,6 +132,8 @@ function makeHeldRuns(engine: EngineClient, session: SessionId, drawn: Drawn) {
     get: store.get,
     subscribe: store.subscribe,
     isIdle: () => unanswered.size === 0 && store.get().size === 0,
+    stopping: (block: BlockId): boolean =>
+      Array.from(unanswered).some((press) => press.kind === "cancel" && press.block === block),
     listed: <A, E>(
       block: BlockId | undefined,
       kind: RequestKind,

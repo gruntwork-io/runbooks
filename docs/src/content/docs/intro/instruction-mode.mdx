@@ -70,10 +70,9 @@ Some work waits until you turn the mode off, and then starts by itself:
 - the checks of what a resumed session's earlier runs left behind.
 
 Whatever was already going goes on. A run that started before you turned the
-mode on finishes, and **Stop**, or **Cancel** on a block that has it, is
-refused until you turn it off. While it goes
-on, the count beside the runbook's name has a spinner, and its step looks like
-any other. Closing the runbook, or
+mode on finishes: its step shows no **Stop** until you turn the mode off. While
+it goes on, the count beside the runbook's name has a spinner, and its step
+looks like any other. Closing the runbook, or
 [starting a new session](/commands/sessions/#resetting-a-session), still stops a
 run that is going. A sign-in block that was signed in stays
 signed in, and its login still refreshes before it expires. A preview of next

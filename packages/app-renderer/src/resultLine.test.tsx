@@ -1,9 +1,10 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it, jest } from "bun:test"
 import { Effect, Schema } from "effect"
 import { type ReactNode, useState } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { View } from "@runbooks/blocks/viewMap"
 import {
+  type BlockId,
   BlockView,
   DocumentBlock,
   DocumentView,
@@ -15,7 +16,9 @@ import {
 import { type Following, FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { NO_NEXT_FILES, type NextFilesShown, type NextFilesStore } from "./nextFiles.ts"
+import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
+import { makeStore } from "./store.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { partIn, partsIn } from "./test-utils/parts.ts"
@@ -122,6 +125,22 @@ interface Options {
 
 type Shown = Partial<Omit<ShownView, "index">>
 
+const NEXT: Shown = { nextFiles: { _tag: "Rendering" } }
+
+const QUESTION = {
+  heading: "Local path already exists",
+  message: "Delete it and clone?",
+  choices: [{ key: "use", label: "Use existing", does: "It uses that folder." }],
+  subject: "/work/s/infra",
+  origin: "person",
+}
+
+/** A run that ends sooner is drawn as running until then. */
+const passHold = () => inReact(() => void jest.advanceTimersByTime(400))
+
+const ran = (run: string, status: Record<string, unknown>, fields: Record<string, unknown> = {}) =>
+  view(status, { log: { run, offset: 0, total: 0, lines: [] }, ...fields })
+
 function drawn(first: BlockView | undefined, options: Options = {}) {
   const blocks = options.blocks ?? [options.block ?? placed()]
   const index = blocks.findIndex((block) => block.id === "setup")
@@ -196,20 +215,31 @@ const Says: View<Schema.Json, Schema.Json, Schema.Json> = ({ resultLine }) => {
   )
 }
 
+/** The words put into the region since the last call. */
+const listenTo = (page: ReturnType<typeof drawn>) => {
+  const region = page.region()
+  if (!region) throw new Error("The page drew no region.")
+  const told: string[] = []
+  const note = (records: ReadonlyArray<MutationRecord>) => {
+    const words = region.textContent
+    const added = records.some((one) => one.type === "characterData" || one.addedNodes.length > 0)
+    if (added && words) told.push(words)
+  }
+  const observer = new MutationObserver(note)
+  observer.observe(region, { subtree: true, childList: true, characterData: true })
+  return () => {
+    note(observer.takeRecords())
+    return told.splice(0)
+  }
+}
+
 const lines = () => partsIn(document.body, "block-status").map((line) => line.textContent)
 
 describe("the step's result line", () => {
   it("shows no line while the step asks a question, and the old one again once it is gone", () => {
     const page = shownPage(view(DONE))
     expect(lines()).toEqual(["Done"])
-    const question = {
-      heading: "Local path already exists",
-      message: "Delete it and clone?",
-      choices: [{ key: "use", label: "Use existing", does: "It uses that folder." }],
-      subject: "/work/s/infra",
-      origin: "person",
-    }
-    page.set(view(DONE, { question }))
+    page.set(view(DONE, { question: QUESTION }))
     expect(lines()).toEqual([])
     page.set(view(DONE))
     expect(lines()).toEqual(["Done"])
@@ -363,6 +393,7 @@ describe("the step's result line", () => {
     page.set(view(RUNNING))
     expect(page.heard()).toBe("Running…")
     page.set(view(DONE))
+    passHold()
     expect(page.heard()).toBe("Done")
     expect(page.region()).toBe(region!)
   })
@@ -430,6 +461,7 @@ describe("the step's result line", () => {
     const page = shownPage(view(RUNNING), { block: placed({ autoCollapse: true }) })
     const region = page.region()
     page.set(view(DONE))
+    passHold()
     expect(screen.getByRole("button", { name: "Open" })).toBeDefined()
     expect(page.region()).toBe(region!)
     expect(page.heard()).toBe("Done")
@@ -437,10 +469,8 @@ describe("the step's result line", () => {
   })
 
   const WROTE = { files: [{ path: `${FOLDER}/main.tf`, change: "created" }] }
-  const NEXT: Shown = { nextFiles: { _tag: "Rendering" } }
-
   it.each([
-    ["a pass that wrote files", DONE, WROTE, {}, ""],
+    ["a pass that wrote files", DONE, WROTE, {}, "Done"],
     ["a run of a step that shows next files", RUNNING, {}, NEXT, ""],
     ["a failure after files", FAILED, WROTE, NEXT, "Failed: no"],
     [
@@ -451,7 +481,7 @@ describe("the step's result line", () => {
       "Done. You can go on, but read the log first: it has a warning.",
     ],
   ])(
-    "leaves to the block's part only what that says, and speaks for %s",
+    "speaks for %s, and leaves only Running to a part that shows next files",
     (_, status, fields, shown, words) => {
       const page = shownPage(view(IDLE))
       page.set(view(IDLE, fields), shown)
@@ -460,11 +490,11 @@ describe("the step's result line", () => {
     },
   )
 
-  it("shows the line of a step whose form folded as it passed, and leaves the pass to be heard from that part", () => {
+  it("shows and says the line of a step whose form folded as it passed", () => {
     const fields = { fields: [REGION], findings: { path: FOLDER } }
     const page = shownPage(view(IDLE), { block: placed({ folds: ["form"] }) })
     page.set(view(DONE, fields))
-    expect([page.seen(), page.heard()]).toEqual(["Done", ""])
+    expect([page.seen(), page.heard()]).toEqual(["Done", "Done"])
   })
 
   it("speaks an author's message where the block's part says the pass", () => {
@@ -482,8 +512,90 @@ describe("the step's result line", () => {
     expect([lines(), page.heard()]).toEqual([["3 tools found"], "3 tools found"])
     await user.click(screen.getByRole("button", { name: "Say none" }))
     expect(lines()).toEqual([])
+    expect(page.heard()).toBe("")
     await user.click(screen.getByRole("button", { name: "Stop saying" }))
     expect(lines()).toEqual(["Done"])
+  })
+
+  it("says each run's failure once, also with no Running drawn between two", () => {
+    const page = shownPage(ran("r-1", FAILED))
+    const tells = listenTo(page)
+    page.set(ran("r-2", FAILED))
+    expect(tells()).toEqual(["Failed: no"])
+    page.set(ran("r-2", FAILED, { actions: ["reset"] }))
+    expect(tells()).toEqual([])
+    page.set(ran("r-3", FAILED))
+    expect(tells()).toEqual(["Failed: no"])
+  })
+
+  it("says a result once, not again after a question is cancelled, and one that came under a question once that goes", () => {
+    const page = shownPage(ran("r-1", RUNNING))
+    const tells = listenTo(page)
+    page.set(ran("r-1", DONE))
+    passHold()
+    expect(tells()).toEqual(["Done"])
+    page.set(ran("r-1", DONE, { question: QUESTION }))
+    page.set(ran("r-1", DONE))
+    expect([tells(), page.seen()]).toEqual([[], "Done"])
+    page.set(ran("r-2", DONE, { question: QUESTION }))
+    expect(tells()).toEqual([])
+    page.set(ran("r-2", DONE))
+    expect(tells()).toEqual(["Done"])
+  })
+
+  it("says no old result when a step is opened or folded by hand, or opened by an approval", async () => {
+    const user = userEvent.setup()
+    const page = shownPage(ran("r-1", RUNNING), {
+      block: placed({ autoCollapse: true }),
+      view: Says,
+    })
+    const tells = listenTo(page)
+    page.set(ran("r-1", DONE))
+    passHold()
+    expect(tells()).toEqual(["Done"])
+    await user.click(screen.getByRole("button", { name: "Open" }))
+    expect([tells(), page.seen()]).toEqual([[], "3 tools found"])
+    await user.click(screen.getByRole("button", { name: "Fold" }))
+    expect(tells()).toEqual([])
+    const approval = { approval: "a-1", block: "setup", action: "run", nextFilesVersion: V1 }
+    page.set(ran("r-1", DONE, { approval }))
+    page.set(ran("r-1", DONE))
+    expect(tells()).toEqual([])
+  })
+
+  it("says a view's own line once when the view gives it only at the end", () => {
+    const AtTheEnd: View<Schema.Json, Schema.Json, Schema.Json> = ({ status, resultLine }) =>
+      resultLine(status?._tag === "Done" ? "3 tools found" : null)
+    const page = shownPage(view(IDLE), { view: AtTheEnd })
+    const tells = listenTo(page)
+    page.set(ran("r-1", RUNNING))
+    expect(tells()).toEqual([])
+    page.set(ran("r-1", DONE))
+    passHold()
+    expect(tells()).toEqual(["3 tools found"])
+  })
+
+  it("says the first write of a Template and one somebody pressed, not one that started by itself", () => {
+    const LABELS = { labels: { run: "Generate", running: "Generating", done: "Up to date" } }
+    const presses = makeStore<ReadonlyMap<BlockId, number>>(new Map())
+    const pressed = { ...presses, held: NOTHING_PRESSED.held }
+    const page = shownPage(ran("r-1", RUNNING, LABELS), { following: { pressed } })
+    const tells = listenTo(page)
+    const write = (run: string, count: number) => {
+      inReact(() => presses.set(new Map(count === 0 ? [] : [[view(IDLE).block, count]])))
+      page.set(ran(run, RUNNING, LABELS))
+      inReact(() => presses.set(new Map()))
+      page.set(ran(run, DONE, LABELS), NEXT)
+      passHold()
+      return tells()
+    }
+    page.set(ran("r-1", DONE, LABELS), NEXT)
+    passHold()
+    expect(tells()).toEqual(["Up to date"])
+    expect([write("r-2", 0), page.seen()]).toEqual([[], "Up to date"])
+    expect(write("r-3", 1)).toEqual(["Up to date"])
+    page.set(ran("r-4", DONE, LABELS), NEXT)
+    expect(tells()).toEqual([])
   })
 
   it("draws the frame's own line with no DOM", () => {

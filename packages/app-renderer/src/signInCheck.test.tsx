@@ -189,10 +189,10 @@ describe("a step whose sign-in is being checked", () => {
     expect(heard("being checked")).toEqual([])
   })
 
-  it("turns Run off and Cancel on for a task with its own form", async () => {
+  it("turns Run off and Stop on for a task with its own form", async () => {
     const { show } = await page(task({ fields: [] }))
     await show(task({ fields: [], ...CHECKING }))
-    expect([button("Run").disabled, button("Cancel").disabled]).toEqual([true, false])
+    expect([button("Run").disabled, button("Stop").disabled]).toEqual([true, false])
   })
 
   it("shows a slow check in one strip, and says each sign-in once", async () => {
@@ -309,10 +309,10 @@ describe("a step whose sign-in is being checked for an agent's run", () => {
     expect(heard("first")).toEqual([])
   })
 
-  it("keeps Run and Cancel on for a task with its own form", async () => {
+  it("keeps Run and Stop on for a task with its own form", async () => {
     const { show } = await page(task({ fields: [] }))
     await show(task({ fields: [], ...AGENT }))
-    expect([button("Run").disabled, button("Cancel").disabled]).toEqual([false, false])
+    expect([button("Run").disabled, button("Stop").disabled]).toEqual([false, false])
   })
 
   it("takes a press of Run, then draws the check of the person's own run", async () => {
@@ -395,9 +395,10 @@ describe("a step stopped while its sign-in was checked", () => {
     await press("Run")
     await answer("RunBlock", stoppedBy("cancel"))
     expect(said()).toEqual([STOPPED])
-    await show(task({ ...done, ...CHECKING, actions: ["cancel", "reset"] }))
     await press("Reset")
     expect(said()).toEqual([])
+    await show(task({ ...done, ...CHECKING, actions: ["cancel", "reset"] }))
+    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull()
     for (const tag of order) await answer(tag, tag === "RunBlock" ? stoppedBy("reset") : "reset")
     await show(task())
     expect(said()).toEqual([])
@@ -472,6 +473,26 @@ describe("a step stopped while its sign-in was checked", () => {
     await show(task())
     expect(said()).toEqual([...line])
     expect(screen.queryByRole("region", { name: "An agent's request" })).toBeNull()
+  })
+
+  it("sends and says nothing for a second press on Stop, and stops again after one that failed", async () => {
+    const { answer, asked } = await page(task(RUNNING))
+    await press("Stop")
+    await press("Stop")
+    expect(asked()).toEqual(["CancelBlock"])
+    expect(said()).toEqual([])
+    await answer(
+      "CancelBlock",
+      fails({
+        _tag: "UnknownBlock",
+        session: "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed",
+        block: "deploy",
+      }),
+    )
+    expect(said()).toEqual(["The engine has no block deploy in this runbook's session."])
+    await press("Stop")
+    expect(asked()).toEqual(["CancelBlock", "CancelBlock"])
+    expect(said()).toEqual([])
   })
 })
 
@@ -587,8 +608,8 @@ describe("a step whose run waits behind a sign-in's action", () => {
         actions: ["run", "reset"],
       }
       const { answer } = await held(task({ ...done, ...reading(field, "eu", 3) }))
-      await wait(300)
       await press("Reset")
+      await wait(300)
       await answer("ResetBlock", "reset")
       expect(lines()).toEqual(["azure to run successfully"])
       await answer("RunBlock", stoppedBy("reset"))
@@ -697,7 +718,8 @@ describe("a held run that was sent", () => {
       }),
     )
     expect(lines()).toEqual(["azure to run successfully"])
-    expect([button("Run").disabled, button("Stop").disabled]).toEqual([true, true])
+    expect(button("Run").disabled).toBe(true)
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull()
   })
 })
 

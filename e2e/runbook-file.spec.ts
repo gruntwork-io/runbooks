@@ -182,6 +182,7 @@ test.describe("The notice about the runbook's file", () => {
     await staysPut(page, last, async () => {
       await last.getByRole("button", { name: "Run", exact: true }).click()
       await expect(last).toHaveAttribute("data-status", "Done")
+      await expect(last).toHaveAttribute("data-look", "done")
     })
     expect(await pane.evaluate((each) => each.scrollHeight)).toBeGreaterThan(height + 20)
 

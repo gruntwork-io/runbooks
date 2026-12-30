@@ -305,6 +305,7 @@ async function take(page: Page, step: Step) {
         await expect(frame).toHaveAttribute("data-outcome", "success")
       } else {
         await expect(frame).toHaveAttribute("data-status", "Failed")
+        await expect(frame).toHaveAttribute("data-look", "failed")
         await expect(frame.locator(".block-status")).not.toHaveText(/^(Stopped|Timed out after )/)
       }
       return

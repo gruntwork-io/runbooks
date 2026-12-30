@@ -1,8 +1,16 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import { Effect, Fiber, Schema, type Scope } from "effect"
 import { BlockView } from "@runbooks/core/protocol"
+import { dies, fails } from "./fakeMain.ts"
 import type { Following } from "./following.ts"
-import { APPROVAL, blockId, type Engine, heldEngine, SETTLE } from "./test-utils/heldMain.ts"
+import {
+  APPROVAL,
+  blockId,
+  type Engine,
+  heldEngine,
+  SESSION,
+  SETTLE,
+} from "./test-utils/heldMain.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
 quickTimers()
@@ -16,6 +24,8 @@ const enter = (following: Following, block: string) =>
   following.enter(blockId(block), { region: "eu" })
 const signOut = (following: Following, block: string) =>
   following.act(blockId(block), { _tag: "ActOnCredential", action: { _tag: "SignOut" } })
+const stop = (following: Following, block: string) =>
+  following.act(blockId(block), { _tag: "CancelBlock" })
 
 const heldSignIns = (following: Following) => Array.from(following.pressed.held.get())
 
@@ -94,4 +104,56 @@ describe("the runs the window shows as held by a sign-in", () => {
         expect(following.pressed.get().has(blockId("b"))).toBe(false)
       }),
     ))
+})
+
+describe("a Stop that isn't answered yet", () => {
+  it("is sent once, and a second press says nothing", () =>
+    withEngine(({ following, sent, answer, ask }) =>
+      Effect.gen(function* () {
+        const first = yield* ask(stop(following, "a"))
+        const second = yield* ask(stop(following, "a"))
+        yield* ask(stop(following, "b"))
+        expect(yield* Fiber.join(second)).toBeUndefined()
+        yield* SETTLE
+        expect(sent()).toEqual(["CancelBlock a", "CancelBlock b"])
+
+        yield* answer("CancelBlock a", "notRunning")
+        expect(yield* Fiber.join(first)).toBe("It wasn't running, so nothing was stopped.")
+      }),
+    ))
+
+  it("leaves a question's Cancel alone", () =>
+    withEngine(({ following, sent, ask }) =>
+      Effect.gen(function* () {
+        yield* ask(stop(following, "c"))
+        yield* ask(following.act(blockId("c"), { _tag: "CancelBlock", subject: "/work/s/infra" }))
+        yield* SETTLE
+        expect(sent()).toEqual(["CancelBlock c", "CancelBlock c"])
+      }),
+    ))
+
+  const answeredWith =
+    (value: unknown) => (engine: Engine, first: Fiber.Fiber<string | undefined>) =>
+      Effect.andThen(engine.answer("CancelBlock a", value), Fiber.join(first))
+
+  it.each([
+    ["is answered", answeredWith("cancelled")],
+    ["fails", answeredWith(fails({ _tag: "UnknownBlock", session: SESSION, block: "a" }))],
+    ["dies", answeredWith(dies({ name: "Error", message: "boom" }))],
+    [
+      "is interrupted",
+      (_: Engine, first: Fiber.Fiber<string | undefined>) => Fiber.interrupt(first),
+    ],
+  ] as const)("can be sent again once the first %s", (_, end) =>
+    withEngine((engine) =>
+      Effect.gen(function* () {
+        const first = yield* engine.ask(stop(engine.following, "a"))
+        yield* SETTLE
+        yield* end(engine, first)
+        yield* engine.ask(stop(engine.following, "a"))
+        yield* SETTLE
+        expect(engine.sent()).toEqual(["CancelBlock a", "CancelBlock a"])
+      }),
+    ),
+  )
 })

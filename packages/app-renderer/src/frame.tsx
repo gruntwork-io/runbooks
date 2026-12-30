@@ -33,7 +33,6 @@ import {
   approvalOf,
   type BlockStatus,
   assetUrl,
-  type BlockAction,
   type BlockId,
   type BlockView,
   type CanRun,
@@ -87,7 +86,6 @@ import {
   useBlockView,
   useBlockViews,
   useFormLocked,
-  useHeldRun,
   useHidden,
   useInstructionMode,
   useNextFiles,
@@ -122,6 +120,14 @@ import { landOnTrust } from "./step.ts"
 import { TrustAskedContext } from "./trustPrompt.tsx"
 import { UNSEEN } from "./unseen.ts"
 import type { SuggestAsk } from "./suggest.ts"
+import {
+  NO_STOP,
+  runUnderWay,
+  type StopShown,
+  type StopTiming,
+  useSteadyShown,
+  useStopTiming,
+} from "./runTiming.ts"
 import { useSlow } from "./useSlow.ts"
 import { need } from "./waitingWords.ts"
 
@@ -305,6 +311,8 @@ export function BlockFrame({
   const following = useContext(FollowingContext)
   const locked = useFormLocked(block)
   const instructionMode = useInstructionMode()
+  const { view: steady, nextFiles } = useSteadyShown(view, shown, instructionMode)
+  const steadyStatus = statusOf(steady)
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
   const { said, refused, say, refuse, forgetSaid, forgetRefused } = useAnswerLines()
@@ -448,15 +456,14 @@ export function BlockFrame({
   }
   const foldedFor = useFoldedFor(
     block._tag === "Configured" && ifClass(block, "task")?.folds?.includes("form") === true,
-    task?.status,
-    task?.findings,
+    ifClass(steady, "task"),
   )
   const formFolded = !instructed && foldedFor !== undefined
-  const { id: suggestTo } = block
+  const { id } = block
   const suggest =
-    suggestTo === undefined || (instructionMode && !takenInInstructionMode({ _tag: "Suggest" }))
+    id === undefined || (instructionMode && !takenInInstructionMode({ _tag: "Suggest" }))
       ? undefined
-      : (asked: SuggestAsk) => following.suggest(suggestTo, asked)
+      : (asked: SuggestAsk) => following.suggest(id, asked)
   const fields =
     withForm?.fields === undefined || formFolded ? null : (
       <FormView
@@ -481,7 +488,6 @@ export function BlockFrame({
         onPage={onPage}
       />
     )
-  const id = block.id
   const onOutput =
     id === undefined || locked || runUnderWay(canRunOf(view))
       ? undefined
@@ -513,11 +519,11 @@ export function BlockFrame({
   const hasLine =
     block._tag === "Configured" && view !== undefined && !(nested || drawsState || instructionMode)
   const bare = block._tag === "Configured" && drawsItself(block.class)
-  const done = status?._tag === "Done"
+  const done = steadyStatus?._tag === "Done"
   const marks =
     instructionMode && block._tag === "Configured" && block.step && block.id !== undefined
   const marked = marks && markedIn(view, instructionMode)
-  const look = marks ? (marked ? "done" : "notRun") : lookOf(status)
+  const look = marks ? (marked ? "done" : "notRun") : lookOf(steadyStatus)
   const finished = instructionMode ? marked : done
   const folds =
     block._tag === "Configured" && block.autoCollapse === true && foldsWhenDone(block.class)
@@ -538,6 +544,7 @@ export function BlockFrame({
     finished &&
     !opened &&
     !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
+  const timing = useStopTiming(view, !(folded || instructed || task?.question !== undefined))
   const stoppedSaid = said === STOPPED_LINE
   const saying = (
     <>
@@ -573,7 +580,7 @@ export function BlockFrame({
       data-folded={folded}
       data-class={block.class}
       data-status={status?._tag}
-      data-outcome={done ? status.outcome : undefined}
+      data-outcome={status?._tag === "Done" ? status.outcome : undefined}
       data-look={bare ? undefined : look}
       data-completed={marked || undefined}
       data-view-data={viewDataState}
@@ -697,7 +704,7 @@ export function BlockFrame({
               ) : (
                 <Body
                   block={block}
-                  view={view}
+                  view={steady}
                   act={act}
                   ask={ask}
                   lookup={lookup}
@@ -719,8 +726,9 @@ export function BlockFrame({
                   runbook={runbook}
                   session={session}
                   viewData={shown?.viewData}
-                  nextFiles={shown?.nextFiles}
+                  nextFiles={nextFiles}
                   resultLine={ownLine.resultLine}
+                  timing={timing}
                 >
                   {children}
                 </Body>
@@ -729,14 +737,13 @@ export function BlockFrame({
           )}
         </>
       )}
-      {hasLine ? (
+      {hasLine && steady !== undefined ? (
         <ResultLine
-          view={view}
-          message={messageOf(block, status, runbook, session)}
+          view={steady}
+          message={messageOf(block, steadyStatus, runbook, session)}
           look={look}
           folded={folded}
-          formFolded={formFolded}
-          nextFiles={shown?.nextFiles}
+          nextFiles={nextFiles}
           hidden={shown?.hidden === true}
           ownLine={ownLine}
           onPage={onPage}
@@ -746,7 +753,8 @@ export function BlockFrame({
       {folded || instructed || block._tag !== "Configured" ? null : (
         <Foot
           block={block}
-          view={view}
+          view={steady}
+          status={status}
           runbook={runbook}
           factsAbove={filesOf(shown?.nextRun)}
           look={look}
@@ -880,16 +888,6 @@ interface Waiting {
 
 type Cancel = (block: BlockView["block"]) => void
 
-function useHeldBehind(view: ViewOf<"task"> | undefined): ReadonlyArray<BlockId> | undefined {
-  const held = useHeldRun(view?.block)
-  const offered = readyUnchecked(canRunOf(view))
-  const slow = useSlow(offered && held !== undefined)
-  return slow && offered ? held : undefined
-}
-
-const readyUnchecked = (canRun: CanRun | undefined): boolean =>
-  canRun?._tag === "Ready" && canRun.checking === undefined
-
 function takesPress(canRun: CanRun | undefined): boolean {
   switch (canRun?._tag) {
     case "Ready":
@@ -926,27 +924,6 @@ function checkingOf(canRun: CanRun | undefined): ReadonlyArray<BlockId> | undefi
     default: {
       const unhandled: never = canRun
       throw new Error(`The frame has no check for ${JSON.stringify(unhandled)}.`)
-    }
-  }
-}
-
-function runUnderWay(canRun: CanRun | undefined): boolean {
-  switch (canRun?._tag) {
-    case "Running":
-    case "Starting":
-      return true
-    case "Ready":
-      return canRun.checking !== undefined
-    case "NeedsInput":
-    case "Blocked":
-    case "AlreadyDone":
-    case "Hidden":
-    case "Misconfigured":
-    case undefined:
-      return false
-    default: {
-      const unhandled: never = canRun
-      throw new Error(`The frame has no lock for ${JSON.stringify(unhandled)}.`)
     }
   }
 }
@@ -1186,7 +1163,7 @@ function Blockers({
               {waiting.map(({ key, block, reason }) => (
                 <li key={key}>
                   <BlockLink block={block} onPage={onPage} /> {reason}
-                  {cancel === undefined ? null : <CancelWaited block={block} cancel={cancel} />}
+                  {cancel === undefined ? null : <StopWaited block={block} cancel={cancel} />}
                 </li>
               ))}
               {checking.map((block) => (
@@ -1262,20 +1239,20 @@ function TargetWaited({
   return `to reach the ${label ?? role} ${noun ?? "target"}${why === undefined ? "" : `, ${why}`}`
 }
 
-function CancelWaited({
+function StopWaited({
   block,
   cancel,
 }: {
   readonly block: BlockView["block"]
   readonly cancel: Cancel
 }) {
-  const offered = useBlockView(block)?.actions.includes("cancel") === true
-  if (!offered) return null
+  const view = useBlockView(block)
+  if (!runUnderWay(canRunOf(view))) return null
   return (
     <>
       {" "}
       <Button type="button" {...OUTLINE} className={RED} onClick={() => cancel(block)}>
-        {`Cancel ${block}`}
+        {`Stop ${block}`}
       </Button>
     </>
   )
@@ -1287,9 +1264,11 @@ function Foot({
   runbook,
   factsAbove,
   look,
+  status,
 }: {
   readonly block: Configured
   readonly view: BlockView | undefined
+  readonly status: BlockStatus | undefined
   readonly runbook: string
   readonly factsAbove: ReadonlySet<string>
   readonly look: Look
@@ -1315,7 +1294,7 @@ function Foot({
           block={task.block}
           idAsWritten={block.idAsWritten}
           page={task.log}
-          status={task.status}
+          status={status}
           runbook={runbook}
           stayClosed={quiet}
         />
@@ -1361,12 +1340,11 @@ function FootPlan({
 
 function useFoldedFor(
   foldsForm: boolean,
-  status: BlockStatus | undefined,
-  findings: Schema.Json | undefined,
+  task: ViewOf<"task"> | undefined,
 ): Schema.Json | undefined {
   const [held, setHeld] = useState<Schema.Json | undefined>(undefined)
-  const passed = foldsForm ? foldedFindings(status, findings) : undefined
-  const foldedFor = passed ?? (status?._tag === "Running" ? held : undefined)
+  const passed = foldsForm ? foldedFindings(task?.status, task?.findings) : undefined
+  const foldedFor = passed ?? (task?.status._tag === "Running" ? held : undefined)
   if (foldedFor !== held) setHeld(foldedFor)
   return foldedFor
 }
@@ -1409,6 +1387,7 @@ function Body({
   viewData,
   nextFiles,
   resultLine,
+  timing,
   children,
 }: {
   readonly block: Configured
@@ -1432,14 +1411,15 @@ function Body({
   readonly viewData: ShownView["viewData"]
   readonly nextFiles: ShownView["nextFiles"]
   readonly resultLine: ViewProps<Schema.Json>["resultLine"]
+  readonly timing: StopTiming
   readonly children: ReactNode
 }) {
   const drawn = useContext(ViewsContext)
+  const { heldBy } = timing
   const following = useContext(FollowingContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const sessionFolder = useSessionFolder()
   const task = ifClass(view, "task")
-  const heldBy = useHeldBehind(task)
   const assetOf = (url: string) => assetUrl(url, session)
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
     <Blockers by={by} onPage={onPage} cancel={cancel} />
@@ -1521,11 +1501,7 @@ function Body({
               view={
                 task === undefined || heldBy === undefined
                   ? task
-                  : {
-                      ...task,
-                      canRun: { _tag: "Starting" },
-                      actions: [...task.actions, "cancel"],
-                    }
+                  : { ...task, canRun: { _tag: "Starting" } }
               }
               blockers={
                 task === undefined ? null : (
@@ -1534,13 +1510,14 @@ function Body({
               }
               row={
                 task?.fields === undefined
-                  ? { _tag: "script", runsProcess: block.effects.includes("process") }
+                  ? { _tag: "script" }
                   : { _tag: "ownForm", folded: foldedFor !== undefined }
               }
               act={act}
               tell={tell}
               run={runLabel(task, nextFiles)}
               nextFiles={nextFiles}
+              timing={timing}
             />
             {held}
           </div>
@@ -1561,7 +1538,10 @@ function Body({
             "nestedIn" in block ||
             setByView !== undefined ? null : (
               <>
-                <Actions buttons={buttonsFor(form, { _tag: "form" }, FORM_WORDS)} act={act} />
+                <Actions
+                  buttons={buttonsFor(form, { _tag: "form" }, FORM_WORDS, NO_STOP)}
+                  act={act}
+                />
                 {held}
               </>
             )}
@@ -1640,6 +1620,7 @@ interface Action {
   readonly request: ViewRequest
   readonly look: ButtonLook
   readonly off: boolean
+  readonly stop?: Exclude<StopShown, "none">
 }
 
 function runButtonFor(
@@ -1692,7 +1673,7 @@ interface ButtonWords {
 const FORM_WORDS: ButtonWords = { run: "Submit", reset: "Undo Submit" }
 
 type ActionRow =
-  | { readonly _tag: "script"; readonly runsProcess: boolean }
+  | { readonly _tag: "script" }
   | { readonly _tag: "ownForm"; readonly folded: boolean }
   | { readonly _tag: "form" }
 
@@ -1704,25 +1685,14 @@ const QUIET: ButtonLook = {
   className: "text-muted-foreground hover:text-foreground",
 }
 
-const RED =
-  "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent"
-
-function buttonOf(action: BlockAction): "run" | "cancel" | "reset" | undefined {
-  switch (action) {
-    case "run":
-    case "cancel":
-    case "reset":
-      return action
-    case "setValues":
-    case "confirmValues":
-    case "credential":
-      return undefined
-    default: {
-      const unhandled: never = action
-      throw new Error(`The frame has no button for ${String(unhandled)}.`)
-    }
-  }
+const RED = "text-destructive hover:text-destructive hover:bg-destructive-muted"
+const STOP_LOOKS: Readonly<Record<Exclude<StopShown, "none">, string>> = {
+  unseen: `${RED} transition-opacity motion-reduce:transition-none pointer-events-none opacity-0`,
+  shown: `${RED} transition-opacity motion-reduce:transition-none`,
+  ended:
+    "text-muted-foreground hover:text-muted-foreground bg-transparent hover:bg-transparent dark:bg-transparent dark:hover:bg-transparent shadow-none cursor-default active:translate-y-0 active:shadow-none transition-opacity motion-reduce:transition-none",
 }
+const FADES_IN = "starting:opacity-0 motion-reduce:transition-none"
 
 export function buttonsFor(
   {
@@ -1734,39 +1704,46 @@ export function buttonsFor(
     Pick<ViewOf<"task">, "labels">,
   row: ActionRow,
   words: ButtonWords,
+  { stop, resets, fades }: Pick<StopTiming, "stop" | "resets" | "fades">,
 ): ReadonlyArray<Action> {
-  const offered = new Set(actions.map(buttonOf))
   const run = (look: ButtonLook): Action => ({
     label: words.run,
     request: { _tag: "RunBlock" },
     look: labels?.size === undefined ? look : { ...look, size: labels.size },
     off: !takesPress(canRun),
   })
-  const reset = (look: ButtonLook, shown = true): ReadonlyArray<Action> =>
-    shown && words.reset !== undefined && offered.has("reset")
-      ? [{ label: words.reset, request: { _tag: "ResetBlock" }, look, off: false }]
+  const reset = (look: ButtonLook): ReadonlyArray<Action> =>
+    words.reset !== undefined && actions.includes("reset")
+      ? [
+          {
+            label: words.reset,
+            request: { _tag: "ResetBlock" },
+            look: fades ? { ...look, className: `${look.className ?? ""} ${FADES_IN}` } : look,
+            off: false,
+          },
+        ]
       : []
-  const stop = (label: string, icon?: LucideIcon): Action => ({
-    label,
-    request: { _tag: "CancelBlock" },
-    look: { ...OUTLINE, className: RED, ...(icon === undefined ? {} : { icon }) },
-    off: !offered.has("cancel"),
-  })
+  const stops: ReadonlyArray<Action> =
+    stop === "none"
+      ? []
+      : [
+          {
+            label: "Stop",
+            request: { _tag: "CancelBlock" },
+            look: { ...OUTLINE, className: STOP_LOOKS[stop], icon: Square },
+            off: false,
+            stop,
+          },
+        ]
   switch (row._tag) {
-    case "script":
-      return [
-        run(OUTLINE),
-        ...(row.runsProcess || offered.has("cancel") ? [stop("Stop", Square)] : []),
-        ...reset(QUIET, status._tag === "Done" || status._tag === "Failed"),
-      ]
+    case "script": {
+      const ended = status._tag === "Done" || status._tag === "Failed"
+      return [run(OUTLINE), ...stops, ...(ended && resets ? reset(QUIET) : [])]
+    }
     case "ownForm": {
-      const startOver = reset(OUTLINE, status._tag === "Done")
-      return [
-        ...(startOver.length > 0 || row.folded
-          ? startOver
-          : [run({ variant: "default", size: "sm" })]),
-        ...(offered.has("cancel") ? [stop("Cancel")] : []),
-      ]
+      const startOver = status._tag === "Done" ? reset(OUTLINE) : []
+      if (startOver.length > 0) return [...(resets ? startOver : []), ...stops]
+      return [...(row.folded ? [] : [run({ variant: "default", size: "sm" })]), ...stops]
     }
     case "form":
       return [run({ variant: "default", size: "default" }), ...reset(OUTLINE)]
@@ -1780,15 +1757,26 @@ export function buttonsFor(
 function Actions({
   buttons,
   act,
+  onStopFocus,
 }: {
   readonly buttons: ReadonlyArray<Action>
   readonly act: (request: ViewRequest) => void
+  readonly onStopFocus?: () => void
 }) {
   if (buttons.length === 0) return null
   return (
     <div className="block-actions" data-testid="block-actions">
-      {buttons.map(({ label, request, look: { icon, ...look }, off }) => (
-        <Button key={label} type="button" {...look} disabled={off} onClick={() => act(request)}>
+      {buttons.map(({ label, request, look: { icon, ...look }, off, stop }) => (
+        <Button
+          key={label}
+          type="button"
+          {...look}
+          disabled={off}
+          aria-disabled={stop === "ended" || undefined}
+          data-stop={stop}
+          onFocus={stop === undefined ? undefined : onStopFocus}
+          onClick={() => (stop === "ended" ? undefined : act(request))}
+        >
           {icon === undefined ? null : createElement(icon, { "aria-hidden": "true" })}
           {label}
         </Button>
@@ -1804,6 +1792,18 @@ interface ButtonLook {
   readonly icon?: LucideIcon
 }
 
+const isRun = ({ request }: Action): boolean => request._tag === "RunBlock"
+
+/** The run button a run began with stays until Stop has gone, so that nothing in the row moves. */
+function useRunButton(now: Action | undefined, stays: boolean, asks: boolean): Action | undefined {
+  const [kept, setKept] = useState<{ readonly button: Action | undefined }>()
+  if (asks) return undefined
+  if (stays && kept !== undefined)
+    return kept.button === undefined ? undefined : { ...kept.button, off: now?.off ?? true }
+  if (kept === undefined || kept.button?.label !== now?.label) setKept({ button: now })
+  return now
+}
+
 function TaskView({
   view,
   blockers,
@@ -1812,6 +1812,7 @@ function TaskView({
   tell,
   run,
   nextFiles,
+  timing,
 }: {
   readonly view: ViewOf<"task"> | undefined
   readonly blockers: ReactNode
@@ -1820,16 +1821,25 @@ function TaskView({
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
   readonly run: string
   readonly nextFiles: ShownView["nextFiles"]
+  readonly timing: StopTiming
 }) {
   const read = useNextFiles(view?.block, nextFiles)
   const offer = updateOffer(nextFiles, read, hasEnded(view))
-  const buttons =
+  const now =
     view === undefined || view.question !== undefined
       ? []
-      : buttonsFor(view, row, { run, reset: view.labels?.reset }).flatMap((button) =>
+      : buttonsFor(view, row, { run, reset: view.labels?.reset }, timing).flatMap((button) =>
           runButtonFor(button, offer),
         )
-  const runDrawn = buttons.some(({ request }) => request._tag === "RunBlock")
+  const runNow = now.find(isRun)
+  const startsOverLater =
+    row._tag === "ownForm" &&
+    !timing.resets &&
+    view?.status._tag === "Done" &&
+    view.labels?.reset !== undefined
+  const stays = runUnderWay(view?.canRun) || timing.stop !== "none" || startsOverLater
+  const runKept = useRunButton(runNow, stays, view === undefined || view.question !== undefined)
+  const buttons = [...(runKept === undefined ? [] : [runKept]), ...now.filter((one) => !isRun(one))]
   return (
     <>
       <NextFilesView
@@ -1848,9 +1858,9 @@ function TaskView({
         shown={read}
         act={act}
       />
-      {hasEnded(view) && !runDrawn && view?.canRun._tag === "Blocked" ? null : blockers}
+      {hasEnded(view) && runNow === undefined && view?.canRun._tag === "Blocked" ? null : blockers}
       {view === undefined ? null : view.question === undefined ? (
-        <Actions buttons={buttons} act={act} />
+        <Actions buttons={buttons} act={act} onStopFocus={timing.onFocus} />
       ) : (
         <BlockQuestion
           key={`${view.question.origin} ${view.question.subject}`}

@@ -410,6 +410,7 @@ test("in a narrow window, hiding Files brings the runbook back where it was, and
   await widthTo(launched, 1024, 600)
   await generate(page)
   await expect(block(page, "app")).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+  await expect(block(page, "app")).toHaveAttribute("data-look", "done")
   const runbook = page.locator(".app-main")
   const scrolled = () => runbook.evaluate((pane) => pane.scrollTop)
   await runbook.evaluate((pane) => {

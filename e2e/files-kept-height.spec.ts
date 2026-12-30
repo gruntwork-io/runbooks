@@ -267,6 +267,7 @@ async function generate(page: Page) {
   await frameOf(page, "staging").getByRole("button", { name: "Generate", exact: true }).click()
   await expect(filesOf(page)).toBeVisible({ timeout: 30_000 })
   await expect(frameOf(page, "staging")).toHaveAttribute("data-status", "Done")
+  await expect(frameOf(page, "staging")).toHaveAttribute("data-look", "done")
   await expect(frameOf(page, "staging")).not.toContainText("Checking what the template")
 }
 
@@ -307,6 +308,7 @@ for (const width of [1440, 1280]) {
         await putAt(page, run, height)
         await run.click()
         await expect(frameOf(page, "tools")).toHaveAttribute("data-status", "Done")
+        await expect(frameOf(page, "tools")).toHaveAttribute("data-look", "done")
         await putAt(page, run, height)
         expect(Math.abs((await heightOf(page, run)) - height)).toBeLessThanOrEqual(1)
         await staysPut(page, `${width}, a button in the ${where}`, run)
@@ -335,6 +337,7 @@ for (const width of [1440, 1280]) {
       for (const id of ["first", "second"]) {
         await frameOf(page, id).getByRole("button", { name: "Run", exact: true }).click()
         await expect(frameOf(page, id)).toHaveAttribute("data-status", "Done")
+        await expect(frameOf(page, id)).toHaveAttribute("data-look", "done")
       }
       const logs = frameOf(page, "first").getByRole("button", { name: "Download Logs" })
       await putAt(page, logs, 100)
