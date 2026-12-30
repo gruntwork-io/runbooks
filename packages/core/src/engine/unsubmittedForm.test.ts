@@ -2149,6 +2149,45 @@ describe("a run that waits, while a form nobody submitted is typed in", () => {
       }),
     ))
 
+  it("turns Run off, naming the form changed during the check of an agent's run not yet approved", () =>
+    chained("Holds", WAITS["an approval's check"], (rb, checked) =>
+      Effect.gen(function* () {
+        const running = yield* forked(asAgent(rb.engine.runBlock(rb.target("deploy"))))
+        yield* rb.set("config", { Account: "prod" })
+        expect(yield* rb.view("deploy")).toMatchObject({
+          status: unsubmitted("config"),
+          canRun: unsubmitted("config"),
+        })
+        expect(yield* rb.engine.runBlock(rb.target("deploy"))).toEqual(
+          refused(unsubmitted("config")),
+        )
+        yield* checked
+        expect([yield* answered(running), ran]).toEqual([unsubmitted("config"), []])
+      }),
+    ))
+
+  for (const approve of [true, false])
+    it(`keeps the approval to ${approve ? "approve" : "refuse"} through a change made while an approval given is checked`, () =>
+      chained("Holds", WAITS["an approval's check"], (rb, checked) =>
+        Effect.gen(function* () {
+          const asking = yield* forked(asAgent(rb.engine.runBlock(rb.target("deploy"))))
+          yield* checked
+          const asked = yield* Fiber.join(asking)
+          if (asked._tag !== "AwaitingApproval") return yield* Effect.die(JSON.stringify(asked))
+          const approval = { session: rb.session, approval: asked.approval }
+          const checkedAgain = yield* checkHeld
+          const approving = yield* forked(rb.engine.resolveApproval({ ...approval, approve: true }))
+          yield* rb.set("config", { Account: "prod" })
+          expect(yield* rb.view("deploy")).toMatchObject({ approval: { approval: asked.approval } })
+          if (!approve) yield* rb.engine.resolveApproval({ ...approval, approve })
+          yield* checkedAgain
+          if (approve) yield* Fiber.join(approving)
+          else expect((yield* Effect.flip(Fiber.join(approving)))._tag).toBe("UnknownApproval")
+          expect(ran).toEqual(approve ? ["Bucket=dev-logs"] : [])
+          expect(yield* rb.view("deploy")).not.toHaveProperty("approval")
+        }),
+      ))
+
   it("asks no approval that the changed form would refuse", () =>
     chained("Holds", WAITS["an approval's check"], (rb, checked) =>
       Effect.gen(function* () {

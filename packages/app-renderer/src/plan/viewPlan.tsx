@@ -54,6 +54,12 @@ const UNIT_BAR_TIP_OFFSET = 4
 const SEGMENT_MIN_WIDTH = "min-w-1.5"
 const NONE_WIDTH = "mx-0.5 w-1.5"
 
+function unchangedName(units: readonly PlanUnit[], omittedUnits: number): string {
+  const planned = units.filter((u) => ["planned", "unchanged"].includes(unitResult(u).kind))
+  if (planned.length === units.length) return "No changes"
+  return planned.length + omittedUnits > 0 ? "No changes in the units planned" : "No units planned"
+}
+
 export function ViewPlan({
   plan: { summary: plan, fromEarlierRun },
   logHas,
@@ -235,7 +241,7 @@ export function ViewPlan({
     totals.length === 0
       ? units.some((u) => changedOutputs(u) > 0)
         ? "No resource changes"
-        : "No changes"
+        : unchangedName(units, omittedUnits)
       : `${totals.map((p) => p.text).join(", ")}${plan.totals.replace > 0 ? `. ${REPLACE_HINT}` : ""}`
   const unitsWith = (action: PlanAction) =>
     units.filter((u) => countPhrases(u.counts).some((p) => p.action === action)).length

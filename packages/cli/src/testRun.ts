@@ -617,6 +617,12 @@ const runBlock = (
               message: "A value the block uses changed before its run could start.",
               view,
             }
+          case "ValuesRejected":
+            return {
+              actual: "fail",
+              message: `The block didn't take the values of: ${namesOf(Object.keys(reason.rejected))}`,
+              view,
+            }
           case "NextFilesChanged":
             return { actual: "fail", message: "The block's next files changed.", view }
           case "OpenedByAgent":

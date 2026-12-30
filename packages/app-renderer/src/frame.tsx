@@ -86,6 +86,7 @@ import {
   notSent,
   type Refused,
   useBlockView,
+  useBlockViews,
   useFormLocked,
   useHeldRun,
   useHidden,
@@ -94,6 +95,7 @@ import {
   usePresses,
   useSessionFolder,
   useShown,
+  type Asking,
 } from "./following.ts"
 import { FieldSlot, FieldSlots, SectionSlot } from "./fieldSlots.tsx"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
@@ -278,6 +280,11 @@ function showWhenOf(block: Configured): ShowCondition | undefined {
   }
 }
 
+const withValues = (request: ViewRequest, next?: ViewRequest): Asking | undefined =>
+  next?._tag === "RunBlock" && request._tag === "SetValues" && request.parts === undefined
+    ? { ...next, values: request.values }
+    : undefined
+
 export function BlockFrame({
   block: written,
   runbook,
@@ -317,13 +324,15 @@ export function BlockFrame({
     (entering.answered === undefined ||
       (view?.sequence !== undefined && view.sequence >= entering.answered))
   const drawn = instructed ? undefined : shown?.nextRun
-  const read = (request: ViewRequest): ViewRequest =>
+  const read = (request: Asking): Asking =>
     request._tag === "RunBlock" && drawn !== undefined
       ? { ...request, nextRunVersion: drawn.version }
       : request
-  const holdBackSecondClick = (request: ViewRequest) => {
+  const holdBackSecondClick = (request: Asking) => {
     if (request._tag !== "SetValues") ignoreRepeatedClicks()
   }
+  const sayRefused = (lines: Refused, names: ReadonlyArray<string> = Object.keys(lines)) =>
+    setRefused((before) => refusedAfter(before, names, lines))
   const sendValues = (
     target: BlockId,
     values: Entry["values"],
@@ -332,18 +341,14 @@ export function BlockFrame({
     Effect.tap(following.enter(target, values, parts), (entered) =>
       Effect.sync(() => {
         setSaid(entered.said)
-        if (entered.said === undefined)
-          setRefused((before) => refusedAfter(before, namesSent(values, parts), entered.refused))
+        if (entered.said === undefined) sayRefused(entered.refused, namesSent(values, parts))
       }),
     )
   const sayNotSent = (values: Entry["values"], parts?: Entry["parts"]) => {
     const names = namesSent(values, parts)
-    setRefused((before) => refusedAfter(before, names, notSent(names)))
+    sayRefused(notSent(names), names)
   }
-  const sayingAnswer = (
-    target: BlockId,
-    request: ViewRequest,
-  ): Effect.Effect<string | undefined> => {
+  const sayingAnswer = (target: BlockId, request: Asking): Effect.Effect<string | undefined> => {
     if (request._tag === "SetValues")
       return Effect.map(sendValues(target, request.values, request.parts), lineOfEntry)
     holdBackSecondClick(request)
@@ -352,7 +357,7 @@ export function BlockFrame({
       if (_tag === "RunBlock" || _tag === "CancelBlock" || _tag === "ResetBlock") setSaid(undefined)
       // A separate form's Submit starts it, and counts in no step's presses.
       if (_tag === "RunBlock") setRefused(NONE_REFUSED)
-      return Effect.tap(following.act(target, request), (line) =>
+      return Effect.tap(following.act(target, request, sayRefused), (line) =>
         Effect.sync(() => {
           // A stopped run's line may be there before its Cancel is answered.
           if (line !== undefined || _tag !== "CancelBlock") setSaid(line)
@@ -360,7 +365,7 @@ export function BlockFrame({
       )
     })
   }
-  const asking = (request: ViewRequest): Effect.Effect<string | undefined> =>
+  const asking = (request: Asking): Effect.Effect<string | undefined> =>
     block.id === undefined || (instructionMode && !takenInInstructionMode(request))
       ? Effect.succeed(undefined)
       : sayingAnswer(block.id, read(request))
@@ -381,6 +386,8 @@ export function BlockFrame({
     if (sent === undefined) return
     // Both are readied at the press, so it holds back a second click before anything is answered.
     const then = next === undefined ? undefined : readied(next)
+    const one = withValues(request, next)
+    if (then !== undefined && one !== undefined) return void Effect.runFork(asking(one))
     Effect.runFork(
       then === undefined
         ? sent
@@ -1203,9 +1210,11 @@ function Blockers({
 }) {
   const asked = useContext(TrustAskedContext)
   const commands = useContext(WindowCommandsContext)
+  const blockViews = useBlockViews()
   let untrusted = false
   const waiting: Waiting[] = []
   const values: Waiting[] = []
+  const formWaits = new Set<BlockId>()
   const unsubmitted: Array<BlockView["block"]> = []
   for (const blocker of by)
     switch (blocker._tag) {
@@ -1214,13 +1223,16 @@ function Blockers({
         break
       case "WaitingFor": {
         const { block, capability } = blocker
-        if (capability === "values")
-          values.push({
-            key: `${block} ${capability}`,
-            block,
-            reason: <ValuesWaited block={block} onPage={onPage} />,
-          })
-        else waiting.push({ key: `${block} ${capability}`, block, reason: need(capability) })
+        if (capability === "values") {
+          const waited = waitedByForm(blockViews.get(block))
+          if (waited === undefined)
+            values.push({
+              key: `${block} ${capability}`,
+              block,
+              reason: <ValuesWaited block={block} onPage={onPage} />,
+            })
+          else for (const each of waited) formWaits.add(each)
+        } else waiting.push({ key: `${block} ${capability}`, block, reason: need(capability) })
         break
       }
       case "Unsubmitted":
@@ -1263,6 +1275,9 @@ function Blockers({
         throw new Error(`The frame has no words for the blocker ${JSON.stringify(unhandled)}.`)
       }
     }
+  const named = new Set([...waiting.map(({ block }) => block), ...checking])
+  for (const block of formWaits)
+    if (!named.has(block)) waiting.push({ key: `${block} run`, block, reason: need("run") })
   const asksForTrust = untrusted && asked
   const waits = waiting.length > 0 || checking.length > 0
   if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && !waits) return null
@@ -1345,6 +1360,26 @@ function Blockers({
       {strip}
     </>
   )
+}
+
+function waitedByForm(view: BlockView | undefined): ReadonlyArray<BlockId> | undefined {
+  const fields = (ifClass(view, "task") ?? ifClass(view, "form"))?.fields ?? []
+  const waited = new Set<BlockId>()
+  for (const field of fields) {
+    const states = (field.parts ?? []).flatMap(({ key = [], value }) =>
+      [...key, ...value].flatMap((piece) => (piece._tag === "Part" ? [piece.state] : [])),
+    )
+    if (field.error !== undefined || states.some(({ _tag }) => _tag === "Rendering"))
+      return undefined
+    if (field.unresolved.length === 0) continue
+    const parts = states.flatMap((state) => (state._tag === "Waiting" ? [state] : []))
+    const options = field.optionsWaitFor ?? []
+    const shown =
+      new Set(parts.map(({ block: source, key }) => `${source} ${key}`)).size + options.length
+    if (field.unresolved.length > shown) return undefined
+    for (const source of [...parts.map((part) => part.block), ...options]) waited.add(source)
+  }
+  return waited.size === 0 ? undefined : Array.from(waited)
 }
 
 function ValuesWaited({
