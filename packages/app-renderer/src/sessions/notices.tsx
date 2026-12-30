@@ -288,7 +288,7 @@ function focusInView(column: Element, of: NoticeOf): void {
   const line = Math.max(view.top, bar ?? view.top)
   const marks = [
     ...body.querySelectorAll<HTMLElement>(":is(h1, h2, h3, h4, h5, h6), [data-block-index]"),
-  ].filter(isDrawn)
+  ].filter((mark) => isDrawn(mark) && !mark.matches("[data-runbook-page] > [data-block-index]"))
   const inView = marks.find((mark) => {
     const { top } = mark.getBoundingClientRect()
     return top >= line - 1 && top < view.bottom

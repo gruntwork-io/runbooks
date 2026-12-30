@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { History } from "lucide-react"
+import type { ReactNode } from "react"
 import { DocumentView, SessionSummary, SessionView } from "@runbooks/core/protocol"
 import { FollowingContext } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
@@ -100,7 +101,13 @@ function show(
     path = RUNBOOK,
     remote,
     resumed = false,
-  }: { readonly path?: string; readonly remote?: true; readonly resumed?: boolean } = {},
+    body = <div data-block-index={0}>step 0</div>,
+  }: {
+    readonly path?: string
+    readonly remote?: true
+    readonly resumed?: boolean
+    readonly body?: ReactNode
+  } = {},
 ) {
   const store = makeLiveStore()
   store.set(liveOf(shown))
@@ -149,9 +156,7 @@ function show(
                   ))}
               </div>
               <main className="app-main">
-                <div className="runbook-body">
-                  <div data-block-index={0}>step 0</div>
-                </div>
+                <div className="runbook-body">{body}</div>
               </main>
             </div>
           )}
@@ -409,6 +414,30 @@ describe("the keyboard in the notice", () => {
     becomes({})
     await waitFor(() => expect(focused()).toBe("step 0"))
     expect(behind).toEqual([])
+  })
+
+  it("goes to the heading at the line, not to the frame of the whole chapter", async () => {
+    show(
+      { runbookOnDisk: changed(1) },
+      {
+        body: (
+          <div data-runbook-page={0}>
+            <section data-block-index={0} aria-label="Chapter block">
+              <h2>Heading</h2>
+            </section>
+          </div>
+        ),
+      },
+    )
+    const drawnAt = (element: Element, y: number) => {
+      element.getBoundingClientRect = () => DOMRect.fromRect({ y, height: 500 })
+    }
+    drawnAt(screen.getByRole("main"), 0)
+    drawnAt(screen.getByRole("region", { name: "Chapter block" }), 0)
+    drawnAt(screen.getByRole("heading", { name: "Heading" }), 40)
+    button("Dismiss").focus()
+    dismiss()
+    await waitFor(() => expect(focused()).toBe("Heading"))
   })
 
   it("goes to the × when only the button with the focus goes", async () => {
