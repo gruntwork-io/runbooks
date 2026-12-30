@@ -1406,6 +1406,7 @@ describe("a block's frame, as the engine has the block", () => {
     const waiting = partIn(step, "block-blockers")
     const lines = Array.from(waiting?.querySelectorAll("p") ?? [])
     expect(lines.map((line) => line.textContent)).toEqual([
+      ...(status._tag === "Done" ? ["It can't run again yet."] : []),
       "config has changes that aren't submitted. Submit it first, or change it back.",
     ])
     expect(waiting?.querySelector("a")?.getAttribute("href")).toBe("#runbook-block-config")

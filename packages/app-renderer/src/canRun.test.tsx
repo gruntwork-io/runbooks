@@ -24,6 +24,7 @@ const CHECK_SHOWN_AFTER_MS = 300
 interface Drawn {
   readonly button: "on" | "off" | "off, in a hidden block" | "absent"
   readonly line: string | null
+  readonly quiet?: true | undefined
 }
 
 interface Row extends Drawn {
@@ -41,6 +42,19 @@ const BLOCKED = { _tag: "Blocked", by: [WAITS] } as const
 
 const WAITS_LINE = "Waiting for:other to run successfully"
 const CHECKED_LINE = "Waiting for:azure, which is being checked"
+const AGAIN_LINE = "It can't run again yet."
+const UNSUBMITTED_LINE =
+  "config has changes that aren't submitted. Submit it first, or change it back."
+const FAILED = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
+const EXCLUSIVE = { _tag: "Exclusive", block: "migrate", runsAlone: "running" } as const
+const LABELS = { run: "Run", running: "Running" }
+const QUESTION = {
+  origin: "person",
+  subject: "/work/repo",
+  heading: "Local path already exists",
+  message: "Delete it?",
+  choices: [{ key: "use", label: "Use existing", does: "Uses the folder." }],
+}
 
 const READY: Row = { canRun: { _tag: "Ready" }, status: IDLE, button: "on", line: null }
 const NEEDS_INPUT: Row = { canRun: NEEDS, status: NEEDS, button: "on", line: null }
@@ -107,20 +121,78 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
     },
   ],
   [
-    "Blocked on a Done step, its line naming the forms in waitsForSubmit and nothing else",
+    "Blocked on a Done step: every reason, after it says it can't run again",
     "task",
     {
       canRun: { _tag: "Blocked", by: [WAITS, UNSUBMITTED] },
       status: DONE,
-      more: { waitsForSubmit: [UNSUBMITTED] },
       button: "off",
-      line: "config has changes that aren't submitted. Submit it first, or change it back.",
+      line: `${AGAIN_LINE}${UNSUBMITTED_LINE}${WAITS_LINE}`,
+      quiet: true,
     },
   ],
   [
-    "Blocked on a Done step that waits for no form",
+    "Blocked on a Done step by a running block and trust too, which get no line",
     "task",
-    { canRun: BLOCKED, status: DONE, button: "off", line: null },
+    {
+      canRun: { _tag: "Blocked", by: [{ _tag: "Untrusted" }, EXCLUSIVE, WAITS] },
+      status: DONE,
+      button: "off",
+      line: `${AGAIN_LINE}${WAITS_LINE}`,
+      quiet: true,
+    },
+  ],
+  [
+    "Blocked on a Done step by a running block alone",
+    "task",
+    { canRun: { _tag: "Blocked", by: [EXCLUSIVE] }, status: DONE, button: "off", line: null },
+  ],
+  [
+    "Blocked on a Failed step: the strip of a blocked one",
+    "task",
+    { canRun: BLOCKED, status: FAILED, button: "off", line: WAITS_LINE },
+  ],
+  [
+    "Blocked on a Failed step by a running block",
+    "task",
+    {
+      canRun: { _tag: "Blocked", by: [EXCLUSIVE] },
+      status: FAILED,
+      button: "off",
+      line: "Waiting for:migrate to finish: it runs alone",
+    },
+  ],
+  [
+    "Starting on a Done step, with by, which doesn't say it can't run again",
+    "task",
+    {
+      canRun: { _tag: "Starting", checking: ["azure"], by: [EXCLUSIVE, WAITS] },
+      status: DONE,
+      button: "off",
+      line: "Waiting for:migrate to finish: it runs aloneother to run successfullyazure, which is being checked",
+    },
+  ],
+  [
+    "Blocked on a Done step that shows its start-over button and no Run",
+    "task",
+    {
+      canRun: BLOCKED,
+      status: DONE,
+      more: { actions: ["reset"], fields: [], labels: { ...LABELS, reset: "Start over" } },
+      button: "absent",
+      line: null,
+    },
+  ],
+  [
+    "Blocked on a Done step whose question stands where its buttons do",
+    "task",
+    {
+      canRun: BLOCKED,
+      status: DONE,
+      more: { question: QUESTION },
+      button: "absent",
+      line: null,
+    },
   ],
 ]
 
@@ -169,6 +241,7 @@ const drawn = (): Drawn => {
     screen.queryByRole<HTMLButtonElement>("button", { name }) ??
     screen.queryByRole<HTMLButtonElement>("button", { name, hidden: true })
   const hidden = button !== null && button.closest("[hidden]") !== null
+  const strip = screen.queryByTestId("block-blockers")
   return {
     button:
       button === null
@@ -178,7 +251,8 @@ const drawn = (): Drawn => {
           : hidden
             ? "off, in a hidden block"
             : "off",
-    line: screen.queryByTestId("block-blockers")?.textContent ?? null,
+    line: strip?.textContent ?? null,
+    quiet: strip?.hasAttribute("data-quiet") || undefined,
   }
 }
 
@@ -209,5 +283,5 @@ it.each(ROWS)("draws %s, for a %s", async (_, kind, row) => {
   await act(async () => {
     jest.advanceTimersByTime(CHECK_SHOWN_AFTER_MS)
   })
-  expect(drawn()).toEqual({ button: row.button, line: row.line })
+  expect(drawn()).toEqual({ button: row.button, line: row.line, quiet: row.quiet })
 })

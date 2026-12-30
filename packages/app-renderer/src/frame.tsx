@@ -488,7 +488,7 @@ export function BlockFrame({
       <NextRunView
         block={written}
         nextRun={nextRun}
-        status={status}
+        blockers={view === undefined ? [] : waitingLineOf(view)}
         onPage={onPage}
         onOutput={typed}
       />
@@ -1111,7 +1111,10 @@ function TaskWaits({
 }) {
   const checking = checkingOf(view.canRun)
   const slow = useSlow(checking !== undefined)
-  const by = waitingLineOf(view)
+  const quiet = view.status._tag === "Done" && view.canRun._tag === "Blocked" && heldBy.length === 0
+  const by = waitingLineOf(view).filter(
+    ({ _tag }) => !quiet || (_tag !== "Exclusive" && _tag !== "Untrusted"),
+  )
   const added = heldBy
     .filter(
       (signIn) =>
@@ -1123,6 +1126,7 @@ function TaskWaits({
   return (
     <Blockers
       by={[...by, ...added]}
+      quiet={quiet}
       checking={slow ? checking : undefined}
       onPage={onPage}
       cancel={cancel}
@@ -1144,12 +1148,14 @@ function CheckHeard({ checking }: { readonly checking: ReadonlyArray<BlockId> })
 
 function Blockers({
   by,
+  quiet = false,
   checking = [],
   onPage,
   cancel,
 }: {
   readonly checking?: ReadonlyArray<BlockId> | undefined
   readonly by: ReadonlyArray<Blocker>
+  readonly quiet?: boolean
   readonly onPage: ReadonlySet<string>
   readonly cancel?: Cancel | undefined
 }) {
@@ -1219,9 +1225,10 @@ function Blockers({
   const waits = waiting.length > 0 || checking.length > 0
   if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && !waits) return null
   const strip = (
-    <div className="block-blockers" data-testid="block-blockers">
+    <div className="block-blockers" data-testid="block-blockers" data-quiet={quiet || undefined}>
       <AlertTriangle aria-hidden="true" />
       <div>
+        {quiet ? <p>{"It can't run again yet."}</p> : null}
         {asksForTrust ? (
           <p>
             {"Nothing runs until you trust this runbook. "}
@@ -1874,6 +1881,13 @@ function TaskView({
 }) {
   const read = useNextFiles(view?.block, nextFiles)
   const offer = updateOffer(nextFiles, read, hasEnded(view))
+  const buttons =
+    view === undefined || view.question !== undefined
+      ? []
+      : buttonsFor(view, row, { run, reset: view.labels?.reset }).flatMap((button) =>
+          runButtonFor(button, offer),
+        )
+  const runDrawn = buttons.some(({ request }) => request._tag === "RunBlock")
   return (
     <>
       <NextFilesView
@@ -1892,14 +1906,9 @@ function TaskView({
         shown={read}
         act={act}
       />
-      {blockers}
+      {hasEnded(view) && !runDrawn ? null : blockers}
       {view === undefined ? null : view.question === undefined ? (
-        <Actions
-          buttons={buttonsFor(view, row, { run, reset: view.labels?.reset }).flatMap((button) =>
-            runButtonFor(button, offer),
-          )}
-          act={act}
-        />
+        <Actions buttons={buttons} act={act} />
       ) : (
         <BlockQuestion
           key={`${view.question.origin} ${view.question.subject}`}

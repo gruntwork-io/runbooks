@@ -36,11 +36,8 @@ export function canRunOf(shown: Shown | undefined): CanRun | undefined {
 
 export function waitingLineOf(view: BlockView): ReadonlyArray<Blocker> {
   switch (view.class) {
-    case "task": {
-      const by = blockersOfCanRun(view.canRun)
-      const ran = view.status._tag === "Done" || view.status._tag === "Failed"
-      return ran && by.length > 0 ? (view.waitsForSubmit ?? []) : by
-    }
+    case "task":
+      return blockersOfCanRun(view.canRun)
     case "form":
       return view.canRun === undefined
         ? blockersOfStatus(view.status)

@@ -276,6 +276,34 @@ describe("a task's next run, in its frame", () => {
     ])
   })
 
+  it("names the form that holds an empty field of a step that can't run again", () => {
+    drawn(
+      following(
+        [
+          view(
+            "deploy",
+            { _tag: "Done", outcome: "success" },
+            {
+              canRun: {
+                _tag: "Blocked",
+                by: [{ _tag: "EmptyInput", block: "config", input: "Region" }],
+              },
+            },
+          ),
+        ],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [{ name: "REGION", parts: [reference(input("Region"), { _tag: "Waiting" })] }],
+          }),
+        ],
+      ),
+      placed({ id: "deploy", props: { command: "deploy" } }),
+      placed({ id: "config", class: "form" }),
+    )
+    expect(variablesIn("deploy")).toEqual([["REGION", "Region waits for a value in config"]])
+  })
+
   it("says a value with nothing there is missing, one too much to show is not shown, and a variable too large for a process, which no run gets", () => {
     drawn(
       following(
