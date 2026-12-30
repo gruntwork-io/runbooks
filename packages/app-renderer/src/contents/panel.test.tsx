@@ -1041,6 +1041,25 @@ describe("over the page", () => {
     expect(active().id).toBe("runbook-block-first")
   })
 
+  it("closes as an embedded page takes the focus", async () => {
+    await roomless(ROOMLESS[0]!)
+    await commandB()
+    const page = globalThis.document.createElement("webview")
+    screen.getByRole("main").append(page)
+    // The embedded page raises no focusin here, and jsdom's focus() would.
+    Object.defineProperty(globalThis.document, "activeElement", {
+      configurable: true,
+      get: () => page,
+    })
+    try {
+      act(() => void fireEvent.blur(window))
+    } finally {
+      Reflect.deleteProperty(globalThis.document, "activeElement")
+    }
+    expect(panel()).toBeNull()
+    expect(active()).toBe(globalThis.document.body)
+  })
+
   it("stands beside the page once there is room and it is wanted, with the focus on its row", async () => {
     const { user, changes } = await roomless(ROOMLESS[1]!)
     await user.click(count())
