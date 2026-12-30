@@ -1,5 +1,6 @@
 import { cutText } from "../cut-text.ts"
 
+/** Marking, redaction, the shell-word check, the repo scan and `InvisibleCharacter` start here. */
 export const INVISIBLE_CLASS = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800`
 
 /** Every RGI ZWJ or tag sequence has its first joiner or tag character by its fourth code point. */
@@ -116,11 +117,13 @@ const RESET = `${ESCAPE}[0m`
 interface Colours {
   readonly text: string | undefined
   readonly background: string | undefined
+  /** A bit for each row of STYLES that is on. */
   readonly styles: number
 }
 
 const PLAIN: Colours = { text: undefined, background: undefined, styles: 0 }
 
+/** The codes that turn a style on, after the code that turns them off. */
 const STYLES: ReadonlyArray<readonly [off: number, on: ReadonlyArray<number>]> = [
   [10, [11, 12, 13, 14, 15, 16, 17, 18, 19]],
   [22, [1, 2]],
