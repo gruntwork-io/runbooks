@@ -15,7 +15,6 @@ import {
   type AgentAction,
   type AgentListenerView,
   type CliState,
-  type EngineClient,
   shellQuote,
 } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
@@ -23,12 +22,12 @@ import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import { StepButton } from "@runbooks/ui/step-button"
 import { catchUnlessInterrupted } from "../defect.ts"
+import { ignoreHeldKey } from "../heldKey.ts"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { CopyButton } from "../files/copy.tsx"
 import type { CommandSource } from "../palette/commands.ts"
 import type { Store } from "../store.ts"
 import { INSTALL_CLI_LABEL } from "../system/commands.ts"
-import { useCliInstall } from "../system/welcomeWays.tsx"
 import type { AgentAccessControl, AgentAccessView } from "./control.ts"
 
 export const agentAccessCommands =
@@ -252,7 +251,7 @@ function AgentAccessDialog({ view, control }: Shown) {
           <p className="wrap-anywhere text-destructive">{view.said}</p>
         )}
         {view.settings?.agentAccess === true ? (
-          <Reached listener={view.listener} engine={control.engine} />
+          <Reached listener={view.listener} control={control} />
         ) : null}
       </div>
     </AppModal>
@@ -261,10 +260,10 @@ function AgentAccessDialog({ view, control }: Shown) {
 
 function Reached({
   listener,
-  engine,
+  control,
 }: {
   readonly listener: AgentListenerView | undefined
-  readonly engine: EngineClient
+  readonly control: AgentAccessControl
 }) {
   if (listener === undefined) return null
   switch (listener._tag) {
@@ -277,7 +276,7 @@ function Reached({
         </p>
       )
     case "Listening":
-      return <Connect url={listener.url} headersFile={listener.headersFile} engine={engine} />
+      return <Connect url={listener.url} headersFile={listener.headersFile} control={control} />
     default: {
       const unhandled: never = listener
       throw new Error(`The window has no view for ${JSON.stringify(unhandled)}.`)
@@ -305,39 +304,47 @@ function CopyBox({
 }
 
 function useCliNeed(
-  engine: EngineClient,
+  control: AgentAccessControl,
   button: RefObject<HTMLButtonElement | null>,
   next: RefObject<HTMLDivElement | null>,
 ) {
   const [state, setState] = useState<CliState | undefined>(undefined)
   const [round, setRound] = useState(0)
-  const askAgain = () => setRound((last) => last + 1)
+  const cli = useSyncExternalStore(control.view.subscribe, () => control.view.get().cli)
   useEffect(() => {
     const fiber = Effect.runFork(
-      engine.GetCliState().pipe(
+      control.engine.GetCliState().pipe(
         catchUnlessInterrupted(() => Effect.succeed<CliState>("unknown")),
         Effect.flatMap((answer) =>
           Effect.sync(() => {
-            if (answer !== "notInstalled" && document.activeElement === button.current)
-              next.current?.querySelector("button")?.focus()
+            if (answer !== "notInstalled") {
+              control.forgetInstallReason()
+              if (document.activeElement === button.current)
+                next.current?.querySelector("button")?.focus()
+            }
             setState(answer)
           }),
         ),
       ),
     )
     return () => fiber.interruptUnsafe()
-  }, [engine, round, button, next])
+  }, [control, round, cli.ended, button, next])
   useEffect(() => {
     const again = () => setRound((last) => last + 1)
     window.addEventListener("focus", again)
     return () => window.removeEventListener("focus", again)
   }, [])
-  return { state, cli: useCliInstall(engine, askAgain) }
+  const install = () => {
+    ignoreHeldKey()
+    control.install()
+  }
+  return { state, cli, install }
 }
 
 function CliNeed({
   state,
-  cli: { installing, said, install },
+  cli: { installing, said },
+  install,
   button,
 }: ReturnType<typeof useCliNeed> & { readonly button: Ref<HTMLButtonElement> }) {
   switch (state) {
@@ -386,15 +393,15 @@ function CliNeed({
 function Connect({
   url,
   headersFile,
-  engine,
+  control,
 }: {
   readonly url: string
   readonly headersFile: string
-  readonly engine: EngineClient
+  readonly control: AgentAccessControl
 }) {
   const install = useRef<HTMLButtonElement>(null)
   const command = useRef<HTMLDivElement>(null)
-  const need = useCliNeed(engine, install, command)
+  const need = useCliNeed(control, install, command)
   const helper = `cat ${shellQuote(headersFile)}`
   const mcpJson = JSON.stringify(
     { mcpServers: { runbooks: { type: "http", url, headersHelper: helper } } },

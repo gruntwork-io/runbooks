@@ -1,27 +1,13 @@
 import { Effect } from "effect"
-import type { RpcClientError } from "effect/rpc"
 import { FolderOpen, Globe, Loader2, Terminal } from "lucide-react"
 import { type ReactNode, useState } from "react"
-import type { AppCommand, CliInstallError, EngineClient, Forbidden } from "@runbooks/core/protocol"
+import type { AppCommand, EngineClient } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
 import { shortcutOf } from "../palette/shortcut.ts"
+import { installCli, NOT_INSTALLING } from "./installCli.ts"
 
 const NOT_SENT = failureLines(", so nothing was asked of Runbooks")
-const NOT_INSTALLED = failureLines(", so nothing was installed")
-
-const notInstalled = (
-  error: CliInstallError | Forbidden | RpcClientError.RpcClientError,
-): string => {
-  switch (error._tag) {
-    case "CliInstallError":
-      return error.message
-    case "Forbidden":
-      return NOT_INSTALLED.refused(error.command)
-    case "RpcClientError":
-      return NOT_INSTALLED.unanswered(error)
-  }
-}
 
 function WayButton({
   onClick,
@@ -124,27 +110,13 @@ export function OpenFromUrlWay({
   )
 }
 
-export function useCliInstall(engine: EngineClient, settled?: () => void) {
-  const [installing, setInstalling] = useState(false)
-  const [said, setSaid] = useState<string | undefined>(undefined)
+export function useCliInstall(engine: EngineClient) {
+  const [state, setState] = useState(NOT_INSTALLING)
   const install = () => {
     ignoreHeldKey()
-    setSaid(undefined)
-    setInstalling(true)
-    Effect.runFork(
-      engine.InstallCli().pipe(
-        Effect.catch((error) => Effect.sync(() => setSaid(notInstalled(error)))),
-        catchUnlessInterrupted((cause) => Effect.sync(() => setSaid(NOT_INSTALLED.failed(cause)))),
-        Effect.ensuring(
-          Effect.sync(() => {
-            setInstalling(false)
-            settled?.()
-          }),
-        ),
-      ),
-    )
+    installCli(engine, setState)
   }
-  return { installing, said, install }
+  return { ...state, install }
 }
 
 type CliInstall = ReturnType<typeof useCliInstall>

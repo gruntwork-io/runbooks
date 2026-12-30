@@ -10,6 +10,7 @@ import type {
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import { followSettings } from "../settings.ts"
 import { makeStore, type Store } from "../store.ts"
+import { type CliInstallState, installCli, NOT_INSTALLING } from "../system/installCli.ts"
 
 type AccessSettings = Pick<Settings, "agentAccess" | "confirmAgentRuns">
 
@@ -22,6 +23,7 @@ export interface AgentAccessView {
   readonly open: boolean
   readonly changing: boolean
   readonly said: string | undefined
+  readonly cli: CliInstallState & { readonly ended: number }
 }
 
 export interface AgentAccessControl {
@@ -30,6 +32,8 @@ export interface AgentAccessControl {
   readonly open: () => void
   readonly close: () => void
   readonly change: (change: AccessChange) => void
+  readonly install: () => void
+  readonly forgetInstallReason: () => void
   readonly start: () => () => void
 }
 
@@ -66,6 +70,7 @@ export function agentAccessOf(engine: EngineClient): AgentAccessControl {
     open: false,
     changing: false,
     said: undefined,
+    cli: { ...NOT_INSTALLING, ended: 0 },
   })
   const update = (change: Partial<AgentAccessView>) => view.set({ ...view.get(), ...change })
   return {
@@ -73,6 +78,17 @@ export function agentAccessOf(engine: EngineClient): AgentAccessControl {
     view,
     open: () => update({ open: true }),
     close: () => update({ open: false }),
+    install: () => {
+      if (view.get().cli.installing) return
+      installCli(engine, (state) => {
+        const ended = view.get().cli.ended + (state.installing ? 0 : 1)
+        update({ cli: { ...state, ended } })
+      })
+    },
+    forgetInstallReason: () => {
+      const { cli } = view.get()
+      if (cli.said !== undefined) update({ cli: { ...cli, said: undefined } })
+    },
     change: (change) => {
       update({ changing: true, said: undefined })
       Effect.runFork(

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Effect, Exit, Schema, Scope } from "effect"
+import { Deferred, Effect, Exit, Schema, Scope } from "effect"
 import { AGENT_ACTIONS, AgentAction } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
@@ -321,6 +321,96 @@ describe("the AI Agent Access dialog", () => {
       expect(reason.textContent).toBe("A different 'runbooks' command is there")
       expect(button()?.nextElementSibling).toBe(reason)
     })
+
+    const REASON = "A different 'runbooks' command is there"
+    const failure = () => fails({ _tag: "CliInstallError", message: REASON })
+    const heldInstall = () => {
+      const held = Deferred.makeUnsafe<unknown>()
+      return {
+        install: () => Effect.runPromise(Deferred.await(held)),
+        end: (answer: unknown) =>
+          act(async () => {
+            Effect.runSync(Deferred.succeed(held, answer))
+            await Bun.sleep(10)
+          }),
+      }
+    }
+    const closed = (control: ReturnType<typeof agentAccessOf>) => {
+      act(() => control.close())
+      expect(screen.queryByRole("dialog")).toBeNull()
+    }
+    const opened = (control: ReturnType<typeof agentAccessOf>) =>
+      act(async () => {
+        control.open()
+        await Bun.sleep(10)
+      })
+    const alert = () => within(dialog()).queryByRole("alert")
+
+    it("keeps an install under way through a closing and an opening, and asks again as it ends", async () => {
+      let state = "notInstalled"
+      const held = heldInstall()
+      const { main, control } = await asked(() => state, held.install)
+      await press()
+      closed(control)
+      await opened(control)
+      expect(sent(main, "GetCliState")).toHaveLength(2)
+      await focusWindow()
+      expect(button()?.getAttribute("aria-disabled")).toBe("true")
+      expect(button()?.querySelector(".animate-spin")).not.toBeNull()
+      await press()
+      act(() => control.install())
+      expect(sent(main, "InstallCli")).toHaveLength(1)
+
+      state = "installed"
+      await held.end(null)
+      await waitFor(() => expectCommandAlone())
+      expect(sent(main, "GetCliState")).toHaveLength(4)
+    })
+
+    it("says why an install failed while the dialog was closed, at the next opening", async () => {
+      const held = heldInstall()
+      const { main, control } = await asked(() => "notInstalled", held.install)
+      await press()
+      closed(control)
+      await held.end(failure())
+      expect(sent(main, "GetCliState")).toHaveLength(1)
+      await opened(control)
+      expect(alert()?.textContent).toBe(REASON)
+      expect(button()?.nextElementSibling).toBe(alert())
+      expect(button()?.getAttribute("aria-disabled")).toBeNull()
+    })
+
+    it("takes away an install's reason as a new install starts", async () => {
+      const held = heldInstall()
+      let installs = 0
+      await asked(
+        () => "notInstalled",
+        () => (++installs > 1 ? held.install() : failure()),
+      )
+      await press()
+      expect(alert()?.textContent).toBe(REASON)
+      await press()
+      expect(button()?.querySelector(".animate-spin")).not.toBeNull()
+      expect(alert()).toBeNull()
+    })
+
+    it.each(["installed", "unknown"])(
+      "forgets an install's reason once the command's state is %s",
+      async (answer) => {
+        let state = "notInstalled"
+        const { control } = await asked(() => state, failure)
+        await press()
+        expect(alert()?.textContent).toBe(REASON)
+        closed(control)
+        state = answer
+        await opened(control)
+        closed(control)
+        state = "notInstalled"
+        await opened(control)
+        expect(button()).not.toBeNull()
+        expect(alert()).toBeNull()
+      },
+    )
 
     it("asks again when the window gets the focus, leaving the focus where it is", async () => {
       let state = "notInstalled"
