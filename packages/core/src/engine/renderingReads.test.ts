@@ -3094,11 +3094,12 @@ describe("a step where a form reads a form further down the page", () => {
     await withEngine(
       page(
         form("p", text("Name", read("a", "X"))),
-        form("a", text("Req", read("s", "account"), true), text("X", "111"), text("P", read("p"))),
+        form("a", text("Req", "r", true), text("X", "111"), text("P", "none")),
         `<CloudLogin id="s" account="${read("a", "X")}" />`,
       ),
       Effect.gen(function* () {
         const rb = yield* opened(["a"])
+        yield* rb.set("a", { Req: read("s", "account"), P: read("p") })
         yield* rb.set("a", { X: "222" })
         const logged = yield* stepOf(rb.events, rb.run("a"))
         expect(

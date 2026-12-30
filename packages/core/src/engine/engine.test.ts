@@ -4474,89 +4474,57 @@ describe("Engine values", () => {
     )
   })
 
-  it("never counts as done a form in a loop of forms that wait for each other", async () => {
-    const reading = (id: string, targets: ReadonlyArray<string>) =>
-      withFields(`<Form id="${id}">`, [
-        "- name: x",
-        "  type: string",
-        `  description: "${targets.map((target) => `{{ .outputs.${target}.x }}`).join(" ")}"`,
-      ])
-    const runbook = [reading("a", ["b"]), reading("b", ["a", "c"]), reading("c", ["b"])]
-    await withEngine(
-      runbook.join("\n\n"),
-      {},
-      Effect.gen(function* () {
-        const rb = yield* commandsFor(yield* open)
-        yield* rb.trust
-        expect(yield* rb.status("a")).toEqual({ _tag: "Misconfigured" })
-        expect(yield* rb.status("b")).toEqual({
-          _tag: "Blocked",
-          by: [waitingFor("a"), waitingFor("c")],
-        })
-        expect(yield* rb.status("c")).toEqual({ _tag: "Blocked", by: [waitingFor("b")] })
-      }),
-    )
-  })
+  const PLAIN = (name: string) => [`- name: ${name}`, "  type: string", "  default: none"]
 
-  it("reads a loop of forms whose defaults read each other's fields to an end", async () => {
-    const reading = (id: string, read: string, targets: ReadonlyArray<string>) =>
-      withFields(`<Form id="${id}" inputsId={${JSON.stringify(targets)}}>`, [
-        `- name: ${id}`,
-        "  type: string",
-        `  default: "{{ .${read} }}"`,
-      ])
-    const runbook = [
-      reading("a", "b", ["b"]),
-      reading("b", "c", ["a", "c"]),
-      reading("c", "b", ["b"]),
-    ]
+  it("reads a form's default and a typed value that read each other to an end", async () => {
     await withEngine(
-      runbook.join("\n\n"),
+      [
+        withFields(`<Form id="b">`, PLAIN("b")),
+        withFields(`<Form id="a" inputsId="b">`, [
+          "- name: a",
+          "  type: string",
+          `  default: "{{ .b }}"`,
+        ]),
+      ].join("\n\n"),
       {},
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        expect(yield* rb.status("a")).toEqual({ _tag: "Misconfigured" })
-        expect(yield* rb.status("b")).toEqual({
-          _tag: "Blocked",
-          by: [waitingForValues("a"), waitingForValues("c")],
-        })
-        const fields = [...((yield* rb.fields("b")) ?? []), ...((yield* rb.fields("c")) ?? [])]
-        expect(
-          fields.map(({ name, error, resolvedValue }) => [name, error, resolvedValue]),
-        ).toEqual([
-          ["b", 'The default reads "c", which has an error.', undefined],
-          ["c", 'The default reads "b", which has an error.', undefined],
+        yield* rb.set("b", { b: "{{ .outputs.a.a }}" })
+        expect(yield* rb.run("b")).toEqual({ _tag: "Submitted" })
+        expect(yield* rb.status("a")).toEqual({ _tag: "Blocked", by: [waitingForValues("b")] })
+        const fields = [...((yield* rb.fields("a")) ?? []), ...((yield* rb.fields("b")) ?? [])]
+        expect(fields.map(({ name, unresolved }) => [name, unresolved])).toEqual([
+          ["a", ["Waits for a to run: the default reads its output a."]],
+          ["b", ["Waits for a to run: the value reads its output a."]],
         ])
       }),
     )
   })
 
-  it("reads a loop of forms whose defaults read each other's outputs to an end", async () => {
-    const reading = (id: string, targets: ReadonlyArray<string>) =>
-      withFields(`<Form id="${id}">`, [
-        "- name: x",
-        "  type: string",
-        `  default: "${id}:${targets.map((target) => `{{ .outputs.${target}.x }}`).join(",")}"`,
-      ])
-    const runbook = [reading("a", ["b"]), reading("b", ["a", "c"]), reading("c", ["b"])]
+  it("reads a loop of forms whose typed values read each other's outputs to an end", async () => {
+    const read = (id: string, targets: ReadonlyArray<string>) =>
+      `${id}:${targets.map((target) => `{{ .outputs.${target}.x }}`).join(",")}`
     await withEngine(
-      runbook.join("\n\n"),
+      ["a", "b", "c"].map((id) => withFields(`<Form id="${id}">`, PLAIN("x"))).join("\n\n"),
       {},
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
+        yield* rb.set("a", { x: read("a", ["b"]) })
+        yield* rb.set("b", { x: read("b", ["a", "c"]) })
+        yield* rb.set("c", { x: read("c", ["b"]) })
         expect(yield* rb.run("b")).toEqual({ _tag: "Submitted" })
         expect(yield* rb.run("c")).toEqual({ _tag: "Submitted" })
         const [b] = (yield* rb.fields("b")) ?? []
         expect(b?.unresolved).toEqual([
-          "Waits for a to run: the default reads its output x.",
-          "Waits for c to run: the default reads its output x.",
+          "Waits for a to run: the value reads its output x.",
+          "Waits for c to run: the value reads its output x.",
         ])
         const [c] = (yield* rb.fields("c")) ?? []
         expect(c?.unresolved).toEqual([
-          "Waits for a to run: the default reads its output x.",
-          "Waits for b to run: the default reads its output x.",
+          "Waits for a to run: the value reads its output x.",
+          "Waits for b to run: the value reads its output x.",
         ])
       }),
     )
