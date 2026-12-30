@@ -6275,6 +6275,7 @@ describe("a double click on what a step offers", () => {
     fields: Record<string, unknown>,
     on = false,
     drawnBy: ComponentProps<typeof ViewsContext>["value"] = {},
+    role = "button",
   ) => {
     const live = makeLiveStore()
     live.set({
@@ -6295,8 +6296,9 @@ describe("a double click on what a step offers", () => {
         </ViewsContext>
       </FollowingContext>,
     )
-    await userEvent.click(screen.getByRole("button", { name }))
-    const arrives = secondClickArrives()
+    const pressed = screen.getByRole(role, { name })
+    await userEvent.click(pressed)
+    const arrives = secondClickArrives(pressed.isConnected ? pressed : undefined)
     cleanup()
     return arrives
   }
@@ -6335,14 +6337,16 @@ describe("a double click on what a step offers", () => {
   })
 
   it("still counts after a value changed in a form's own field", async () => {
-    const regions = {
+    const source = {
       ...REGION,
-      name: "regions",
-      type: "list",
-      value: { _tag: "Shown", value: ["a"] },
+      name: "source",
+      type: "enum",
+      options: ["clone", "local"],
+      tabs: { icons: {} },
+      value: { _tag: "Shown", value: "clone" },
     }
-    const form = { class: "form", actions: ["setValues"], fields: [regions] }
-    expect(await press("Remove a", { _tag: "Idle" }, form)).toBe(true)
+    const form = { class: "form", actions: ["setValues"], fields: [source] }
+    expect(await press("local", { _tag: "Idle" }, form, false, {}, "tab")).toBe(true)
   })
 })
 
