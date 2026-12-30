@@ -9,30 +9,31 @@ import { CHECKED_TEST_SUPPORT } from "../checked-test-support.ts"
 
 const REPO = path.resolve(import.meta.dirname, "../..")
 const LIMIT = 300
+const MARGIN = 10
 
-const LONGER = [
-  "packages/app-renderer/src/authView.tsx StateView",
-  "packages/app-renderer/src/frame.tsx BlockFrame",
-  "packages/app-renderer/src/logs/logView.tsx RunLog",
-  "packages/app-renderer/src/plan/viewPlan.tsx ViewPlan",
-  "packages/app-renderer/src/returning.ts useReturning",
-  "packages/app-renderer/src/sessions/sessionMenu.tsx SessionMenu",
-  "packages/app-renderer/src/suggestInput.tsx SuggestInput",
-  "packages/core/src/credential/plugin.ts openPluginProvider",
-  "packages/core/src/credential/plugin.ts openPluginProvider > Effect.gen",
-  "packages/core/src/domain/git/gitCliClient.ts makeGitClient",
-  "packages/core/src/domain/gitAuth/provider.ts makeGitProvider",
-  "packages/core/src/domain/gitAuth/provider.ts makeGitProvider > (inline)",
-  "packages/core/src/domain/gitAuth/provider.ts makeGitProvider > (inline) > Effect.gen",
-  "packages/core/src/engine/credentials.ts makeCredentials",
-  "packages/core/src/engine/engine.ts Engine > layer",
-  "packages/core/src/engine/engine.ts Engine > layer > Effect.gen",
-  "packages/core/src/engine/saving.ts makeSaving",
-  "packages/core/src/engine/session.ts openSession",
-  "packages/core/src/engine/sessionStore.ts make",
-  "packages/platform-node/src/layers/NodePluginProcess.ts start",
-  "packages/platform-node/src/layers/NodePluginProcess.ts start > Effect.gen",
-]
+const LONGER: Readonly<Record<string, number>> = {
+  "packages/app-renderer/src/authView.tsx StateView": 407,
+  "packages/app-renderer/src/frame.tsx BlockFrame": 476,
+  "packages/app-renderer/src/logs/logView.tsx RunLog": 342,
+  "packages/app-renderer/src/plan/viewPlan.tsx ViewPlan": 324,
+  "packages/app-renderer/src/returning.ts useReturning": 310,
+  "packages/app-renderer/src/sessions/sessionMenu.tsx SessionMenu": 320,
+  "packages/app-renderer/src/suggestInput.tsx SuggestInput": 306,
+  "packages/core/src/credential/plugin.ts openPluginProvider": 450,
+  "packages/core/src/credential/plugin.ts openPluginProvider > Effect.gen": 446,
+  "packages/core/src/domain/git/gitCliClient.ts makeGitClient": 437,
+  "packages/core/src/domain/gitAuth/provider.ts makeGitProvider": 655,
+  "packages/core/src/domain/gitAuth/provider.ts makeGitProvider > (inline)": 654,
+  "packages/core/src/domain/gitAuth/provider.ts makeGitProvider > (inline) > Effect.gen": 653,
+  "packages/core/src/engine/credentials.ts makeCredentials": 2803,
+  "packages/core/src/engine/engine.ts Engine > layer": 1349,
+  "packages/core/src/engine/engine.ts Engine > layer > Effect.gen": 1334,
+  "packages/core/src/engine/saving.ts makeSaving": 349,
+  "packages/core/src/engine/session.ts openSession": 1971,
+  "packages/core/src/engine/sessionStore.ts make": 371,
+  "packages/platform-node/src/layers/NodePluginProcess.ts start": 408,
+  "packages/platform-node/src/layers/NodePluginProcess.ts start > Effect.gen": 399,
+}
 
 interface Found {
   readonly file: string
@@ -132,10 +133,10 @@ function functionsIn(file: string, source: string): ReadonlyArray<Found> {
 
 function problemsOf(
   functions: ReadonlyArray<Found>,
-  entries: ReadonlyArray<string>,
+  numbers: ReadonlyArray<readonly [entry: string, lines: number]>,
 ): ReadonlyArray<string> {
   const entryOf = ({ file, name }: Found) => `${file} ${name}`
-  const listed = new Set(entries)
+  const listed = new Set(numbers.map(([entry]) => entry))
   const named = Arr.groupBy(functions, entryOf)
   const takeOut = (entry: string, why: string) =>
     `${entry}: ${why}: take the entry out of the list and lower its ceiling.`
@@ -146,20 +147,21 @@ function problemsOf(
         ({ file, line, name, length }) =>
           `${file}:${line}: ${name} is ${length} lines, over the limit of ${LIMIT}: split it. The list of longer functions takes no new entry.`,
       ),
-    ...[...listed].flatMap((entry) => {
+    ...numbers.flatMap(([entry, lines]) => {
       const sharing = named[entry] ?? []
       const [first] = sharing
       if (first !== undefined && sharing.length > 1)
         return [
           `${first.file}: ${sharing.length} functions go by ${first.name}, which is listed as over the limit of ${LIMIT}: ${sharing.map(({ line, length }) => `line ${line} (${length} lines)`).join(", ")}. The entry can't tell them apart: give each a name of its own.`,
         ]
-      return first !== undefined && first.length > LIMIT
-        ? []
-        : [takeOut(entry, `no function of this name is over ${LIMIT} lines`)]
+      if (first === undefined || first.length <= LIMIT)
+        return [takeOut(entry, `no function of this name is over ${LIMIT} lines`)]
+      const is = `${first.file}:${first.line}: ${first.name} is ${first.length} lines`
+      if (first.length > lines) return [`${is}, over its number of ${lines}: split it.`]
+      if (first.length < lines - MARGIN)
+        return [`${is}, under its number of ${lines}: write ${first.length} as its number.`]
+      return []
     }),
-    ...entries
-      .filter((entry, index) => entries.indexOf(entry) !== index)
-      .map((entry) => takeOut(entry, "listed twice")),
   ]
 }
 
@@ -173,6 +175,6 @@ describe("a function's length", () => {
     const functions = files.flatMap((file) =>
       functionsIn(file, readFileSync(path.join(REPO, file), "utf8")),
     )
-    expect(problemsOf(functions, shrinkOnly(LONGER, 21))).toEqual([])
+    expect(problemsOf(functions, shrinkOnly(Object.entries(LONGER), 21))).toEqual([])
   })
 })
