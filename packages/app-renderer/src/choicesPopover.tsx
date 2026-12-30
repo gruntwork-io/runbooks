@@ -10,8 +10,9 @@ export function ChoicesContent({ className, ...props }: ComponentProps<typeof Po
       align="start"
       style={height === undefined ? {} : { height }}
       onInput={({ currentTarget: list }) => {
-        if (height === undefined && list.dataset["side"] === "top")
-          setHeight(list.getBoundingClientRect().height)
+        const box = list.getBoundingClientRect()
+        if (height === undefined && list.dataset["side"] === "top" && box.top >= 0)
+          setHeight(box.height)
       }}
       onCloseAutoFocus={() => setHeight(undefined)}
       className={cn(

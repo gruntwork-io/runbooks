@@ -1392,18 +1392,19 @@ describe("the common auth view", () => {
     )
 
     it.each([
-      ["picker", "top", "250px"],
-      ["choices", "top", "250px"],
-      ["picker", "bottom", ""],
+      ["picker", "top", 0, "250px"],
+      ["choices", "top", 0, "250px"],
+      ["picker", "bottom", 0, ""],
+      ["picker", "top", -40, ""],
     ] as const)(
-      "%s open on the %s holds its height at %p while one types, until it closes",
-      async (kind, side, held) => {
+      "%s open on the %s with its top at %p holds its height at %p while one types, until it closes",
+      async (kind, side, top, held) => {
         const user = userEvent.setup()
         const { field } = opened(kind)
         await user.click(field)
         const open = screen.getByRole("dialog")
         open.dataset["side"] = side
-        open.getBoundingClientRect = () => new DOMRect(0, 0, 400, 250)
+        open.getBoundingClientRect = () => new DOMRect(0, top, 400, 250)
         await user.type(searching(), "s")
         expect(open.style.height).toBe(held)
         await user.keyboard("{Escape}")
