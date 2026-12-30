@@ -23,6 +23,7 @@ const { act, cleanup, fireEvent, render, renderHook, screen } =
   await import("@testing-library/react")
 const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { useSteadyShown, useStopTiming } = await import("./runTiming.ts")
+const { followStepFocus } = await import("./stepFocus.ts")
 
 beforeEach(() => jest.useFakeTimers())
 afterEach(() => {
@@ -754,8 +755,9 @@ describe("Stop in the page", () => {
     return drawn
   }
 
-  it("sends nothing from an ended Stop, which keeps the focus", () => {
+  it("sends nothing from an ended Stop, which keeps the focus until the row takes it", async () => {
     const { show, sent } = started()
+    const unfollow = followStepFocus(document)
     wait(500)
     const stop = button("Stop")
     act(() => stop.focus())
@@ -766,10 +768,13 @@ describe("Stop in the page", () => {
     expect(sent).toEqual([])
     expect(document.activeElement).toBe(stop)
     wait(200)
-    expect(document.activeElement).toBe(document.body)
+    await act(async () => {})
+    const buttonRow = screen.getByRole("group", { name: "deploy" })
+    expect(document.activeElement).toBe(buttonRow)
     wait(1_000)
     expect(stateOf(button("Reset"))).toBe("on")
-    expect(document.activeElement).toBe(document.body)
+    expect(document.activeElement).toBe(buttonRow)
+    unfollow()
   })
 
   it("sends a press on an unseen Stop", () => {

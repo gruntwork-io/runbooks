@@ -2859,9 +2859,14 @@ describe("a block's frame, as the engine has the block", () => {
   })
 })
 
-const button = (label: string, look: Parameters<typeof buttonVariants>[0]) =>
+const button = (label: string, look: Parameters<typeof buttonVariants>[0], runs = false) =>
   renderToStaticMarkup(
-    <button data-slot="button" className={cn(buttonVariants(look))} type="button">
+    <button
+      data-slot="button"
+      className={cn(buttonVariants(look))}
+      data-run={runs || undefined}
+      type="button"
+    >
       {label}
     </button>,
   )
@@ -3118,7 +3123,7 @@ describe("a task's default view", () => {
     const shown = (status: Record<string, unknown>, actions: string[], labels = probing) =>
       page(followingViews(view("tools", status, { actions, labels })), probes)
     const ready = shown({ _tag: "Idle" }, ["run"])
-    expect(ready).toContain(button("Probe", OUTLINE))
+    expect(ready).toContain(button("Probe", OUTLINE, true))
     expect(ready).not.toContain(">Run<")
     const running = shown({ _tag: "Running" }, ["cancel", "reset"])
     expect(running).toContain('<p data-testid="block-status">Probing…</p>')
@@ -3145,19 +3150,19 @@ describe("a task's default view", () => {
       { _tag: "Done", outcome: "warning" },
       failed,
     ])
-      expect(shown(ended)).toContain(button("Probe again", OUTLINE))
+      expect(shown(ended)).toContain(button("Probe again", OUTLINE, true))
     for (const before of [{ _tag: "Idle" }, { _tag: "NeedsInput", fields: ["region"] }])
-      expect(shown(before)).toContain(button("Probe", OUTLINE))
+      expect(shown(before)).toContain(button("Probe", OUTLINE, true))
     const { again: _, ...twoWords } = words
     expect(shown({ _tag: "Done", outcome: "success" }, twoWords)).toContain(
-      button("Probe", OUTLINE),
+      button("Probe", OUTLINE, true),
     )
     expect(
       page(
         followingViews(view("setup", { _tag: "Done", outcome: "success" }, { actions: ["run"] })),
         placed({ id: "setup" }),
       ),
-    ).toContain(button("Run", OUTLINE))
+    ).toContain(button("Run", OUTLINE, true))
   })
 
   it("draws a form's fields under its markdown, then Submit and Reset as the engine offers them", () => {
@@ -3178,7 +3183,7 @@ describe("a task's default view", () => {
     expect(shown).toContain('<p data-testid="block-status">Done</p>')
     expect(shown).toContain('value="eu-west-1"')
     expect(shown).toContain(
-      `<div data-testid="block-actions">${button("Submit", { variant: "default", size: "default" })}${button("Undo Submit", OUTLINE)}</div>`,
+      `<div data-testid="block-actions"><div role="group" aria-label="config">${button("Submit", { variant: "default", size: "default" }, true)}${button("Undo Submit", OUTLINE)}</div></div>`,
     )
     expect(shown.indexOf('data-testid="field-region"')).toBeLessThan(shown.indexOf(">Submit<"))
     const submitOf = (status: Record<string, unknown>, held: Record<string, unknown>) =>

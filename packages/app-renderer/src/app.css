@@ -878,7 +878,7 @@
     @apply animate-spin motion-reduce:animate-none;
   }
   .block-frame .block-result-line > .block-status {
-    @apply m-0 min-w-0 flex-1;
+    @apply m-0 min-w-0;
   }
   .block-frame > .block-result ~ .block-said {
     @apply mt-2;
@@ -936,6 +936,16 @@
 
   .block-actions {
     @apply flex flex-wrap items-center gap-2;
+  }
+  .block-buttons {
+    @apply flex flex-wrap items-center gap-2;
+  }
+  .block-buttons:focus-visible,
+  .block-frame .block-result-line > .block-status:focus-visible {
+    /* Above the foot, which is positioned and would paint over the ring. */
+    @apply relative z-1 rounded-md;
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
   }
   .block-frame[data-class="form"] .block-actions,
   .block-frame[data-class="task"] > .block-body > .block-actions {

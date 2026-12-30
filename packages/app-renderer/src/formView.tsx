@@ -51,6 +51,7 @@ import { Markdown } from "./markdown.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
 import type { Previewed } from "./previewMarkdown.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { operableAt } from "./stepFocus.ts"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
 import { SuggestInput, type Suggesting } from "./suggestInput.tsx"
 import { useSlow } from "./useSlow.ts"
@@ -775,16 +776,6 @@ function withoutError<F extends FieldView>(field: F): F {
   return rest as F
 }
 
-const OPERABLE = "input, select, textarea, button"
-
-function focusControl(id: string): void {
-  const control = globalThis.document.getElementById(id)
-  const target = control?.matches(OPERABLE)
-    ? control
-    : control?.querySelector<HTMLElement>(OPERABLE)
-  target?.focus()
-}
-
 const drawsChips = (field: FieldView, value: FieldValue | undefined, typing: boolean): boolean =>
   !typing &&
   (holdsLinkedDefault(field, value) ||
@@ -823,7 +814,7 @@ function Control(props: ControlProps) {
             ? undefined
             : () => {
                 flushSync(() => onChange(emptyValueOf(field.type)))
-                focusControl(id)
+                operableAt(id)?.focus()
               }
         }
         onPart={onPart}

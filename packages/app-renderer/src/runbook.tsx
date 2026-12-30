@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef } from "react"
+import { useContext, useEffect, useLayoutEffect, useRef } from "react"
 import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { PagesContext } from "./blockLink.tsx"
@@ -31,6 +31,7 @@ import { useProgress } from "./progress.tsx"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { useReturning } from "./returning.ts"
 import { RunbookMarkdown } from "./runbookMarkdown.tsx"
+import { followStepFocus } from "./stepFocus.ts"
 import { runbookNameOf } from "./titleBar.tsx"
 import { TrustAsked, TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
@@ -84,6 +85,7 @@ export function Runbook({
   readonly document: DocumentView
   readonly place?: Place | undefined
 }) {
+  useEffect(() => followStepFocus(globalThis.document), [])
   const document = useDocument() ?? opened
   const unknown = [...unknownParts(document.tree)]
   const hidden = unknown.reduce((total, [, count]) => total + count, 0)

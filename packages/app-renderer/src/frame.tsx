@@ -1428,6 +1428,7 @@ function Body({
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const sessionFolder = useSessionFolder()
   const task = ifClass(view, "task")
+  const name = markedOneLine(block.title ?? block.idAsWritten ?? block.id ?? `<${block.tag}> block`)
   const assetOf = (url: string) => assetUrl(url, session)
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
     <Blockers by={by} onPage={onPage} cancel={cancel} />
@@ -1506,6 +1507,7 @@ function Body({
             {fields}
             {nextRun}
             <TaskView
+              name={name}
               view={
                 task === undefined || heldBy === undefined
                   ? task
@@ -1548,6 +1550,7 @@ function Body({
             setByView !== undefined ? null : (
               <>
                 <Actions
+                  name={name}
                   buttons={buttonsFor(form, { _tag: "form" }, FORM_WORDS, NO_STOP)}
                   act={act}
                 />
@@ -1763,22 +1766,25 @@ export function buttonsFor(
 }
 
 function Actions({
+  name,
   buttons,
   act,
   onStopFocus,
 }: {
+  readonly name: string
   readonly buttons: ReadonlyArray<Action>
   readonly act: (request: ViewRequest) => void
   readonly onStopFocus?: () => void
 }) {
   if (buttons.length === 0) return null
   return (
-    <div className="block-actions" data-testid="block-actions">
+    <ButtonRow name={name}>
       {buttons.map(({ label, request, look: { icon, ...look }, off, stop }) => (
         <StepButton
           key={request._tag}
           {...look}
           unavailable={off}
+          data-run={request._tag === "RunBlock" || undefined}
           data-stop={stop}
           onFocus={stop === undefined ? undefined : onStopFocus}
           onPress={() => act(request)}
@@ -1787,6 +1793,16 @@ function Actions({
           {label}
         </StepButton>
       ))}
+    </ButtonRow>
+  )
+}
+
+function ButtonRow({ name, children }: { readonly name: string; readonly children: ReactNode }) {
+  return (
+    <div className="block-actions" data-testid="block-actions">
+      <div className="block-buttons" role="group" aria-label={name}>
+        {children}
+      </div>
     </div>
   )
 }
@@ -1811,6 +1827,7 @@ function useRunButton(now: Action | undefined, stays: boolean, asks: boolean): A
 }
 
 function TaskView({
+  name,
   view,
   blockers,
   row,
@@ -1821,6 +1838,7 @@ function TaskView({
   read,
   timing,
 }: {
+  readonly name: string
   readonly view: ViewOf<"task"> | undefined
   readonly blockers: ReactNode
   readonly row: ActionRow
@@ -1867,10 +1885,11 @@ function TaskView({
       />
       {hasEnded(view) && runNow === undefined && view?.canRun._tag === "Blocked" ? null : blockers}
       {view === undefined ? null : view.question === undefined ? (
-        <Actions buttons={buttons} act={act} onStopFocus={timing.onFocus} />
+        <Actions name={name} buttons={buttons} act={act} onStopFocus={timing.onFocus} />
       ) : (
         <BlockQuestion
           key={`${view.question.origin} ${view.question.subject}`}
+          name={name}
           question={view.question}
           tell={tell}
         />
@@ -1883,9 +1902,11 @@ const orList = (labels: ReadonlyArray<string>) =>
   labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
 
 function BlockQuestion({
+  name,
   question: { subject, subjectLabel, heading, message, choices, origin },
   tell,
 }: {
+  readonly name: string
   readonly question: QuestionView
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
 }) {
@@ -1929,7 +1950,7 @@ function BlockQuestion({
             <code title={subject}>{subjectLabel ?? subject}</code>
           </p>
           <p className="block-question-message">{message}</p>
-          <div className="block-actions" data-testid="block-actions">
+          <ButtonRow name={name}>
             {choices.map((choice) => (
               <StepButton
                 key={choice.key}
@@ -1954,7 +1975,7 @@ function BlockQuestion({
             >
               Cancel
             </StepButton>
-          </div>
+          </ButtonRow>
         </div>
       </section>
     </>
