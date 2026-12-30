@@ -210,7 +210,11 @@ function OpenDialog({
               </p>
             )}
             {view.certificates.length > 0 && (
-              <ul className="max-h-[50vh] min-h-16 space-y-2 overflow-y-auto">
+              <ul
+                aria-label="Certificates"
+                tabIndex={0}
+                className="max-h-[50vh] min-h-16 space-y-2 overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              >
                 {view.certificates.map((cert) => (
                   <CertificateRow key={cert.fingerprint256} cert={cert} now={now} />
                 ))}
