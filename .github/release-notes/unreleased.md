@@ -389,3 +389,5 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - After **I trust this runbook**, the page goes back to where you were when the trust notice came, if a reload or a change to the file brought it. If you pressed **Next step** or opened Find before the notice was there, the page goes to the next step.
 - A reload right after a jump to a step, from **Contents**, **Next step** or a link, keeps that step.
 - On the notice about a changed file, × focuses the heading or step at the top, not the whole chapter, and the focus stays on its button when the window gets low. A dialog opened from its **Reload** gives the focus to the **Menu** if that button is gone.
+- Git's words from a `<GitClone>` or `<GitPullRequest>` block also hide a token that is the only login in the repository's address, and one that the host wraps over several lines. An AI agent's request to a sign-in block shows a value that the block hides as `<redacted>`.
+- After **Sign in to** *tenant* in an `<AzureAuth>`, a choice that then fails keeps the sign-in you had, and **Cancel** goes back to it. It signed the block out.
