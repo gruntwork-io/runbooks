@@ -33,7 +33,7 @@ import {
 import { ignoreHeldKey } from "../heldKey.ts"
 import { lendFocus } from "../lendFocus.ts"
 import { progressText, useProgress } from "../progress.tsx"
-import { stepNamesIn } from "../stepName.ts"
+import { sameStep, stepNamesIn } from "../stepName.ts"
 import { ignoreRepeatedClicks, isRepeatedClick } from "@runbooks/ui/repeated-clicks"
 import { lastReached } from "../scrolling.ts"
 import { readPage, writePage } from "../system/pageStorage.ts"
@@ -42,11 +42,18 @@ import type { SessionRequests } from "./requests.ts"
 
 const list = new Intl.ListFormat("en", { type: "conjunction" })
 
-function byReason(problems: ReadonlyArray<ResumeProblem>): ReadonlyArray<ResumeProblem> {
+function byReason(
+  problems: ReadonlyArray<ResumeProblem>,
+  inDocument: DocumentView["blocks"],
+): ReadonlyArray<ResumeProblem> {
   const merged = new Map<ResumeProblem["_tag"], ResumeProblem>()
   for (const problem of problems) {
     const blocks = merged.get(problem._tag)?.blocks ?? []
-    merged.set(problem._tag, { ...problem, blocks: [...new Set([...blocks, ...problem.blocks])] })
+    const ids = [...new Set([...blocks, ...problem.blocks])]
+    const onePerStep = ids.filter(
+      (id, at) => !ids.slice(0, at).some((earlier) => sameStep(inDocument, earlier, id)),
+    )
+    merged.set(problem._tag, { ...problem, blocks: onePerStep })
   }
   return [...merged.values()]
 }
@@ -222,7 +229,7 @@ export function OpenedNotice({
       >
         {resumed === undefined || resumed.problems.length === 0 ? null : (
           <ul aria-label="Not resumed">
-            {byReason(resumed.problems).map((problem) => (
+            {byReason(resumed.problems, document.blocks).map((problem) => (
               <li key={problem._tag}>{problemText(problem, nameOf, unencrypted)}</li>
             ))}
           </ul>

@@ -36,7 +36,7 @@ const SESSION = "0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"
 const OTHER = "0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f71"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 
-type Step = readonly [id: string, title?: string, broken?: "broken"]
+type Step = readonly [id: string, title?: string, kind?: "broken" | "nested"]
 
 const PROBLEM = {
   _tag: "ConfigError",
@@ -49,8 +49,8 @@ const documentOf = (steps: ReadonlyArray<Step>) =>
   Schema.decodeUnknownSync(DocumentView)({
     hash: `sha256:${"0".repeat(64)}`,
     tree: { type: "root", children: steps.map((_, index) => ({ type: "block", index })) },
-    blocks: steps.map(([id, title, broken], index) => ({
-      ...(broken === undefined
+    blocks: steps.map(([id, title, kind], index) => ({
+      ...(kind !== "broken"
         ? { _tag: "Configured" }
         : { _tag: "Misconfigured", errors: [PROBLEM] }),
       index,
@@ -60,8 +60,9 @@ const documentOf = (steps: ReadonlyArray<Step>) =>
       id,
       ...(title === undefined ? {} : { title }),
       span: SPAN,
-      step: true,
+      step: kind !== "nested",
       effects: ["process"],
+      ...(kind === "nested" ? { class: "form", nestedIn: index - 1, effects: [] } : {}),
     })),
     warnings: [],
   })
@@ -272,6 +273,34 @@ describe("the notice of how the session opened", () => {
       "These steps need running again after the update: Say hello and form. Their values and sign-ins were kept.",
       "This step couldn't be decrypted, so it starts over: removed.",
     ])
+  })
+
+  it.each([
+    [
+      "NewerVersion",
+      "A newer version of Runbooks saved this step, and this one can't read it, so it starts over: Print Greeting.",
+      "A newer version of Runbooks saved these steps, and this one can't read them, so they start over: Print Greeting and Print Greeting.",
+    ],
+    [
+      "Unreadable",
+      "This step couldn't be decrypted, so it starts over: Print Greeting.",
+      "These steps couldn't be decrypted, so they start over: Print Greeting and Print Greeting.",
+    ],
+  ])("names each step once for %s, and two steps of one title as two", async (tag, one, two) => {
+    const version = tag === "NewerVersion" ? { version: 1 } : {}
+    const steps: ReadonlyArray<Step> = [
+      ["greet", "Print Greeting"],
+      ["names", "Names", "nested"],
+      ["again", "Print Greeting"],
+    ]
+    const lost = (...blocks: ReadonlyArray<string>) =>
+      resumed({ problems: [{ _tag: tag, ...version, blocks }] })
+    await noticeOf({ opened: lost("greet", "names") }, { steps })
+    expect(items()).toEqual([one])
+    cleanup()
+    window.sessionStorage.clear()
+    await noticeOf({ opened: lost("greet", "names", "again") }, { steps })
+    expect(items()).toEqual([two])
   })
 
   it("says only that the runbook changed where nothing was lost", async () => {

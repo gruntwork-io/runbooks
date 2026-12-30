@@ -1714,6 +1714,73 @@ describe("a block's frame, as the engine has the block", () => {
     ])
   })
 
+  const waitingInNestedForm = (
+    ownBy: ReadonlyArray<unknown> | undefined,
+    by: ReadonlyArray<unknown> = [values("svc")],
+  ) => {
+    const blocks = [
+      placed({ id: "env", class: "form", title: "Environment" }),
+      placed({ id: "account", title: "Create the account" }),
+      placed({ id: "deploy", title: "Deploy the app" }),
+      placed({ id: "svc", class: "form", step: false, nestedIn: 2 }),
+    ]
+    const views = [
+      view(
+        "env",
+        { _tag: "NeedsInput", fields: ["Region"] },
+        { class: "form", actions: ["setValues"] },
+      ),
+      view("svc", ownBy ? { _tag: "Blocked", by: ownBy } : { _tag: "Idle" }, {
+        class: "form",
+        actions: ["setValues"],
+      }),
+      view("deploy", { _tag: "Blocked", by }),
+    ]
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(views.map((shown) => [shown.block, shown])),
+      trust: UNTRUSTED,
+      document: documentOf(blocks),
+    })
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(fakeFollowing({ live }), ...blocks)
+    const waiting = partIn(box.querySelector("#runbook-block-deploy"), "block-blockers")
+    return {
+      lines: Array.from(waiting?.querySelectorAll("p, li") ?? [], (line) => line.textContent),
+      links: Array.from(waiting?.querySelectorAll("a") ?? [], (a) => a.getAttribute("href")),
+    }
+  }
+
+  it("names what the step's own nested form waits for, once, with the form that holds it", () => {
+    const named = {
+      lines: ["Fill these in first:", "Region in Environment"],
+      links: ["#runbook-block-env"],
+    }
+    expect(waitingInNestedForm([values("env")])).toEqual(named)
+    expect(waitingInNestedForm([values("env")], [values("svc"), values("env")])).toEqual(named)
+    expect(
+      waitingInNestedForm(
+        [values("env")],
+        [values("svc"), { _tag: "EmptyInput", block: "env", input: "Region" }],
+      ),
+    ).toEqual(named)
+  })
+
+  it("names the step whose run the step's own nested form waits for", () => {
+    expect(
+      waitingInNestedForm([{ _tag: "WaitingFor", block: "account", capability: "run" }]),
+    ).toEqual({
+      lines: ["Waiting for Create the account to be done."],
+      links: ["#runbook-block-account"],
+    })
+  })
+
+  it("says the form in this step, not the step's name, when nothing more is known of the wait", () => {
+    const unnamed = { lines: ["Fill these in first:", "The form in this step"], links: [] }
+    expect(waitingInNestedForm([values("svc")])).toEqual(unnamed)
+    expect(waitingInNestedForm(undefined)).toEqual(unnamed)
+  })
+
   it("marks each invisible character in a field it waits for, as the frame marks other author text", () => {
     const box = globalThis.document.createElement("div")
     box.innerHTML = page(

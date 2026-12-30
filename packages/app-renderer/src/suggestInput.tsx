@@ -22,7 +22,7 @@ import { useListBasis } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { isHandedFocus } from "./stepFocus.ts"
-import type { NameOf } from "./stepName.ts"
+import { heardName, type NameOf } from "./stepName.ts"
 import type { Suggested } from "./suggest.ts"
 
 const TYPED_AFTER_MILLIS = 150
@@ -152,13 +152,14 @@ function givenBy(
   nameOf: NameOf,
 ): Given {
   const { rows, notes } = answered(reply, query, onPage, nameOf)
+  const heard = answered(reply, query, onPage, (block) => heardName(nameOf(block))).notes
   const count = rows.filter(({ _tag }) => _tag === "Item").length
   const words = [
     ...(count === 0 ? [] : [`${count} ${count === 1 ? "suggestion" : "suggestions"}.`]),
     ...rows.flatMap((row) =>
-      row._tag === "SignIn" ? [markedOneLine(`${signInWords(nameOf(row.block))}.`)] : [],
+      row._tag === "SignIn" ? [markedOneLine(`${signInWords(heardName(nameOf(row.block)))}.`)] : [],
     ),
-    ...notes.map(markedOneLine),
+    ...heard.map(markedOneLine),
   ].join(" ")
   return { rows, notes, said: { words }, offered: reply._tag !== "NotOffered" }
 }
@@ -194,7 +195,11 @@ function RowText({ row, nameOf }: { readonly row: Row; readonly nameOf: NameOf }
         </>
       )
     case "SignIn":
-      return <ScriptText text={signInWords(nameOf(row.block))} oneLine />
+      return (
+        <span className="min-w-0 wrap-anywhere">
+          <ScriptText text={signInWords(nameOf(row.block))} oneLine />
+        </span>
+      )
     default:
       return Function.absurd(row)
   }

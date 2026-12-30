@@ -40,6 +40,7 @@ import {
   credentialOf,
   didYouMean,
   type DocumentBlock,
+  type DocumentView,
   drawsChildrenWithErrors,
   fieldLabel,
   type IconName,
@@ -984,7 +985,7 @@ function AgentCheckLine({
 }) {
   const nameOf = useStepNames()
   const [heard] = useState(() =>
-    signInList.format(checking.map((block) => markedOneLine(nameOf(block)))),
+    signInList.format(checking.map((block) => heardName(nameOf(block)))),
   )
   return (
     <>
@@ -1016,7 +1017,7 @@ function AgentCheckLine({
 /** Says the sign-ins checked when it appears: neither a shorter list nor a new title is news. */
 function CheckHeard({ checking }: { readonly checking: ReadonlyArray<BlockId> }) {
   const nameOf = useStepNames()
-  const [heard] = useState(() => checking.map((block) => markedOneLine(nameOf(block))))
+  const [heard] = useState(() => checking.map((block) => heardName(nameOf(block))))
   return (
     <Announced>
       {heard.map((name, index) => (
@@ -1024,6 +1025,23 @@ function CheckHeard({ checking }: { readonly checking: ReadonlyArray<BlockId> })
       ))}
     </Announced>
   )
+}
+
+function blockersToShow(
+  by: ReadonlyArray<Blocker>,
+  blockViews: ReadonlyMap<string, BlockView>,
+  blocks: DocumentView["blocks"],
+  of: string,
+  followed: ReadonlySet<BlockId> = new Set(),
+): ReadonlyArray<Blocker> {
+  return by.flatMap((blocker) => {
+    if (blocker._tag !== "WaitingFor" || blocker.capability !== "values") return [blocker]
+    if (!sameStep(blocks, blocker.block, of) || followed.has(blocker.block)) return [blocker]
+    const status = statusOf(blockViews.get(blocker.block))
+    return status?._tag === "Blocked"
+      ? blockersToShow(status.by, blockViews, blocks, of, new Set([...followed, blocker.block]))
+      : [blocker]
+  })
 }
 
 function Blockers({
@@ -1050,9 +1068,9 @@ function Blockers({
   const waitFor = (key: string, wait: Wait) => {
     if (!waits.has(key)) waits.set(key, wait)
   }
-  const values: Array<{ readonly key: string; readonly reason: ReactNode }> = []
+  const values = new Map<string, ReactNode>()
   const unsubmitted: Array<BlockView["block"]> = []
-  for (const blocker of by)
+  for (const blocker of blockersToShow(by, blockViews, blocks, of))
     switch (blocker._tag) {
       case "Untrusted":
         untrusted = true
@@ -1064,14 +1082,15 @@ function Blockers({
           break
         }
         const waited = waitedByForm(blockViews.get(block))
-        if (waited === undefined)
-          values.push({
-            key: `${block} ${capability}`,
-            reason: (
-              <ValuesWaited block={block} own={sameStep(blocks, block, of)} onPage={onPage} />
-            ),
-          })
-        else for (const each of waited) waitFor(each, { block: each, words: TO_BE_DONE })
+        if (waited === undefined) {
+          const [field, ...more] = emptyFieldsOf(blockViews.get(block))
+          values.set(
+            field !== undefined && more.length === 0
+              ? `${block} input ${field}`
+              : `${block} ${capability}`,
+            <ValuesWaited block={block} own={sameStep(blocks, block, of)} onPage={onPage} />,
+          )
+        } else for (const each of waited) waitFor(each, { block: each, words: TO_BE_DONE })
         break
       }
       case "Unsubmitted":
@@ -1079,20 +1098,18 @@ function Blockers({
         break
       case "EmptyInput": {
         const { block, input } = blocker
-        values.push({
-          key: `${block} input ${input}`,
-          reason: (
-            <>
-              <code>{oneLine(fieldLabel(input))}</code>
-              {sameStep(blocks, block, of) ? null : (
-                <>
-                  {" in "}
-                  <BlockLink block={block} onPage={onPage} />
-                </>
-              )}
-            </>
-          ),
-        })
+        values.set(
+          `${block} input ${input}`,
+          <>
+            <code>{oneLine(fieldLabel(input))}</code>
+            {sameStep(blocks, block, of) ? null : (
+              <>
+                {" in "}
+                <BlockLink block={block} onPage={onPage} />
+              </>
+            )}
+          </>,
+        )
         break
       }
       case "TargetUnreachable":
@@ -1114,7 +1131,7 @@ function Blockers({
   for (const block of checking) waits.set(block, { block, words: BEING_CHECKED })
   const one = waits.size === 1
   const asksForTrust = untrusted && asked
-  if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && waits.size === 0)
+  if (!asksForTrust && values.size === 0 && unsubmitted.length === 0 && waits.size === 0)
     return null
   const strip = (
     <div className="block-blockers" data-testid="block-blockers" data-quiet={quiet || undefined}>
@@ -1138,11 +1155,11 @@ function Blockers({
             </button>
           </p>
         ) : null}
-        {values.length === 0 ? null : (
+        {values.size === 0 ? null : (
           <>
             <p>Fill these in first:</p>
             <ul>
-              {values.map(({ key, reason }) => (
+              {Array.from(values, ([key, reason]) => (
                 <li key={key}>{reason}</li>
               ))}
             </ul>
@@ -1213,6 +1230,11 @@ function waitedByForm(view: BlockView | undefined): ReadonlyArray<BlockId> | und
   return waited.size === 0 ? undefined : Array.from(waited)
 }
 
+function emptyFieldsOf(view: BlockView | undefined): ReadonlyArray<string> {
+  const status = statusOf(view)
+  return status?._tag === "NeedsInput" ? status.fields : []
+}
+
 function ValuesWaited({
   block,
   own,
@@ -1222,10 +1244,9 @@ function ValuesWaited({
   readonly own: boolean
   readonly onPage: ReadonlySet<string>
 }) {
-  const status = statusOf(useBlockView(block))
-  const fields = status?._tag === "NeedsInput" ? status.fields : []
+  const fields = emptyFieldsOf(useBlockView(block))
   const link = <BlockLink block={block} onPage={onPage} />
-  if (fields.length === 0) return link
+  if (fields.length === 0) return own ? "The form in this step" : link
   return (
     <>
       {fields.map((field, index) => (
