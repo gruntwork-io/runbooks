@@ -138,10 +138,12 @@ function Target({ target }: { readonly target: ApprovalTarget }) {
   )
 }
 
+export const AGENT_ASKS_TO_RUN = "An AI agent asks to run this block."
+
 function asked(action: Approval["action"], switching: boolean, noun: TargetNoun): string {
   switch (action) {
     case "run":
-      return "An AI agent asks to run this block."
+      return AGENT_ASKS_TO_RUN
     case "cancel":
       return "An AI agent asks to stop this block."
     case "reset":

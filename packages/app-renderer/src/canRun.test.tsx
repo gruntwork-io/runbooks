@@ -106,8 +106,8 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
     {
       canRun: { _tag: "Ready", checking: ["azure"] },
       status: IDLE,
-      button: "off",
-      line: CHECKED_LINE,
+      button: "on",
+      line: "An AI agent asks to run this block. Checking azure first.",
     },
   ],
   [

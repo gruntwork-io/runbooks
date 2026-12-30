@@ -71,7 +71,7 @@ import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { LookedUp } from "@runbooks/ui/lookup"
 import { Announced } from "./announced.tsx"
-import { ApprovalRequest } from "./approvalRequest.tsx"
+import { AGENT_ASKS_TO_RUN, ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
@@ -1039,7 +1039,6 @@ const readyUnchecked = (canRun: CanRun | undefined): boolean =>
 function takesPress(canRun: CanRun | undefined): boolean {
   switch (canRun?._tag) {
     case "Ready":
-      return readyUnchecked(canRun)
     case "NeedsInput":
       return true
     case "Blocked":
@@ -1059,9 +1058,9 @@ function takesPress(canRun: CanRun | undefined): boolean {
 
 function checkingOf(canRun: CanRun | undefined): ReadonlyArray<BlockId> | undefined {
   switch (canRun?._tag) {
-    case "Ready":
     case "Starting":
       return canRun.checking
+    case "Ready":
     case "NeedsInput":
     case "Blocked":
     case "Running":
@@ -1131,6 +1130,57 @@ function TaskWaits({
       onPage={onPage}
       cancel={cancel}
     />
+  )
+}
+
+const signInList = new Intl.ListFormat("en-GB", { type: "conjunction" })
+
+function AgentCheck({
+  canRun,
+  onPage,
+}: {
+  readonly canRun: CanRun
+  readonly onPage: ReadonlySet<string>
+}) {
+  const checking = canRun._tag === "Ready" ? canRun.checking : undefined
+  const slow = useSlow(checking !== undefined)
+  return slow && checking !== undefined ? (
+    <AgentCheckLine checking={checking} onPage={onPage} />
+  ) : null
+}
+
+function AgentCheckLine({
+  checking,
+  onPage,
+}: {
+  readonly checking: ReadonlyArray<BlockId>
+  readonly onPage: ReadonlySet<string>
+}) {
+  const [heard] = useState(checking)
+  return (
+    <>
+      <Announced>
+        <p>{`${AGENT_ASKS_TO_RUN} Checking ${signInList.format(heard)} first.`}</p>
+      </Announced>
+      <div className="block-blockers" data-testid="block-blockers">
+        <AlertTriangle aria-hidden="true" />
+        <div>
+          <p>
+            {`${AGENT_ASKS_TO_RUN} Checking `}
+            {signInList
+              .formatToParts(checking)
+              .map(({ type, value }) =>
+                type === "element" ? (
+                  <BlockLink key={value} block={value} onPage={onPage} />
+                ) : (
+                  value
+                ),
+              )}
+            {" first."}
+          </p>
+        </div>
+      </div>
+    </>
   )
 }
 
@@ -1588,7 +1638,10 @@ function Body({
               }
               blockers={
                 task === undefined ? null : (
-                  <TaskWaits view={task} heldBy={heldBy} onPage={onPage} cancel={cancel} />
+                  <>
+                    <TaskWaits view={task} heldBy={heldBy} onPage={onPage} cancel={cancel} />
+                    <AgentCheck canRun={task.canRun} onPage={onPage} />
+                  </>
                 )
               }
               row={
@@ -1948,7 +2001,7 @@ function BlockQuestion({
   }
   const agentAsks =
     origin === "agent"
-      ? `An AI agent asks to run this block. ${orList(choices.map(({ label }) => label))} approves its run, which runs on this machine with your credentials. Cancel denies it.`
+      ? `${AGENT_ASKS_TO_RUN} ${orList(choices.map(({ label }) => label))} approves its run, which runs on this machine with your credentials. Cancel denies it.`
       : undefined
   return (
     <>
