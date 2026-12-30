@@ -380,4 +380,5 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - In a narrow or zoomed window, the errors in the notice above a runbook take at most a third of its height, and instruction mode's **Turn off** button is no longer cut off.
 - The focus ring of a link or a checkbox in a runbook's text has the app's color.
 - A screen reader hears the new errors of a runbook that still can't open when only their words changed, where it said nothing unless their number changed.
-- On Linux, Runbooks opens when `XDG_CONFIG_HOME` is a relative path, which it now ignores, as the XDG rules say, and a session of a file that isn't a runbook no longer adds it to the system's recent documents.
+- On Linux, Runbooks opens when `XDG_CONFIG_HOME` is a relative path, which it now ignores, as the XDG rules say.
+- Opening a saved session of a file that isn't a runbook no longer adds the file to the system's recent documents.
