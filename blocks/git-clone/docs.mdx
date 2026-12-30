@@ -69,7 +69,7 @@ The browser has three lists, each searchable:
 2. **Repository** on GitHub, or **Project** on GitLab: the repositories or projects of the one picked, a private one with a lock. On GitLab, a project is shown by its path inside the group.
 3. **Ref**: the repository's branches, then its tags, with the default branch marked **default**.
 
-Picking a repository fills **Git URL** with its HTTPS URL and clears **Ref**, and **Ref** takes the repository's default branch once the refs are listed. A repository with no commits has none, so **Ref** stays empty. Picking the repository that is already chosen keeps the **Ref**. Picking a ref fills **Ref**.
+Picking a repository fills **Git URL** with its HTTPS URL and clears **Ref**, and **Ref** takes the repository's default branch once the refs are listed, unless you picked or typed a ref meanwhile, which stays. A repository with no commits has none, so **Ref** stays empty. Picking the repository that is already chosen keeps the **Ref**. Picking a ref fills **Ref**.
 
 The browser starts on the owner and repository of the runbook's own `prefilledUrl` when it is on the sign-in's host, and leaves **Git URL** and **Ref** as they are until the user picks. Its **Git URL** box suggests the sign-in's own instance, such as `https://gitlab.example.com/group/project.git`, where it would suggest `https://github.com/org/repo.git`.
 
