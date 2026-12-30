@@ -9,6 +9,7 @@ import {
   type Function as FunctionNode,
   type Node,
   type ObjectExpression,
+  type ObjectMethodProperty,
   type ObjectProperty,
   parseSync,
   type TaggedTemplateExpression,
@@ -215,7 +216,7 @@ function stringOf(node: Expression | null | undefined): string | undefined {
   return undefined
 }
 
-function keyName(property: ObjectProperty): string | undefined {
+function keyName(property: ObjectProperty | ObjectMethodProperty): string | undefined {
   const { key } = property
   if (key.type === "PrivateIdentifier") return undefined
   if (!property.computed && key.type === "Identifier") return key.name
