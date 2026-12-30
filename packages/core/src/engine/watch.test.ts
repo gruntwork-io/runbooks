@@ -2870,6 +2870,96 @@ describe("a session's watcher", () => {
       expect(said).toEqual([])
     })
 
+    it.each(["runbook", "runbookAndFiles"] as const)(
+      "in `%s`, drops a View > Reload's refusal of a file that can't be read once it can be, with no save",
+      async (mode) => {
+        const { held, trusted } = await told(mode, (rb, watched) =>
+          Effect.gen(function* () {
+            yield* rb.trust
+            watched.dropping = true
+            watched.readFails = new FileReadError({ path: RUNBOOK, cause: new Error("EACCES") })
+            expect((yield* askedReload(rb))._tag).toBe("Unreadable")
+            yield* tick(LOOKS_EVERY + DEBOUNCE)
+            expect((yield* rb.session).reloadHeld?._tag).toBe("Unreadable")
+            delete watched.readFails
+            yield* tick(LOOKS_EVERY + DEBOUNCE)
+          }),
+        )
+        expect({ held, trusted }).toEqual({ held: undefined, trusted: true })
+      },
+    )
+
+    it.each(["runbook", "runbookAndFiles"] as const)(
+      "in `%s`, reloads a refused read once each time the file can be read again, on the same watch",
+      async (mode) => {
+        const inner = testFileSystem({ [RUNBOOK]: RUNBOOK_TEXT }, ["/rb"])
+        let readable = true
+        let refused = false
+        let reloads = 0
+        let watches = 0
+        const files: FileSystemShape = {
+          ...inner,
+          readFileUpTo: (file, maxBytes) =>
+            Effect.suspend(() =>
+              readable
+                ? inner.readFileUpTo(file, maxBytes)
+                : Effect.fail(new FileReadError({ path: file, cause: "EACCES" })),
+            ),
+          watch: (paths, options) => {
+            watches += 1
+            return inner.watch(paths, options)
+          },
+        }
+        const byHand: Watched = {
+          runbook: RUNBOOK,
+          files: () => new Map(),
+          lastRead: () => (refused ? undefined : RUNBOOK_TEXT),
+          sequence: () => undefined,
+          events: () => Stream.never,
+          filesChanged: () => Effect.void,
+          reload: () => Effect.sync(() => (reloads += 1)),
+          runbookSeen: () => Effect.void,
+          isGone: () => false,
+          refusedAsMissing: () => false,
+          refusedFiles: () => [],
+          refusedUnread: () => refused,
+          unwatched: () => Effect.void,
+        }
+        const minute = Effect.gen(function* () {
+          for (let look = 0; look < 30; look++) yield* tick(LOOKS_EVERY)
+          return { reloads, watches }
+        })
+        const counted = await Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              yield* Effect.forkScoped(watchSession(mode, byHand))
+              const before = yield* minute
+              refused = true
+              const first = yield* minute
+              readable = false
+              yield* tick(LOOKS_EVERY + DEBOUNCE)
+              readable = true
+              const again = yield* minute
+              refused = false
+              yield* tick(LOOKS_EVERY)
+              refused = true
+              return { before, first, again, anew: yield* minute }
+            }),
+          ).pipe(
+            Effect.provide(Layer.succeed(FileSystem, files)),
+            Effect.provide(TestClock.layer()),
+          ),
+        )
+        const started = counted.before.watches
+        expect(counted).toEqual({
+          before: { reloads: 0, watches: started },
+          first: { reloads: 1, watches: started },
+          again: { reloads: 2, watches: started },
+          anew: { reloads: 3, watches: started },
+        })
+      },
+    )
+
     it.each([
       ["another edit", EDITED],
       ["a file over the size limit that starts with all the session's text", TOO_LONG],

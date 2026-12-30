@@ -354,6 +354,60 @@ describe("the settings store", () => {
     },
   )
 
+  it.each<
+    [
+      string,
+      (store: SettingsStoreShape) => Effect.Effect<unknown, SettingsNotSaved>,
+      SettingsChange,
+    ]
+  >([
+    ["a change", (store) => store.change({ zoom: 1 }), { zoom: 1 }],
+    [
+      "a hide",
+      (store) => store.hide("/runbooks/a/runbook.mdx", "welcome"),
+      { hiddenInRunbooks: [{ runbook: "/runbooks/a/runbook.mdx", keys: ["welcome"] }] },
+    ],
+  ])("saves %s whose caller goes while it waits for a write before it", async (_, write, wrote) => {
+    const file = memorySettingsFile()
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const written = yield* Deferred.make<void>()
+        const finish = yield* Deferred.make<void>()
+        const slowFile = Layer.effect(
+          SettingsFile,
+          Effect.map(SettingsFile, (files) =>
+            SettingsFile.of({
+              ...files,
+              replace: (text) =>
+                files
+                  .replace(text)
+                  .pipe(
+                    Effect.andThen(Deferred.succeed(written, undefined)),
+                    Effect.andThen(Deferred.await(finish)),
+                  ),
+            }),
+          ),
+        ).pipe(Layer.provide(file.layer))
+        yield* Effect.gen(function* () {
+          const store = yield* SettingsStore
+          const now = { startImmediately: true }
+          const first = yield* Effect.forkChild(store.change({ theme: "dark" }), now)
+          yield* Deferred.await(written)
+          const waiting = yield* Effect.forkChild(write(store), now)
+          const gone = yield* Effect.forkChild(Fiber.interrupt(waiting), now)
+          yield* Deferred.succeed(finish, undefined)
+          yield* Fiber.join(first)
+          yield* Fiber.join(gone)
+        }).pipe(Effect.provide(SettingsStore.layer), Effect.provide(slowFile))
+      }),
+    )
+    expect((await viewOf(file)).settings).toEqual({
+      ...DEFAULT_SETTINGS,
+      theme: "dark",
+      ...wrote,
+    })
+  })
+
   it("refuses a change that would make the file larger than it reads, and writes nothing", async () => {
     const file = memorySettingsFile(fileOf({ note: "x".repeat(MAX_SETTINGS_BYTES - 1000) }))
     const refused = await withStore(file, (store) =>
