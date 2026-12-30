@@ -172,13 +172,13 @@ export const opens: Leg<SessionsLook> = {
     },
     {
       id: "finished",
-      why: "Finish finishes the runbook, with a step left out",
+      why: "Finish finishes the runbook, with a step left out, and stays where it was pressed as the result comes above it",
       do: [press("Next chapter: Ship"), press("Finish", "finish")],
       changes: {
         count: "4 of 5 steps done",
         notice: ABOVE(ANNOUNCE_NEXT),
         chapter: "Chapter 3 of 3 · Ship",
-        place: "the top",
+        place: "Release the tools, under the bar",
         steps: FOUR,
         heard: ["Before step 4 of 5"],
         focus: "Finish in step finish",
@@ -196,6 +196,7 @@ export const opens: Leg<SessionsLook> = {
         trust: "asked",
         notice: ["in the page", "New session name 2", NEW, "buttons: Switch session…, Dismiss"],
         chapter: "Chapter 1 of 3 · Prepare",
+        place: "the top",
         steps: ASKED,
         waits: asking([...IDS, "finish"]),
         heard: [`New session name 2. ${NEW}`],
