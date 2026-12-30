@@ -953,7 +953,7 @@ describe("readCliState", () => {
     platform,
     execPath: target,
     isPackaged: true,
-    env: {},
+    env: { PATH: nodePath.join(tmp, "bin") },
     ...given,
   })
   const current = renderUnixLauncher(target)
@@ -969,7 +969,7 @@ describe("readCliState", () => {
   const linkPackaged = (content: string) => {
     const file = nodePath.join(tmp, "resources-command")
     const alternative = nodePath.join(tmp, "alternative")
-    fs.writeFileSync(file, content)
+    fs.writeFileSync(file, content, { mode: 0o755 })
     fs.symlinkSync(file, alternative)
     fs.symlinkSync(alternative, packaged())
   }
@@ -978,7 +978,7 @@ describe("readCliState", () => {
     "is installed on %s only for the launcher this app would write",
     (platform) => {
       expect(read(host(platform))).toBe("notInstalled")
-      fs.writeFileSync(local(), current)
+      fs.writeFileSync(local(), current, { mode: 0o755 })
       expect(read(host(platform))).toBe("installed")
       fs.writeFileSync(local(), older)
       expect(read(host(platform))).toBe("notInstalled")
@@ -1019,10 +1019,101 @@ describe("readCliState", () => {
     expect(read(host("linux"))).toBe("notInstalled")
   })
 
+  const inTmp = (...names: string[]) => nodePath.join(tmp, ...names)
+  const put = (file: string, content = "#!/bin/sh\necho legacy runbooks\n", mode = 0o755) => {
+    fs.mkdirSync(nodePath.dirname(file), { recursive: true })
+    fs.writeFileSync(file, content, { mode })
+  }
+  const link = (file: string, to: string) => {
+    fs.mkdirSync(nodePath.dirname(file), { recursive: true })
+    fs.symlinkSync(to, file)
+  }
+  const oldFirst = () => put(inTmp("first", "runbooks"))
+
+  it.skipIf(isWindows).each<[string, () => void, string[], "installed" | "unknown"]>([
+    ["another file comes first", oldFirst, ["first", "ours"], "unknown"],
+    ["ours comes before another", oldFirst, ["ours", "first"], "installed"],
+    [
+      "a link to ours comes before another",
+      () => {
+        oldFirst()
+        link(inTmp("linked", "runbooks"), inTmp("ours", "runbooks"))
+      },
+      ["linked", "first"],
+      "installed",
+    ],
+    [
+      "another without its execute bit comes first",
+      () => put(inTmp("first", "runbooks"), "old", 0o644),
+      ["first", "ours"],
+      "installed",
+    ],
+    ["no folder holds a runbooks", () => {}, ["first"], "installed"],
+    [
+      "a folder and a dangling link are named runbooks",
+      () => {
+        fs.mkdirSync(inTmp("folder", "runbooks"), { recursive: true })
+        link(inTmp("dangling", "runbooks"), inTmp("gone"))
+      },
+      ["folder", "dangling", "ours"],
+      "installed",
+    ],
+    ["another is in an empty or relative entry", oldFirst, ["", "relative"], "installed"],
+  ])("answers for a PATH on which %s", (_, arrange, folders, answer) => {
+    put(inTmp("ours", "runbooks"), current)
+    arrange()
+    const entry = (name: string) => {
+      if (name === "relative") return nodePath.relative(process.cwd(), inTmp("first"))
+      return name && inTmp(name)
+    }
+    const PATH = folders.map(entry).join(":")
+    const cli = host("darwin", { env: { PATH } })
+    expect(readCliState(cli, { launcherPath: inTmp("ours", "runbooks") })).toBe(answer)
+  })
+
+  it.skipIf(isWindows).each([
+    [199, "unknown"],
+    [200, "installed"],
+  ] as const)("looks past %d entries only within the first 200", (before, answer) => {
+    put(local(), current)
+    oldFirst()
+    const PATH = [...Array<string>(before).fill(inTmp("none")), inTmp("first")].join(":")
+    expect(read(host("darwin", { env: { PATH } }))).toBe(answer)
+  })
+
+  it.skipIf(isWindows).each(["darwin", "linux"] as const)(
+    "is not installed on %s for a launcher without its execute bit",
+    (platform) => {
+      put(local(), current, 0o644)
+      expect(read(host(platform))).toBe("notInstalled")
+    },
+  )
+
+  it.skipIf(isWindows)("is installed for a Linux package's command with its folder on PATH", () => {
+    linkPackaged(current)
+    link(inTmp("usr-bin", "runbooks"), packaged())
+    expect(read(host("linux", { env: { PATH: inTmp("usr-bin") } }))).toBe("installed")
+  })
+
+  it.each<[string, string, string[], string | undefined, "installed" | "unknown"]>([
+    ["runbooks.exe in an earlier folder", "runbooks.exe", ["first", "ours"], undefined, "unknown"],
+    ["ours first", "runbooks.exe", ["ours", "first"], undefined, "installed"],
+    ["an extension PATHEXT leaves out", "runbooks.exe", ["first", "ours"], ".CMD", "installed"],
+  ])("answers on Windows with %s", (_, other, folders, Pathext, answer) => {
+    const folder = inTmp("Runbooks", "bin")
+    const launcher = nodePath.join(folder, "runbooks.cmd")
+    put(launcher, renderWindowsLauncher(target, tmp))
+    put(inTmp("first", other))
+    const Path = folders.map((name) => (name === "ours" ? folder : `"${inTmp(name)}"`)).join(";")
+    const cli = host("win32", { env: { LOCALAPPDATA: tmp, Path, Pathext } })
+    expect(readCliState(cli, { launcherPath: launcher })).toBe(answer)
+  })
+
   it("is installed on Windows only with the command's folder on PATH, or added to it", () => {
     const folder = nodePath.join(tmp, "Runbooks", "bin")
-    const offPath = host("win32", { env: { LOCALAPPDATA: tmp, Path: "C:\\Windows" } })
-    const onPath = host("win32", { env: { LOCALAPPDATA: tmp, Path: `C:\\Windows;${folder}` } })
+    const other = nodePath.join(tmp, "windows")
+    const offPath = host("win32", { env: { LOCALAPPDATA: tmp, Path: other } })
+    const onPath = host("win32", { env: { LOCALAPPDATA: tmp, Path: `${other};${folder}` } })
     expect(read(offPath, true)).toBe("notInstalled")
     fs.writeFileSync(local(), renderWindowsLauncher(target, tmp))
     expect(read(onPath)).toBe("installed")

@@ -285,17 +285,49 @@ export function hasCliToUninstall(host: CliHost, launcherPath = getLauncherPath(
     : isRunbooksLauncher(probeLauncher(launcherPath))
 }
 
+const pathEntries = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] =>
+  Object.entries(env)
+    .filter(([name]) => isPathName(name, platform))
+    .flatMap(([, value]) => value?.split(pathDelimiter(platform)) ?? [])
+
+const unquoted = (entry: string): string => entry.trim().replace(/^"(.*)"$/, "$1")
+
 function isOnWindowsPath(folder: string, env: NodeJS.ProcessEnv): boolean {
-  const plain = (entry: string) =>
-    entry
-      .trim()
-      .replace(/^"(.*)"$/, "$1")
-      .replace(/\\+$/, "")
-      .toLowerCase()
-  return Object.entries(env)
-    .filter(([name]) => isPathName(name, "win32"))
-    .flatMap(([, value]) => value?.split(pathDelimiter("win32")) ?? [])
-    .some((entry) => plain(entry) === plain(folder))
+  const plain = (entry: string) => unquoted(entry).replace(/\\+$/, "").toLowerCase()
+  return pathEntries(env, "win32").some((entry) => plain(entry) === plain(folder))
+}
+
+function canRun(file: string, platform: NodeJS.Platform): boolean {
+  try {
+    const stat = fs.statSync(file)
+    return stat.isFile() && (platform === "win32" || (stat.mode & 0o111) !== 0)
+  } catch {
+    return false
+  }
+}
+
+const MAX_PATH_ENTRIES = 200
+
+function commandNames({ platform, env }: CliHost): string[] {
+  if (platform !== "win32") return ["runbooks"]
+  const pathExt = Object.entries(env).find(([name]) => name.toUpperCase() === "PATHEXT")?.[1]
+  return (pathExt || ".COM;.EXE;.BAT;.CMD")
+    .split(";")
+    .filter(Boolean)
+    .map((extension) => `runbooks${extension.toLowerCase()}`)
+}
+
+function firstOnPath(host: CliHost): string | undefined {
+  const names = commandNames(host)
+  for (const listed of pathEntries(host.env, host.platform).slice(0, MAX_PATH_ENTRIES)) {
+    const folder = host.platform === "win32" ? unquoted(listed) : listed
+    if (!path.isAbsolute(folder)) continue
+    const found = names
+      .map((name) => path.join(folder, name))
+      .find((file) => canRun(file, host.platform))
+    if (found !== undefined) return found
+  }
+  return undefined
 }
 
 export interface CliInstallStatus {
@@ -360,15 +392,21 @@ export function readCliState(
   }
 
   const expected = currentLauncherContent(host, target)
-  let state = classifyLauncher(probeLauncher(launcherPath), expected)
+  let launcher = launcherPath
+  let state = classifyLauncher(probeLauncher(launcher), expected)
   if (state === "absent" && host.platform === "linux") {
-    state = classifyLauncher(probeLinkedLauncher(packagedLauncherPath), expected)
+    launcher = packagedLauncherPath
+    state = classifyLauncher(probeLinkedLauncher(launcher), expected)
   }
   const onPath =
     host.platform !== "win32" ||
     addedToPath ||
     isOnWindowsPath(getWindowsInstallDir(host.env), host.env)
-  return state === "installed" && onPath ? "installed" : "notInstalled"
+  if (state !== "installed" || !onPath || !canRun(launcher, host.platform)) return "notInstalled"
+  const first = firstOnPath(host)
+  return first === undefined || classifyLauncher(probeLinkedLauncher(first), expected) === state
+    ? "installed"
+    : "unknown"
 }
 
 export class PathStepFailed extends Error {
