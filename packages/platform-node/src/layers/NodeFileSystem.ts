@@ -30,7 +30,8 @@ import { canonicalizePath, isContainedInReal } from "../path-validation.ts"
 export const WALK_BUFFER = 256
 
 function mapReadError(err: unknown, filePath: string): FileNotFoundError | FileReadError {
-  if (err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") {
+  const code = Predicate.hasProperty(err, "code") ? err.code : undefined
+  if (code === "ENOENT" || code === "ENOTDIR") {
     return new FileNotFoundError({ path: filePath })
   }
   return new FileReadError({ path: filePath, cause: err })

@@ -85,6 +85,13 @@ const readUpTo = (path: string, maxBytes: number) =>
   )
 
 describe("readFileUpTo", () => {
+  it("says a path below a file is missing", async () => {
+    const file = nodePath.join(root, "f")
+    nodeFs.writeFileSync(file, "")
+    const below = await readUpTo(nodePath.join(file, "under"), 10)
+    expect(Result.isFailure(below) && below.failure._tag).toBe("FileNotFoundError")
+  })
+
   it("reads a file whole when it fits, and says when it was cut off", async () => {
     const file = nodePath.join(root, "f")
     nodeFs.writeFileSync(file, "0123456789")
