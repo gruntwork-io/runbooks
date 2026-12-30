@@ -112,7 +112,7 @@ import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
-import { heardName, sameStep } from "./stepName.ts"
+import { heardButton, heardName, sameStep } from "./stepName.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { messageOf, type OwnLine, ResultLine, useOwnLine } from "./resultLine.tsx"
 import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
@@ -571,11 +571,12 @@ export function BlockFrame({
     block._tag === "Configured" && viewDataDoesOf(block) !== undefined
       ? (shown?.viewData?._tag ?? "None")
       : undefined
+  const name = stepNameOf(block, shown)
   return (
     <section
       className={bare ? "block-bare" : "block-frame"}
       hidden={shown?.hidden === true && !instructionMode}
-      aria-label={`<${block.tag}> block`}
+      aria-label={block.step ? heardName(name) : undefined}
       id={block.id === undefined ? undefined : frameId(block.id)}
       data-block-index={block.step || pageOf(block) !== undefined ? block.index : undefined}
       data-folded={folded}
@@ -599,22 +600,11 @@ export function BlockFrame({
           </header>
           <div className="block-corner" data-testid="block-corner">
             {marks && block.id !== undefined ? (
-              <MarkDoneButton
-                marked={marked}
-                name={stepNameOf(block, shown)}
-                onToggle={toggleMark(block.id)}
-              />
+              <MarkDoneButton marked={marked} name={name} onToggle={toggleMark(block.id)} />
             ) : null}
             {block.id === undefined ? null : <BlockIdBadge id={block.idAsWritten ?? block.id} />}
             {folds && finished ? (
-              <button
-                type="button"
-                className="block-fold"
-                aria-expanded={!folded}
-                onClick={() => setOpened(folded)}
-              >
-                {folded ? "Open" : "Fold"}
-              </button>
+              <FoldButton folded={folded} name={name} onToggle={() => setOpened(folded)} />
             ) : null}
           </div>
         </>
@@ -761,6 +751,29 @@ export function BlockFrame({
         />
       )}
     </section>
+  )
+}
+
+function FoldButton({
+  folded,
+  name,
+  onToggle,
+}: {
+  readonly folded: boolean
+  readonly name: string
+  readonly onToggle: () => void
+}) {
+  const word = folded ? "Show" : "Hide"
+  return (
+    <button
+      type="button"
+      className="block-fold"
+      aria-label={heardButton(word, name)}
+      aria-expanded={!folded}
+      onClick={onToggle}
+    >
+      {word}
+    </button>
   )
 }
 
@@ -1428,7 +1441,8 @@ function Body({
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const sessionFolder = useSessionFolder()
   const task = ifClass(view, "task")
-  const name = markedOneLine(block.title ?? block.idAsWritten ?? block.id ?? `<${block.tag}> block`)
+  const name = stepNameOf(block, undefined)
+  const heard = (word: string) => heardButton(word, name)
   const assetOf = (url: string) => assetUrl(url, session)
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
     <Blockers by={by} of={block.id ?? ""} onPage={onPage} cancel={cancel} />
@@ -1462,6 +1476,7 @@ function Body({
           assetUrl={assetOf}
           blockers={blockersOf}
           oneLine={oneLine}
+          heard={heard}
           instructionMode={instructionMode}
           {...(sessionFolder === undefined ? {} : { sessionFolder })}
           {...(viewData === undefined ? {} : { viewData })}
@@ -1492,6 +1507,7 @@ function Body({
         assetUrl={assetOf}
         blockers={blockersOf}
         oneLine={oneLine}
+        heard={heard}
         instructionMode={instructionMode}
         {...(sessionFolder === undefined ? {} : { sessionFolder })}
         {...(viewData === undefined ? {} : { viewData })}
@@ -1819,7 +1835,13 @@ function Actions({
   return (
     <ButtonRow name={name}>
       {given?.map(({ label, look, off, press }) => (
-        <StepButton key={label} {...look} unavailable={off} onPress={press}>
+        <StepButton
+          key={label}
+          {...look}
+          aria-label={heardButton(label, name)}
+          unavailable={off}
+          onPress={press}
+        >
           {label}
         </StepButton>
       ))}
@@ -1828,6 +1850,7 @@ function Actions({
           key={request._tag}
           {...look}
           unavailable={off}
+          aria-label={heardButton(label, name)}
           data-run={request._tag === "RunBlock" || undefined}
           data-stop={stop}
           onFocus={stop === undefined ? undefined : onStopFocus}
@@ -1844,7 +1867,7 @@ function Actions({
 function ButtonRow({ name, children }: { readonly name: string; readonly children: ReactNode }) {
   return (
     <div className="block-actions" data-testid="block-actions">
-      <div className="block-buttons" role="group" aria-label={name}>
+      <div className="block-buttons" role="group" aria-label={heardName(name)}>
         {children}
       </div>
     </div>
@@ -2293,6 +2316,7 @@ function InstructedView({
       assetUrl={(url) => assetUrl(url, session)}
       blockers={blockersOf}
       oneLine={oneLine}
+      heard={(word) => heardButton(word, stepNameOf(block, undefined))}
       instructionMode
       viewData={viewData}
       {...(sessionFolder === undefined ? {} : { sessionFolder })}

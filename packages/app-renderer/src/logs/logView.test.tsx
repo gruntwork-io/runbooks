@@ -18,6 +18,7 @@ import type { LogViewHandle } from "./logView.tsx"
 import { makeRunLogStore } from "./runLog.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
 import { withCanRun } from "../test-utils/canRun.ts"
+import { seenAs } from "../test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -252,12 +253,15 @@ describe("a task's log", () => {
       expect(screen.queryByText(/^Lines /)).toBeNull()
     }))
 
-  it("labels only the log with the word log: its buttons are named by their text, not aria-label", () =>
+  it("labels only the log and its bar with the word log", () =>
     withLog(LINES, async () => {
       const labelled = [...document.querySelectorAll("[aria-label]")].filter((element) =>
         /log/iu.test(element.getAttribute("aria-label") ?? ""),
       )
-      expect(labelled.map((element) => element.getAttribute("aria-label"))).toEqual(["Log output"])
+      expect(labelled.map((element) => element.getAttribute("aria-label"))).toEqual([
+        `Log: ${BLOCK}`,
+        "Log output",
+      ])
       expect(screen.getAllByRole("button", { name: /log/iu }).length).toBeGreaterThan(0)
     }))
 
@@ -1021,8 +1025,8 @@ describe("a task's log's jump buttons", () => {
     ))
 })
 
-describe("a task's log's View Logs bar", () => {
-  const bar = () => button("View Logs")
+describe("the bar of a task's log", () => {
+  const bar = () => screen.getByRole("button", seenAs("Log"))
   const expanded = () => bar().getAttribute("aria-expanded")
 
   it("keeps a log the window finds already written closed, with its tools, until opened", () =>
@@ -1417,9 +1421,9 @@ describe("a task's log's Show in logs (showLinesWith)", () => {
 
   it("opens a closed log", () =>
     withStack(async (showLinesWith) => {
-      expect(button("View Logs").getAttribute("aria-expanded")).toBe("false")
+      expect(screen.getByRole("button", seenAs("Log")).getAttribute("aria-expanded")).toBe("false")
       showLinesWith("[subscriptions/dev]")
-      expect(button("View Logs").getAttribute("aria-expanded")).toBe("true")
+      expect(screen.getByRole("button", seenAs("Log")).getAttribute("aria-expanded")).toBe("true")
     }, true))
 
   it("searches for the text as typed, case and all, with only the matching lines shown, and focuses the search", () =>

@@ -623,7 +623,7 @@ export const FEATURES = {
     logs: {
       is: "Read, search, copy and download a run's log, or copy it as a prompt for an AI assistant",
       ways: [
-        "View Logs",
+        "Log",
         "Menu",
         "Cmd+F in the logs",
         "palette: downloadLogsRaw",

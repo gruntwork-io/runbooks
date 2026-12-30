@@ -131,8 +131,11 @@ async function drawnPage(rest: typeof REST) {
     if (active.classList.contains("trust-after")) return "where the notice was"
     const step = stepOf(active)
     if (active.matches("section[id]")) return `step ${step}`
+    const label = active.getAttribute("aria-label")
+    const word = active.matches("button") ? text(active) : ""
+    const heard = word !== "" && label?.startsWith(`${word}: `) === true ? word : label
     const name =
-      active.getAttribute("aria-label") ??
+      heard ??
       (active instanceof HTMLInputElement
         ? text(active.labels?.[0]) || active.placeholder
         : text(active))
@@ -166,7 +169,8 @@ async function drawnPage(rest: typeof REST) {
     ]
   }
 
-  const preview = one('.runbook-body [aria-label="<TemplateInline> block"]')
+  const preview =
+    one(".runbook-body .template-inline")?.closest<HTMLElement>("section") ?? undefined
   const rendered = preview && one("pre code > span > span:last-child", preview)?.textContent
   const chapter = one(".runbook-page")
   const { place, at } = placeOf()

@@ -71,7 +71,7 @@ test.describe("AzureAuth in the window", () => {
 
     await sp.getByLabel(/^Client ID/).fill(CLIENT_ID)
     await sp.getByLabel(/^Client Secret/).fill(WRONG_SECRET)
-    await sp.getByRole("button", { name: "Sign in" }).click()
+    await sp.getByRole("button", { name: "Sign in", exact: true }).click()
     await expect(sp.getByRole("alert")).toContainText(
       "Not signed in: The token is not one the fake knows.",
     )
@@ -81,7 +81,7 @@ test.describe("AzureAuth in the window", () => {
     await expect(sp.getByLabel(/^Client Secret/)).toHaveValue("")
 
     await sp.getByLabel(/^Client Secret/).fill(SECRET)
-    await sp.getByRole("button", { name: "Sign in" }).click()
+    await sp.getByRole("button", { name: "Sign in", exact: true }).click()
     const subscriptions = sp.getByRole("group", { name: "Choose the Subscription" })
     await expect(subscriptions.getByRole("button")).toHaveText([
       named("Fake Management", MANAGEMENT),
@@ -107,7 +107,7 @@ test.describe("AzureAuth in the window", () => {
     await expect(sp.getByRole("tab", { selected: true })).toHaveText("Service Principal")
     await sp.getByLabel(/^Client ID/).fill(CI_CLIENT_ID)
     await sp.getByLabel(/^Federated Token/).fill(FEDERATED_TOKEN)
-    await sp.getByRole("button", { name: "Sign in" }).click()
+    await sp.getByRole("button", { name: "Sign in", exact: true }).click()
     await expect(sp.getByRole("alert")).toHaveText(
       `The login lacks what the block requires: roles Owner at /subscriptions/${MANAGEMENT}.`,
     )
@@ -117,7 +117,7 @@ test.describe("AzureAuth in the window", () => {
     await cli.getByLabel(/^Client ID/).fill(CI_CLIENT_ID)
     await cli.getByLabel(/^Tenant ID/).fill(CONTOSO)
     await cli.getByLabel(/^Federated Token/).fill(FEDERATED_TOKEN)
-    await cli.getByRole("button", { name: "Sign in" }).click()
+    await cli.getByRole("button", { name: "Sign in", exact: true }).click()
     await cli
       .getByRole("group", { name: "Choose the Subscription" })
       .getByRole("button", { name: "None" })

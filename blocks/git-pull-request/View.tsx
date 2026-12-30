@@ -82,6 +82,7 @@ export function GitPullRequestView({
   findings,
   instructionMode,
   oneLine,
+  heard,
   act,
   lookup,
   fields,
@@ -98,6 +99,7 @@ export function GitPullRequestView({
   readonly act: (request: Request, next?: Request) => void
   readonly instructionMode: boolean
   readonly oneLine: (text: string) => ReactNode
+  readonly heard: (word: string) => string
   readonly lookup: Lookup
   readonly fields?: ReadonlyArray<FieldView>
   readonly locked?: boolean
@@ -216,7 +218,11 @@ export function GitPullRequestView({
         <Opened opened={opened} headline={headline} known={known} oneLine={oneLine}>
           {besideForm ? (
             <>
-              <CardButtons push={pushOffered ? gitPush : undefined} another={another} />
+              <CardButtons
+                push={pushOffered ? gitPush : undefined}
+                another={another}
+                heard={heard}
+              />
               {summary}
             </>
           ) : null}
@@ -508,9 +514,11 @@ function Branch({
 function CardButtons({
   push,
   another,
+  heard,
 }: {
   readonly push: RowButton | undefined
   readonly another: RowButton
+  readonly heard: (word: string) => string
 }) {
   return (
     <div className="flex items-center gap-3">
@@ -519,13 +527,20 @@ function CardButtons({
           variant="outline"
           size="sm"
           unavailable={push.off === true}
+          aria-label={heard(push.label)}
           onPress={push.press}
         >
           {push.label}
         </StepButton>
       )}
       {push === undefined ? (
-        <StepButton key="another" variant="outline" size="sm" onPress={another.press}>
+        <StepButton
+          key="another"
+          variant="outline"
+          size="sm"
+          aria-label={heard(another.label)}
+          onPress={another.press}
+        >
           {another.label}
         </StepButton>
       ) : (
@@ -533,6 +548,7 @@ function CardButtons({
           key="or another"
           variant="plain"
           unavailable={push.off === true}
+          aria-label={heard(another.label)}
           onPress={another.press}
           className="cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
         >

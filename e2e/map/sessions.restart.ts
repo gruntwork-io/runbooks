@@ -197,7 +197,7 @@ export const restart: Leg<SessionsLook> = {
     {
       id: "replied",
       why: "what a script said before the quit can still be read, a step gets what another gave then, and scripts run in the same folder with the same files",
-      do: [press("View Logs", "greet"), press("Run", "show"), press("Run", "reply")],
+      do: [press("Log", "greet"), press("Run", "show"), press("Run", "reply")],
       changes: {
         count: "5 of 6 steps done",
         notice: [],

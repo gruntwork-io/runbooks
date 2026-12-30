@@ -1493,7 +1493,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(stopped?.querySelector('[title="Copy logs"]') ?? null).not.toBeNull()
     const ready = foot(script, { _tag: "Idle" })
     expect(ready?.parentElement?.lastElementChild).toBe(ready ?? null)
-    expect(ready?.querySelector("button")?.textContent).toBe("View Logs")
+    expect(ready?.querySelector("button")?.textContent).toBe("Log")
     expect(ready?.querySelector("button")?.getAttribute("aria-expanded")).toBe("false")
     const done = { _tag: "Done", outcome: "success" }
     const template = placed({ id: "render", effects: ["files"] })
@@ -2240,7 +2240,7 @@ describe("a block's frame, as the engine has the block", () => {
     }
   })
 
-  it("opens a folded block on Open, folds it on Fold, and folds it again each time it is done", async () => {
+  it("opens a folded block on Show, folds it on Hide, and folds it again each time it is done", async () => {
     const user = userEvent.setup()
     const done = view("setup", { _tag: "Done", outcome: "success" })
     const live = makeLiveStore()
@@ -2259,20 +2259,20 @@ describe("a block's frame, as the engine has the block", () => {
       </FollowingContext>,
     )
     const shown = () => {
-      const frame = screen.getByRole("region", { name: "<Example> block" })
+      const frame = screen.getByRole("region", { name: "setup" })
       return {
         folded: frame.dataset["folded"],
-        button: screen.queryByRole("button", { name: /^(Open|Fold)$/ })?.textContent,
+        button: screen.queryByRole("button", { name: /^(Show|Hide): / })?.textContent,
         described: frame.textContent?.includes("Sets it up."),
       }
     }
-    const folded = { folded: "true", button: "Open", described: false }
+    const folded = { folded: "true", button: "Show", described: false }
     expect(shown()).toEqual(folded)
-    await user.click(screen.getByRole("button", { name: "Open" }))
-    expect(shown()).toEqual({ folded: "false", button: "Fold", described: true })
-    await user.click(screen.getByRole("button", { name: "Fold" }))
+    await user.click(screen.getByRole("button", seenAs("Show")))
+    expect(shown()).toEqual({ folded: "false", button: "Hide", described: true })
+    await user.click(screen.getByRole("button", seenAs("Hide")))
     expect(shown()).toEqual(folded)
-    await user.click(screen.getByRole("button", { name: "Open" }))
+    await user.click(screen.getByRole("button", seenAs("Show")))
     inReact(() => live.set({ blocks: new Map([["setup", view("setup", { _tag: "Running" })]]) }))
     expect(shown()).toEqual({ folded: "false", button: undefined, described: true })
     inReact(() => live.set({ blocks: new Map([["setup", done]]) }))
@@ -2352,7 +2352,7 @@ describe("a block's frame, as the engine has the block", () => {
         notice.message,
       ])
     }
-    const frame = screen.getByRole("region", { name: "<Example> block" })
+    const frame = screen.getByRole("region", { name: "repo" })
     const said = frame.textContent ?? ""
     expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(notices[0].heading))
     expect(said.indexOf(notices[0].message)).toBeLessThan(said.indexOf(notices[1].heading))
@@ -2866,11 +2866,17 @@ describe("a block's frame, as the engine has the block", () => {
   })
 })
 
-const button = (label: string, look: Parameters<typeof buttonVariants>[0], runs = false) =>
+const button = (
+  label: string,
+  step: string,
+  look: Parameters<typeof buttonVariants>[0],
+  runs = false,
+) =>
   renderToStaticMarkup(
     <button
       data-slot="button"
       className={cn(buttonVariants(look))}
+      aria-label={`${label}: ${step}`}
       data-run={runs || undefined}
       type="button"
     >
@@ -3130,7 +3136,7 @@ describe("a task's default view", () => {
     const shown = (status: Record<string, unknown>, actions: string[], labels = probing) =>
       page(followingViews(view("tools", status, { actions, labels })), probes)
     const ready = shown({ _tag: "Idle" }, ["run"])
-    expect(ready).toContain(button("Probe", OUTLINE, true))
+    expect(ready).toContain(button("Probe", "tools", OUTLINE, true))
     expect(ready).not.toContain(">Run<")
     const running = shown({ _tag: "Running" }, ["cancel", "reset"])
     expect(running).toContain('<p data-testid="block-status">Probing…</p>')
@@ -3157,19 +3163,19 @@ describe("a task's default view", () => {
       { _tag: "Done", outcome: "warning" },
       failed,
     ])
-      expect(shown(ended)).toContain(button("Probe again", OUTLINE, true))
+      expect(shown(ended)).toContain(button("Probe again", "tools", OUTLINE, true))
     for (const before of [{ _tag: "Idle" }, { _tag: "NeedsInput", fields: ["region"] }])
-      expect(shown(before)).toContain(button("Probe", OUTLINE, true))
+      expect(shown(before)).toContain(button("Probe", "tools", OUTLINE, true))
     const { again: _, ...twoWords } = words
     expect(shown({ _tag: "Done", outcome: "success" }, twoWords)).toContain(
-      button("Probe", OUTLINE, true),
+      button("Probe", "tools", OUTLINE, true),
     )
     expect(
       page(
         followingViews(view("setup", { _tag: "Done", outcome: "success" }, { actions: ["run"] })),
         placed({ id: "setup" }),
       ),
-    ).toContain(button("Run", OUTLINE, true))
+    ).toContain(button("Run", "setup", OUTLINE, true))
   })
 
   it("draws a form's fields under its markdown, then Submit and Reset as the engine offers them", () => {
@@ -3190,7 +3196,7 @@ describe("a task's default view", () => {
     expect(shown).toContain('<p data-testid="block-status">Done</p>')
     expect(shown).toContain('value="eu-west-1"')
     expect(shown).toContain(
-      `<div data-testid="block-actions"><div role="group" aria-label="config">${button("Submit", { variant: "default", size: "default" }, true)}${button("Undo Submit", OUTLINE)}</div></div>`,
+      `<div data-testid="block-actions"><div role="group" aria-label="config">${button("Submit", "config", { variant: "default", size: "default" }, true)}${button("Undo Submit", "config", OUTLINE)}</div></div>`,
     )
     expect(shown.indexOf('data-testid="field-region"')).toBeLessThan(shown.indexOf(">Submit<"))
     const submitOf = (status: Record<string, unknown>, held: Record<string, unknown>) =>
@@ -3776,7 +3782,7 @@ describe("a task's default view", () => {
         '[data-testid="block-outputs-box"][aria-hidden="true"]',
       )
       return {
-        logOpen: screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded"),
+        logOpen: screen.getByRole("button", seenAs("Log")).getAttribute("aria-expanded"),
         reserved:
           reserved !== null &&
           reserved.style.visibility === "hidden" &&
@@ -3856,9 +3862,7 @@ describe("a task's default view", () => {
         />
       </FollowingContext>,
     )
-    expect(screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded")).toBe(
-      "false",
-    )
+    expect(screen.getByRole("button", seenAs("Log")).getAttribute("aria-expanded")).toBe("false")
     const log = {
       run: "run-1",
       offset: 0,
@@ -3870,9 +3874,7 @@ describe("a task's default view", () => {
         blocks: new Map([["setup", view("setup", { _tag: "Done", outcome: "success" }, { log })]]),
       }),
     )
-    expect(screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded")).toBe(
-      "true",
-    )
+    expect(screen.getByRole("button", seenAs("Log")).getAttribute("aria-expanded")).toBe("true")
     expect(screen.getByRole("region", { name: "Log output" }).textContent).toBe("ran\n")
     await userEvent.setup().click(screen.getByRole("button", { name: "Copy prompt for LLM" }))
     expect(await navigator.clipboard.readText()).toStartWith(
@@ -4781,7 +4783,7 @@ describe("a task's default view", () => {
       ">Run<",
       ">Reset<",
       '<p data-testid="block-status">',
-      ">View Logs<",
+      ">Log<",
     ]
     const at = order.map((part) => shown.indexOf(part))
     expect(at.every((place) => place >= 0)).toBe(true)
@@ -4850,9 +4852,9 @@ describe("a block's show condition", () => {
       }),
     )
     expect(sections(shown)).toEqual([
-      { label: "&lt;Example&gt; block", hidden: true },
-      { label: "&lt;Other&gt; block", hidden: false },
-      { label: "&lt;Note&gt; block", hidden: true },
+      { label: "fix", hidden: true },
+      { label: "apply", hidden: false },
+      { label: undefined, hidden: true },
     ])
     expect(shown).toContain('<p data-testid="block-status">Done</p>')
     expect(shown).not.toMatch(/<p>(?:Only when|<\/p>)/)
@@ -4942,7 +4944,7 @@ describe("a block's show condition", () => {
       'aria-description="fix">ID</button></div><p>Only when check_plan fails:</p>',
     )
     expect(shown).toContain(
-      '<section aria-label="&lt;Note&gt; block" data-folded="false" data-class="display" style="position:relative;z-index:1;clip-path:inset(0 calc(-1px * infinity) -4px);color:var(--fgColor-default);font-family:var(--fontStack-sansSerif);font-size:1rem;font-style:normal;font-weight:400;line-height:1.5;overflow-wrap:break-word;text-align:start;white-space:normal"><p>Only when git_auth.GIT_PROVIDER is &quot;gitlab&quot;:</p>',
+      '<section data-folded="false" data-class="display" style="position:relative;z-index:1;clip-path:inset(0 calc(-1px * infinity) -4px);color:var(--fgColor-default);font-family:var(--fontStack-sansSerif);font-size:1rem;font-style:normal;font-weight:400;line-height:1.5;overflow-wrap:break-word;text-align:start;white-space:normal"><p>Only when git_auth.GIT_PROVIDER is &quot;gitlab&quot;:</p>',
     )
   })
 })
@@ -6303,10 +6305,10 @@ describe("instruction mode", () => {
           </TrustAsked>
         </FollowingContext>,
       )
-      const block = screen.getByRole("region", { name: "<Example> block" })
+      const block = screen.getByRole("region", { name: "config" })
       expect(partIn(block, "block-blockers")).toBeNull()
       turn(false)
-      expect(screen.getByRole("region", { name: "<Example> block" })).toBe(block)
+      expect(screen.getByRole("region", { name: "config" })).toBe(block)
       expect(partIn(block, "block-blockers")?.textContent).toBe(TRUST_LINE)
       turn(true)
       expect(partIn(block, "block-blockers")).toBeNull()
@@ -6515,7 +6517,7 @@ describe("a double click on what a step offers", () => {
         </ViewsContext>
       </FollowingContext>,
     )
-    const pressed = screen.getByRole(role, { name })
+    const pressed = screen.getByRole(role, seenAs(name))
     await userEvent.click(pressed)
     const arrives = secondClickArrives(pressed.isConnected ? pressed : undefined)
     cleanup()
@@ -6718,7 +6720,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
         />
       </FollowingContext>,
     )
-    const folded = () => screen.getByRole("region", { name: "<Example> block" }).dataset["folded"]
+    const folded = () => screen.getByRole("region", { name: "deploy" }).dataset["folded"]
     const turn = (instructionMode: boolean) =>
       inReact(() => live.set({ ...live.get(), instructionMode }))
     expect(folded()).toBe("true")
@@ -6726,7 +6728,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     expect(folded()).toBe("false")
     turn(false)
     expect(folded()).toBe("true")
-    await user.click(screen.getByRole("button", { name: "Open" }))
+    await user.click(screen.getByRole("button", seenAs("Show")))
     turn(true)
     turn(false)
     expect(folded()).toBe("false")
@@ -6750,7 +6752,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     expect(cut!.length).toBeLessThan(120)
   })
 
-  it("folds a step that asks to once it is marked done, as a run's done does, with Open", () => {
+  it("folds a step that asks to once it is marked done, as a run's done does, with Show", () => {
     const shown = (fields: Record<string, unknown>) =>
       page(
         inInstructionMode(followingViews(deploy(fields))),
@@ -6758,7 +6760,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
       )
     const marked = shown({ markedDone: true })
     expect(marked).toContain('data-folded="true"')
-    expect(marked).toContain(">Open</button>")
+    expect(marked).toContain(">Show</button>")
     expect(marked).not.toContain("tofu apply")
     const unmarked = shown({})
     expect(unmarked).toContain('data-folded="false"')
@@ -6768,7 +6770,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
       placed({ id: "deploy", autoCollapse: true }),
     )
     expect(ran).toContain('data-folded="false"')
-    expect(ran).not.toContain(">Open</button>")
+    expect(ran).not.toContain(">Show</button>")
   })
 
   it("asks the engine, as the person, to mark the step done, then to take the mark off, and says why when it did not", async () => {
@@ -6803,7 +6805,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     inReact(() =>
       live.set({ ...live.get(), blocks: new Map([["deploy", deploy({ markedDone: true })]]) }),
     )
-    const frame = screen.getByRole("region", { name: "<Example> block" })
+    const frame = screen.getByRole("region", { name: "deploy" })
     expect(frame.dataset["completed"]).toBe("true")
     answer = "The engine no longer has this block."
     await user.click(screen.getByRole("button", { name: "Mark as done: deploy", pressed: true }))
@@ -6834,7 +6836,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
         />
       </FollowingContext>,
     )
-    const frame = screen.getByRole("region", { name: "<Example> block" })
+    const frame = screen.getByRole("region", { name: "deploy" })
     expect(frame.dataset["folded"]).toBe("true")
     expect(screen.queryByRole("status")).toBeNull()
     await user.click(screen.getByRole("button", { name: "Mark as done: deploy", pressed: true }))
@@ -6976,5 +6978,147 @@ describe("instruction mode's script", () => {
     const copied = copying(pre)
     expect(copied.text).toBeUndefined()
     expect(copied.leftToBrowser).toBe(true)
+  })
+})
+
+describe("what a screen reader hears of a step", () => {
+  const labelsIn = (markup: string) =>
+    Array.from(
+      markup.matchAll(/<section [^>]*>/g),
+      ([tag]) => /aria-label="([^"]*)"/.exec(tag)?.[1],
+    )
+  const stepOn = (block: DocumentBlock, first: BlockView) => {
+    const live = makeLiveStore()
+    live.set({
+      document: documentOf([block]),
+      blocks: new Map([[first.block, first]]),
+      trust: UNTRUSTED,
+    })
+    const { container } = render(
+      <FollowingContext value={{ ...followingViews(), live }}>
+        <Markdown document={documentOf([block])} runbook={RUNBOOK} session={SESSION} />
+      </FollowingContext>,
+    )
+    return {
+      become: (next: BlockView) =>
+        inReact(() => live.set({ ...live.get(), blocks: new Map([[next.block, next]]) })),
+      retitle: (title: string) =>
+        inReact(() => live.set({ ...live.get(), shown: new Map([[0, { index: 0, title }]]) })),
+      row: () =>
+        Array.from(container.querySelectorAll('[data-testid="block-actions"] button'), (each) => [
+          each.textContent,
+          each.getAttribute("aria-label"),
+        ]),
+      label: (selector: string) => container.querySelector(selector)?.getAttribute("aria-label"),
+    }
+  }
+  const heardOn = (word: string) => {
+    const found = screen.getByRole("button", seenAs(word))
+    return [found.textContent, found.getAttribute("aria-label")]
+  }
+
+  it("hears each button of a step as the word on it, then the step's name", async () => {
+    const user = userEvent.setup()
+    const title = "Create the account"
+    const at = (status: Record<string, unknown>, actions: string[]) =>
+      view("setup", status, { actions, labels: RESETTABLE })
+    const as = (word: string) => [word, `${word}: ${title}`]
+    const task = stepOn(
+      placed({ id: "setup", title, effects: ["process"], autoCollapse: true }),
+      at({ _tag: "Idle" }, ["run"]),
+    )
+    expect(task.row()).toEqual([as("Run")])
+    expect(heardOn("Log")).toEqual(as("Log"))
+    task.become(at({ _tag: "Running" }, ["cancel"]))
+    expect(task.row()).toEqual([as("Run"), as("Stop")])
+    task.become(at({ _tag: "Done", outcome: "success" }, ["run", "reset"]))
+    await rested()
+    expect(heardOn("Show")).toEqual(as("Show"))
+    await user.click(screen.getByRole("button", seenAs("Show")))
+    expect(heardOn("Hide")).toEqual(as("Hide"))
+    expect(task.row()).toEqual([as("Run"), as("Reset")])
+    expect(heardOn("Log")).toEqual(as("Log"))
+    cleanup()
+    const form = stepOn(
+      placed({ id: "config", title, class: "form" }),
+      view(
+        "config",
+        { _tag: "Done", outcome: "success" },
+        {
+          class: "form",
+          actions: ["run", "reset", "setValues", "confirmValues"],
+          fields: [{ ...REGION, value: { _tag: "Shown", value: "eu-west-1" } }],
+        },
+      ),
+    )
+    expect(form.row()).toEqual([as("Submit"), as("Undo Submit")])
+  })
+
+  it.each([
+    ["its title as filled in", { title: "Create {{ .inputs.name }}" }, "Create Ada", "Create Ada"],
+    ["its id as written, with no title", { idAsWritten: "check-git" }, undefined, "check-git"],
+    [
+      "its id as written, with a blank title",
+      { title: "  ", idAsWritten: "check-git" },
+      undefined,
+      "check-git",
+    ],
+  ])("names the step's region and its row by %s", (_, fields, filled, name) => {
+    const task = stepOn(
+      placed({ id: "check_git", ...fields }),
+      view("check_git", { _tag: "Idle" }, { actions: ["run"] }),
+    )
+    if (filled !== undefined) task.retitle(filled)
+    expect([task.label("section"), task.label('[role="group"]')]).toEqual([name, name])
+  })
+
+  it("gives a nested form and a display block no label", () => {
+    const shown = page(
+      followingViews(view("deploy", { _tag: "Idle" }, { actions: ["run"] })),
+      placed({ id: "deploy", title: "Deploy" }),
+      placed({ id: "settings", title: "Settings", class: "form", step: false, nestedIn: 0 }),
+      placed({
+        class: "display",
+        step: false,
+        block: "Note",
+        tag: "Note",
+        title: "Set up",
+        props: {},
+      }),
+    )
+    expect(labelsIn(shown)).toEqual(["Deploy", undefined, undefined])
+    expect(shown).not.toContain(' block"')
+  })
+
+  it("marks a name and cuts it at 80 where it is heard", () => {
+    const task = stepOn(
+      placed({ id: "setup", title: `Deploy\u202E ${"x".repeat(300)}`, effects: ["process"] }),
+      view("setup", { _tag: "Idle" }, { actions: ["run"] }),
+    )
+    const name = task.label("section") ?? ""
+    expect(name.startsWith("Deploy[U+202E] xxx")).toBe(true)
+    expect(name.endsWith("x…")).toBe(true)
+    expect(name.length).toBeLessThanOrEqual(80)
+    expect(task.label('[role="group"]')).toBe(name)
+    expect(task.row()).toEqual([["Run", `Run: ${name}`]])
+    expect(heardOn("Log")).toEqual(["Log", `Log: ${name}`])
+  })
+
+  it("keeps the focus and says nothing when the title changes", async () => {
+    const task = stepOn(
+      placed({ id: "setup", title: "Create Ada" }),
+      view("setup", { _tag: "Idle" }, { actions: ["run"] }),
+    )
+    const run = screen.getByRole("button", seenAs("Run"))
+    run.focus()
+    task.retitle("Create Grace")
+    await rested()
+    expect(globalThis.document.activeElement).toBe(run)
+    expect(run.getAttribute("aria-label")).toBe("Run: Create Grace")
+    const said = Array.from(
+      globalThis.document.querySelectorAll("[aria-live], [role=status], [role=alert]"),
+      (each) => each.textContent,
+    )
+    expect(said.filter((each) => each.includes("Grace"))).toEqual([])
   })
 })

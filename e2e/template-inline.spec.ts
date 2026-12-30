@@ -55,7 +55,7 @@ test.describe("TemplateInline in the window", () => {
       await expect(drawn("mr").getByRole("textbox", { name: "MR Title" })).toBeVisible()
       await expect(
         page
-          .getByRole("region", { name: "<GitHubPullRequest> block" })
+          .getByRole("region", { name: "Open a GitHub pull request", exact: true })
           .getByRole("textbox", { name: "PR Title" }),
       ).toBeVisible()
       await expect(page.getByText("Shown until the side is another one.")).toBeVisible()

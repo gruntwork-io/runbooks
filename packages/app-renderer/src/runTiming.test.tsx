@@ -840,7 +840,7 @@ describe("Stop in the page", () => {
     expect(after).toMatchObject({ look: "done", line: "Done", folded: "true" })
     expect(after.sign).not.toBe(before.sign)
     expect(after.lineSign).not.toBe(before.lineSign)
-    fireEvent.click(button("Open"))
+    fireEvent.click(button("Show"))
     expect(held().outputs).toBe(true)
   })
 })

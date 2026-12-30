@@ -84,6 +84,7 @@ const draw = (
       {...(now.findings === undefined ? {} : { findings: now.findings })}
       instructionMode={now.instructionMode}
       oneLine={oneLine}
+      heard={(word) => word}
       act={(...requests) => void acted.push(requests)}
       lookup={look.lookup}
       fields={[baseField(now.base)]}

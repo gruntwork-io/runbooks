@@ -727,8 +727,7 @@ describe("a form block that a running step reads", () => {
 
   it("stays open during its own Submit", async () => {
     const engine = await page({ views: [form, task()] })
-    const own = screen.getAllByRole("region", { name: "<Example> block" })[0]
-    if (own === undefined) throw new Error("the form block isn't drawn")
+    const own = screen.getByRole("region", { name: "config" })
     fireEvent.click(within(own).getByRole("button", seenAs("Submit")))
     await turns()
     await wait(300)

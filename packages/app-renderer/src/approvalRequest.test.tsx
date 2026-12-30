@@ -344,7 +344,7 @@ describe("an agent's request in its block's frame", () => {
     page(viewOf(RUN, { status: { _tag: "Done", outcome: "success" } }), {
       block: placed("task", { autoCollapse: true }),
     })
-    expect(screen.getByRole("button", { name: "Open" })).toBeDefined()
+    expect(screen.getByRole("button", seenAs("Show"))).toBeDefined()
     expect(screen.queryByRole("button", seenAs("Run"))).toBeNull()
     expect(request()?.textContent).toContain("An AI agent asks to run this block.")
   })

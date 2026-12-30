@@ -287,6 +287,23 @@ it("draws a question in place of a view's buttons, and gives them back at once",
   expect(drawn.focusOnRow()).toBe(true)
 })
 
+it("hears the buttons of a failed run's card as the row's", async () => {
+  await page(
+    task({
+      status: { _tag: "Failed", error: { _tag: "TaskCancelled" } },
+      actions: ["run", "reset", "setValues"],
+      findings: FOUND,
+      log: { run: "r1", offset: 0, total: 0, lines: [] },
+    }),
+  )
+  const row = screen.getByTestId("block-actions")
+  for (const word of ["Git Push", "or create another PR"]) {
+    const button = screen.getByRole("button", seenAs(word))
+    expect(button.getAttribute("aria-label")).toBe(`${button.textContent}: open`)
+    expect(row.contains(button)).toBe(false)
+  }
+})
+
 it('shows no "Done" from a slow check to the run it starts, and says each line once', async () => {
   const drawn = await opened()
   await drawn.press("Git Push")
@@ -431,11 +448,11 @@ it.each([
 /** A folding step's card with Git Push's check out, folded and opened again, so the card is new. */
 const redrawnDuringCheck = async () => {
   const drawn = await page(done(), PUSHER, false, true)
-  await drawn.press("Open")
+  await drawn.press("Show")
   await drawn.answer("open")
   await drawn.press("Git Push")
-  await drawn.press("Fold")
-  await drawn.press("Open")
+  await drawn.press("Hide")
+  await drawn.press("Show")
   return drawn
 }
 /** The check Git Push asked on the first card, after that card's own. */

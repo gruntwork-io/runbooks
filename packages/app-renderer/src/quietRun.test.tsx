@@ -682,7 +682,7 @@ const page = ({
       </WaitingContext>
     </Profiler>,
   )
-  const open = () => fireEvent.click(screen.getByRole("button", { name: "Open" }))
+  const open = () => fireEvent.click(screen.getByRole("button", seenAs("Show")))
   return { show, answer, sent, open, drawings, looks }
 }
 

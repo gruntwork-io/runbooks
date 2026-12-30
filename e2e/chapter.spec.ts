@@ -201,7 +201,7 @@ test.describe("Chapter in the window", () => {
 
     await expect(frameOf(page, "set_up").locator(":scope > .block-header")).toHaveCount(0)
     await expect(
-      frameOf(page, "set_up").getByRole("region", { name: "<Inputs> block" }),
+      frameOf(page, "set_up").getByRole("region", { name: "app", exact: true }),
     ).toBeVisible()
 
     await bar.getByRole("button", { name: "Next chapter: Deploy hello-world" }).click()
