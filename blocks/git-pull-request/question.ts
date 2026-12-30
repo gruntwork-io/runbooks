@@ -50,7 +50,7 @@ const messageOf = (
     firstSentence(record, files.length, toldApart),
     "",
     ...named,
-    ...(more > 0 ? [`and ${more} more`] : []),
+    ...(more > 0 ? [`and ${more.toLocaleString("en-US")} more`] : []),
   ].join("\n")
 }
 

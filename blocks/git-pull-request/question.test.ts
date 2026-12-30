@@ -198,7 +198,7 @@ describe("the question about changes made before the runbook used the repository
       moreThan("2,500"),
       "",
       ...paths.slice(0, 10).map((path) => `${path} (modified)`),
-      "and 2490 more",
+      "and 2,490 more",
     ])
   })
 
