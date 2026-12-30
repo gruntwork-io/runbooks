@@ -6,6 +6,7 @@ import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeRepositoriesStore, readRepositories } from "./repositories.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 quickTimers()
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
@@ -43,15 +44,17 @@ const changesOf = (folder: string, paths: ReadonlyArray<string>) => ({
 })
 
 const view = (block: string, fields: Record<string, unknown> = {}) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block,
-    tag: "Example",
-    class: "task",
-    status: { _tag: "Idle" },
-    actions: ["run"],
-    outputs: {},
-    ...fields,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block,
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: ["run"],
+      outputs: {},
+      ...fields,
+    }),
+  )
 
 const blocksOf = (...views: ReadonlyArray<BlockView>) =>
   new Map(views.map((one) => [one.block, one] as const))

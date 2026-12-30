@@ -13,6 +13,7 @@ import { installDom } from "./testDom.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import type { WindowCommands } from "./palette/windowCommands.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -264,14 +265,14 @@ describe("the runbook page", () => {
       tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
       blocks: [taskAt(0, "greet")],
     })
-    const greet = {
+    const greet = withCanRun({
       block: "greet",
       tag: "Example",
       class: "task",
       status: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] },
       actions: [],
       outputs: {},
-    }
+    })
     let answerSession: (view: unknown) => void = () => {}
     const main = fakeMain((tag) =>
       tag === "GetSession"

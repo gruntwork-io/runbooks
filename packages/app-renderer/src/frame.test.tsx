@@ -20,6 +20,7 @@ import {
   Settings,
   type ShownView,
   TrustState,
+  whyUnreached,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
@@ -35,6 +36,7 @@ import { marksIn, partIn, saysItIsCut, unstyled } from "./test-utils/parts.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -726,15 +728,17 @@ const view = (
   status: Record<string, unknown>,
   fields: Record<string, unknown> = {},
 ) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block,
-    tag: "Example",
-    class: "task",
-    status,
-    actions: [],
-    outputs: {},
-    ...fields,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block,
+      tag: "Example",
+      class: "task",
+      status,
+      actions: [],
+      outputs: {},
+      ...fields,
+    }),
+  )
 
 const FOLDER_QUESTION = {
   heading: "Local path already exists",
@@ -1402,6 +1406,7 @@ describe("a block's frame, as the engine has the block", () => {
     const waiting = partIn(step, "block-blockers")
     const lines = Array.from(waiting?.querySelectorAll("p") ?? [])
     expect(lines.map((line) => line.textContent)).toEqual([
+      ...(status._tag === "Done" ? ["It can't run again yet."] : []),
       "config has changes that aren't submitted. Submit it first, or change it back.",
     ])
     expect(waiting?.querySelector("a")?.getAttribute("href")).toBe("#runbook-block-config")
@@ -1565,10 +1570,29 @@ describe("a block's frame, as the engine has the block", () => {
         view("deploy", {
           _tag: "Blocked",
           by: [
-            { _tag: "TargetUnreachable", block: "azure", role: "billing" },
-            { _tag: "TargetUnreachable", block: "azure", role: "audit" },
-            { _tag: "TargetUnreachable", block: "azure", role: "denied" },
-            { _tag: "TargetUnreachable", block: "azure", role: "nowhere" },
+            {
+              _tag: "TargetUnreachable",
+              block: "azure",
+              role: "billing",
+              label: "Billing",
+              noun: "tenant",
+              why: whyUnreached("needsMfa"),
+            },
+            {
+              _tag: "TargetUnreachable",
+              block: "azure",
+              role: "audit",
+              noun: "tenant",
+              why: whyUnreached("needsSignIn"),
+            },
+            {
+              _tag: "TargetUnreachable",
+              block: "azure",
+              role: "denied",
+              noun: "tenant",
+              why: whyUnreached("noAccess"),
+            },
+            { _tag: "TargetUnreachable", block: "azure", role: "nowhere", noun: "tenant" },
           ],
         }),
         view(
@@ -3370,6 +3394,7 @@ describe("a task's default view", () => {
         {
           actions: ["run", "cancel", "reset", "setValues", "confirmValues", "credential"],
           status: { _tag: "Done", outcome: "success" },
+          canRun: { _tag: "Ready" },
         },
         { _tag: "script", runsProcess: true },
         { run: "Run", reset: "Reset" },
@@ -5066,12 +5091,12 @@ describe("a block's frame, following the engine", () => {
             path: RUNBOOK,
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [config],
+            blocks: [withCanRun(config)],
             shown: [],
             warnings: [],
           }
         case "GetBlock":
-          return config
+          return withCanRun(config)
         case "GetDocument":
           return OPENED_JSON
         case "SetValues":
@@ -5206,12 +5231,12 @@ describe("a block's frame, following the engine", () => {
             path: RUNBOOK,
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [config],
+            blocks: [withCanRun(config)],
             shown: [],
             warnings: [],
           }
         case "GetBlock":
-          return config
+          return withCanRun(config)
         case "GetDocument":
           return OPENED_JSON
         case "SetValues": {
@@ -5329,12 +5354,12 @@ describe("a block's frame, following the engine", () => {
             path: RUNBOOK,
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [greet],
+            blocks: [withCanRun(greet)],
             shown: [],
             warnings: [],
           }
         : tag === "GetBlock"
-          ? greet
+          ? withCanRun(greet)
           : tag === "GetDocument"
             ? OPENED_JSON
             : undefined,
@@ -5418,12 +5443,12 @@ describe("a block's frame, following the engine", () => {
             path: RUNBOOK,
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [ship],
+            blocks: [withCanRun(ship)],
             shown: [],
             warnings: [],
           }
         : tag === "GetBlock"
-          ? ship
+          ? withCanRun(ship)
           : tag === "GetDocument"
             ? OPENED_JSON
             : undefined,
@@ -6041,12 +6066,12 @@ describe("instruction mode", () => {
             path: RUNBOOK,
             sequence: 2,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [deploy],
+            blocks: [withCanRun(deploy)],
             shown: [],
             warnings: [],
           }
         : tag === "GetBlock"
-          ? deploy
+          ? withCanRun(deploy)
           : tag === "GetDocument"
             ? OPENED_JSON
             : undefined,
@@ -6107,12 +6132,12 @@ describe("instruction mode", () => {
             name: "deploy",
             path: RUNBOOK,
             trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-            blocks: [deploy],
+            blocks: [withCanRun(deploy)],
             shown: [],
             warnings: [],
           }
         : tag === "GetBlock"
-          ? deploy
+          ? withCanRun(deploy)
           : tag === "GetDocument"
             ? OPENED_JSON
             : undefined,

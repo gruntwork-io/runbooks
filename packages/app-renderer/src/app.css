@@ -908,6 +908,18 @@
   .block-frame .block-blockers code:not(.block-link) {
     @apply rounded bg-warning-muted px-1 text-xs;
   }
+  .block-blockers[data-quiet] {
+    @apply text-muted-foreground;
+  }
+  .block-blockers[data-quiet] > svg {
+    @apply hidden;
+  }
+  .block-blockers[data-quiet] p {
+    @apply font-normal;
+  }
+  .block-frame .block-blockers[data-quiet] :is(.block-link, code) {
+    @apply bg-muted text-muted-foreground;
+  }
 
   .block-actions {
     @apply flex flex-wrap items-center gap-2;

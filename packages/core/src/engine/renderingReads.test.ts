@@ -1138,7 +1138,15 @@ describe("a run that needs a role the sign-in can't reach, where a machine login
     _tag: "Refused",
     reason: {
       _tag: "Blocked",
-      by: [{ _tag: "TargetUnreachable", block: blockId("cloud"), role: "billing" }],
+      by: [
+        {
+          _tag: "TargetUnreachable",
+          block: blockId("cloud"),
+          role: "billing",
+          noun: "tenant",
+          why: "which the sign-in has no access to",
+        },
+      ],
     },
   }
 
@@ -1244,7 +1252,12 @@ describe("what a step that needs tenants is blocked by", () => {
       signIn("cloud", { billing: "111", audit: "222" }),
       '<Needy id="gen" envFrom={[{ id: "cloud", tenants: ["audit", "billing"] }]} />',
     )
-    const unreached = { _tag: "TargetUnreachable", block: blockId("cloud") }
+    const unreached = {
+      _tag: "TargetUnreachable",
+      block: blockId("cloud"),
+      noun: "tenant",
+      why: "which the sign-in has no access to",
+    }
     expect(await blockedBy(runbook, ["cloud"], "noAccess")).toEqual({
       _tag: "Blocked",
       by: [

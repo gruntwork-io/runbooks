@@ -8,6 +8,7 @@ import { type Live, makeLiveStore } from "./live.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 // jsdom's platform is not macOS, so the shortcut is Ctrl+J.
 const uninstall = installDom()
@@ -104,14 +105,16 @@ const viewsOf = (statuses: Readonly<Record<string, unknown>> = {}): Live["blocks
   new Map(
     ["one", "two", "three"].map((block) => [
       block,
-      Schema.decodeUnknownSync(BlockView)({
-        block,
-        tag: "Step",
-        class: "task",
-        status: statuses[block] ?? { _tag: "Idle" },
-        actions: [],
-        outputs: {},
-      }),
+      Schema.decodeUnknownSync(BlockView)(
+        withCanRun({
+          block,
+          tag: "Step",
+          class: "task",
+          status: statuses[block] ?? { _tag: "Idle" },
+          actions: [],
+          outputs: {},
+        }),
+      ),
     ]),
   )
 

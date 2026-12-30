@@ -19,6 +19,7 @@ import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { partIn, unstyled } from "./test-utils/parts.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -94,15 +95,17 @@ const pageOf = (
     warnings: [],
   })
   const live = makeLiveStore()
-  const view = Schema.decodeUnknownSync(BlockView)({
-    block: "greet",
-    tag: "Example",
-    class: block.class,
-    status,
-    actions: ["run"],
-    outputs: {},
-    ...(onDisk === undefined ? {} : { filesOnDisk: { hash: HASH, ...onDisk } }),
-  })
+  const view = Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block: "greet",
+      tag: "Example",
+      class: block.class,
+      status,
+      actions: ["run"],
+      outputs: {},
+      ...(onDisk === undefined ? {} : { filesOnDisk: { hash: HASH, ...onDisk } }),
+    }),
+  )
   live.set({ blocks: new Map([["greet", view]]), document: drawn })
   const reloading = makeReloadingStore()
   if (reloaded !== undefined)

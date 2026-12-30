@@ -16,6 +16,7 @@ import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -124,15 +125,17 @@ const THREE_CHILDREN: ReadonlyArray<TreeNode> = [
 const THREE = documentOf(THREE_CHILDREN)
 
 const viewOf = (block: string, fields: Record<string, unknown> = {}) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block,
-    tag: "Example",
-    class: "task",
-    status: { _tag: "Idle" },
-    actions: [],
-    outputs: {},
-    ...fields,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block,
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: [],
+      outputs: {},
+      ...fields,
+    }),
+  )
 
 const IDLE: Live["blocks"] = new Map(
   ["first", "second", "third", "fourth", "outside"].map((id) => [id, viewOf(id)]),

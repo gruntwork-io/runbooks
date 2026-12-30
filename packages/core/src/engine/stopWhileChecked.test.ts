@@ -362,7 +362,10 @@ describe("a stop while a run's sign-in is checked", () => {
       { confirmAgentRuns: true },
     ))
 
-  for (const status of ["needsSignIn", "noAccess"] as const)
+  for (const [status, why] of [
+    ["needsSignIn", "which needs a sign-in"],
+    ["noAccess", "which the sign-in has no access to"],
+  ] as const)
     it(`refuses the run as Blocked when the check answers ${status}`, () =>
       run(
         ONE,
@@ -376,7 +379,15 @@ describe("a stop while a run's sign-in is checked", () => {
             _tag: "Refused",
             reason: {
               _tag: "Blocked",
-              by: [{ _tag: "TargetUnreachable", block: blockId("cloud"), role: "billing" }],
+              by: [
+                {
+                  _tag: "TargetUnreachable",
+                  block: blockId("cloud"),
+                  role: "billing",
+                  noun: "tenant",
+                  why,
+                },
+              ],
             },
           })
           const waited = yield* Fiber.join(waiting)

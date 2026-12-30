@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Schema } from "effect"
+import { Predicate, Schema } from "effect"
 import { BlockSummary, BlockView, DocumentView } from "./engine/protocol.ts"
 import { countSteps, stepNameOf } from "./stepCount.ts"
 
@@ -71,19 +71,29 @@ const waitingFor = (block: string) => ({
   by: [{ _tag: "WaitingFor", block, capability: "values" }],
 })
 
+const withCanRun = (view: Fields) => {
+  const { class: kind, status } = view
+  if (kind !== "task" || !Predicate.isReadonlyObject(status)) return view
+  const { _tag, by } = status
+  if (_tag === "Blocked") return { ...view, canRun: { _tag, by } }
+  return { ...view, canRun: { _tag: _tag === "Running" ? _tag : "AlreadyDone" } }
+}
+
 const viewsOf = (statuses: Readonly<Record<string, Fields>>, marked: ReadonlyArray<string> = []) =>
   new Map(
     Object.entries(statuses).map(([block, status]) => [
       block,
-      Schema.decodeUnknownSync(BlockSummary)({
-        block,
-        tag: "X",
-        class: "task",
-        status,
-        actions: [],
-        outputs: {},
-        ...(marked.includes(block) ? { markedDone: true } : {}),
-      }),
+      Schema.decodeUnknownSync(BlockSummary)(
+        withCanRun({
+          block,
+          tag: "X",
+          class: "task",
+          status,
+          actions: [],
+          outputs: {},
+          ...(marked.includes(block) ? { markedDone: true } : {}),
+        }),
+      ),
     ]),
   )
 
@@ -315,15 +325,17 @@ describe("countSteps", () => {
     const view = (block: string, more: Fields) =>
       [
         block,
-        Schema.decodeUnknownSync(BlockView)({
-          block,
-          tag: "X",
-          class: "task",
-          status: { _tag: "Idle" },
-          actions: [],
-          outputs: {},
-          ...more,
-        }),
+        Schema.decodeUnknownSync(BlockView)(
+          withCanRun({
+            block,
+            tag: "X",
+            class: "task",
+            status: { _tag: "Idle" },
+            actions: [],
+            outputs: {},
+            ...more,
+          }),
+        ),
       ] as const
     const signIn = (block: string, checked: boolean) =>
       view(block, {

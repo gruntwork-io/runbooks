@@ -9,6 +9,7 @@ const summary = (cls: string, block: string, status: unknown): BlockSummary =>
     class: cls,
     actions: [],
     ...(cls === "display" ? {} : { status }),
+    ...(cls === "task" ? { canRun: { _tag: "Ready" } } : {}),
   })
 
 const RUNNING = { _tag: "Running" }

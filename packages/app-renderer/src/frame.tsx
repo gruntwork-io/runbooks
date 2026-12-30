@@ -39,6 +39,8 @@ import {
   type BlockAction,
   type BlockId,
   type BlockView,
+  type CanRun,
+  canRunOf,
   credentialOf,
   didYouMean,
   type DocumentBlock,
@@ -57,21 +59,19 @@ import {
   place,
   type PlanView,
   type QuestionView,
-  runNeedsInputOf,
   waitingLineOf,
   type ShownView,
   describeShowCondition,
   statusOf,
   takenInInstructionMode,
   viewDataDoesOf,
-  whyUnreached,
   foldedFindings,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { LookedUp } from "@runbooks/ui/lookup"
 import { Announced } from "./announced.tsx"
-import { ApprovalRequest } from "./approvalRequest.tsx"
+import { AGENT_ASKS_TO_RUN, ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
@@ -368,7 +368,7 @@ export function BlockFrame({
   /** Nothing where the run waits for input, and so isn't asked for. */
   const readied = (request: ViewRequest): Effect.Effect<string | undefined> | undefined => {
     if (request._tag === "RunBlock") {
-      const held = runNeedsInputOf(view) && answeredView
+      const held = canRunOf(view)?._tag === "NeedsInput" && answeredView
       setRevealed(held ? HELD : PRESSED)
       if (held) return undefined
     } else if (request._tag === "ResetBlock") setRevealed(NONE_LEFT)
@@ -474,7 +474,7 @@ export function BlockFrame({
     )
   const id = block.id
   const onOutput =
-    id === undefined || locked || status?._tag === "Running" || task?.checkingSignIns !== undefined
+    id === undefined || locked || runUnderWay(canRunOf(view))
       ? undefined
       : (output: Parameters<Following["enterOutput"]>[1], value: string | null) => {
           Effect.runFork(
@@ -488,7 +488,7 @@ export function BlockFrame({
       <NextRunView
         block={written}
         nextRun={nextRun}
-        status={status}
+        blockers={view === undefined ? [] : waitingLineOf(view)}
         onPage={onPage}
         onOutput={typed}
       />
@@ -669,6 +669,7 @@ export function BlockFrame({
               {status === undefined || instructed || nested || drawsState ? null : (
                 <Status
                   status={status}
+                  line={view === undefined ? [] : waitingLineOf(view)}
                   blockersAtActions={showsBlockersAtActions(block.class)}
                   holdsRoom={block._tag === "Configured" && holdsSize(block)}
                   onPage={onPage}
@@ -724,7 +725,7 @@ export function BlockFrame({
                     locked={locked}
                     foldedFor={foldedFor}
                     held={
-                      revealed._tag === "Held" && runNeedsInputOf(view) ? (
+                      revealed._tag === "Held" && canRunOf(view)?._tag === "NeedsInput" ? (
                         <ErrorCount fields={withForm?.fields ?? []} />
                       ) : null
                     }
@@ -866,6 +867,7 @@ function messageOf(
 
 function Status({
   status,
+  line,
   blockersAtActions,
   holdsRoom,
   onPage,
@@ -875,6 +877,7 @@ function Status({
   kept,
 }: {
   readonly status: BlockStatus
+  readonly line: ReadonlyArray<Blocker>
   readonly blockersAtActions: boolean
   readonly holdsRoom: boolean
   readonly onPage: ReadonlySet<string>
@@ -892,9 +895,12 @@ function Status({
   switch (status._tag) {
     case "Idle":
     case "NeedsInput":
-      return held
     case "Blocked":
-      return blockersAtActions ? held : <Blockers by={status.by} onPage={onPage} cancel={cancel} />
+      return blockersAtActions || line.length === 0 ? (
+        held
+      ) : (
+        <Blockers by={line} onPage={onPage} cancel={cancel} />
+      )
     case "Running":
       return (
         <p className="block-status" data-testid="block-status" {...live}>
@@ -1022,9 +1028,73 @@ type Cancel = (block: BlockView["block"]) => void
 
 function useHeldBehind(view: ViewOf<"task"> | undefined): ReadonlyArray<BlockId> | undefined {
   const held = useHeldRun(view?.block)
-  const offered = view?.actions.includes("run") === true
+  const offered = readyUnchecked(canRunOf(view))
   const slow = useSlow(offered && held !== undefined)
   return slow && offered ? held : undefined
+}
+
+const readyUnchecked = (canRun: CanRun | undefined): boolean =>
+  canRun?._tag === "Ready" && canRun.checking === undefined
+
+function takesPress(canRun: CanRun | undefined): boolean {
+  switch (canRun?._tag) {
+    case "Ready":
+    case "NeedsInput":
+      return true
+    case "Blocked":
+    case "Starting":
+    case "Running":
+    case "AlreadyDone":
+    case "Hidden":
+    case "Misconfigured":
+    case undefined:
+      return false
+    default: {
+      const unhandled: never = canRun
+      throw new Error(`The frame has no button for ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+function checkingOf(canRun: CanRun | undefined): ReadonlyArray<BlockId> | undefined {
+  switch (canRun?._tag) {
+    case "Starting":
+      return canRun.checking
+    case "Ready":
+    case "NeedsInput":
+    case "Blocked":
+    case "Running":
+    case "AlreadyDone":
+    case "Hidden":
+    case "Misconfigured":
+    case undefined:
+      return undefined
+    default: {
+      const unhandled: never = canRun
+      throw new Error(`The frame has no check for ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+function runUnderWay(canRun: CanRun | undefined): boolean {
+  switch (canRun?._tag) {
+    case "Running":
+    case "Starting":
+      return true
+    case "Ready":
+      return canRun.checking !== undefined
+    case "NeedsInput":
+    case "Blocked":
+    case "AlreadyDone":
+    case "Hidden":
+    case "Misconfigured":
+    case undefined:
+      return false
+    default: {
+      const unhandled: never = canRun
+      throw new Error(`The frame has no lock for ${JSON.stringify(unhandled)}.`)
+    }
+  }
 }
 
 function TaskWaits({
@@ -1038,8 +1108,13 @@ function TaskWaits({
   readonly onPage: ReadonlySet<string>
   readonly cancel: Cancel | undefined
 }) {
-  const slow = useSlow(view.checkingSignIns !== undefined)
-  const by = waitingLineOf(view)
+  const checking = checkingOf(view.canRun)
+  const agentChecking = view.canRun._tag === "Ready" ? view.canRun.checking : undefined
+  const slow = useSlow(checking !== undefined || agentChecking !== undefined)
+  const quiet = view.status._tag === "Done" && view.canRun._tag === "Blocked" && heldBy.length === 0
+  const by = waitingLineOf(view).filter(
+    ({ _tag }) => !quiet || (_tag !== "Exclusive" && _tag !== "Untrusted"),
+  )
   const added = heldBy
     .filter(
       (signIn) =>
@@ -1049,12 +1124,55 @@ function TaskWaits({
     )
     .map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "env" }))
   return (
-    <Blockers
-      by={[...by, ...added]}
-      checking={slow ? view.checkingSignIns : undefined}
-      onPage={onPage}
-      cancel={cancel}
-    />
+    <>
+      <Blockers
+        by={[...by, ...added]}
+        quiet={quiet}
+        checking={slow ? checking : undefined}
+        onPage={onPage}
+        cancel={cancel}
+      />
+      {slow && agentChecking !== undefined ? (
+        <AgentCheckLine checking={agentChecking} onPage={onPage} />
+      ) : null}
+    </>
+  )
+}
+
+const signInList = new Intl.ListFormat("en-GB", { type: "conjunction" })
+
+function AgentCheckLine({
+  checking,
+  onPage,
+}: {
+  readonly checking: ReadonlyArray<BlockId>
+  readonly onPage: ReadonlySet<string>
+}) {
+  const [heard] = useState(checking)
+  return (
+    <>
+      <Announced>
+        <p>{`${AGENT_ASKS_TO_RUN} Checking ${signInList.format(heard)} first.`}</p>
+      </Announced>
+      <div className="block-blockers" data-testid="block-blockers">
+        <AlertTriangle aria-hidden="true" />
+        <div>
+          <p>
+            {`${AGENT_ASKS_TO_RUN} Checking `}
+            {signInList
+              .formatToParts(checking)
+              .map(({ type, value }) =>
+                type === "element" ? (
+                  <BlockLink key={value} block={value} onPage={onPage} />
+                ) : (
+                  value
+                ),
+              )}
+            {" first."}
+          </p>
+        </div>
+      </div>
+    </>
   )
 }
 
@@ -1072,12 +1190,14 @@ function CheckHeard({ checking }: { readonly checking: ReadonlyArray<BlockId> })
 
 function Blockers({
   by,
+  quiet = false,
   checking = [],
   onPage,
   cancel,
 }: {
   readonly checking?: ReadonlyArray<BlockId> | undefined
   readonly by: ReadonlyArray<Blocker>
+  readonly quiet?: boolean
   readonly onPage: ReadonlySet<string>
   readonly cancel?: Cancel | undefined
 }) {
@@ -1125,7 +1245,7 @@ function Blockers({
         waiting.push({
           key: `${block} target ${role}`,
           block,
-          reason: <TargetWaited block={block} role={role} />,
+          reason: <TargetWaited blocker={blocker} />,
         })
         break
       }
@@ -1147,9 +1267,10 @@ function Blockers({
   const waits = waiting.length > 0 || checking.length > 0
   if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && !waits) return null
   const strip = (
-    <div className="block-blockers" data-testid="block-blockers">
+    <div className="block-blockers" data-testid="block-blockers" data-quiet={quiet || undefined}>
       <AlertTriangle aria-hidden="true" />
       <div>
+        {quiet ? <p>{"It can't run again yet."}</p> : null}
         {asksForTrust ? (
           <p>
             {"Nothing runs until you trust this runbook. "}
@@ -1252,19 +1373,11 @@ function ValuesWaited({
 }
 
 function TargetWaited({
-  block,
-  role,
+  blocker: { role, label, noun, why },
 }: {
-  readonly block: BlockView["block"]
-  readonly role: string
+  readonly blocker: Extract<Blocker, { readonly _tag: "TargetUnreachable" }>
 }) {
-  const view = useBlockView(block)
-  const state = credentialOf(view)
-  const row =
-    state?._tag === "Ready" ? state.reach?.find((candidate) => candidate.role === role) : undefined
-  const why = row === undefined ? undefined : whyUnreached(row.status)
-  const noun = ifClass(view, "credential")?.targetNoun?.one ?? "target"
-  return `to reach the ${row?.label ?? role} ${noun}${why === undefined ? "" : `, ${why}`}`
+  return `to reach the ${label ?? role} ${noun ?? "target"}${why === undefined ? "" : `, ${why}`}`
 }
 
 function CancelWaited({
@@ -1511,7 +1624,8 @@ function Body({
                   ? task
                   : {
                       ...task,
-                      actions: [...task.actions.filter((action) => action !== "run"), "cancel"],
+                      canRun: { _tag: "Starting" },
+                      actions: [...task.actions, "cancel"],
                     }
               }
               blockers={
@@ -1713,10 +1827,10 @@ function buttonOf(action: BlockAction): "run" | "cancel" | "reset" | undefined {
 export function buttonsFor(
   {
     actions,
-    runNeedsInput,
+    canRun,
     status,
     labels,
-  }: Pick<ViewOf<"form" | "task">, "actions" | "runNeedsInput" | "status"> &
+  }: Pick<ViewOf<"form" | "task">, "actions" | "canRun" | "status"> &
     Pick<ViewOf<"task">, "labels">,
   row: ActionRow,
   words: ButtonWords,
@@ -1726,7 +1840,7 @@ export function buttonsFor(
     label: words.run,
     request: { _tag: "RunBlock" },
     look: labels?.size === undefined ? look : { ...look, size: labels.size },
-    off: !offered.has("run") && runNeedsInput !== true,
+    off: !takesPress(canRun),
   })
   const reset = (look: ButtonLook, shown = true): ReadonlyArray<Action> =>
     shown && words.reset !== undefined && offered.has("reset")
@@ -1809,6 +1923,13 @@ function TaskView({
 }) {
   const read = useNextFiles(view?.block, nextFiles)
   const offer = updateOffer(nextFiles, read, hasEnded(view))
+  const buttons =
+    view === undefined || view.question !== undefined
+      ? []
+      : buttonsFor(view, row, { run, reset: view.labels?.reset }).flatMap((button) =>
+          runButtonFor(button, offer),
+        )
+  const runDrawn = buttons.some(({ request }) => request._tag === "RunBlock")
   return (
     <>
       <NextFilesView
@@ -1827,14 +1948,9 @@ function TaskView({
         shown={read}
         act={act}
       />
-      {blockers}
+      {hasEnded(view) && !runDrawn && view?.canRun._tag === "Blocked" ? null : blockers}
       {view === undefined ? null : view.question === undefined ? (
-        <Actions
-          buttons={buttonsFor(view, row, { run, reset: view.labels?.reset }).flatMap((button) =>
-            runButtonFor(button, offer),
-          )}
-          act={act}
-        />
+        <Actions buttons={buttons} act={act} />
       ) : (
         <BlockQuestion
           key={`${view.question.origin} ${view.question.subject}`}
@@ -1874,7 +1990,7 @@ function BlockQuestion({
   }
   const agentAsks =
     origin === "agent"
-      ? `An AI agent asks to run this block. ${orList(choices.map(({ label }) => label))} approves its run, which runs on this machine with your credentials. Cancel denies it.`
+      ? `${AGENT_ASKS_TO_RUN} ${orList(choices.map(({ label }) => label))} approves its run, which runs on this machine with your credentials. Cancel denies it.`
       : undefined
   return (
     <>

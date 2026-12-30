@@ -10,6 +10,7 @@ import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -49,21 +50,23 @@ const documentOf = (tag: string) =>
   })
 
 const viewOf = (signingOut: boolean) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block: "cloud",
-    tag: "Example",
-    class: "credential",
-    status: { _tag: "Done", outcome: "success" },
-    actions: ["credential"],
-    outputs: {},
-    credential: {
-      _tag: "Ready",
-      identity: { principal: "ada", kind: "user", method: "sso", targets: {} },
-      source: "env",
-    },
-    credentialActions: ["SignOut"],
-    ...(signingOut ? { signingOut: true } : {}),
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block: "cloud",
+      tag: "Example",
+      class: "credential",
+      status: { _tag: "Done", outcome: "success" },
+      actions: ["credential"],
+      outputs: {},
+      credential: {
+        _tag: "Ready",
+        identity: { principal: "ada", kind: "user", method: "sso", targets: {} },
+        source: "env",
+      },
+      credentialActions: ["SignOut"],
+      ...(signingOut ? { signingOut: true } : {}),
+    }),
+  )
 
 const rest = () => act(() => Effect.runPromise(Effect.sleep(REST_MILLIS)))
 

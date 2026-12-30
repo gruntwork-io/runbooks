@@ -9,6 +9,7 @@ import { makeSettingsStore } from "./settings.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -31,28 +32,30 @@ const block = Schema.decodeUnknownSync(DocumentBlock)({
   effects: [],
 })
 
-const view = Schema.decodeUnknownSync(BlockView)({
-  block: "clone",
-  tag: "Example",
-  class: "task",
-  status: { _tag: "Idle" },
-  actions: ["run", "setValues"],
-  outputs: {},
-  fields: [
-    {
-      name: "gitUrl",
-      type: "string",
-      description: { type: "root", children: [] },
-      required: true,
-      sensitive: false,
-      validations: [],
-      reviewed: false,
-      linkedDefault: false,
-      unresolved: [],
-      placeholder: "https://github.com/org/repo.git",
-    },
-  ],
-})
+const view = Schema.decodeUnknownSync(BlockView)(
+  withCanRun({
+    block: "clone",
+    tag: "Example",
+    class: "task",
+    status: { _tag: "Idle" },
+    actions: ["run", "setValues"],
+    outputs: {},
+    fields: [
+      {
+        name: "gitUrl",
+        type: "string",
+        description: { type: "root", children: [] },
+        required: true,
+        sensitive: false,
+        validations: [],
+        reviewed: false,
+        linkedDefault: false,
+        unresolved: [],
+        placeholder: "https://github.com/org/repo.git",
+      },
+    ],
+  }),
+)
 
 interface Asked {
   readonly block: string
@@ -216,16 +219,18 @@ describe("a block's own view, drawing after a section of its block's form", () =
     unresolved: [],
     ...rest,
   })
-  const sectioned = Schema.decodeUnknownSync(BlockView)({
-    block: "clone",
-    tag: "Example",
-    class: "task",
-    status: { _tag: "Idle" },
-    actions: ["run", "setValues"],
-    outputs: {},
-    fields: [field("Title"), field("Branch", { section: "Commit" })],
-    sections: [{ name: "Commit", collapsed: true }],
-  })
+  const sectioned = Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block: "clone",
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: ["run", "setValues"],
+      outputs: {},
+      fields: [field("Title"), field("Branch", { section: "Commit" })],
+      sections: [{ name: "Commit", collapsed: true }],
+    }),
+  )
   const After: View<Schema.Json, Schema.Json, Schema.Json> = ({ sectionSlot }) =>
     sectionSlot("Commit", { node: <p>files to commit</p> })
 

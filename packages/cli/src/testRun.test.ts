@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Arbitrary, Clock, DateTime, Deferred, Effect, Result, Schema } from "effect"
 import { TestClock } from "effect/testing"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import {
   BlockView,
@@ -154,6 +155,7 @@ describe("a test case's step, as the engine answers", () => {
         class: "task",
         status: { _tag: "Idle" },
         actions: ["run"],
+        canRun: { _tag: "Ready" },
         outputs: {},
       },
       { _tag: "Hidden" },
@@ -174,6 +176,7 @@ describe("a test case's step, as the engine answers", () => {
             class: "task",
             status: { _tag: "Idle" },
             actions: ["run"],
+            canRun: { _tag: "Ready" },
             outputs: {},
           }),
         ),
@@ -203,6 +206,7 @@ describe("a test case's step, as the engine answers", () => {
               class: "task",
               status: { _tag: "Running" },
               actions: ["cancel"],
+              canRun: { _tag: "Running" },
               outputs: {},
               heldInView: true,
             }),
@@ -234,6 +238,7 @@ describe("a test case's step, as the engine answers", () => {
         class: "task",
         status: { _tag: "Done", outcome: "success" },
         actions: ["reset"],
+        canRun: { _tag: "AlreadyDone" },
         outputs: {},
       },
       { _tag: "AlreadyDone" },
@@ -250,12 +255,45 @@ describe("a test case's step, as the engine answers", () => {
         class: "task",
         status: { _tag: "Idle" },
         actions: ["run"],
+        canRun: { _tag: "Ready" },
         outputs: {},
       },
       { _tag: "NextRunChanged" },
     )
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
       ["fix", "fail", "Expected success, got fail: The block's next run changed."],
+    ])
+  })
+
+  it("names a target that can't be reached by its label, with why and the provider's message", async () => {
+    const report = await reportOf(
+      "fix",
+      {
+        block: "fix",
+        tag: "Run",
+        class: "task",
+        status: { _tag: "Idle" },
+        actions: ["run"],
+        canRun: { _tag: "Ready" },
+        outputs: {},
+      },
+      {
+        _tag: "Blocked",
+        by: [
+          {
+            _tag: "TargetUnreachable",
+            block: Schema.decodeSync(BlockId)("cloud"),
+            role: "billing",
+            label: "Billing",
+            noun: "tenant",
+            why: "which needs MFA",
+            message: "Ask\u202e its owner.",
+          },
+        ],
+      },
+    )
+    expect(report.steps.map((step) => step.message)).toEqual([
+      "Expected success, got blocked: Waiting for cloud to reach the Billing tenant, which needs MFA: Ask[U+202E] its owner.",
     ])
   })
 
@@ -268,6 +306,7 @@ describe("a test case's step, as the engine answers", () => {
         class: "task",
         status: { _tag: "Idle" },
         actions: ["run"],
+        canRun: { _tag: "Ready" },
         outputs: {},
       },
       { _tag: "NeedsReview", form: "fix", fields: [], unreviewed: ["n".repeat(200), "size"] },
@@ -288,6 +327,7 @@ describe("a test case's step, as the engine answers", () => {
               class: "task",
               status: { _tag: "Idle" },
               actions: ["run"],
+              canRun: { _tag: "Ready" },
               outputs: {},
             }),
           ),
@@ -323,6 +363,7 @@ describe("a test case's step, as the engine answers", () => {
         class: "task",
         status: { _tag: "Idle" },
         actions: ["run"],
+        canRun: { _tag: "Ready" },
         outputs: {},
       },
       { _tag: "QuestionGone" },
@@ -341,6 +382,7 @@ describe("a test case's step, as the engine answers", () => {
         class: "task",
         status: { _tag: "Idle" },
         actions: ["run"],
+        canRun: { _tag: "Ready" },
         outputs: {},
       },
       { _tag: "QuestionUnchecked" },
@@ -361,6 +403,7 @@ describe("a test case's step, as the engine answers", () => {
       class: "task",
       status: { _tag: "Idle" },
       actions: ["run"],
+      canRun: { _tag: "Ready" },
       outputs: {},
     }
     const report = await reportOf("clone", shown, { _tag: "ReplyOnly" }, "seed")
@@ -383,6 +426,7 @@ describe("a test case's step, as the engine answers", () => {
               class: "task",
               status: { _tag: "Idle" },
               actions: ["run", "cancel"],
+              canRun: { _tag: "Ready" },
               outputs: {},
               question: {
                 subject: "/work/s/repo",
@@ -428,6 +472,7 @@ describe("a test case's step, as the engine answers", () => {
       class: "task",
       status: { _tag: "Idle" },
       actions: ["run"],
+      canRun: { _tag: "Ready" },
       outputs: {},
     }
     const messages = []

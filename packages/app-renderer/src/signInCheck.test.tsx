@@ -6,6 +6,7 @@ import { fails, fakeMain } from "./fakeMain.ts"
 import { makeLiveStore } from "./live.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -43,28 +44,32 @@ const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
   hash: HASH,
   tree: {
     type: "root",
-    children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
+    children: [0, 1, 2, 3].map((index) => ({ type: "block", index, children: [] })),
   },
   blocks: [
     placed(0, "deploy", "task"),
     placed(1, "azure", "credential"),
     placed(2, "other", "credential"),
+    placed(3, "gcp", "credential"),
   ],
   warnings: [],
 })
 
 const task = (fields: Record<string, unknown> = {}) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block: "deploy",
-    tag: "Example",
-    class: "task",
-    status: { _tag: "Idle" },
-    actions: ["run"],
-    outputs: {},
-    ...fields,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block: "deploy",
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: ["run"],
+      outputs: {},
+      ...fields,
+    }),
+  )
 
 const CHECKING = { actions: ["cancel"], checkingSignIns: ["azure"] }
+const AGENT = { actions: ["run", "cancel"], checkingSignIns: ["azure"] }
 const RUNNING = { status: { _tag: "Running" }, actions: ["cancel"] }
 const stoppedBy = (action: "cancel" | "reset") => ({
   _tag: "Refused",
@@ -266,6 +271,63 @@ describe("a step whose sign-in is being checked", () => {
     await wait(300)
     expect(strips()).toHaveLength(1)
     expect(drawn()).toEqual(before)
+  })
+})
+
+describe("a step whose sign-in is being checked for an agent's run", () => {
+  const sentence = (names: string) => `An AI agent asks to run this block. Checking ${names} first.`
+
+  it.each([
+    [["azure"], "azure"],
+    [["azure", "other"], "azure and other"],
+    [["azure", "other", "gcp"], "azure, other and gcp"],
+  ])("says after 0.3 s that it checks %p first, with Run and Stop on", async (signIns, names) => {
+    const { show } = await page()
+    await show(task({ ...AGENT, checkingSignIns: signIns }))
+    expect([button("Run").disabled, button("Stop").disabled]).toEqual([false, false])
+    await wait(299)
+    expect(strips()).toEqual([])
+    expect(heard("first")).toEqual([])
+    await wait(1)
+    expect(strips().map((strip) => strip.textContent)).toEqual([sentence(names)])
+    expect(Array.from(strips()[0]!.querySelectorAll("a"), (a) => a.textContent)).toEqual(signIns)
+    await wait(100)
+    expect(heard("first").map((region) => region.textContent)).toEqual([sentence(names)])
+  })
+
+  it("draws the sign-ins still checked, and says nothing more", async () => {
+    const { show } = await page()
+    await show(task({ ...AGENT, checkingSignIns: ["azure", "other"] }))
+    await wait(300)
+    await wait(100)
+    await show(task({ ...AGENT, checkingSignIns: ["other"] }))
+    expect(strips()[0]?.textContent).toBe(sentence("other"))
+    expect(heard("first")[0]?.textContent).toBe(sentence("azure and other"))
+    await show(task())
+    expect(strips()).toEqual([])
+    expect(heard("first")).toEqual([])
+  })
+
+  it("keeps Run and Cancel on for a task with its own form", async () => {
+    const { show } = await page(task({ fields: [] }))
+    await show(task({ fields: [], ...AGENT }))
+    expect([button("Run").disabled, button("Cancel").disabled]).toEqual([false, false])
+  })
+
+  it("takes a press of Run, then draws the check of the person's own run", async () => {
+    const { show, asked } = await page()
+    await show(task(AGENT))
+    await wait(300)
+    await press("Run")
+    expect(asked()).toEqual(["RunBlock"])
+    await show(task(CHECKING))
+    expect(button("Run").disabled).toBe(true)
+    expect(lines()).toEqual(["azure, which is being checked"])
+    expect(heard("first")).toEqual([])
+    await wait(100)
+    expect(heard("being checked").map((region) => region.textContent)).toEqual([
+      "Waiting for azure, which is being checked.",
+    ])
   })
 })
 
@@ -539,28 +601,30 @@ const WITH_FORM = (before: boolean) =>
     warnings: [],
   })
 
-const FORM = Schema.decodeUnknownSync(BlockView)({
-  block: "config",
-  tag: "Example",
-  class: "form",
-  status: { _tag: "Idle" },
-  actions: ["run", "setValues"],
-  outputs: {},
-  fields: [
-    {
-      name: "region",
-      type: "string",
-      description: { type: "root", children: [] },
-      required: false,
-      sensitive: false,
-      validations: [],
-      reviewed: false,
-      linkedDefault: false,
-      unresolved: [],
-      value: { _tag: "Shown", value: "eu" },
-    },
-  ],
-})
+const FORM = Schema.decodeUnknownSync(BlockView)(
+  withCanRun({
+    block: "config",
+    tag: "Example",
+    class: "form",
+    status: { _tag: "Idle" },
+    actions: ["run", "setValues"],
+    outputs: {},
+    fields: [
+      {
+        name: "region",
+        type: "string",
+        description: { type: "root", children: [] },
+        required: false,
+        sensitive: false,
+        validations: [],
+        reviewed: false,
+        linkedDefault: false,
+        unresolved: [],
+        value: { _tag: "Shown", value: "eu" },
+      },
+    ],
+  }),
+)
 
 describe("what is typed while a sign-in's action is held", () => {
   const typing = async () => {

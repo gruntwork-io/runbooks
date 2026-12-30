@@ -15,6 +15,7 @@ import { EVENTS_AHEAD, follow, type Live } from "./live.ts"
 import { makeSettingsStore, type SettingsStore } from "./settings.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 quickTimers()
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
@@ -49,15 +50,16 @@ const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
 
 type Engine = Record<string, Record<string, unknown>>
 
-const task = (block: string, fields: Record<string, unknown> = {}) => ({
-  block,
-  tag: "Example",
-  class: "task",
-  status: { _tag: "Idle" },
-  actions: ["run"],
-  outputs: {},
-  ...fields,
-})
+const task = (block: string, fields: Record<string, unknown> = {}) =>
+  withCanRun({
+    block,
+    tag: "Example",
+    class: "task",
+    status: { _tag: "Idle" },
+    actions: ["run"],
+    outputs: {},
+    ...fields,
+  })
 
 const VIEW_SEQUENCE = 4
 
@@ -68,12 +70,13 @@ const sessionView = (engine: Engine, fields: Record<string, unknown> = {}) => ({
   sequence: VIEW_SEQUENCE,
   trust: { trusted: true, hash: HASH },
   blocks: [
-    ...Object.values(engine).map(({ block, tag, class: kind, status, actions }) => ({
+    ...Object.values(engine).map(({ block, tag, class: kind, status, actions, canRun }) => ({
       block,
       tag,
       class: kind,
       status,
       actions,
+      ...(canRun === undefined ? {} : { canRun }),
     })),
     { block: "note", tag: "Note", class: "display", actions: [] },
   ],

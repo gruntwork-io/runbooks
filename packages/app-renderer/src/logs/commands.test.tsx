@@ -7,6 +7,7 @@ import { fakeMain, type FakeMain } from "../fakeMain.ts"
 import { makeWindowCommands } from "../palette/windowCommands.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -44,13 +45,13 @@ const DOCUMENT = {
   blocks: [],
   warnings: [],
 }
-const SETUP = {
+const SETUP = withCanRun({
   block: "setup",
   tag: "Example",
   class: "task",
   status: { _tag: "Done", outcome: "success" },
   actions: ["run"],
-}
+})
 const SESSION = {
   session: "00000000-0000-7000-8000-000000000001",
   name: "brave-badger",

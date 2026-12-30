@@ -16,6 +16,7 @@ import { LOG_ACTIVE_HIGHLIGHT, LOG_MATCH_HIGHLIGHT } from "./highlights.ts"
 import type { LogViewHandle } from "./logView.tsx"
 import { makeRunLogStore } from "./runLog.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -129,7 +130,7 @@ const withLog = (
     if (tag !== "GetBlock") return undefined
     if (failure !== undefined) return failure
     const { logOffset = 0, logLimit = 200 } = payload as { logOffset?: number; logLimit?: number }
-    return {
+    return withCanRun({
       block: BLOCK,
       tag: "Example",
       class: "task",
@@ -137,7 +138,7 @@ const withLog = (
       actions: ["run"],
       outputs: {},
       log: pageOf(run, Math.max(logOffset, run.start), logLimit),
-    }
+    })
   })
   return Effect.runPromise(
     Effect.scoped(
@@ -151,15 +152,17 @@ const withLog = (
             blocks: new Map([
               [
                 BLOCK,
-                Schema.decodeUnknownSync(BlockView)({
-                  block: BLOCK,
-                  tag: "Example",
-                  class: "task",
-                  status: { _tag: "Idle" },
-                  actions: ["run"],
-                  outputs: {},
-                  log: page,
-                }),
+                Schema.decodeUnknownSync(BlockView)(
+                  withCanRun({
+                    block: BLOCK,
+                    tag: "Example",
+                    class: "task",
+                    status: { _tag: "Idle" },
+                    actions: ["run"],
+                    outputs: {},
+                    log: page,
+                  }),
+                ),
               ],
             ]),
           })

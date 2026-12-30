@@ -1,9 +1,10 @@
 import { type BlockId, ifClass, roleKey } from "@runbooks/blocks-core/contract"
 import { Blocker } from "@runbooks/blocks-core/status"
 import { Array as Arr, Option, Schema } from "effect"
-import { holdsRun } from "../../credential/lifecycle.ts"
+import { type CredentialState, holdsRun, whyUnreached } from "../../credential/lifecycle.ts"
 import { outputsRead } from "../../document/templateReferences.ts"
 import { fieldOutputsOf, isReadable, optionsWaitFor, prefillWaits, typedWaits } from "../form.ts"
+import type { Refusal } from "../protocol.ts"
 import type { ConfiguredCredential, Run, Slot, Wait } from "../session.ts"
 import type { ReadsHost } from "../sessionReads.ts"
 import type { FormAt, FormReads } from "./forms.ts"
@@ -37,6 +38,7 @@ interface BlockerReadsHost
 export interface BlockerReads {
   readonly blockersOf: (slot: Slot) => ReadonlyArray<Blocker>
   readonly usersRunning: (target: Slot) => ReadonlyArray<BlockId>
+  readonly asRefused: (slot: Slot, refusal: Refusal | undefined) => Refusal | undefined
 }
 
 export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
@@ -150,6 +152,25 @@ export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
   const targetBlockersOf = (slot: Slot): ReadonlyArray<Blocker> =>
     rolesNeededBy(slot).flatMap(({ signIn, wanted }) => unreachedIn(slot, signIn, wanted))
 
+  const shownRow = (signIn: ConfiguredCredential, state: CredentialState, name: string) => {
+    const shown = credentials.shown(signIn.index, state)
+    return shown?._tag === "Ready" ? shown.reach?.find(({ role }) => role === name) : undefined
+  }
+
+  const asRefused = (slot: Slot, refusal: Refusal | undefined): Refusal | undefined => {
+    if (refusal?._tag !== "Blocked") return refusal
+    const needed = rolesNeededBy(slot)
+    const by = Arr.map(refusal.by, (blocker) => {
+      if (blocker._tag !== "TargetUnreachable") return blocker
+      const signIn = needed.find((n) => n.signIn.id === blocker.block)?.signIn
+      const state = signIn === undefined ? undefined : credentials.stateOf(signIn.index)
+      if (signIn === undefined || state?._tag !== "Ready") return blocker
+      const message = shownRow(signIn, state, blocker.role)?.message
+      return message === undefined ? blocker : { ...blocker, message }
+    })
+    return { _tag: "Blocked", by }
+  }
+
   const unreachedIn = (
     slot: Slot,
     signIn: ConfiguredCredential,
@@ -161,16 +182,24 @@ export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
     return wanted.flatMap((name): ReadonlyArray<Blocker> => {
       const read = reads.find(({ role }) => roleKey(role.role) === roleKey(name))
       if (read === undefined) return []
-      const unreachable = {
-        _tag: "TargetUnreachable" as const,
-        block: signIn.id,
-        role: read.role.role,
+      const unreachable = (): Blocker => {
+        const row = shownRow(signIn, state, read.role.role)
+        const noun = signIn.block.reach?.noun.one
+        const why = row === undefined ? undefined : whyUnreached(row.status)
+        return {
+          _tag: "TargetUnreachable",
+          block: signIn.id,
+          role: read.role.role,
+          ...(row?.label === undefined ? {} : { label: row.label }),
+          ...(noun === undefined ? {} : { noun }),
+          ...(why === undefined ? {} : { why }),
+        }
       }
       switch (read.id._tag) {
         case "NotNeeded":
           return []
         case "Invalid":
-          return [unreachable]
+          return [unreachable()]
         case "Pending": {
           const waiting = read.id.blocks.flatMap((block): ReadonlyArray<Blocker> => {
             const target = runbook().slots.find((candidate) => candidate.id === block)
@@ -186,13 +215,13 @@ export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
           )
           const by = [...waiting, ...held, ...empty, ...behind]
           if (by.length > 0) return by
-          return renderingRead(slot).length > 0 ? [] : [unreachable]
+          return renderingRead(slot).length > 0 ? [] : [unreachable()]
         }
         case "Own":
         case "Known": {
           if (ignoresTargetsOf(state)) return []
           const row = (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(name))
-          return row !== undefined && holdsRun(row.status) ? [unreachable] : []
+          return row !== undefined && holdsRun(row.status) ? [unreachable()] : []
         }
       }
     })
@@ -232,5 +261,5 @@ export const makeBlockerReads = (host: BlockerReadsHost): BlockerReads => {
     ]
   }
 
-  return { blockersOf, usersRunning }
+  return { blockersOf, usersRunning, asRefused }
 }

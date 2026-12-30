@@ -65,6 +65,7 @@ export const fakeSession = (
       status:
         held[block]?.running === true ? { _tag: "Running" } : { _tag: "Done", outcome: "success" },
       actions: [],
+      canRun: held[block]?.running === true ? { _tag: "Running" } : { _tag: "AlreadyDone" },
     })
     let reads = 0
     const kept = Stream.fromIterable(keptLog)

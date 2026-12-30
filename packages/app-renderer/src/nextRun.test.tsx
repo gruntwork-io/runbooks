@@ -18,6 +18,7 @@ import { partIn } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { copyFired } from "./test-utils/copy.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -59,15 +60,17 @@ const view = (
   status: Record<string, unknown>,
   fields: Record<string, unknown> = {},
 ) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block,
-    tag: "Example",
-    class: "task",
-    status,
-    actions: [],
-    outputs: {},
-    ...fields,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block,
+      tag: "Example",
+      class: "task",
+      status,
+      actions: [],
+      outputs: {},
+      ...fields,
+    }),
+  )
 
 const inline = (lines: number, invisible: unknown[] = [], cut?: number) => ({
   source: { _tag: "Prop", prop: "command" },
@@ -271,6 +274,34 @@ describe("a task's next run, in its frame", () => {
       ["build", "#runbook-block-build"],
       ["config", "#runbook-block-config"],
     ])
+  })
+
+  it("names the form that holds an empty field of a step that can't run again", () => {
+    drawn(
+      following(
+        [
+          view(
+            "deploy",
+            { _tag: "Done", outcome: "success" },
+            {
+              canRun: {
+                _tag: "Blocked",
+                by: [{ _tag: "EmptyInput", block: "config", input: "Region" }],
+              },
+            },
+          ),
+        ],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [{ name: "REGION", parts: [reference(input("Region"), { _tag: "Waiting" })] }],
+          }),
+        ],
+      ),
+      placed({ id: "deploy", props: { command: "deploy" } }),
+      placed({ id: "config", class: "form" }),
+    )
+    expect(variablesIn("deploy")).toEqual([["REGION", "Region waits for a value in config"]])
   })
 
   it("says a value with nothing there is missing, one too much to show is not shown, and a variable too large for a process, which no run gets", () => {

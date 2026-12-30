@@ -8131,6 +8131,9 @@ describe("what the engine sends of each class", () => {
     const lifecycle = [...head, "status"]
     const held = [...lifecycle, "runNeedsInput"]
     const waiting = [...lifecycle, "approval"]
+    const runs = [...lifecycle, "canRun"]
+    const heldRuns = [...held, "canRun"]
+    const waitingRuns = [...waiting, "canRun"]
     const placed = ["_tag", "block", "class", "id", "index", "span", "tag"]
     const configured = [...placed, "effects", "step"]
     const misconfigured = [...placed, "errors", "step"]
@@ -8164,21 +8167,21 @@ describe("what the engine sends of each class", () => {
         configured: [
           {
             id: "config",
-            summary: lifecycle,
-            view: [...lifecycle, "fields", "outputs", "sequence"],
+            summary: runs,
+            view: [...runs, "fields", "outputs", "sequence"],
             document: configured,
           },
           {
             id: "needs",
-            summary: held,
-            view: [...held, "fields", "outputs", "sequence"],
+            summary: heldRuns,
+            view: [...heldRuns, "fields", "outputs", "sequence"],
             document: configured,
           },
         ],
         misconfigured: {
           id: "bad_form",
-          summary: lifecycle,
-          view: [...lifecycle, "outputs", "sequence"],
+          summary: runs,
+          view: [...runs, "outputs", "sequence"],
           document: [...misconfigured, "idAsWritten"],
         },
       },
@@ -8186,33 +8189,33 @@ describe("what the engine sends of each class", () => {
         configured: [
           {
             id: "build",
-            summary: lifecycle,
-            view: [...lifecycle, "instruction", "log", "outputs", "sequence"],
+            summary: runs,
+            view: [...runs, "instruction", "log", "outputs", "sequence"],
             document: [...configured, "props"],
           },
           {
             id: "own",
-            summary: held,
-            view: [...held, "fields", "instruction", "outputs", "sequence"],
+            summary: heldRuns,
+            view: [...heldRuns, "fields", "instruction", "outputs", "sequence"],
             document: configured,
           },
           {
             id: "asks",
-            summary: [...lifecycle, "question"],
-            view: [...lifecycle, "instruction", "outputs", "question", "sequence"],
+            summary: [...runs, "question"],
+            view: [...runs, "instruction", "outputs", "question", "sequence"],
             document: [...configured, "props"],
           },
           {
             id: "deploy",
-            summary: waiting,
-            view: [...waiting, "instruction", "outputs", "sequence"],
+            summary: waitingRuns,
+            view: [...waitingRuns, "instruction", "outputs", "sequence"],
             document: [...configured, "props"],
           },
         ],
         misconfigured: {
           id: "broken",
-          summary: lifecycle,
-          view: [...lifecycle, "outputs", "sequence"],
+          summary: runs,
+          view: [...runs, "outputs", "sequence"],
           document: misconfigured,
         },
       },

@@ -7,6 +7,7 @@ import { makeSettingsStore } from "./settings.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -61,16 +62,18 @@ const viewOf = (
   actions: ReadonlyArray<string>,
   rest: Record<string, unknown> = {},
 ) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block: "config",
-    tag: "Example",
-    class: "form",
-    status,
-    actions,
-    outputs: {},
-    fields: [regionField()],
-    ...rest,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block: "config",
+      tag: "Example",
+      class: "form",
+      status,
+      actions,
+      outputs: {},
+      fields: [regionField()],
+      ...rest,
+    }),
+  )
 
 function page(
   view: BlockView,

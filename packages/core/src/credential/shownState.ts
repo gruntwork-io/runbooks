@@ -244,6 +244,7 @@ const choicesOf = (
 const rowsOf = (hide: Hide, rows: ReadonlyArray<ReachRow>): ReadonlyArray<ReachRow> =>
   rows.map((row) => ({
     ...row,
+    ...(row.label === undefined ? {} : { label: hide(row.label) }),
     ...(row.id === undefined ? {} : { id: hide(row.id) }),
     ...(row.name === undefined ? {} : { name: hide(row.name) }),
     ...(row.message === undefined ? {} : { message: hide(row.message) }),
