@@ -217,10 +217,21 @@ export const watchSession = (
         return { _tag: "Text", hash: runbookHash(`${text}${beyond}`), cut: truncated } as const
       })
 
+    let triedRefused = false
+    const retryRefused = Effect.gen(function* () {
+      const readable = (yield* textOnDisk) !== undefined
+      const retry = readable && !triedRefused
+      triedRefused = readable
+      if (retry) yield* reload
+    })
+
     const lookAtRunbook = (wasMissing: boolean) =>
       Effect.gen(function* () {
         const wasGone = watched.isGone()
-        if (reloads && !wasMissing && !wasGone) return
+        if (reloads && !wasMissing && !wasGone) {
+          if (watched.refusedUnread()) yield* retryRefused
+          return
+        }
         yield* watched.runbookSeen(seenNow(wasMissing))
         if (reloads && !wasGone && watched.isGone() && !watched.refusedAsMissing()) yield* reload
       })
@@ -322,8 +333,9 @@ export const watchSession = (
         Stream.map((wasMissing) => ({ _tag: "look", wasMissing }) as const),
       )
       const isBack = Effect.map(Effect.andThen(moved, missing), (gone) => {
-        if (gone ? !watched.isGone() : unread || (!reloads && watched.refusedUnread()))
-          lookUnlessLooking()
+        const refused = watched.refusedUnread()
+        if (!refused) triedRefused = false
+        if (gone ? !watched.isGone() : unread || refused) lookUnlessLooking()
         return !gone && (lost || watched.isGone() || watched.refusedAsMissing())
       })
       const back = Stream.merge(

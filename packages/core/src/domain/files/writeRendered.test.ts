@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, Layer, Option, Stream } from "effect"
 import type { RenderedOutput, TaskEvent } from "@runbooks/blocks-core/contract"
 import { FileWriteError } from "../../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
@@ -45,6 +45,23 @@ const events = (got: Awaited<ReturnType<typeof write>>): ReadonlyArray<TaskEvent
 
 const under = (folder: string, files: Record<string, string>) =>
   Object.fromEntries(Object.entries(files).map(([at, text]) => [`${folder}/${at}`, text]))
+
+const asOnDisk = (inner: FileSystemShape): FileSystemShape => ({
+  ...inner,
+  mkdir: (at, options) =>
+    Effect.forEach(
+      at.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")),
+      (part) =>
+        inner.stat(part).pipe(
+          Effect.option,
+          Effect.flatMap((found) =>
+            Option.isSome(found) && found.value.isFile
+              ? Effect.fail(new FileWriteError({ path: at, cause: "a file is in the way" }))
+              : Effect.void,
+          ),
+        ),
+    ).pipe(Effect.andThen(inner.mkdir(at, options))),
+})
 
 describe("writing a render into a task's output folder", () => {
   it("writes each file at its path, created or modified, then removes each it is told to, as File events", async () => {
@@ -214,5 +231,115 @@ describe("writing a render into a task's output folder", () => {
     const got = await write(fs)
     expect(got._tag === "Failure" && got.failure).toMatchObject({ _tag: "PathOutsideRoot" })
     expect(await Effect.runPromise(fs.exists(`${OUTPUT}/.git/config`))).toBe(false)
+  })
+
+  it.each([
+    ["app", "app/main.tf"],
+    ["a/b", "a/b/c/d.tf"],
+  ])(
+    "removes %s, which an earlier render wrote as a file, before it writes %s",
+    async (was, is) => {
+      const fs = asOnDisk(
+        testFileSystem(
+          { ...under(RENDERED, { [is]: "new\n" }), ...under(OUTPUT, { [was]: "old\n" }) },
+          [RENDERED, OUTPUT],
+        ),
+      )
+      expect(events(await write(fs, [was]))).toEqual([
+        { _tag: "File", path: `${OUTPUT}/${was}`, change: "deleted" },
+        { _tag: "File", path: `${OUTPUT}/${is}`, change: "created" },
+      ])
+      expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/${is}`))).toBe("new\n")
+    },
+  )
+
+  it("names a file it was not told to remove that stands where a folder has to be, and writes and removes nothing", async () => {
+    const fs = asOnDisk(
+      testFileSystem(
+        {
+          ...under(RENDERED, { "first.tf": "new\n", "s3cret/main.tf": "new\n" }),
+          ...under(OUTPUT, { s3cret: "mine\n", "old.tf": "old\n" }),
+        },
+        [RENDERED, OUTPUT],
+      ),
+    )
+    const got = await write(fs, ["old.tf"], ["first.tf", "s3cret/main.tf"])
+    expect(got._tag === "Failure" && got.failure).toMatchObject({
+      _tag: "TaskFailed",
+      message: "Runbooks could not write <redacted>/main.tf: <redacted> is a file.",
+    })
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/s3cret`))).toBe("mine\n")
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/first.tf`))).toBe(false)
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/old.tf`))).toBe(true)
+  })
+
+  it.each<[string, Record<string, string>, ReadonlyArray<string>]>([
+    ["a file of the person's", { "s3cret/mine.txt": "mine\n" }, []],
+    ["a file of the person's further down", { "s3cret/sub/mine.txt": "mine\n" }, ["s3cret/sub"]],
+    ["an empty folder of the person's", {}, ["s3cret/empty"]],
+  ])(
+    "keeps a folder in a file's place that holds %s, and writes and removes nothing",
+    async (_, theirs, folders) => {
+      const there = { "s3cret/main.tf": "old\n", "old.tf": "old\n", ...theirs }
+      const fs = testFileSystem(
+        {
+          ...under(RENDERED, { "first.tf": "new\n", s3cret: "new\n" }),
+          ...under(OUTPUT, there),
+        },
+        [RENDERED, OUTPUT, ...["s3cret", ...folders].map((folder) => `${OUTPUT}/${folder}`)],
+      )
+      const got = await write(fs, ["s3cret/main.tf", "old.tf"], ["first.tf", "s3cret"])
+      expect(got._tag === "Failure" && got.failure).toMatchObject({
+        _tag: "TaskFailed",
+        message: "Runbooks could not write <redacted>: <redacted> is a folder.",
+      })
+      expect(await Effect.runPromise(fs.exists(`${OUTPUT}/first.tf`))).toBe(false)
+      for (const at of Object.keys(there))
+        expect(await Effect.runPromise(fs.exists(`${OUTPUT}/${at}`))).toBe(true)
+      for (const at of folders)
+        expect((await Effect.runPromise(fs.stat(`${OUTPUT}/${at}`))).isDirectory).toBe(true)
+    },
+  )
+
+  it("removes no folder that has a file in it by the time its turn comes", async () => {
+    const base = testFileSystem(
+      { ...under(RENDERED, { app: "new\n" }), ...under(OUTPUT, { "app/main.tf": "old\n" }) },
+      [RENDERED, OUTPUT, `${OUTPUT}/app`],
+    )
+    const fs: FileSystemShape = {
+      ...base,
+      rm: (at, options) =>
+        Effect.andThen(
+          base.rm(at, options),
+          at === `${OUTPUT}/app/main.tf`
+            ? base.writeFile(`${OUTPUT}/app/late.txt`, "late\n")
+            : Effect.void,
+        ),
+    }
+    const got = await write(fs, ["app/main.tf"])
+    expect(got._tag === "Failure" && got.failure).toMatchObject({
+      message: "Runbooks could not write app: app is a folder.",
+    })
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/app/late.txt`))).toBe("late\n")
+  })
+
+  it("removes no link that leads out of the output folder from where a folder has to be", async () => {
+    const base = testFileSystem(
+      { ...under(RENDERED, { "app/main.tf": "new\n" }), "/elsewhere/app": "theirs\n" },
+      [RENDERED, OUTPUT],
+      { [`${OUTPUT}/app`]: "/elsewhere/app" },
+    )
+    const fs = asOnDisk({
+      ...base,
+      isContainedInReal: (at, folder) =>
+        at === `${OUTPUT}/app` ? Effect.succeed(false) : base.isContainedInReal(at, folder),
+    })
+    const got = await write(fs, ["app"])
+    expect(got._tag === "Failure" && got.failure).toMatchObject({
+      _tag: "PathOutsideRoot",
+      path: "app",
+    })
+    expect(await Effect.runPromise(fs.isSymbolicLink(`${OUTPUT}/app`))).toBe(true)
+    expect(await Effect.runPromise(fs.readFile("/elsewhere/app"))).toBe("theirs\n")
   })
 })
