@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
@@ -189,7 +189,24 @@ describe("reading a repository's changed files with real git", () => {
     nodeFs.rmSync(at("repo", ".git"), { recursive: true, force: true })
     const failed = await Effect.runPromise(Effect.flip(reading))
     expect(failed._tag).toBe("RepositoryUnreadable")
-    expect(failed.message).toStartWith(`git could not list the changes in ${at("repo")}`)
+    expect(failed.noRepository).toBe(true)
+    expect(failed.message).toBe(
+      `${at("repo")} is not a git repository any more: git finds no repository there. Clone it again, or select another checkout, then try again.`,
+    )
+  })
+
+  it("fails with git's words, and not as no repository, when a submodule's git directory is missing", async () => {
+    git("-c", "protocol.file.allow=always", "submodule", "add", "-q", at("repo"), "module")
+    nodeFs.rmSync(at("repo", ".git", "modules", "module"), { recursive: true })
+    const said = spawnSync(
+      "git",
+      ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+      { cwd: at("repo"), env: process.env, encoding: "utf8" },
+    ).stderr.trim()
+    expect(said).toStartWith("fatal: ")
+    const failed = await Effect.runPromise(Effect.flip(reading))
+    expect(failed.noRepository).toBeUndefined()
+    expect(failed.message).toStartWith(`git could not list the changes in ${at("repo")}: ${said}`)
   })
 })
 

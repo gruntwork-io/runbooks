@@ -585,7 +585,7 @@ const REPO = "/work/s/infra"
 const unreadable = (command: string) =>
   new GitError({
     command,
-    stderr: "fatal: not a git repository (or any of the parent directories): .git",
+    stderr: "fatal: unable to read tree",
     exitCode: 128,
   })
 
@@ -2970,7 +2970,7 @@ describe("GitPullRequest's run", () => {
       { values: { branchName: "add-vpc", baseBranch: "main", replaceExistingBranch: true } },
     )
     expect(result.failure).toBe(
-      `Runbooks could not ask git about the repository at ${REPO}. git rev-parse --verify --quiet refs/heads/add-vpc failed:\nfatal: not a git repository (or any of the parent directories): .git`,
+      `Runbooks could not ask git about the repository at ${REPO}. git rev-parse --verify --quiet refs/heads/add-vpc failed:\nfatal: unable to read tree`,
     )
     expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
   })
@@ -2985,8 +2985,62 @@ describe("GitPullRequest's run", () => {
       { values: { branchName: "add-vpc", replaceExistingBranch: true } },
     )
     expect(result.failure).toBe(
-      "Runbooks could not read which branch is checked out, so it deleted nothing and committed nothing. git rev-parse --abbrev-ref HEAD failed:\nfatal: not a git repository (or any of the parent directories): .git",
+      "Runbooks could not read which branch is checked out, so it deleted nothing and committed nothing. git rev-parse --abbrev-ref HEAD failed:\nfatal: unable to read tree",
     )
+    expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+  })
+
+  const noRepository = () =>
+    Effect.fail(
+      new GitError({
+        command: "git",
+        stderr: "fatal: not a git repository (or any of the parent directories): .git",
+        exitCode: 128,
+        noRepository: true,
+      }),
+    )
+
+  const committed = ["delete", "stage", "branch", "commit"]
+
+  it.each<[string, Partial<GitClientShape>, ReadonlyArray<string>]>([
+    ["reads the origin", { getRemoteUrl: noRepository }, []],
+    ["reads the status", { status: noRepository }, []],
+    ["looks for the branch to replace", { hasLocalBranch: noRepository }, []],
+    ["reads which branch is checked out", { getCurrentBranch: noRepository }, []],
+    ["deletes the branch to replace", { deleteBranch: noRepository }, []],
+    ["stages the changes", { stageAll: noRepository }, ["delete"]],
+    ["pushes the branch", { push: noRepository }, committed],
+  ])(
+    "refuses, and opens nothing, when git finds no repository in the folder as it %s",
+    async (_, git, done) => {
+      const result = await run(
+        {},
+        { repo: { ...github(), branches: new Set(["main", "add-vpc"]) }, git },
+        { values: { branchName: "add-vpc", replaceExistingBranch: true } },
+      )
+      expect(result.failure).toBe(
+        `${REPO} is not a git repository any more: git finds no repository there. Clone it again, or select another checkout, then try again.`,
+      )
+      expect(result.steps.map((step) => step.split(" ")[0])).toEqual([...done])
+      expect([...result.pushes, ...result.opened]).toEqual([])
+    },
+  )
+
+  it("keeps git's words where git fails with its not-a-repository text about a submodule", async () => {
+    const said = "fatal: not a git repository: sub/../.git/modules/sub"
+    const result = await run(
+      {},
+      {
+        repo: github(),
+        git: {
+          status: () =>
+            Effect.fail(new GitError({ command: "git status", stderr: said, exitCode: 128 })),
+        },
+      },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toContain(said)
+    expect(result.failure).not.toContain("is not a git repository any more")
     expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
   })
 

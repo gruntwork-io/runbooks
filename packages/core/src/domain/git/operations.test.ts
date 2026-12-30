@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
-import { deleteBranch, openRequest } from "./operations.ts"
+import { deleteBranch, noRepositoryIn, openRequest } from "./operations.ts"
 import { repositoryChangeSummary } from "../files/changes.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import {
@@ -677,6 +677,42 @@ describe("a git command that fails", () => {
         : openRequest("gitlab", "tok", params).pipe(Effect.flip, Effect.provide(layer))
     return (await Effect.runPromise(failed)) as GitError
   }
+
+  const gone = Effect.fail(
+    new GitError({
+      command: "git rev-parse --resolve-git-dir .git",
+      stderr: "fatal: not a git repository",
+      exitCode: 128,
+      noRepository: true,
+    }),
+  )
+  const statusAfterStaging = () => {
+    let asked = 0
+    return () => (asked++ === 0 ? Effect.succeed([]) : gone)
+  }
+
+  it.each([
+    ["the folders that are repositories of their own", "pull", () => ({ status: () => gone })],
+    ["GitLab's origin", "merge", () => ({ getRemoteUrl: () => gone })],
+    ["the branch checked out", "pull", () => ({ getCurrentBranch: () => gone })],
+    ["the status after staging", "pull", () => ({ status: statusAfterStaging() })],
+    ["the commits not on the base", "pull", () => ({ hasCommitsNotIn: () => gone })],
+  ] as const)(
+    "says there is no repository where git finds none reading %s",
+    async (_read, open, git) => {
+      const failure = await refusalOf({ git: { ...unchanged, ...git() } }, open)
+      expect(failure).toMatchObject({ noRepository: true, stderr: noRepositoryIn("/repo") })
+    },
+  )
+
+  it("keeps its lead and git's words where the branch can't be read for another reason", async () => {
+    const failure = await refusalOf({
+      git: { ...unchanged, getCurrentBranch: () => Effect.fail(broke("git rev-parse")) },
+    })
+    expect(failure.stderr).toBe(
+      "Runbooks could not read which branch is checked out, so it committed nothing. git rev-parse failed:\nfatal: revision walk setup failed",
+    )
+  })
 
   it("is told with git's words where the commits not on the base can't be counted", async () => {
     const failure = await refusalOf({

@@ -27,9 +27,10 @@ import {
   gitFailureOf,
   isNoCheckout,
   isNoOrigin,
+  isNoRepository,
   lastLineOf,
 } from "@runbooks/core/domain/git/failure"
-import { gitUnread } from "@runbooks/core/domain/git/operations"
+import { gitUnread, gitUnreadIn } from "@runbooks/core/domain/git/operations"
 import {
   type GitRemoteUrl,
   gitRemoteOwnerRepo,
@@ -269,6 +270,27 @@ const gitAsked = (
 
 const unread = (lead: string, secrets: ReadonlyArray<string>) => (error: GitError | SpawnError) =>
   failed(gitUnread(lead, secrets)(error))
+
+const noRepository = (folder: string, next = "") =>
+  `${namedPath(folder)} is not a git checkout: git finds no repository there.${next}`
+
+const ownRepository = (
+  folder: string,
+  env: GitEnvironment,
+  what: string,
+  secrets: ReadonlyArray<string>,
+  next = "",
+) =>
+  Effect.gen(function* () {
+    yield* (yield* GitClient).checkOwnRepository(folder, env)
+  }).pipe(
+    Effect.catch((error) =>
+      (isNoRepository(error)
+        ? Effect.succeed(noRepository(folder, next))
+        : gitUnreadIn(folder, `Runbooks could not ${what}.`, secrets)(error)
+      ).pipe(Effect.flatMap((why) => Effect.fail(failed(why)))),
+    ),
+  )
 
 const listed = (
   args: ReadonlyArray<string>,
@@ -839,28 +861,36 @@ const clone = (
         ),
         Stream.flatMap(
           Stream.fromIterable(steps.success),
-          (step) =>
-            step.skipIfNoCommits
-              ? Stream.unwrap(
-                  Effect.map(hasCommits(folder, env, heldTokens(input)), (has) =>
-                    has
-                      ? gitStep(step.args, env, "check out the repository", unsecret)
-                      : Stream.empty,
-                  ),
-                )
-              : gitStep(
-                  step.args,
-                  env,
-                  adopted === undefined ? `clone ${shown}` : `clone ${namedPath(adopting)}`,
-                  unsecret,
-                  adopted === undefined
-                    ? (failure) =>
-                        hostKeyHint(url)(failure) + signInHint(url, input.gitCredential)(failure)
-                    : lackingHint,
-                  refusalOf(auth, "clone"),
-                  // git clones a folder of the address's name before the address, and this one is empty.
-                  adopted === undefined ? folder : undefined,
+          (step) => {
+            const what = adopted === undefined ? `clone ${shown}` : `clone ${namedPath(adopting)}`
+            const inClone = (doing: string, run: Stream.Stream<Event, TaskFailed, GitClient>) =>
+              Stream.unwrap(Effect.as(ownRepository(folder, env, doing, heldTokens(input)), run))
+            if (step.skipIfNoCommits)
+              return Stream.unwrap(
+                Effect.map(hasCommits(folder, env, heldTokens(input)), (has) =>
+                  has
+                    ? inClone(
+                        "check out the repository",
+                        gitStep(step.args, env, "check out the repository", unsecret),
+                      )
+                    : Stream.empty,
                 ),
+              )
+            const run = gitStep(
+              step.args,
+              env,
+              what,
+              unsecret,
+              adopted === undefined
+                ? (failure) =>
+                    hostKeyHint(url)(failure) + signInHint(url, input.gitCredential)(failure)
+                : lackingHint,
+              refusalOf(auth, "clone"),
+              // git clones a folder of the address's name before the address, and this one is empty.
+              adopted === undefined ? folder : undefined,
+            )
+            return step.args[0] === "-C" ? inClone(what, run) : run
+          },
           { concurrency: 1 },
         ),
       )
@@ -873,11 +903,16 @@ const clone = (
                   `Pointing the clone's origin at ${adopted.origin.url}, the checkout's remote ${adopted.origin.name}.`,
                 ),
               ),
-              gitStep(
-                ["-C", folder, "remote", "set-url", "--", "origin", adopted.origin.url],
-                env,
-                "point the clone's origin",
-                unsecret,
+              Stream.unwrap(
+                Effect.as(
+                  ownRepository(folder, env, "point the clone's origin", heldTokens(input)),
+                  gitStep(
+                    ["-C", folder, "remote", "set-url", "--", "origin", adopted.origin.url],
+                    env,
+                    "point the clone's origin",
+                    unsecret,
+                  ),
+                ),
               ),
             )
       const watched =
@@ -891,6 +926,7 @@ const clone = (
         Effect.gen(function* () {
           const passed = adopted === undefined ? yield* passedBound(folder) : Option.none()
           if (Option.isSome(passed)) return yield* Effect.fail(passed.value)
+          yield* ownRepository(folder, env, "read the clone", heldTokens(input))
           if (!(yield* hasCommits(folder, env, heldTokens(input)))) {
             if (adopted !== undefined) return yield* yield* noCommits(folder, env)
             yield* Ref.set(settled, true)
@@ -1170,10 +1206,7 @@ const checkoutEnv = (
       )
     const real = yield* resolve(folder, cantRead)
     const top = yield* topOf(folder, env, secrets, written)
-    if (top === undefined)
-      return yield* failed(
-        `${namedPath(written)} is not a git checkout: git finds no repository there.${words.notCheckout}`,
-      )
+    if (top === undefined) return yield* failed(noRepository(written, words.notCheckout))
     const realTop = yield* resolve(top, (cause) =>
       failed(
         `Runbooks can't read the top folder of the checkout ${namedPath(written)} is in, ${namedPath(top)}: ${namedReason(cause)}`,
@@ -1552,6 +1585,7 @@ const seeded = (
         (error: GitError | SpawnError) => {
           if (error._tag === "SpawnError")
             return failed(`Runbooks could not start git to ${what}. Install Git and try again.`)
+          if (isNoRepository(error)) return failed(noRepository(folder, ` ${otherwise}`))
           const said = quoted(lastLineOf({ stderr: unsecret(error.stderr) }), undefined)
           return withAccessRefusal(
             `git could not ${what} (exit ${error.exitCode})${ended(said)}`,
@@ -1563,7 +1597,10 @@ const seeded = (
         }
       const git = yield* GitClient
       const undo = Effect.ignore(
-        gitQuery(["-C", folder, "update-ref", "-d", `refs/heads/${branch}`], env),
+        Effect.andThen(
+          ownRepository(folder, env, "undo the first commit", secrets),
+          gitQuery(["-C", folder, "update-ref", "-d", `refs/heads/${branch}`], env),
+        ),
       )
       yield* git
         .commit(folder, INITIAL_COMMIT_MESSAGE, { allowEmpty: true, author: FALLBACK_AUTHOR })
@@ -1586,6 +1623,11 @@ const seeded = (
           ),
           Effect.onError(() => undo),
         )
+      yield* ownRepository(folder, env, "read the clone", secrets, ` ${otherwise}`).pipe(
+        Effect.mapError((error) =>
+          failed(`Runbooks pushed the default branch ${named} to ${shown}. ${error.message}`),
+        ),
+      )
       const files = yield* trackedFiles(folder, env)
       const ids = yield* githubIds(url, auth)
       const inWorkingFolder = labelInside(input.roots.working, folder)

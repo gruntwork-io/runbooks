@@ -16,6 +16,7 @@ import {
   type GitFailure,
   gitFailureOf,
   isNoOrigin,
+  isNoRepository,
   lastLineOf,
 } from "@runbooks/core/domain/git/failure"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
@@ -24,6 +25,7 @@ import {
   type CreatePullRequestParams,
   couldNotStart,
   gitUnreadIn,
+  noRepositoryIn,
   openRequest,
 } from "@runbooks/core/domain/git/operations"
 import {
@@ -297,6 +299,19 @@ const unreadIn =
       Effect.fail(failed(message)),
     )
 
+const failedInRepository = (
+  folder: string,
+  error: GitError | SpawnError,
+  secret: string,
+  held: ReadonlyArray<string>,
+  lead = "",
+) =>
+  isNoRepository(error)
+    ? Effect.fail(failed(noRepositoryIn(folder)))
+    : Effect.flatMap(reasonIn(folder, error, secret, held), (reason) =>
+        Effect.fail(failed(`${lead}${reason}`)),
+      )
+
 interface ApiCall {
   readonly provider: GitProvider
   readonly credential: Bound
@@ -447,13 +462,7 @@ const pullRequest = (
 
     const changes = yield* gitClient
       .status(repo)
-      .pipe(
-        Effect.catch((error) =>
-          Effect.flatMap(reasonIn(repo, error, credential.token, held), (reason) =>
-            Effect.fail(failed(reason)),
-          ),
-        ),
-      )
+      .pipe(Effect.catch((error) => failedInRepository(repo, error, credential.token, held)))
     yield* refuseLinksIntoGit(repo, changes)
 
     if (
@@ -481,10 +490,12 @@ const pullRequest = (
         say(`Deleting the local branch ${branch}…`)
         yield* deleteBranch(repo, branch).pipe(
           Effect.catch((error) =>
-            Effect.flatMap(reasonIn(repo, error, credential.token, held), (reason) =>
-              Effect.fail(
-                failed(`Runbooks could not delete the local branch ${branch}: ${reason}`),
-              ),
+            failedInRepository(
+              repo,
+              error,
+              credential.token,
+              held,
+              `Runbooks could not delete the local branch ${branch}: `,
             ),
           ),
         )

@@ -200,6 +200,8 @@ interface Opened {
   readonly scope: Scope.Closeable
   /** The secrets this provider was given, which its words may repeat for as long as it is open. */
   readonly given: Set<string>
+  /** It holds the login of another account than the one asked for. */
+  astray: boolean
 }
 
 type Choosing =
@@ -236,6 +238,7 @@ interface Credential {
   readonly asking: Set<string>
   askAll: boolean
   readonly checks: Semaphore.Semaphore
+  readonly reads: Semaphore.Semaphore
   choices: ReadonlyArray<LevelChoice>
   switchChoices: ReadonlyArray<LevelChoice>
   spare: Array<Opened>
@@ -785,6 +788,11 @@ const idsOf = (chosen: Chosen): Record<string, string | null> =>
     Object.entries(chosen).map(([level, target]) => [level, target === null ? null : target.id]),
   )
 
+const isElsewhere = (identity: Identity, chosen: Chosen): boolean =>
+  Object.entries(chosen).some(
+    ([name, target]) => (idOf(targetAt(identity, name)) ?? null) !== (idOf(target) ?? null),
+  )
+
 const pickedIn = (
   action: Extract<CredentialAction, { readonly _tag: "CheckAgain" }>,
 ): Readonly<Record<string, string>> | undefined =>
@@ -1319,6 +1327,7 @@ export function makeCredentials(
     asking: new Set(),
     askAll: false,
     checks: Semaphore.makeUnsafe(1),
+    reads: Semaphore.makeUnsafe(1),
     choices: [],
     switchChoices: [],
     spare: [],
@@ -2080,6 +2089,7 @@ export function makeCredentials(
         methods: methodViews(info, request, placesOf(credential)),
         scope,
         given: new Set(),
+        astray: false,
       }
       return opened
     })
@@ -2148,6 +2158,7 @@ export function makeCredentials(
         const resolved = yield* resolve(credential, turn, source)
         if (Option.isNone(resolved)) continue
         const opened = yield* opening
+        opened.astray = false
         if (resolved.value.kind === "values")
           give(opened, sensitiveSourceValues(resolved.value.values))
         const found = yield* bounded(opened.provider.detect([resolved.value], constraints)).pipe(
@@ -2299,7 +2310,7 @@ export function makeCredentials(
         }
       }
       const changed = Object.entries(picked).some(
-        ([name, target]) => idOf(targetAt(identity, name)) !== idOf(target),
+        ([name, target]) => opened.astray || idOf(targetAt(identity, name)) !== idOf(target),
       )
       if (changed) credential.switched = true
       const committed = changed
@@ -2322,6 +2333,7 @@ export function makeCredentials(
           )
         : Result.succeed(identity)
       if (Result.isFailure(committed)) return yield* askAgain(committed.failure)
+      if (changed) opened.astray = false
       const selected = settledIdentity(levels, committed.success)
       const unmet = unmetPins(maskRequest(requestOf(credential)).pins, selected)
       if (unmet.length > 0)
@@ -2352,25 +2364,29 @@ export function makeCredentials(
           )
           continue
         }
-        const refreshed = yield* Effect.option(bounded(opened.value.provider.env))
-        const answered = yield* Clock.currentTimeMillis
-        const next = Option.filter(
-          refreshed,
-          (env) => !isExpiring(expiryOf(state.identity, env), answered),
-        )
-        const moved: Move = Option.match(next, {
-          onNone: () => ({ _tag: "Expired", identity: state.identity }),
-          onSome: (env) => ({
-            _tag: "Ready",
-            identity: withExpiry(state.identity, expiryOf(state.identity, env)),
-            source: state.source,
-            env,
+        yield* credential.reads.withPermit(
+          Effect.gen(function* () {
+            if (credential.turn !== turn || !sameState(credential.state, state)) return
+            const refreshed = yield* Effect.option(envFrom(credential, opened.value))
+            const answered = yield* Clock.currentTimeMillis
+            const next = Option.filter(
+              refreshed,
+              (env) => !isExpiring(expiryOf(state.identity, env), answered),
+            )
+            const moved: Move = Option.match(next, {
+              onNone: () => ({ _tag: "Expired", identity: state.identity }),
+              onSome: (env) => ({
+                _tag: "Ready",
+                identity: withExpiry(state.identity, expiryOf(state.identity, env)),
+                source: state.source,
+                env,
+              }),
+            })
+            yield* host.update((emit) => {
+              if (credential.turn === turn) move(credential, moved, emit)
+            })
           }),
-        })
-        yield* host.update((emit) => {
-          if (credential.turn === turn && sameState(credential.state, state))
-            move(credential, moved, emit)
-        })
+        )
       }
     })
 
@@ -2391,10 +2407,18 @@ export function makeCredentials(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeed<Checked>({ _tag: "Refused" }),
-          onSome: ({ identity }) =>
-            Effect.map(accept(credential, opened, identity, source, targets), (next): Checked =>
-              next._tag === "Ready" ? { _tag: "Found", ready: next } : { _tag: "Refused" },
-            ),
+          onSome: ({ identity }) => {
+            opened.astray = isElsewhere(identity, targets)
+            return accept(credential, opened, identity, source, targets).pipe(
+              Effect.map((next): Checked =>
+                next._tag === "Ready" ? { _tag: "Found", ready: next } : { _tag: "Refused" },
+              ),
+              Effect.catchIf(
+                () => opened.astray,
+                () => Effect.succeed<Checked>({ _tag: "Refused" }),
+              ),
+            )
+          },
         }),
       ),
       Effect.catch((error) =>
@@ -2477,8 +2501,6 @@ export function makeCredentials(
       const outcome = yield* host.update((emit): Option.Option<CredentialEnv> | "gone" => {
         const current = credential.state
         if (credential.turn !== turn || current?._tag !== "Ready") return "gone"
-        if (!sameState(current, ready))
-          return Option.fromUndefinedOr(host.store.get(credential.slot.id))
         if (checked?._tag === "Found") {
           move(credential, checked.ready, emit)
           // For the same login `move` keeps them, and they hold what was said while it was lost.
@@ -2635,6 +2657,7 @@ export function makeCredentials(
           kind: "providerFailed",
           message: "The provider ended the sign-in without signing in.",
         })
+      opened.astray = false
       return identity
     })
 
@@ -3582,14 +3605,27 @@ export function makeCredentials(
       message: `${credential.slot.id} is no longer signed in.`,
     })
 
+  const envFrom = (credential: Credential, opened: Opened) =>
+    opened.astray ? Effect.fail(noLongerReady(credential)) : bounded(opened.provider.env)
+
   const readEnv = (credential: Credential) =>
     Effect.suspend(() => {
-      const { state, opened, turn } = credential
+      const read = readInTurn(credential, credential.turn)
+      return credential.state?._tag === "Ready" && !signingOut.has(credential.slot.id)
+        ? credential.reads.withPermit(read)
+        : read
+    })
+
+  const readInTurn = (credential: Credential, turn: number) =>
+    Effect.suspend(() => {
+      const { state, opened } = credential
+      if (credential.turn !== turn) return Effect.fail(noLongerReady(credential))
+      if (state?._tag === "Expired") return Effect.fail(expiringError(credential.slot.id))
       if (state?._tag !== "Ready" || Option.isNone(opened) || signingOut.has(credential.slot.id))
         return Effect.fail(noLongerReady(credential))
       const scrub = scrubberOf(credential)
       return Effect.gen(function* () {
-        const env = yield* bounded(opened.value.provider.env).pipe(
+        const env = yield* envFrom(credential, opened.value).pipe(
           Effect.catchIf(
             (error) => error.kind === "notSignedIn" || error.kind === "expired",
             (lost) =>

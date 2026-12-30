@@ -45,6 +45,11 @@ export const SKIPPED_ON_LINUX: ReadonlyArray<Skip> = [
     why: ON_A_MAC,
   },
   {
+    file: "packages/platform-node/src/integration/domain/git/ownRepository.test.ts",
+    title: "a clone typed under /System/Volumes/Data",
+    why: ON_A_MAC,
+  },
+  {
     file: "scripts/plugins/fakes.test.ts",
     title: "what a block copies from its plugin",
     why: PINNED,
@@ -67,6 +72,11 @@ export const SKIPPED_ON_LINUX: ReadonlyArray<Skip> = [
   {
     file: "blocks/command/cli.test.ts",
     title: "runs a read-only script file whose `path` differs in case from its name on disk",
+    why: FOLDS,
+  },
+  {
+    file: "packages/platform-node/src/integration/domain/git/ownRepository.test.ts",
+    title: "a clone typed in another letter case",
     why: FOLDS,
   },
   {
