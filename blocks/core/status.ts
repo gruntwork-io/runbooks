@@ -32,6 +32,7 @@ export const BlockStatus = Schema.Union([
   Schema.TaggedStruct("Done", {
     outcome: Outcome,
     exitCode: Schema.optionalKey(Schema.Int),
+    optional: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.TaggedStruct("Failed", { error: Schema.Union([TaskError, CredentialError]) }),
   Schema.TaggedStruct("Misconfigured", {}),

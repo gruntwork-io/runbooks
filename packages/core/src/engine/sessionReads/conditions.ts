@@ -82,8 +82,13 @@ export const makeConditionsRead = (host: ConditionReadsHost): ConditionsRead => 
       case "Running":
         return { _tag: "Running" }
       case "Done": {
-        const { outcome, exitCode } = run.state
-        return { _tag: "Done", outcome, ...(exitCode === undefined ? {} : { exitCode }) }
+        const { outcome, exitCode, optional } = run.state
+        return {
+          _tag: "Done",
+          outcome,
+          ...(exitCode === undefined ? {} : { exitCode }),
+          ...(optional && { optional }),
+        }
       }
       case "Failed":
         return { _tag: "Failed", error: run.state.error }

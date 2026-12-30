@@ -58,6 +58,9 @@ const exitCodeNotWhole = (exitCode: number): TaskFailed =>
 
 type Running = Extract<RunState, { readonly _tag: "Running" }>
 
+const warnedAfter = (before: Running["warned"], optional?: true): Running["warned"] =>
+  optional && before !== "unmarked" ? "optional" : "unmarked"
+
 const pathNotReadNotice = ({ message }: PathNotRead): Notice => ({
   heading: "The run used the PATH from before",
   message,
@@ -224,11 +227,11 @@ export const makeRunEvents = (host: RunEventsHost): RunEvents => {
             files.push({ path: event.path, change: event.change })
             break
           case "Warning":
-            state.warned = true
+            state.warned = warnedAfter(state.warned, event.optional)
             lines.push(logLine(at, "stderr", event.message))
             break
           case "ExitWarning":
-            state.warned = true
+            state.warned = "unmarked"
             state.exitCode = event.exitCode
             break
           case "Findings": {
@@ -305,6 +308,7 @@ export const makeRunEvents = (host: RunEventsHost): RunEvents => {
           _tag: "Done",
           outcome,
           ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
+          ...(state.warned === "optional" && { optional: true }),
           outputs: state.outputs,
           env: state.env,
           repository: Option.map(state.repository, (folder) => ({

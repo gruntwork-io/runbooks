@@ -1127,7 +1127,7 @@ describe("the saved state's schemas", () => {
       values: "5d5d13e1b2d2b79e",
       entered: "5d894f8721d4677c",
       markedDone: "1ff7f89240b7ae65",
-      run: "36cdcd1cf58cc381",
+      run: "b89b7a9e922d78fa",
       owned: "5f578dc48c3ebbc2",
       credential: "433cc53705507ce9",
       review: "b7afed120cf31e3f",
@@ -1288,6 +1288,10 @@ describe("the rows version 2 saved", () => {
       {
         title: "Done with a warning, everything optional set, and each date",
         json: `{"_tag":"Done","outcome":"warning","exitCode":130,"outputs":[{"key":"secretUrl","value":"https://out-SECRET","sensitive":true},{"key":"","value":"","sensitive":false}],"env":{"DEPLOY_TOKEN":"env-SECRET","":""},"repository":{"path":"/work/repo","remoteUrl":"https://example.com/org/repo.git","branch":"release/1.2"},"log":{"omitted":9007199254740991,"lines":[{"stream":"stdout","text":"deployed",${AT}},{"stream":"stderr","text":"","at":"2026-12-07T12:00:00.000Z"},{"stream":"stdout","text":"last","at":"9999-12-31T23:59:59.999Z"}]},"findings":{"a":[1,null,"b"]},"plan":[{"step":1}],"files":[{"path":"/work/a.tf","change":"created"},{"path":"C:\\\\work\\\\b.tf","change":"modified"},{"path":"/work/c.tf","change":"deleted"}],"filesTruncated":true,"written":{"output":"o","digest":"d"}}`,
+      },
+      {
+        title: "Done with a warning of something optional only",
+        json: '{"_tag":"Done","outcome":"warning","optional":true,"outputs":[],"env":{},"repository":null,"log":{"omitted":0,"lines":[]}}',
       },
       {
         title: "Done with a repository of no remote and no branch",

@@ -145,6 +145,7 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
       : Stream.fail(new TaskFailed({ message: "the script failed" })),
   ),
   warns: Stream.make({ _tag: "Warning", message: "one service is still starting" }),
+  lacksOptional: Stream.make({ _tag: "Warning", message: "no jq", optional: true }),
   exits2: Stream.concat(Stream.make(line("starting")), endWithExitCode(2)),
   writes: Stream.make(
     { _tag: "File", path: "/work/out/main.tf", change: "created" },
@@ -4391,6 +4392,26 @@ describe("a finished session", () => {
     )
     expect(again.status).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
     expect(again.log?.lines.map(({ text }) => text)).toEqual(["starting"])
+  })
+
+  it("keeps the mark of a run that warned of something optional only", async () => {
+    const on = machine('<Wrap id="done" command="lacksOptional" />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("done")
+      }),
+    )
+    const again = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return yield* rb.status("done")
+      }),
+    )
+    expect(again).toEqual({ _tag: "Done", outcome: "warning", optional: true })
   })
 })
 

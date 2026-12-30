@@ -261,6 +261,7 @@ export const SavedRun = Schema.Union([
     startedBy: AnAgents,
     outcome: Outcome,
     exitCode: Schema.optionalKey(Schema.Int),
+    optional: Schema.optionalKey(Schema.Literal(true)),
     outputs: SavedOutputs,
     env: Schema.Record(Schema.String, Schema.String),
     repository: Schema.NullOr(

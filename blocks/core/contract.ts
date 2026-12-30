@@ -557,7 +557,7 @@ export type TaskEvent<K extends string, F = never> =
       readonly path: string
       readonly change: "created" | "modified" | "deleted"
     }
-  | { readonly _tag: "Warning"; readonly message: string }
+  | { readonly _tag: "Warning"; readonly message: string; readonly optional?: true }
   | { readonly _tag: "ExitWarning"; readonly exitCode: number }
   | { readonly _tag: "Findings"; readonly findings: F }
   | { readonly _tag: "CheckedOut"; readonly branch: string }
