@@ -650,6 +650,62 @@ describe("a credential block that reads a sensitive input, whose provider lists 
     expect(argsOf("cloud", "select")).toEqual([[{ account: HELD, role: "Admin" }]])
     noHeldValueIn(eventsText())
   })
+
+  const approvalNow = (rb: EnvSession) =>
+    Effect.map(rb.view("cloud"), (view) => asCredential(view).approval)
+  const agentsCard = (rb: EnvSession, id: string) =>
+    Effect.gen(function* () {
+      yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "account", id }))
+      const card = yield* approvalNow(rb)
+      if (card === undefined) return yield* Effect.die(new Error("no approval is open"))
+      return card
+    })
+  const askedBeforeHiding = (
+    id: string,
+    after: (
+      card: Effect.Success<ReturnType<typeof agentsCard>>,
+      rb: EnvSession,
+    ) => ReturnType<UseEnvSession<void>>,
+  ) => {
+    const form = `<Form id="config">\n\`\`\`yaml\n- name: acct\n  type: string\n  sensitive: true\n  default: ${HELD}\n- name: hide\n  type: string\n  default: ""\n\`\`\`\n</Form>`
+    const region = `{{ if .inputs.hide }}${READS}{{ else }}${HELD}{{ end }}`
+    return withCloud(
+      `${form}\n\n<CloudLogin id="cloud" detect={false} region="${region}" inputsId="config" />`,
+      { cloud: listing() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.submit("config")
+          yield* choosing(rb)
+          const card = yield* agentsCard(rb, id)
+          yield* rb.set("config", { hide: "yes" })
+          yield* rb.submit("config")
+          yield* after(card, rb)
+        }),
+      { agents: true },
+    )
+  }
+
+  it("withdraws an agent's approval that names a value the block hides from now on, and draws the next one masked", async () => {
+    await askedBeforeHiding(HELD, (card, rb) =>
+      Effect.gen(function* () {
+        expect(card).toMatchObject({ target: { id: HELD, name: `Held ${HELD}` } })
+        expect(yield* approvalNow(rb)).toBeUndefined()
+        expect(Exit.isFailure(yield* Effect.exit(confirm(card.approval)))).toBe(true)
+        expect(yield* agentsCard(rb, MASK)).toMatchObject({
+          target: { id: MASK, name: `Held ${MASK}` },
+        })
+      }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([])
+  })
+
+  it("keeps an agent's approval that names nothing the block hides from now on", async () => {
+    await askedBeforeHiding("222", (card, rb) =>
+      Effect.gen(function* () {
+        expect(yield* approvalNow(rb)).toEqual(card)
+      }),
+    )
+  })
 })
 
 describe("a credential block that reads a sensitive input, whose sign-in form lists a target with its value", () => {
