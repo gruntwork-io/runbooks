@@ -6,6 +6,7 @@ import { anyOf, holds, oneOf } from "../../test-utils/holds.ts"
 import {
   hasChanges,
   mergeFileSummaries,
+  mergingFileSummaries,
   summarizeFile,
   summarizePlan,
   summarizePlanDir,
@@ -1096,6 +1097,15 @@ describe("summarizePlanDir", () => {
     expect(summary?.units).toEqual([
       expect.objectContaining({ name: "app", planned: false, error: "The file isn't valid JSON." }),
     ])
+  })
+})
+
+describe("mergingFileSummaries", () => {
+  it("counts a unit once among those left out when both its report entry and its plan are", () => {
+    const merge = mergingFileSummaries(1)
+    merge.add({ _tag: "Report", entries: [{ name: "a", result: "succeeded" }] })
+    merge.add(summarizeFile({ relativePath: "a/tfplan.json", content: { json: plan([]) } }))
+    expect(merge.finish()).toMatchObject({ units: [], omittedUnits: 1 })
   })
 })
 

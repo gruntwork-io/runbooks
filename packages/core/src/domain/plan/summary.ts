@@ -730,7 +730,7 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
   let hasDetail = false
   const counts = new Map<string, PlanCounts>()
   const omittedPlans = new Set<string>()
-  let omittedReports = 0
+  const omittedReports = new Set<string>()
 
   const placeOf = (name: string): number => {
     let low = 0
@@ -770,7 +770,7 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
       size -= last.size
       heldNames.delete(last.unit.name)
       if (counts.has(last.unit.name)) omittedPlans.add(last.unit.name)
-      else omittedReports++
+      else omittedReports.add(last.unit.name)
     }
   }
 
@@ -794,6 +794,7 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
     const given = earlier < 0 ? {} : fromReportOf(held[earlier]?.unit ?? unit)
     if (earlier >= 0) remove(earlier)
     omittedPlans.delete(unit.name)
+    omittedReports.delete(unit.name)
     counts.set(unit.name, unit.counts)
     hold(decided({ ...unit, ...given }))
   }
@@ -818,7 +819,7 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
       name.localeCompare(last) >= 0 &&
       size + REPORT_UNIT_CHARS + name.length > heldChars
     ) {
-      omittedReports++
+      omittedReports.add(name)
       return
     }
     hold(decided({ ...unplannedUnit(name), ...fromReport(entry) }))
@@ -830,7 +831,7 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
       else if (part._tag === "Report") for (const entry of part.entries) addEntry(entry)
     },
     finish: () => {
-      const omittedUnits = omittedPlans.size + omittedReports
+      const omittedUnits = omittedPlans.size + omittedReports.size
       if (counts.size === 0 && held.length === 0 && omittedUnits === 0) return null
       return {
         units: held.map((entry) => entry.unit),
