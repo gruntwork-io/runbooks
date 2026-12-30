@@ -45,14 +45,13 @@ function forbidden({ files, modules }: ImportGraph): string[] {
   ]
 }
 
-function otherBlocks(file: string, { files }: ImportGraph): string[] {
+function otherBlocks(file: string, { files, unresolved }: ImportGraph): string[] {
   const own = `${file.split("/").slice(0, 2).join("/")}/`
-  return files
-    .filter(
-      ({ name }) =>
-        name.startsWith("blocks/") && !name.startsWith(own) && !name.startsWith("blocks/core/"),
-    )
-    .map(chain)
+  const others = files.filter(
+    ({ name }) =>
+      name.startsWith("blocks/") && !name.startsWith(own) && !name.startsWith("blocks/core/"),
+  )
+  return [...others, ...unresolved].map(chain)
 }
 
 function loopsOf(
