@@ -1035,11 +1035,13 @@ function blockersToShow(
   followed: ReadonlySet<BlockId> = new Set(),
 ): ReadonlyArray<Blocker> {
   return by.flatMap((blocker) => {
-    if (blocker._tag !== "WaitingFor" || blocker.capability !== "values") return [blocker]
+    if (blocker._tag !== "WaitingFor") return [blocker]
     if (!sameStep(blocks, blocker.block, of) || followed.has(blocker.block)) return [blocker]
     const status = statusOf(blockViews.get(blocker.block))
-    return status?._tag === "Blocked"
-      ? blockersToShow(status.by, blockViews, blocks, of, new Set([...followed, blocker.block]))
+    const left =
+      status?._tag === "Blocked" ? status.by.filter(({ _tag }) => _tag !== "Untrusted") : []
+    return left.length > 0
+      ? blockersToShow(left, blockViews, blocks, of, new Set([...followed, blocker.block]))
       : [blocker]
   })
 }
@@ -1069,6 +1071,18 @@ function Blockers({
     if (!waits.has(key)) waits.set(key, wait)
   }
   const values = new Map<string, ReactNode>()
+  const formWaited = (block: BlockId) => {
+    const own = sameStep(blocks, block, of)
+    const [field, ...more] = emptyFieldsOf(blockViews.get(block), own)
+    values.set(
+      field !== undefined && more.length === 0 ? `${block} input ${field}` : `${block} values`,
+      <ValuesWaited block={block} own={own} onPage={onPage} />,
+    )
+  }
+  const waitOn = (block: BlockId, words: string) => {
+    if (sameStep(blocks, block, of)) formWaited(block)
+    else waitFor(block, { block, words })
+  }
   const unsubmitted: Array<BlockView["block"]> = []
   for (const blocker of blockersToShow(by, blockViews, blocks, of))
     switch (blocker._tag) {
@@ -1078,19 +1092,12 @@ function Blockers({
       case "WaitingFor": {
         const { block, capability } = blocker
         if (capability !== "values") {
-          waitFor(block, { block, words: waitWords(blocker) })
+          waitOn(block, waitWords(blocker))
           break
         }
         const waited = waitedByForm(blockViews.get(block))
-        if (waited === undefined) {
-          const [field, ...more] = emptyFieldsOf(blockViews.get(block))
-          values.set(
-            field !== undefined && more.length === 0
-              ? `${block} input ${field}`
-              : `${block} ${capability}`,
-            <ValuesWaited block={block} own={sameStep(blocks, block, of)} onPage={onPage} />,
-          )
-        } else for (const each of waited) waitFor(each, { block: each, words: TO_BE_DONE })
+        if (waited === undefined) formWaited(block)
+        else for (const each of waited) waitOn(each, TO_BE_DONE)
         break
       }
       case "Unsubmitted":
@@ -1230,9 +1237,15 @@ function waitedByForm(view: BlockView | undefined): ReadonlyArray<BlockId> | und
   return waited.size === 0 ? undefined : Array.from(waited)
 }
 
-function emptyFieldsOf(view: BlockView | undefined): ReadonlyArray<string> {
+function emptyFieldsOf(view: BlockView | undefined, own: boolean): ReadonlyArray<string> {
   const status = statusOf(view)
-  return status?._tag === "NeedsInput" ? status.fields : []
+  if (status?._tag === "NeedsInput") return status.fields
+  const held =
+    own && status?._tag === "Blocked" && status.by.every(({ _tag }) => _tag === "Untrusted")
+  if (!held) return []
+  return (ifClass(view, "form")?.fields ?? []).flatMap(({ name, error }) =>
+    error === undefined ? [] : [name],
+  )
 }
 
 function ValuesWaited({
@@ -1244,7 +1257,7 @@ function ValuesWaited({
   readonly own: boolean
   readonly onPage: ReadonlySet<string>
 }) {
-  const fields = emptyFieldsOf(useBlockView(block))
+  const fields = emptyFieldsOf(useBlockView(block), own)
   const link = <BlockLink block={block} onPage={onPage} />
   if (fields.length === 0) return own ? "The form in this step" : link
   return (
@@ -1987,6 +2000,7 @@ function TaskView({
         state={nextFiles}
         shown={read}
         act={act}
+        heard={(word) => heardButton(word, name)}
       />
       {hasEnded(view) && !offersRun && view?.canRun._tag === "Blocked" ? null : blockers}
       {view === undefined ? null : view.question === undefined ? (

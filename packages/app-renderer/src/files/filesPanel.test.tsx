@@ -251,6 +251,7 @@ const fileOf = (path: string, state?: "kept" | "held") => ({
 })
 const blockOf = (next: unknown, state: NextFilesState) => (
   <NextFilesView
+    heard={(word) => word}
     block={"vpc" as BlockId}
     written={undefined}
     state={state}
@@ -3157,6 +3158,7 @@ describe("where a step's Changed files link opens", () => {
   const GENERATED = { folder: FOLDER, files: TEMPLATE }
   const link = (firstFile?: string) => (
     <NextFilesView
+      heard={(word) => word}
       block={"vpc" as BlockId}
       written={{ files: 1, removed: 0, truncated: false, firstFile }}
       state={undefined}
@@ -3797,6 +3799,7 @@ describe("where a step's Changed files link opens", () => {
   it("follows only the newer of two clicks", async () => {
     const second = (
       <NextFilesView
+        heard={(word) => word}
         block={"subnet" as BlockId}
         written={{
           files: 1,

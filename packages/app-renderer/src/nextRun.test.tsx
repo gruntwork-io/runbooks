@@ -318,6 +318,58 @@ describe("a task's next run, in its frame", () => {
     ])
   })
 
+  it("says a value waits for the form in this step, with no link, where that form is written in the step, and names a form apart", () => {
+    const blocks = [
+      placed({ id: "deploy", title: "Deploy the app", props: { command: "deploy" } }),
+      placed({ id: "nested", class: "form", step: false, nestedIn: 0 }),
+      placed({ id: "config", class: "form" }),
+      placed({ id: "build" }),
+    ].map((block, index) => ({ ...block, index }))
+    const with_ = following(
+      [
+        view("deploy", {
+          _tag: "Blocked",
+          by: [
+            { _tag: "EmptyInput", block: "nested", input: "Region" },
+            { _tag: "EmptyInput", block: "config", input: "Zone" },
+          ],
+        }),
+      ],
+      [
+        shownAt(0, {
+          scripts: [inline(1)],
+          env: [
+            { name: "IMAGE", parts: [reference(output("nested", "image"), { _tag: "Waiting" })] },
+            { name: "REGION", parts: [reference(input("Region"), { _tag: "Waiting" })] },
+            { name: "ZONE", parts: [reference(input("Zone"), { _tag: "Waiting" })] },
+            { name: "TAG", parts: [reference(output("build", "tag"), { _tag: "Waiting" })] },
+          ],
+        }),
+      ],
+    )
+    with_.live.set({
+      ...with_.live.get(),
+      document: Schema.decodeUnknownSync(DocumentView)({
+        hash: DOCUMENT,
+        tree: { type: "root", children: [] },
+        blocks,
+        warnings: [],
+      }),
+    })
+    drawn(with_, ...blocks)
+    expect(variablesIn("deploy")).toEqual([
+      ["IMAGE", "nested.image waits for the form in this step"],
+      ["REGION", "Region waits for a value in the form in this step"],
+      ["ZONE", "Zone waits for a value in config"],
+      ["TAG", "build.tag waits for build"],
+    ])
+    const env = linksIn(frameOf("deploy").querySelector("[data-next-run] section dl"))
+    expect(env.map((link) => link.getAttribute("href"))).toEqual([
+      "#runbook-block-config",
+      "#runbook-block-build",
+    ])
+  })
+
   it("names the form that holds an empty field of a step that can't run again", () => {
     drawn(
       following(

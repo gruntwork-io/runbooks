@@ -244,7 +244,7 @@ it("holds back a view's start-over button while a short run is still drawn as ru
 it("puts no button of a view in instruction mode", async () => {
   await page(toy({ status: { _tag: "Idle" }, actions: ["run"] }), "Example", true)
   expect(screen.queryByText("A toy view")).not.toBeNull()
-  expect(screen.queryByRole("button", { name: "Go" })).toBeNull()
+  expect(screen.queryByRole("button", seenAs("Go"))).toBeNull()
 })
 
 it("greys a view's run button and says why while the step is blocked, and a press sends nothing", async () => {

@@ -60,6 +60,7 @@ export function NextFilesView({
   shown,
   act,
   run,
+  heard,
 }: {
   readonly block: BlockId | undefined
   readonly written: Written | undefined
@@ -67,6 +68,7 @@ export function NextFilesView({
   readonly shown: NextFilesShown | undefined
   readonly act: (request: ViewRequest) => void
   readonly run?: RunId | undefined
+  readonly heard: (word: string) => string
 }) {
   const reveals = useContext(FilesRevealContext)
   const choice = useEditedFiles()
@@ -106,7 +108,13 @@ export function NextFilesView({
         <section className="block-written" aria-label="What the block wrote">
           {summary}
           {block === undefined || next === undefined || notice === undefined ? null : (
-            <NoticeRow notice={notice} block={block} version={next.version} act={act} />
+            <NoticeRow
+              notice={notice}
+              block={block}
+              version={next.version}
+              act={act}
+              heard={heard}
+            />
           )}
         </section>
       )}
@@ -120,11 +128,13 @@ function NoticeRow({
   block,
   version,
   act,
+  heard,
 }: {
   readonly notice: BlockNotice
   readonly block: BlockId
   readonly version: NextFilesVersion
   readonly act: (request: ViewRequest) => void
+  readonly heard: (word: string) => string
 }) {
   const reveals = useContext(FilesRevealContext)
   const Icon = tone === "kept" ? Info : Clock
@@ -138,7 +148,11 @@ function NoticeRow({
       <Icon aria-hidden />
       <span>{text}</span>
       {action === undefined ? null : action === "accept" ? (
-        <StepButton size="sm" onPress={() => act({ _tag: "RunBlock", nextFilesVersion: version })}>
+        <StepButton
+          size="sm"
+          aria-label={heard("Accept all")}
+          onPress={() => act({ _tag: "RunBlock", nextFilesVersion: version })}
+        >
           Accept all
         </StepButton>
       ) : (

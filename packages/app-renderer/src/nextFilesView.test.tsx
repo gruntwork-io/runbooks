@@ -303,7 +303,9 @@ describe("what a task's block says of its files, above its buttons", () => {
       frame().querySelector("[data-testid^='diff-file-'], [data-testid^='next-file-']"),
     ).toBeNull()
     expect(buttonNames()).toEqual([])
-    await user.click(screen.getByRole("button", { name: "Accept all" }))
+    const accept = screen.getByRole("button", seenAs("Accept all"))
+    expect(accept.getAttribute("aria-label")).toBe("Accept all: vpc")
+    await user.click(accept)
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
   })
 
@@ -367,7 +369,7 @@ describe("what a task's block says of its files, above its buttons", () => {
         withSettings({ autoAccept: false }),
       ),
     )
-    screen.getByRole("button", { name: "Accept all" }).focus()
+    screen.getByRole("button", seenAs("Accept all")).focus()
     holdEnter()
     expect(asked).toHaveLength(1)
   })
@@ -595,7 +597,7 @@ describe("what a task's block says of its files, above its buttons", () => {
       ),
     )
     expect(buttonNames()).toEqual([])
-    await user.click(screen.getByRole("button", { name: "Accept all" }))
+    await user.click(screen.getByRole("button", seenAs("Accept all")))
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
     cleanup()
     const again: ViewRequest[] = []

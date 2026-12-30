@@ -1717,6 +1717,7 @@ describe("a block's frame, as the engine has the block", () => {
   const waitingInNestedForm = (
     ownBy: ReadonlyArray<unknown> | undefined,
     by: ReadonlyArray<unknown> = [values("svc")],
+    fields: { readonly env?: unknown; readonly svc?: unknown } = {},
   ) => {
     const blocks = [
       placed({ id: "env", class: "form", title: "Environment" }),
@@ -1728,11 +1729,12 @@ describe("a block's frame, as the engine has the block", () => {
       view(
         "env",
         { _tag: "NeedsInput", fields: ["Region"] },
-        { class: "form", actions: ["setValues"] },
+        { class: "form", actions: ["setValues"], fields: fields.env ?? [] },
       ),
       view("svc", ownBy ? { _tag: "Blocked", by: ownBy } : { _tag: "Idle" }, {
         class: "form",
         actions: ["setValues"],
+        fields: fields.svc ?? [],
       }),
       view("deploy", { _tag: "Blocked", by }),
     ]
@@ -1779,6 +1781,35 @@ describe("a block's frame, as the engine has the block", () => {
     const unnamed = { lines: ["Fill these in first:", "The form in this step"], links: [] }
     expect(waitingInNestedForm([values("svc")])).toEqual(unnamed)
     expect(waitingInNestedForm(undefined)).toEqual(unnamed)
+  })
+
+  it("says the form in this step for a wait on it other than for values, its own or another form's", () => {
+    const unnamed = { lines: ["Fill these in first:", "The form in this step"], links: [] }
+    for (const capability of ["run", "env"])
+      expect(waitingInNestedForm(undefined, [{ ...values("svc"), capability }])).toEqual(unnamed)
+    expect(
+      waitingInNestedForm(undefined, [values("env")], {
+        env: [waitingField("account", "svc", "path")],
+      }),
+    ).toEqual(unnamed)
+  })
+
+  it("names the field the step's own nested form misses while that form waits for trust", () => {
+    expect(
+      waitingInNestedForm([{ _tag: "Untrusted" }], [{ _tag: "Untrusted" }, values("svc")], {
+        svc: [
+          { ...REGION, value: { _tag: "Shown", value: "" }, error: "Region is required" },
+          { ...REGION, name: "size" },
+        ],
+      }),
+    ).toEqual({
+      lines: [
+        "Nothing runs until you trust this runbook. Go to the trust notice",
+        "Fill these in first:",
+        "Region",
+      ],
+      links: [],
+    })
   })
 
   it("marks each invisible character in a field it waits for, as the frame marks other author text", () => {

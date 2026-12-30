@@ -12,8 +12,8 @@ import { BlockLink } from "./blockLink.tsx"
 import type { BlockStatus } from "@runbooks/core/protocol"
 import { ScriptCode, ScriptText, undrawnCharacters } from "./scriptText.tsx"
 import { ScriptFacts } from "./sourceView.tsx"
-import { heardName } from "./stepName.ts"
-import { tooLongToEnter, useStepNames } from "./following.ts"
+import { heardName, sameStep } from "./stepName.ts"
+import { tooLongToEnter, useDocument, useStepNames } from "./following.ts"
 import { type Chip, ValueChip } from "./templateValue.tsx"
 
 type Blocker = Extract<BlockStatus, { readonly _tag: "Blocked" }>["by"][number]
@@ -42,7 +42,13 @@ export function NextRunView({
   return (
     <div className="next-run" data-next-run={nextRun.version}>
       {nextRun.env.length === 0 ? null : (
-        <Environment env={nextRun.env} blockers={blockers} onPage={onPage} onOutput={onOutput} />
+        <Environment
+          of={block.id}
+          env={nextRun.env}
+          blockers={blockers}
+          onPage={onPage}
+          onOutput={onOutput}
+        />
       )}
       {nextRun.scripts.map((script) => (
         <ScriptView
@@ -63,11 +69,13 @@ export const filesOf = (nextRun: NextRun | undefined): ReadonlySet<string> =>
   )
 
 function Environment({
+  of,
   env,
   blockers,
   onPage,
   onOutput,
 }: {
+  readonly of: string | undefined
   readonly env: NextRun["env"]
   readonly blockers: ReadonlyArray<Blocker>
   readonly onPage: ReadonlySet<string>
@@ -91,6 +99,7 @@ function Environment({
                 ) : (
                   <ReferenceView
                     key={index}
+                    of={of}
                     reference={part}
                     blockers={blockers}
                     onPage={onPage}
@@ -161,12 +170,14 @@ function outputChip(source: Output, state: Reference["state"], block: string): C
 }
 
 function ReferenceView({
+  of,
   reference: { source, state },
   blockers,
   onPage,
   onOutput,
   runGetsIt,
 }: {
+  readonly of: string | undefined
   readonly reference: Reference
   readonly blockers: ReadonlyArray<Blocker>
   readonly onPage: ReadonlySet<string>
@@ -192,7 +203,7 @@ function ReferenceView({
           onEnter={(value) => onOutput?.(source, value)}
           onReset={() => onOutput?.(source, null)}
         />
-        {words(outputSays(source, state, blockers, onPage, runGetsIt))}
+        {words(outputSays(of, source, state, blockers, onPage, runGetsIt))}
       </>
     )
   const label = labelOf(source)
@@ -211,20 +222,21 @@ function ReferenceView({
         </span>
       </span>
       {words(
-        state._tag === "Entered" ? undefined : says(source, state, blockers, onPage, runGetsIt),
+        state._tag === "Entered" ? undefined : says(of, source, state, blockers, onPage, runGetsIt),
       )}
     </>
   )
 }
 
 function outputSays(
+  of: string | undefined,
   source: Output,
   state: Reference["state"],
   blockers: ReadonlyArray<Blocker>,
   onPage: ReadonlySet<string>,
   runGetsIt: boolean,
 ): ReactNode {
-  if (state._tag !== "Entered") return says(source, state, blockers, onPage, runGetsIt)
+  if (state._tag !== "Entered") return says(of, source, state, blockers, onPage, runGetsIt)
   const { value } = state
   return (
     <>
@@ -239,6 +251,7 @@ function outputSays(
 }
 
 function says(
+  of: string | undefined,
   source: Reference["source"],
   state: Exclude<Reference["state"], { readonly _tag: "Entered" }>,
   blockers: ReadonlyArray<Blocker>,
@@ -251,7 +264,7 @@ function says(
     case "Hidden":
       return "hidden: it is sensitive"
     case "Waiting":
-      return <WaitsFor source={source} blockers={blockers} onPage={onPage} />
+      return <WaitsFor of={of} source={source} blockers={blockers} onPage={onPage} />
     case "Missing":
       return "missing: a run fails"
     case "Skipped":
@@ -269,16 +282,22 @@ const skipped = (runGetsIt: boolean): string =>
     : "not shown: too much to show before a run"
 
 function WaitsFor({
+  of,
   source,
   blockers,
   onPage,
 }: {
+  readonly of: string | undefined
   readonly source: Reference["source"]
   readonly blockers: ReadonlyArray<Blocker>
   readonly onPage: ReadonlySet<string>
 }) {
+  const blocks = useDocument()?.blocks ?? []
+  const inThisStep = (other: string) => of !== undefined && sameStep(blocks, other, of)
   if (source._tag === "Output")
-    return (
+    return inThisStep(source.block) ? (
+      "waits for the form in this step"
+    ) : (
       <>
         waits for <BlockLink block={source.block} onPage={onPage} />
       </>
@@ -287,8 +306,9 @@ function WaitsFor({
   const [form] = blockers.flatMap((blocker) =>
     blocker._tag === "EmptyInput" && blocker.input === field ? [blocker.block] : [],
   )
-  return form === undefined ? (
-    "waits for a value"
+  if (form === undefined) return "waits for a value"
+  return inThisStep(form) ? (
+    "waits for a value in the form in this step"
   ) : (
     <>
       waits for a value in <BlockLink block={form} onPage={onPage} />
