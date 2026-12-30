@@ -8,7 +8,7 @@ const BEL = "\u0007"
 const ST = `${ESC}\\`
 
 const REFERENCE_ANSI = new RegExp(
-  String.raw`${ESC}(?:\[[0-9;?]*[a-zA-Z]|\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)|\][^${ESC}]*|[()*/+-].|[a-zA-Z])`,
+  String.raw`${ESC}(?:\[[0-9;:?]*[a-zA-Z]|\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)|\][^${ESC}]*|[()*/+-].|[a-zA-Z])`,
   "g",
 )
 
@@ -22,6 +22,11 @@ describe("stripAnsi", () => {
     expect(stripAnsi("\x1b[38;5;196mextended color\x1b[0m")).toBe("extended color")
     expect(stripAnsi("\x1b]0;title\x07done")).toBe("done")
     expect(stripAnsi("\x1b(Breset")).toBe("reset")
+  })
+
+  it("takes out a colour code written with colons, and keeps one that is cut short", () => {
+    expect(stripAnsi("\x1b[38:2::1:2:3mred\x1b[4:3m and\x1b[0m")).toBe("red and")
+    expect(stripAnsi("a \x1b[38:2::1:")).toBe("a \x1b[38:2::1:")
   })
 
   it("keeps the text of a link (OSC 8) ended by BEL or ST", () => {

@@ -64,7 +64,8 @@ function markedOutsideCsi(text: string): string {
       marked += markedInvisible(text.slice(from, esc + 1))
       from = esc + 1
     } else {
-      marked += markedInvisible(text.slice(from, esc)) + text.slice(esc, end)
+      const code = text.slice(esc, end)
+      marked += markedInvisible(text.slice(from, esc)) + (code.includes(":") ? "" : code)
       from = end
     }
   }

@@ -11,7 +11,7 @@ export function sequenceEnd(text: string, at: number): number {
   const next = text[at + 1]
   if (next === "[") {
     let end = at + 2
-    while (end < text.length && /^[0-9;?]$/u.test(text[end]!)) end++
+    while (end < text.length && /^[0-9;:?]$/u.test(text[end]!)) end++
     return isLetter(text[end]) ? end + 1 : -1
   }
   if (next === "]") return oscEnd(text, at)

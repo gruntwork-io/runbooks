@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { markedInvisible } from "@runbooks/core/protocol"
 import { holds, textOf } from "@runbooks/core/test-utils/holds"
-import { shownText, stripNonColorAnsi } from "./ansi.ts"
+import { drawnText, shownText, stripNonColorAnsi } from "./ansi.ts"
 
 const ESC = "\u001b"
 const BEL = "\u0007"
@@ -64,6 +64,15 @@ describe("shownText", () => {
   it("is a coloured line's text, after its backspaces and carriage returns", () => {
     expect(shownText(`${ESC}[32mDraft\b!${ESC}[0m Draft`)).toBe("Draf! Draft")
     expect(shownText(`50%\r${ESC}[32m100%${ESC}[0m done\r\n`)).toBe("100% done\n")
+  })
+
+  it("draws a code with semicolons, and leaves a code with a colon out of what is drawn and searched", () => {
+    const semicolons = `${ESC}[38;2;1;2;3mred${ESC}[0m`
+    const colons = `${ESC}[38:2::1:2:3mred${ESC}[0m`
+    expect(drawnText(semicolons)).toBe(semicolons)
+    expect(shownText(semicolons)).toBe("red")
+    expect(drawnText(colons)).toBe(`red${ESC}[0m`)
+    expect(shownText(colons)).toBe("red")
   })
 
   it("is a plain line as it is, its backspaces marked, without escape sequences", () => {

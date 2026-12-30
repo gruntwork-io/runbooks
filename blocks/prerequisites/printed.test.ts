@@ -25,6 +25,11 @@ describe("what a check's tool printed", () => {
     ],
     ["a token split by colour codes", `key ghp_${ESC}[31m${PASSWORD}${PASSWORD}`, "key [REDACTED]"],
     [
+      "a token split by a colour code written with colons",
+      `key ghp_${ESC}[38:2::1:2:3m${PASSWORD}${PASSWORD}`,
+      "key [REDACTED]",
+    ],
+    [
       "a header's value on the next line",
       `Authorization:\n${PASSWORD}`,
       "Authorization:\n[REDACTED]",
