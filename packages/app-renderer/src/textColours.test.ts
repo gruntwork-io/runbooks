@@ -136,7 +136,7 @@ describe("a form while its step runs", () => {
   it.each(
     Object.entries(MODES).flatMap(([mode, modeVars]) =>
       Object.entries(TONES).flatMap(([tone, toneVars]) =>
-        ["muted", "card", "info-muted"].map(
+        ["muted", "card", "info-muted", "success-muted", "warning-muted", "destructive-muted"].map(
           (surface) => [surface, mode, tone, varsOf(modeVars, toneVars)] as const,
         ),
       ),

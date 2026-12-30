@@ -7,6 +7,7 @@ import { makeLiveStore } from "./live.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { stateOf } from "./test-utils/parts.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -180,7 +181,7 @@ describe("a step whose sign-in is being checked", () => {
   it("shows no strip for a check that ends within 0.3 s, with Run off and Stop on from the first", async () => {
     const { show } = await page()
     await show(task(CHECKING))
-    expect([button("Run").disabled, button("Stop").disabled]).toEqual([true, false])
+    expect([stateOf(button("Run")), stateOf(button("Stop"))]).toEqual(["off", "on"])
     await wait(299)
     expect(strips()).toEqual([])
     await show(task(RUNNING))
@@ -189,10 +190,27 @@ describe("a step whose sign-in is being checked", () => {
     expect(heard("being checked")).toEqual([])
   })
 
+  it("keeps the run button, its words and the focus on it through the check and the run", async () => {
+    const before = {
+      status: { _tag: "Done", outcome: "success" },
+      labels: { run: "Verify", running: "Verifying", again: "Verify again" },
+    }
+    const { show } = await page(task(before))
+    const run = button("Verify again")
+    run.focus()
+    for (const phase of [CHECKING, RUNNING]) {
+      await show(task({ ...before, ...phase }))
+      await wait(300)
+      expect(button("Verify again")).toBe(run)
+      expect(document.activeElement).toBe(run)
+      expect(stateOf(run)).toBe("off")
+    }
+  })
+
   it("turns Run off and Stop on for a task with its own form", async () => {
     const { show } = await page(task({ fields: [] }))
     await show(task({ fields: [], ...CHECKING }))
-    expect([button("Run").disabled, button("Stop").disabled]).toEqual([true, false])
+    expect([stateOf(button("Run")), stateOf(button("Stop"))]).toEqual(["off", "on"])
   })
 
   it("shows a slow check in one strip, and says each sign-in once", async () => {
@@ -285,7 +303,7 @@ describe("a step whose sign-in is being checked for an agent's run", () => {
   ])("says after 0.3 s that it checks %p first, with Run and Stop on", async (signIns, names) => {
     const { show } = await page()
     await show(task({ ...AGENT, checkingSignIns: signIns }))
-    expect([button("Run").disabled, button("Stop").disabled]).toEqual([false, false])
+    expect([stateOf(button("Run")), stateOf(button("Stop"))]).toEqual(["on", "on"])
     await wait(299)
     expect(strips()).toEqual([])
     expect(heard("first")).toEqual([])
@@ -312,7 +330,7 @@ describe("a step whose sign-in is being checked for an agent's run", () => {
   it("keeps Run and Stop on for a task with its own form", async () => {
     const { show } = await page(task({ fields: [] }))
     await show(task({ fields: [], ...AGENT }))
-    expect([button("Run").disabled, button("Stop").disabled]).toEqual([false, false])
+    expect([stateOf(button("Run")), stateOf(button("Stop"))]).toEqual(["on", "on"])
   })
 
   it("takes a press of Run, then draws the check of the person's own run", async () => {
@@ -322,7 +340,7 @@ describe("a step whose sign-in is being checked for an agent's run", () => {
     await press("Run")
     expect(asked()).toEqual(["RunBlock"])
     await show(task(CHECKING))
-    expect(button("Run").disabled).toBe(true)
+    expect(stateOf(button("Run"))).toBe("off")
     expect(lines()).toEqual(["azure, which is being checked"])
     expect(heard("first")).toEqual([])
     await wait(100)
@@ -538,7 +556,7 @@ describe("a step whose run waits behind a sign-in's action", () => {
     expect(strips().length).toBe(1)
     expect(strips()[0]?.textContent).toStartWith("Waiting for:")
     expect(lines()).toEqual(["azure to run successfully"])
-    expect([button("Run").disabled, button("Stop").disabled]).toEqual([true, false])
+    expect([stateOf(button("Run")), stateOf(button("Stop"))]).toEqual(["off", "on"])
   })
 
   it("lists a sign-in the box already has once", async () => {
@@ -565,7 +583,7 @@ describe("a step whose run waits behind a sign-in's action", () => {
       expect(formLocked(following, { id: blockId("deploy") })).toBe(false)
       await answer("GetBlock", task(reading(field, "us-east", 5)))
       expect(lines()).toEqual([])
-      expect(button("Run").disabled).toBe(false)
+      expect(stateOf(button("Run"))).toBe("on")
       await answer("CancelBlock", "cancelled")
       expect(said()).toEqual([STOPPED])
     },
@@ -616,7 +634,7 @@ describe("a step whose run waits behind a sign-in's action", () => {
       await answer("GetBlock", task({ ...done, ...reading(field, "us-east", 5) }))
       await answer("GetBlock", task({ ...done, ...reading(field, "us-east", 5) }))
       expect(lines()).toEqual([])
-      expect(button("Run").disabled).toBe(false)
+      expect(stateOf(button("Run"))).toBe("on")
       expect(said()).toEqual([])
     },
   )
@@ -667,7 +685,7 @@ describe("a held run that was sent", () => {
     expect(lines()).toEqual(["azure to run successfully"])
     await show(at(5, { actions: ["run", "reset"] }))
     expect(lines()).toEqual([])
-    expect(button("Run").disabled).toBe(false)
+    expect(stateOf(button("Run"))).toBe("on")
   })
 
   it("takes the box away for a view that shows what was read, though its number is behind", async () => {
@@ -718,7 +736,7 @@ describe("a held run that was sent", () => {
       }),
     )
     expect(lines()).toEqual(["azure to run successfully"])
-    expect(button("Run").disabled).toBe(true)
+    expect(stateOf(button("Run"))).toBe("off")
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull()
   })
 })

@@ -32,7 +32,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installClipboard, installDom } from "./testDom.ts"
-import { marksIn, partIn, partsIn, saysItIsCut, unstyled } from "./test-utils/parts.ts"
+import { marksIn, partIn, partsIn, saysItIsCut, stateOf, unstyled } from "./test-utils/parts.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
@@ -43,6 +43,7 @@ afterAll(uninstall)
 const { buttonsFor, ViewsContext } = await import("./frame.tsx")
 const { NO_STOP } = await import("./runTiming.ts")
 const { buttonVariants } = await import("@runbooks/ui/button")
+const { StepButton } = await import("@runbooks/ui/step-button")
 const { useShownFrames } = await import("./markdown.tsx")
 const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { TrustAsked } = await import("./trustPrompt.tsx")
@@ -2866,6 +2867,12 @@ const button = (label: string, look: Parameters<typeof buttonVariants>[0]) =>
   )
 
 const OUTLINE = { variant: "outline", size: "sm" } as const
+
+const offLook = (look: Pick<ComponentProps<typeof StepButton>, "variant" | "size">) => {
+  const box = globalThis.document.createElement("div")
+  box.innerHTML = renderToStaticMarkup(<StepButton {...look} unavailable onPress={() => {}} />)
+  return box.querySelector("button")?.className
+}
 const STOP = {
   ...OUTLINE,
   className:
@@ -2883,9 +2890,10 @@ const QUIET = {
 const rowOf = (markup: string) => {
   const box = globalThis.document.createElement("div")
   box.innerHTML = markup
-  return Array.from(box.querySelectorAll('[data-testid="block-actions"] button'), (b) => ({
+  const buttons = box.querySelectorAll<HTMLButtonElement>('[data-testid="block-actions"] button')
+  return Array.from(buttons, (b) => ({
     label: b.textContent,
-    off: b.hasAttribute("disabled"),
+    off: stateOf(b) === "off",
     icon: b.querySelector("svg")?.classList.contains("lucide-square") === true ? "square" : "",
     look: b.className,
   }))
@@ -2914,7 +2922,7 @@ describe("a task's default view", () => {
         placed({ id: "setup", effects: ["process"] }),
       ),
     )
-    expect(run?.look).toBe(cn(buttonVariants(OUTLINE)))
+    expect(run?.look).toBe(offLook(OUTLINE))
     expect(stop?.look).toBe(cn(buttonVariants(STOP), STOP.className))
   })
 
@@ -3075,7 +3083,7 @@ describe("a task's default view", () => {
       )
     const waiting = shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, ["setValues"])
     expect(waiting.map(({ label, off }) => [label, off])).toEqual([["Clone", true]])
-    expect(waiting[0]?.look).toBe(cn(buttonVariants({ variant: "default", size: "sm" })))
+    expect(waiting[0]?.look).toBe(offLook({ variant: "default", size: "sm" }))
     expect(
       shown({ _tag: "Running" }, ["cancel", "setValues"]).map(({ label, off }) => [label, off]),
     ).toEqual([
@@ -3443,6 +3451,23 @@ describe("a task's default view", () => {
     expect(asked).toHaveLength(0)
   })
 
+  it("sends one answer for a held key, though a refusal opens the question again", async () => {
+    for (const key of ["Enter", "Escape"]) {
+      const asked = askingAbout("person", () => Effect.succeed("It is already running."))
+      const [, use] = answers()
+      use.focus()
+      for (let turn = 0; turn < 8; turn++) {
+        const unprevented = fireEvent.keyDown(use, { key, repeat: turn > 0 })
+        if (unprevented && key === "Enter") fireEvent.click(use)
+        await inReact(async () => {})
+      }
+      expect(asked).toHaveLength(1)
+      expect(stateOf(use)).toBe("on")
+      expect(document.activeElement).toBe(use)
+      cleanup()
+    }
+  })
+
   it("takes one answer at a time: its buttons are off from a press until the engine answers, on again when it says why it didn't take it, and off once it took it", async () => {
     const user = userEvent.setup()
     const pending: Array<(line: string | undefined) => void> = []
@@ -3454,7 +3479,7 @@ describe("a task's default view", () => {
           }),
       ),
     )
-    const offs = () => answers().map((answer) => answer.disabled)
+    const offs = () => answers().map((answer) => stateOf(answer) === "off")
     expect(offs()).toEqual([false, false, false])
     await user.click(screen.getByRole("button", { name: "Delete & Clone" }))
     expect(offs()).toEqual([true, true, true])
@@ -3570,9 +3595,9 @@ describe("a task's default view", () => {
   it("opens again for the same subject asked by another: an agent's run meeting the person's question", async () => {
     const asked = askingAbout("person")
     await userEvent.setup().click(screen.getByRole("button", { name: "Use existing" }))
-    expect(answers().map((answer) => answer.disabled)).toEqual([true, true, true])
+    expect(answers().map((answer) => stateOf(answer) === "off")).toEqual([true, true, true])
     await asked.again("/work/s/infra", "agent")
-    expect(answers().map((answer) => answer.disabled)).toEqual([false, false, false])
+    expect(answers().map((answer) => stateOf(answer) === "off")).toEqual([false, false, false])
     expect(region().textContent).toContain("An AI agent asks to run this block.")
   })
 
@@ -6573,7 +6598,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     const on = shown(true)
     expect(offers(on)).toBe(4)
     expect(on).toContain(
-      '<div data-testid="block-corner"><button type="button" aria-pressed="false" aria-label="Mark as done: deploy">',
+      '<div data-testid="block-corner"><button aria-pressed="false" aria-label="Mark as done: deploy" type="button">',
     )
     expect(on).toContain("Mark as done</button>")
     expect(on).not.toContain("data-completed")
@@ -6590,7 +6615,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     const on = shown(true)
     expect(on).toContain('data-completed="true"')
     expect(on).toContain('data-look="done"')
-    expect(on).toContain('aria-pressed="true" aria-label="Mark as done: deploy">')
+    expect(on).toContain('aria-pressed="true" aria-label="Mark as done: deploy" type="button">')
     expect(on).toContain("Done</button>")
     const off = shown(false)
     expect(off).toContain('data-look="failed"')

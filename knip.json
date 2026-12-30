@@ -18,7 +18,7 @@
     "packages/core/src/plugin/transport.ts",
     "blocks/fakes.ts",
     "packages/platform-node/src/test-utils/{credentialFake,floodedSpawner,pluginStub,previewParserUnderNode,wasmLoadUnderNode,wasmRenderUnderNode}.ts",
-    "packages/ui/src/{app-modal,command,copy-path,dialog,dropdown-menu,markdown-children,popover}.tsx",
+    "packages/ui/src/{app-modal,command,copy-path,dialog,dropdown-menu,markdown-children,popover,step-button}.tsx",
     "packages/ui/src/{celebrate,clipboard,cn,button/index,held-key,list-place,lookup,repeated-clicks,still-pointer,test-utils/test-dom}.ts",
     ".claude/skills/release/capture.ts"
   ],

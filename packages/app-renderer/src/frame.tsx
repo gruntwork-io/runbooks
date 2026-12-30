@@ -64,7 +64,6 @@ import {
   foldedFindings,
   stripAnsi,
 } from "@runbooks/core/protocol"
-import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { LookedUp } from "@runbooks/ui/lookup"
 import { Announced } from "./announced.tsx"
@@ -115,6 +114,7 @@ import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
 import { tellWaiting } from "./jumps.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
+import { StepButton } from "@runbooks/ui/step-button"
 import { landOnTrust } from "./step.ts"
 import { TrustAskedContext } from "./trustPrompt.tsx"
 import { UNSEEN } from "./unseen.ts"
@@ -336,9 +336,6 @@ export function BlockFrame({
     request._tag === "RunBlock" && drawn !== undefined
       ? { ...request, nextRunVersion: drawn.version }
       : request
-  const holdBackSecondClick = (request: Asking) => {
-    if (request._tag !== "SetValues") ignoreRepeatedClicks()
-  }
   const sendValues = (
     target: BlockId,
     values: Entry["values"],
@@ -360,7 +357,6 @@ export function BlockFrame({
   const sayingAnswer = (target: BlockId, request: Asking): Effect.Effect<string | undefined> => {
     if (request._tag === "SetValues")
       return Effect.map(sendValues(target, request.values, request.parts), lineOfEntry)
-    holdBackSecondClick(request)
     return Effect.suspend(() => {
       const { _tag } = request
       const press = nextPress()
@@ -396,7 +392,6 @@ export function BlockFrame({
       return sayNotSent(request.values, request.parts)
     const sent = readied(request)
     if (sent === undefined) return
-    // Both are readied at the press, so it holds back a second click before anything is answered.
     const then = next === undefined ? undefined : readied(next)
     const one = withValues(request, next)
     if (then !== undefined && one !== undefined) return void Effect.runFork(asking(one))
@@ -423,7 +418,6 @@ export function BlockFrame({
     block.id === undefined ? Effect.succeed(undefined) : sayingAnswer(block.id, read(request))
   const answer = (request: ViewRequest): Effect.Effect<string | undefined> => {
     if (block.id === undefined) return Effect.succeed(undefined)
-    holdBackSecondClick(request)
     return following.act(block.id, request)
   }
   const cancel: Cancel | undefined =
@@ -532,7 +526,6 @@ export function BlockFrame({
   const [opened, setOpened] = useOpened(done, marked, instructionMode)
   const toggleMark = (marking: BlockId) => () => {
     const toMark = !marked
-    ignoreRepeatedClicks()
     Effect.runFork(numbered(following.markDone(marking, toMark), say))
   }
   const idle = status?._tag === "Idle"
@@ -1254,9 +1247,9 @@ function StopWaited({
   return (
     <>
       {" "}
-      <Button type="button" {...OUTLINE} className={RED} onClick={() => cancel(block)}>
+      <StepButton {...OUTLINE} className={RED} onPress={() => cancel(block)}>
         {`Stop ${block}`}
-      </Button>
+      </StepButton>
     </>
   )
 }
@@ -1369,6 +1362,14 @@ function useOpened(done: boolean, marked: boolean, instructionMode: boolean) {
   const afterMark = useOpenedSince(marked)
   return instructionMode ? afterMark : afterRun
 }
+
+/** For a sign-in's buttons, which aren't a StepButton. */
+const holdingBackSecondClick =
+  <A,>(send: (request: ViewRequest) => A) =>
+  (request: ViewRequest): A => {
+    if (request._tag !== "SetValues") ignoreRepeatedClicks()
+    return send(request)
+  }
 
 function Body({
   block,
@@ -1567,8 +1568,8 @@ function Body({
             takes={credential?.credentialActions ?? []}
             noun={credential?.targetNoun}
             signingOut={credential?.signingOut}
-            act={ask}
-            ask={answer}
+            act={holdingBackSecondClick(ask)}
+            ask={holdingBackSecondClick(answer)}
             pickPath={following.pickPath}
             block={block.id}
             onPage={onPage}
@@ -1697,8 +1698,7 @@ const RED = "text-destructive hover:text-destructive hover:bg-destructive-muted"
 const STOP_LOOKS: Readonly<Record<Exclude<StopShown, "none">, string>> = {
   unseen: `${RED} transition-opacity motion-reduce:transition-none pointer-events-none opacity-0`,
   shown: `${RED} transition-opacity motion-reduce:transition-none`,
-  ended:
-    "text-muted-foreground hover:text-muted-foreground bg-transparent hover:bg-transparent dark:bg-transparent dark:hover:bg-transparent shadow-none cursor-default active:translate-y-0 active:shadow-none transition-opacity motion-reduce:transition-none",
+  ended: "transition-opacity motion-reduce:transition-none",
 }
 const FADES_IN = "starting:opacity-0 motion-reduce:transition-none"
 
@@ -1739,7 +1739,7 @@ export function buttonsFor(
             label: "Stop",
             request: { _tag: "CancelBlock" },
             look: { ...OUTLINE, className: STOP_LOOKS[stop], icon: Square },
-            off: false,
+            off: stop === "ended",
             stop,
           },
         ]
@@ -1775,19 +1775,17 @@ function Actions({
   return (
     <div className="block-actions" data-testid="block-actions">
       {buttons.map(({ label, request, look: { icon, ...look }, off, stop }) => (
-        <Button
-          key={label}
-          type="button"
+        <StepButton
+          key={request._tag}
           {...look}
-          disabled={off}
-          aria-disabled={stop === "ended" || undefined}
+          unavailable={off}
           data-stop={stop}
           onFocus={stop === undefined ? undefined : onStopFocus}
-          onClick={() => (stop === "ended" ? undefined : act(request))}
+          onPress={() => act(request)}
         >
           {icon === undefined ? null : createElement(icon, { "aria-hidden": "true" })}
           {label}
-        </Button>
+        </StepButton>
       ))}
     </div>
   )
@@ -1894,6 +1892,7 @@ function BlockQuestion({
   const [answering, setAnswering] = useState<"open" | "asking" | "taken">("open")
   const off = answering !== "open"
   const send = (request: ViewRequest) => {
+    if (off) return
     setAnswering("asking")
     Effect.runFork(
       Effect.flatMap(tell(request), (line) =>
@@ -1905,7 +1904,7 @@ function BlockQuestion({
   const escape = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return
     event.preventDefault()
-    cancel()
+    if (!event.repeat) cancel()
   }
   const agentAsks =
     origin === "agent"
@@ -1932,31 +1931,29 @@ function BlockQuestion({
           <p className="block-question-message">{message}</p>
           <div className="block-actions" data-testid="block-actions">
             {choices.map((choice) => (
-              <Button
+              <StepButton
                 key={choice.key}
-                type="button"
                 variant={
                   "destructive" in choice && choice.destructive === true ? "destructive" : "outline"
                 }
                 size="sm"
-                disabled={off}
+                unavailable={off}
                 onKeyDown={escape}
-                onClick={() => send({ _tag: "RunBlock", answer: { choice: choice.key, subject } })}
+                onPress={() => send({ _tag: "RunBlock", answer: { choice: choice.key, subject } })}
               >
                 {choice.label}
-              </Button>
+              </StepButton>
             ))}
-            <Button
-              type="button"
+            <StepButton
               variant="outline"
               size="sm"
-              disabled={off}
+              unavailable={off}
               ref={origin === "person" ? focusUnlessTypingElsewhere : undefined}
               onKeyDown={escape}
-              onClick={cancel}
+              onPress={cancel}
             >
               Cancel
-            </Button>
+            </StepButton>
           </div>
         </div>
       </section>

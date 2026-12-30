@@ -1,8 +1,7 @@
 import { Effect } from "effect"
 import { type ReactNode, useContext, useId, useState } from "react"
 import type { Approval, ApprovalTarget, BlockView, TargetNoun } from "@runbooks/core/protocol"
-import { Button } from "@runbooks/ui/button"
-import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
+import { StepButton } from "@runbooks/ui/step-button"
 import { nextPress } from "./answerLines.ts"
 import { FollowingContext } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
@@ -30,7 +29,6 @@ export function ApprovalRequest({
   const [said, setSaid] = useState<string>()
   const answer = (approve: boolean) => {
     const press = nextPress()
-    ignoreRepeatedClicks()
     setAnswering("asking")
     const runs = approve && approval.action === "run"
     if (runs) say(press, undefined, true)
@@ -80,26 +78,17 @@ export function ApprovalRequest({
         </p>
       )}
       <div className="block-approval-actions">
-        <Button
-          type="button"
+        <StepButton
           size="sm"
-          className="aria-disabled:cursor-not-allowed aria-disabled:bg-primary/50 aria-disabled:not-focus-visible:border-transparent aria-disabled:text-[color-mix(in_srgb,var(--primary-foreground)_50%,var(--warning-muted))] aria-disabled:shadow-black/5 aria-disabled:hover:bg-primary/45"
-          disabled={off}
-          aria-disabled={changed ? true : undefined}
+          unavailable={off || changed}
           aria-describedby={changed ? changedId : undefined}
-          onClick={() => (changed ? undefined : answer(true))}
+          onPress={() => answer(true)}
         >
           Approve
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={off}
-          onClick={() => answer(false)}
-        >
+        </StepButton>
+        <StepButton variant="outline" size="sm" unavailable={off} onPress={() => answer(false)}>
           Deny
-        </Button>
+        </StepButton>
       </div>
       {said === undefined ? null : (
         <p className="block-approval-said" data-testid="block-approval-said">

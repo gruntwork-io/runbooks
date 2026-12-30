@@ -191,7 +191,9 @@ async function drawnPage(rest: typeof REST) {
         const waits = one(".block-blockers", step)?.textContent?.includes("until you trust")
         const run = all("button", step).find((each) => /^Run( again)?$/u.test(text(each)))
         const button =
-          run === undefined ? "" : `, ${text(run)} ${run.matches(":disabled") ? "off" : "on"}`
+          run === undefined
+            ? ""
+            : `, ${text(run)} ${run.matches(':disabled, [aria-disabled="true"]') ? "off" : "on"}`
         const status = `${stepOf(step)} ${step.dataset["status"]}`
         return `${status}${waits === true ? ", waits for trust" : ""}${button}`
       }),

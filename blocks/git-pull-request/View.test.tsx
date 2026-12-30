@@ -868,18 +868,52 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     ])
   })
 
-  it("keeps the card through the run Git Push started, both buttons off and Git Push saying Pushing..., with no disclosure, and gives the form back once the block is reset", () => {
+  const offered = (name: string | RegExp) => {
+    const found = screen.getByRole("button", { name })
+    return {
+      unavailable: found.getAttribute("aria-disabled") === "true",
+      disabled: found.hasAttribute("disabled"),
+    }
+  }
+  const UNAVAILABLE = { unavailable: true, disabled: false }
+
+  it("keeps the card through the run Git Push started, both buttons unavailable and sending nothing and Git Push saying Pushing..., with no disclosure, and gives the form back once the block is reset", () => {
     const look = makeLookup()
     const view = draw(look, DONE, false, undefined, OPENED)
     view.finds(OPENED, RUNNING)
     expect(card()?.textContent).toContain("PR #42 opened successfully")
-    expect((button(/Pushing\.\.\./) as HTMLButtonElement | null)?.disabled).toBe(true)
-    expect((button("or create another PR") as HTMLButtonElement | null)?.disabled).toBe(true)
+    for (const name of [/Pushing\.\.\./, "or create another PR"]) {
+      expect(offered(name)).toEqual(UNAVAILABLE)
+      fireEvent.click(screen.getByRole("button", { name }))
+    }
+    expect(view.acted).toEqual([])
     expect(button(PUSH_NAME)).toBeNull()
     expect(withoutState(look)).toEqual([])
     view.finds(undefined, IDLE)
     expect(card()).toBeNull()
     expect(document.querySelector("[data-section-slot]")).not.toBeNull()
+  })
+
+  it("while Git Push asks the request's state, both buttons are unavailable and a press on either sends nothing", () => {
+    const look = makeLookup()
+    const view = draw(look, DONE, false, undefined, OPENED)
+    clickPush(look, undefined)
+    const asked = look.asked.length
+    for (const name of [/Checking\.\.\./, "or create another PR"]) {
+      expect(offered(name)).toEqual(UNAVAILABLE)
+      fireEvent.click(screen.getByRole("button", { name }))
+    }
+    expect(look.asked.length).toBe(asked)
+    expect(view.acted).toEqual([])
+  })
+
+  it("Create another is unavailable while the block runs, and a press on it sends nothing", () => {
+    const merged: PullRequestFindings = { ...OPENED, ended: "merged" }
+    const view = draw(makeLookup(), DONE, false, undefined, merged)
+    view.finds(merged, RUNNING)
+    expect(offered("Create another PR")).toEqual(UNAVAILABLE)
+    fireEvent.click(screen.getByRole("button", { name: "Create another PR" }))
+    expect(view.acted).toEqual([])
   })
 
   it("draws no card for a run that ended with a warning, before its status is known, or in instruction mode", () => {

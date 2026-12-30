@@ -1,8 +1,7 @@
 import { Effect } from "effect"
 import { useContext } from "react"
 import type { BlockView, FilesOnDisk } from "@runbooks/core/protocol"
-import { Button } from "@runbooks/ui/button"
-import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
+import { StepButton } from "@runbooks/ui/step-button"
 import { BlockLink } from "./blockLink.tsx"
 import { ErrorList } from "./errorList.tsx"
 import { FollowingContext, useDocument, useInstructionMode, useReloading } from "./following.ts"
@@ -45,18 +44,14 @@ export function ScriptChange({
         {instructionMode ? (
           <p>Turn off instruction mode to reload the script.</p>
         ) : (
-          <Button
-            type="button"
+          <StepButton
             variant="outline"
             size="sm"
-            disabled={answer?._tag === "Asking" || answer?._tag === "Reloaded"}
-            onClick={() => {
-              ignoreRepeatedClicks()
-              Effect.runFork(following.reload(block, onDisk.hash))
-            }}
+            unavailable={answer?._tag === "Asking" || answer?._tag === "Reloaded"}
+            onPress={() => void Effect.runFork(following.reload(block, onDisk.hash))}
           >
             Reload script
-          </Button>
+          </StepButton>
         )}
         {onDisk.truncated === true ? (
           <span className="script-change-cut">

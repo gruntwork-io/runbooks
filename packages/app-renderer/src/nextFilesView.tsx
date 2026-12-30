@@ -9,7 +9,7 @@ import {
   type NextFilesState,
   type NextFilesVersion,
 } from "@runbooks/core/protocol"
-import { Button } from "@runbooks/ui/button"
+import { StepButton } from "@runbooks/ui/step-button"
 import { useEditedFiles } from "./following.ts"
 import { ChangeIcon, changeWord, DiffTable, Proportion } from "./files/diffCard.tsx"
 import {
@@ -77,14 +77,13 @@ export function NextFilesView({
       <div className="block-written-row" data-testid="block-written-row" role="status">
         <CheckIcon aria-hidden />
         <span>{line}</span>
-        <Button
-          type="button"
+        <StepButton
           variant="link"
           size="sm"
-          onClick={() => reveals.request(block, "changed", written?.firstFile)}
+          onPress={() => reveals.request(block, "changed", written?.firstFile)}
         >
           Changed files
-        </Button>
+        </StepButton>
       </div>
     )
   return (
@@ -125,22 +124,17 @@ function NoticeRow({
       <Icon aria-hidden />
       <span>{text}</span>
       {action === undefined ? null : action === "accept" ? (
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => act({ _tag: "RunBlock", nextFilesVersion: version })}
-        >
+        <StepButton size="sm" onPress={() => act({ _tag: "RunBlock", nextFilesVersion: version })}>
           Accept all
-        </Button>
+        </StepButton>
       ) : (
-        <Button
-          type="button"
+        <StepButton
           variant="link"
           size="sm"
-          onClick={() => reveals.request(block, action === "pending" ? "pending" : "changed")}
+          onPress={() => reveals.request(block, action === "pending" ? "pending" : "changed")}
         >
           {action === "pending" ? "Review in Pending" : "See them"}
-        </Button>
+        </StepButton>
       )}
     </div>
   )

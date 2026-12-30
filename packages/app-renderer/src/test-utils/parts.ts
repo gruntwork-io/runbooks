@@ -25,3 +25,7 @@ export const unstyled = (markup: string): string =>
 
 export const saysItIsCut = (within: Element | null | undefined): boolean =>
   within?.textContent?.includes("[The rest isn't drawn: ") === true
+
+/** A browser takes the focus from a `disabled` button and jsdom doesn't, so it is a state of its own. */
+export const stateOf = (button: HTMLButtonElement): "on" | "off" | "disabled" =>
+  button.disabled ? "disabled" : button.getAttribute("aria-disabled") === "true" ? "off" : "on"

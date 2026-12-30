@@ -45,6 +45,7 @@ import { ChoicesContent } from "./choicesPopover.tsx"
 import { EarlierRunHint } from "./earlierRun.tsx"
 import { OptionsWaiting } from "./optionsWaiting.tsx"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
+import { ignoreHeldKey } from "./heldKey.ts"
 import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
@@ -605,6 +606,7 @@ function FormField({
   )
   const browse = field.type === "string" && !field.sensitive ? field.browse : undefined
   const browseFor = (asked: PathBrowse) => {
+    ignoreHeldKey()
     setNotPicked(undefined)
     setPicking(true)
     Effect.runFork(
@@ -641,10 +643,10 @@ function FormField({
           size="sm"
           variant="outline"
           aria-label={`Browse for ${named}`}
-          aria-disabled={locked || undefined}
-          className={OFF_OUTLINE}
-          disabled={isReadOnly(field) || picking}
-          onClick={() => (locked ? undefined : browseFor(browse))}
+          aria-disabled={locked || picking || undefined}
+          className={picking ? `${OFF_OUTLINE} text-muted-foreground` : OFF_OUTLINE}
+          disabled={isReadOnly(field)}
+          onClick={() => (locked || picking ? undefined : browseFor(browse))}
         >
           <FolderOpen aria-hidden="true" className="mr-1 size-4" />
           Browse…
@@ -1214,6 +1216,7 @@ function EntryList({
   if (entries.length === 0)
     return readOnly || none === undefined ? null : <p className="form-entries-none">{none}</p>
   const remove = (index: number) => {
+    ignoreHeldKey()
     ignoreRepeatedClicks()
     onRemove(index)
   }

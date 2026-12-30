@@ -20,7 +20,7 @@ import { makeLiveStore } from "./live.ts"
 import { NO_NEXT_FILES, type NextFilesShown, type NextFilesStore } from "./nextFiles.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
-import { partIn, partsIn } from "./test-utils/parts.ts"
+import { partIn, partsIn, stateOf } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
@@ -29,7 +29,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { updateOffer } = await import("./nextFilesView.tsx")
-const { cleanup, render, screen } = await import("@testing-library/react")
+const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -67,6 +67,15 @@ const PROD = {
   additions: 1,
   deletions: 0,
   diff: { _tag: "Lines", lines: [{ kind: "addition", text: "env" }] },
+}
+
+/** As a browser does: each keydown nobody prevents clicks what has the focus. */
+const enter = (repeat: boolean) => {
+  const on = document.activeElement ?? document.body
+  if (fireEvent.keyDown(on, { key: "Enter", repeat })) fireEvent.click(on)
+}
+const holdEnter = () => {
+  for (let turn = 0; turn < 8; turn++) enter(turn > 0)
 }
 
 const storeShowing = (
@@ -181,7 +190,7 @@ const said = () =>
 const buttonNames = () =>
   partsIn(frame(), "block-actions")
     .flatMap((actions) => [...actions.querySelectorAll("button")])
-    .map((button) => [button.textContent, button.disabled])
+    .map((button) => [button.textContent, stateOf(button) === "off"])
 
 describe("what a task's block says of its files, above its buttons", () => {
   const WROTE = Schema.decodeUnknownSync(BlockView)(
@@ -285,6 +294,22 @@ describe("what a task's block says of its files, above its buttons", () => {
     expect(buttonNames()).toEqual([])
     await user.click(screen.getByRole("button", { name: "Accept all" }))
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
+  })
+
+  it("accepts once while Enter is held", () => {
+    const asked: ViewRequest[] = []
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({ _tag: "Read", next: waiting("autoAcceptOff") }),
+        asked,
+        WROTE,
+        withSettings({ autoAccept: false }),
+      ),
+    )
+    screen.getByRole("button", { name: "Accept all" }).focus()
+    holdEnter()
+    expect(asked).toHaveLength(1)
   })
 
   it.each([

@@ -36,6 +36,15 @@ const { FormView } = await import("./formView.tsx")
 quickTimers()
 afterEach(cleanup)
 
+/** As a browser does: each keydown nobody prevents clicks what has the focus. */
+const pressEnter = (repeat: boolean) => {
+  const on = document.activeElement ?? document.body
+  if (fireEvent.keyDown(on, { key: "Enter", repeat })) fireEvent.click(on)
+}
+const holdEnter = () => {
+  for (let turn = 0; turn < 8; turn++) pressEnter(turn > 0)
+}
+
 type TreeNode = FieldView["description"]
 type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
 const NO_DESCRIPTION: TreeNode = { type: "root", children: [] }
@@ -443,18 +452,20 @@ describe("FormView", () => {
     expect(engine.browsed).toEqual([{ kind: "file" }, { kind: "file" }, { kind: "file" }])
   })
 
-  it("draws a field's Browse… disabled while the dialog shows, so a second click opens no second dialog, and enabled again once it closes", async () => {
+  it("draws a field's Browse… off while the dialog shows, so a second click opens no second dialog, and on again once it closes", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([field("keyFile", "string", { browse: { kind: "file" } })])
     engine.page()
     const browse = screen.getByRole("button", { name: "Browse for Key File" }) as HTMLButtonElement
     const closeDialog = engine.holdsDialog()
     await user.click(browse)
-    expect(browse.disabled).toBe(true)
+    expect([browse.disabled, browse.getAttribute("aria-disabled")]).toEqual([false, "true"])
     await user.click(browse)
     expect(engine.browsed).toEqual([{ kind: "file" }])
     await act(async () => closeDialog())
-    await waitFor(() => expect(browse.disabled).toBe(false))
+    await waitFor(() =>
+      expect([browse.disabled, browse.getAttribute("aria-disabled")]).toEqual([false, null]),
+    )
   })
 
   it("draws no Browse… for a secret field, whatever it takes: a path picked would enter as text, and the box hides its text", () => {
@@ -1539,6 +1550,14 @@ describe("FormView's lists and maps", () => {
     await user.click(remove)
     expect(secondClickArrives(remove)).toBe(false)
     expect(secondClickArrives(remove)).toBe(false)
+    expect(entries("AllowedIPs")).toEqual(["b", "c"])
+  })
+
+  it("removes one entry while Enter is held on its ×", () => {
+    const engine = lateEngine([field("AllowedIPs", "list", { value: shown(["a", "b", "c"]) })])
+    engine.page()
+    screen.getByRole("button", { name: "Remove a" }).focus()
+    holdEnter()
     expect(entries("AllowedIPs")).toEqual(["b", "c"])
   })
 

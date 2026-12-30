@@ -102,6 +102,7 @@
       "@runbooks/ui/openers": ["./packages/ui/src/openers.ts"],
       "@runbooks/ui/popover": ["./packages/ui/src/popover.tsx"],
       "@runbooks/ui/repeated-clicks": ["./packages/ui/src/repeated-clicks.ts"],
+      "@runbooks/ui/step-button": ["./packages/ui/src/step-button.tsx"],
       "@runbooks/ui/still-pointer": ["./packages/ui/src/still-pointer.ts"],
       "@runbooks/ui/test-dom": ["./packages/ui/src/test-utils/test-dom.ts"]
     }
