@@ -48,7 +48,7 @@ export interface Login {
   readonly info: ProviderInfo
   readonly identity: Identity
   readonly lists: LoginLists
-  /** The list reads of this sign-in that are under way, whichever login began them. */
+  /** What a sign-out ends first: the reads under way, of the lists and of the login. */
   readonly reading: Set<Fiber.Fiber<unknown, unknown>>
   readonly targets: (
     level: string,

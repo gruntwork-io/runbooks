@@ -1129,6 +1129,32 @@ const TURN_TIMEOUT_MILLIS = 60_000
 const inTurn = <A, R>(turns: Semaphore.Semaphore, call: Effect.Effect<A, CredentialError, R>) =>
   Effect.scoped(Effect.andThen(bounded(turns.takeScoped(1), TURN_TIMEOUT_MILLIS), call))
 
+const noLongerReady = (credential: Credential) =>
+  new CredentialError({
+    kind: "notSignedIn",
+    message: `${credential.slot.id} is no longer signed in.`,
+  })
+
+/** A sign-out ends a read it finds in `reading`, and whoever asked for it isn't interrupted. */
+const untilSignOut = <A>(credential: Credential, read: Effect.Effect<A, CredentialError>) =>
+  Effect.acquireUseRelease(
+    Effect.tap(Effect.forkChild(read, { startImmediately: true }), (fiber) =>
+      Effect.sync(() => credential.reading.add(fiber)),
+    ),
+    Fiber.await,
+    (fiber) =>
+      Effect.ensuring(
+        Fiber.interrupt(fiber),
+        Effect.sync(() => credential.reading.delete(fiber)),
+      ),
+  ).pipe(
+    Effect.flatMap((exit) =>
+      Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+        ? Effect.fail(noLongerReady(credential))
+        : exit,
+    ),
+  )
+
 const checkLogin = (
   credential: Credential,
   opened: Opened,
@@ -1950,7 +1976,7 @@ export function makeCredentials(
         const level = credential.slot.block.reach?.level
         const ids = Array.from(new Set(targets.map(({ id }) => id)))
         const answered =
-          reach === undefined || level === undefined
+          reach === undefined || level === undefined || signingOut.has(credential.slot.id)
             ? undefined
             : yield* Effect.result(bounded(reach(level, ids)))
         yield* host.update(() => {
@@ -3055,6 +3081,7 @@ export function makeCredentials(
       return host
         .update(() => {
           signingOut.set(id, done)
+          credential.turn += 1
           if (why === undefined) acted(credential)
         })
         .pipe(
@@ -3702,12 +3729,6 @@ export function makeCredentials(
     ).pipe(Effect.ensuring(credential.found.open))
   }
 
-  const noLongerReady = (credential: Credential) =>
-    new CredentialError({
-      kind: "notSignedIn",
-      message: `${credential.slot.id} is no longer signed in.`,
-    })
-
   const envFrom = (credential: Credential, opened: Opened) =>
     opened.astray ? Effect.fail(noLongerReady(credential)) : bounded(opened.provider.env)
 
@@ -3715,7 +3736,7 @@ export function makeCredentials(
     Effect.suspend(() => {
       const read = readInTurn(credential, credential.turn)
       return credential.state?._tag === "Ready" && !signingOut.has(credential.slot.id)
-        ? inTurn(credential.reads, read)
+        ? inTurn(credential.reads, untilSignOut(credential, read))
         : read
     })
 
@@ -3737,7 +3758,7 @@ export function makeCredentials(
                 ? loginLost(credential, opened.value, state, turn, lost)
                 : Effect.fail(noLongerReady(credential)),
           ),
-          // A sign-out ends the provider's process, and the call fails with that end.
+          // A read that fails while the block signs out failed of that.
           Effect.mapError((error) =>
             signingOut.has(credential.slot.id) ? noLongerReady(credential) : error,
           ),
