@@ -82,7 +82,7 @@ test.describe("Inputs in the window", () => {
     await expect(reset).toHaveCount(0)
   })
 
-  test("all-types: a value entered in each control, each list and map counting its entries, then Submit; show reads each", async ({
+  test("all-types: a value entered in each control, each list and map counting its entries, then Submit and at once Run on show, which reads each", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("all-types")] })
@@ -134,9 +134,9 @@ test.describe("Inputs in the window", () => {
     await form.getByRole("textbox", { name: "Secret Field" }).fill("hunter22")
 
     await form.getByRole("button", { name: "Submit" }).click()
+    await run(show)
     await expect(form).toHaveAttribute("data-status", "Done")
     await expect(form).toHaveAttribute("data-outcome", "success")
-    await run(show)
     await expectOutputs(show, {
       plain: "hello world",
       required: "given",
