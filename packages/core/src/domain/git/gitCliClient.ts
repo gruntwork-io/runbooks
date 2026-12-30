@@ -759,6 +759,16 @@ function diffStats(deps: Deps, repoPath: string, paths?: ReadonlyArray<string>) 
   })
 }
 
+function listTracked(deps: Deps, repoPath: string, folders: ReadonlyArray<string>) {
+  return Effect.gen(function* () {
+    const env = withVariables(yield* repoEnv(deps, repoPath), LITERAL_PATHSPECS)
+    const outputs = yield* Effect.forEach(pathRuns(folders), (run) =>
+      runGit(deps, ["ls-files", "-z", "--", ...run], repoPath, undefined, env, LISTING),
+    )
+    return outputs.flatMap(nulFields)
+  })
+}
+
 function isSparseCheckout(deps: Deps, repoPath: string) {
   return runGit(deps, ["config", "--bool", "--get", "core.sparseCheckout"], repoPath).pipe(
     Effect.map((lines) => lines.join("").trim() === "true"),
@@ -1237,6 +1247,8 @@ function makeGitClient(deps: Deps): GitClientShape {
         )
       }),
 
+    trackedFiles: (repoPath, folders) => listTracked(deps, repoPath, folders),
+
     createBranch: (repoPath: string, branch: string) =>
       Effect.asVoid(runGit(deps, ["checkout", "-b", branch], repoPath)),
 
@@ -1259,9 +1271,7 @@ function makeGitClient(deps: Deps): GitClientShape {
     commit: (repoPath: string, message: string, options?: CommitOptions) =>
       Effect.gen(function* () {
         const args = ["commit", "-m", message]
-        if (options?.allowEmpty) {
-          args.push("--allow-empty")
-        }
+        if (options?.allowEmpty) args.push("--allow-empty")
 
         let env: GitEnvironment | undefined
         if (options?.author && !(yield* hasConfiguredIdentity(deps, repoPath))) {

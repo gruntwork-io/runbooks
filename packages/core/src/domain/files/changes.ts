@@ -151,7 +151,11 @@ const listChanges = (
           unreadableByGit(folder, error, `git could not list the changes in ${folder}`),
         ),
       )
-    const listed = yield* leavingOutEmbedded(folder, listedOf(status))
+    const listed = yield* leavingOutEmbedded(folder, listedOf(status)).pipe(
+      Effect.mapError((error) =>
+        unreadableByGit(folder, error, `git could not list the changes in ${folder}`),
+      ),
+    )
     const seen = new Set<string>()
     return [...listed].sort(byPath).filter(({ path: at }) => {
       if (seen.has(at)) return false

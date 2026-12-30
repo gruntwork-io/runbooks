@@ -249,6 +249,14 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
         exitCode: 1,
       }),
     ),
+  trackedFiles: (_repoPath, _folders) =>
+    Effect.fail(
+      new GitError({
+        command: "ls-files",
+        stderr: notConfigured("GitClient", "trackedFiles"),
+        exitCode: 1,
+      }),
+    ),
   createBranch: (_repoPath, _branch) =>
     Effect.fail(
       new GitError({

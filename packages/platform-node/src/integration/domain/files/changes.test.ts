@@ -185,6 +185,29 @@ describe("reading a repository's changed files with real git", () => {
     expect(await read()).toEqual({ folder: at("repo"), files: [], total: 0 })
   })
 
+  it("lists the changes under a folder with a .git in which the repository tracks a file", async () => {
+    nodeFs.writeFileSync(at("repo", "modules", "b.tf"), "# b\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "more modules")
+    for (const folder of [at("repo", "modules"), at("repo", "modules", "half")]) {
+      nodeFs.mkdirSync(nodePath.join(folder, ".git"), { recursive: true })
+      nodeFs.writeFileSync(nodePath.join(folder, ".git", "HEAD"), "")
+    }
+    nodeFs.writeFileSync(at("repo", "modules", "half", "main.tf"), "x\n")
+    nodeFs.writeFileSync(at("repo", "modules", "vpc.tf"), "# changed\n")
+    nodeFs.writeFileSync(at("repo", "modules", "new.tf"), "# new\n")
+    nodeFs.renameSync(at("repo", "modules", "b.tf"), at("repo", "modules", "renamed.tf"))
+
+    const changes = await read()
+    expect(changes.files.map(({ path, change }) => [path, change])).toEqual([
+      ["modules/b.tf", "deleted"],
+      ["modules/half", "created"],
+      ["modules/new.tf", "created"],
+      ["modules/renamed.tf", "created"],
+      ["modules/vpc.tf", "modified"],
+    ])
+  })
+
   it("fails with the folder when it is not a repository", async () => {
     nodeFs.rmSync(at("repo", ".git"), { recursive: true, force: true })
     const failed = await Effect.runPromise(Effect.flip(reading))

@@ -169,6 +169,10 @@ export interface GitClientShape {
     repoPath: string,
     paths: string[],
   ) => Effect.Effect<Set<string>, GitError | SpawnError>
+  readonly trackedFiles: (
+    repoPath: string,
+    folders: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string>, GitError | SpawnError>
   readonly createBranch: (
     repoPath: string,
     branch: string,

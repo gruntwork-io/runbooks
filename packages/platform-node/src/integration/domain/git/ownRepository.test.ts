@@ -153,6 +153,7 @@ const METHODS: Record<
   countCommitsNotIn: (c, repo) => c.countCommitsNotIn(repo, "HEAD"),
   hasCommitsNotOnRemote: (c, repo) => c.hasCommitsNotOnRemote(repo, "origin"),
   checkIgnored: (c, repo) => c.checkIgnored(repo, ["main.tf"]),
+  trackedFiles: (c, repo) => c.trackedFiles(repo, ["main.tf"]),
   createBranch: (c, repo) => c.createBranch(repo, "made"),
   stageAll: (c, repo) => c.stageAll(repo),
   commit: (c, repo) => c.commit(repo, "added", { allowEmpty: true }),

@@ -118,24 +118,16 @@ export const gitUnreadIn =
 const detectEmbeddedRepos = (repoPath: string) =>
   Effect.gen(function* () {
     const git = yield* GitClient
-    const entries = yield* git
-      .status(repoPath)
-      .pipe(
-        Effect.mapError(
-          whileAsking(
-            "Runbooks could not tell which folders are repositories of their own, so it committed nothing.",
-          ),
-        ),
-      )
+    const entries = yield* git.status(repoPath)
     const untracked = entries.filter((e) => e.status === "??").map((e) => e.path)
-    const tracked = entries.filter((e) => e.status !== "??").map((e) => e.path)
-    const folders = yield* embeddedFolders(repoPath, untracked)
-    const excluded = folders.flatMap((folder) => {
-      const within = (path: string) => path.startsWith(`${folder}/`)
-      return tracked.some(within) ? untracked.filter(within) : [folder]
-    })
-    return { folders, excluded }
-  })
+    return yield* embeddedFolders(repoPath, untracked)
+  }).pipe(
+    Effect.mapError(
+      whileAsking(
+        "Runbooks could not tell which folders are repositories of their own, so it committed nothing.",
+      ),
+    ),
+  )
 
 const FALLBACK_COMMIT_EMAIL = "runbooks-noreply@gruntwork.io"
 
@@ -298,7 +290,7 @@ const runGitSteps = (
       )
     const resuming = current === params.headBranch
 
-    const { folders: embedded, excluded } = yield* detectEmbeddedRepos(params.repoPath)
+    const embedded = yield* detectEmbeddedRepos(params.repoPath)
     if (embedded.length > 0) {
       yield* report(
         `Skipping ${embedded.length} embedded git ${
@@ -308,7 +300,7 @@ const runGitSteps = (
     }
 
     yield* report("Staging changes…")
-    yield* gitClient.stageAll(params.repoPath, excluded)
+    yield* gitClient.stageAll(params.repoPath, embedded)
 
     const hasStaged = (yield* gitClient.status(params.repoPath)).some((e) => e.status !== "??")
     if (!hasStaged) {

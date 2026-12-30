@@ -671,24 +671,35 @@ describe("createPullRequest retry (real git)", () => {
     fs.writeFileSync(path.join(folder, ".git", "HEAD"), "")
   }
 
-  it("commits a tracked file changed under a folder with a .git of its own, and nothing new there", async () => {
+  it("commits the changes under a folder with a .git in which the repository tracks a file", async () => {
     const modules = path.join(work, "modules")
     fs.mkdirSync(modules)
     fs.writeFileSync(path.join(modules, "vpc.tf"), "# vpc\n")
+    fs.writeFileSync(path.join(modules, "b.tf"), "# b\n")
     git(work, "add", "modules")
     git(work, "commit", "-m", "add modules")
     halfClone(modules)
     fs.writeFileSync(path.join(modules, "vpc.tf"), "# changed\n")
     fs.writeFileSync(path.join(modules, "new.tf"), "# new\n")
+    fs.renameSync(path.join(modules, "b.tf"), path.join(modules, "renamed.tf"))
+    const half = path.join(modules, "half")
+    halfClone(half)
+    fs.writeFileSync(path.join(half, "main.tf"), "resource {}\n")
     git(work, "remote", "add", "origin", hosted)
 
+    const logs: string[] = []
     await Effect.runPromise(
-      openRequest("github", "tok", { ...params, repoPath: work }).pipe(Effect.provide(layer)),
+      openRequest("github", "tok", { ...params, repoPath: work }, (l) => logs.push(l)).pipe(
+        Effect.provide(layer),
+      ),
     )
 
-    expect(git(remote, "show", "--name-only", "--format=", "runbook/123").trim()).toBe(
-      "modules/vpc.tf",
+    expect(logs).toContain(
+      "Skipping 1 embedded git repository (cloned into the workspace; not committed as submodules): modules/half",
     )
+    expect(
+      git(remote, "show", "--name-status", "--no-renames", "--format=", "runbook/123").trim(),
+    ).toBe("D\tmodules/b.tf\nA\tmodules/new.tf\nA\tmodules/renamed.tf\nM\tmodules/vpc.tf")
   })
 
   it("says nothing changed when the only change is a folder with a .git entry", async () => {
