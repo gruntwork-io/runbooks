@@ -30,8 +30,8 @@ const targetsAt = (account: string): Identity["targets"] => {
   return { account: account === NONE ? null : accountOf(account) }
 }
 
-const identityAt = (account: string): Identity => ({
-  principal: "user",
+const identityAt = (account: string, principal = "user"): Identity => ({
+  principal,
   kind: "user",
   method: "sso",
   targets: { ...targetsAt(account), role: { id: "Admin", name: "Admin" } },
@@ -88,6 +88,7 @@ class OneLogin {
   ] as const
   readonly selectGate = Deferred.makeUnsafe<void>()
   startsAt: string
+  principal = "user"
   selectAnswer: SelectAnswer
   envs = 0
   holdNextEnv: Deferred.Deferred<void> | undefined
@@ -147,7 +148,8 @@ class OneLogin {
               account = yield* this.held(Deferred.await(this.finds[this.looks === 1 ? 0 : 1]))
             }
             this.holds = account
-            return Option.some({ identity: identityAt(account), source: source?.kind ?? "env" })
+            const identity = identityAt(account, this.principal)
+            return Option.some({ identity, source: source?.kind ?? "env" })
           }),
         targets: () => Effect.succeed([accountOf("111"), accountOf("222")]),
         select: (targets) =>
@@ -181,7 +183,8 @@ class OneLogin {
           const expiresAt = Option.map(Option.fromUndefinedOr(this.lasts), (lasts) =>
             DateTime.makeUnsafe(now + lasts),
           )
-          return envOf(this.holds, expiresAt)
+          const whose = this.principal === "user" ? "" : `-of-${this.principal}`
+          return envOf(`${this.holds}${whose}`, expiresAt)
         }),
       }),
     },
@@ -412,6 +415,30 @@ describe("the login a step gets while and after a sign-in block looks for its lo
         yield* settle
         yield* Deferred.succeed(cloud.finds[1], secondFinds)
         expect(yield* startedIfItCan(rb, "next")).toEqual(expected)
+      }),
+    )
+  })
+
+  it("gives a step no login, and signs out, when a look still out at Cancel finds somebody else", async () => {
+    const cloud = new OneLogin("111", "taken")
+    await signedIn(cloud, (rb) =>
+      Effect.gen(function* () {
+        yield* checkAgainAndOpenTheAccountChoice(cloud, rb)
+        yield* act(rb, { _tag: "Cancel" })
+        expect(yield* shown(rb)).toBe("Ready 111")
+        cloud.principal = "other"
+        yield* Deferred.succeed(cloud.finds[0], "111")
+        yield* settle
+        expect(yield* shown(rb)).toBe("Ready 111")
+        yield* rb.start("next")
+        yield* Deferred.succeed(cloud.finds[1], "111")
+        expect(yield* rb.wait("next")).toMatchObject(NO_LONGER_SIGNED_IN)
+        expect(rb.inputOf("next")).toBeUndefined()
+        expect({ ...asks(cloud), block: yield* shown(rb) }).toEqual({
+          looks: 2,
+          selects: 0,
+          block: "SignedOut",
+        })
       }),
     )
   })
