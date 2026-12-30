@@ -1543,7 +1543,7 @@ describe("FormView's lists and maps", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
-  it("gives the focus back to the picker on Escape, and closes the options at the first click beside them, which counts", async () => {
+  it("gives the focus back to the picker on Escape, and closes the options on a press beside them, which only closes", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("AllowedRegions", "list", {
@@ -1563,9 +1563,12 @@ describe("FormView's lists and maps", () => {
       "value",
       "",
     )
-    await user.click(screen.getByRole("button", { name: "Remove us-east-1" }))
+    const cover = document.querySelector('[data-slot="press-cover"]')
+    expect(cover).not.toBeNull()
+    await user.click(cover as Element)
     expect(screen.queryByRole("dialog")).toBeNull()
-    expect(engine.sent).toEqual([{ AllowedRegions: [] }])
+    expect(document.activeElement).toBe(picker)
+    expect(engine.sent).toEqual([])
   })
 
   it("stores an option that holds invisible characters as it is written when it is picked, in a list with x-options", async () => {

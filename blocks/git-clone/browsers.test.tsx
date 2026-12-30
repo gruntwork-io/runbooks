@@ -1165,6 +1165,18 @@ describe("a browser's list, as it opens", () => {
     },
   )
 
+  it("closes its list on a press beside it, which only closes, and gives the focus back", async () => {
+    const { user, sent } = await on(SECRETS)
+    const closed = await box(/^Repository secrets$/)
+    await user.click(closed)
+    const cover = document.querySelector('[data-slot="press-cover"]')
+    expect(cover).not.toBeNull()
+    await user.click(cover as Element)
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(closed))
+    expect(sent).toEqual([])
+  })
+
   it("opens no list on ArrowDown while it is disabled", async () => {
     await browsing()
     const closed = await box(/Select an organization first/)
