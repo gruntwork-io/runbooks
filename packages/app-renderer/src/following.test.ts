@@ -270,7 +270,7 @@ describe("asking for a field's suggestions", () => {
         yield* Effect.sleep("20 millis")
         expect(sent()).toEqual(["SetValues"])
         entered.resolve({ errors: {}, sequence: 1 })
-        yield* Effect.sleep("20 millis")
+        while (sent().length < 2) yield* Effect.sleep("5 millis")
         expect(sent()).toEqual(["SetValues", "Suggest"])
         yield* followed.enter(block, { region: "us-east-1" })
         expect(sent()).toEqual(["SetValues", "Suggest", "SetValues"])
