@@ -13,6 +13,7 @@ import { ScriptText } from "../scriptText.tsx"
 import { NoneMark, ResultIcon, SegmentFill } from "./actionMarks.tsx"
 import {
   barPhrases,
+  changedOutputs,
   countPhrases,
   legendPhrases,
   isQuiet,
@@ -20,7 +21,6 @@ import {
   rovingMove,
   unitCrumb,
   unitResult,
-  unplannedNote,
   type ResultKind,
   type TabKey,
 } from "./planView.ts"
@@ -97,12 +97,6 @@ export function ViewPlan({
     const phrases = countPhrases(unit.counts)
     const segments = barPhrases(unit.counts)
     const counted = segments.length > 0
-    const note =
-      result.kind === "planned"
-        ? "Only outputs change"
-        : result.kind === "unchanged"
-          ? "Nothing changes"
-          : unplannedNote(unit)
     const crumb = unitCrumb(unit.name)
     const parent = crumb.parent.replace(/ \/ $/, "")
     const label = [`${unit.name}: ${result.text}`, ...phrases.map((p) => p.text)].join(", ")
@@ -121,7 +115,7 @@ export function ViewPlan({
             }}
             aria-expanded={isOpen}
             aria-controls={isOpen ? detailId : undefined}
-            aria-label={markedOneLine(noteSaysMore ? `${label}. ${note}` : label)}
+            aria-label={markedOneLine(noteSaysMore ? `${label}. ${result.note}` : label)}
             onClick={() => setChosen(isOpen ? null : unit.name)}
             className={cn(
               ROW_GRID,
@@ -162,7 +156,7 @@ export function ViewPlan({
             </span>
             {!counted && (
               <span className="col-[1/-1] line-clamp-3 text-xs whitespace-normal text-foreground [overflow-wrap:anywhere] @2xl:col-[3/-1] @2xl:block @2xl:text-ellipsis @2xl:whitespace-nowrap">
-                <ScriptText text={note} oneLine />
+                <ScriptText text={result.note} oneLine />
               </span>
             )}
           </button>
@@ -239,7 +233,7 @@ export function ViewPlan({
   const totals = countPhrases(plan.totals)
   const totalsName =
     totals.length === 0
-      ? units.some((u) => u.outputs.length > 0)
+      ? units.some((u) => changedOutputs(u) > 0)
         ? "No resource changes"
         : "No changes"
       : `${totals.map((p) => p.text).join(", ")}${plan.totals.replace > 0 ? `. ${REPLACE_HINT}` : ""}`

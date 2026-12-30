@@ -289,6 +289,7 @@ const wholeOf = (parts: ReadonlyArray<FileSummary>): PlanSummary | null => {
     const unit = units.get(entry.name)
     const fromReport = {
       result: entry.result,
+      outcome: "failed" as const,
       ...(entry.reason ? { reason: entry.reason } : {}),
       ...(entry.cause ? { cause: entry.cause } : {}),
     }

@@ -39,6 +39,7 @@ async function renderWithoutCreates() {
   const unit: PlanUnit = {
     name: "live/app",
     planned: true,
+    outcome: "planned",
     counts,
     resources: [resource("update", 0), resource("replace", 0), resource("delete", 0)],
     outputs: [],
@@ -95,6 +96,7 @@ describe("the action marks in a forced-colors theme", () => {
     const unit: PlanUnit = {
       name: "live/all",
       planned: true,
+      outcome: "planned",
       counts,
       resources: BAR_KINDS.map((action) => resource(action, 0)),
       outputs: [],

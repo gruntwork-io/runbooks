@@ -85,10 +85,25 @@ import {
 } from "./trust.ts"
 import { waitedFor } from "./waitingWords.ts"
 
+/** A line for each value that wasn't entered, by field name. */
+export type Refused = Readonly<Record<string, string>>
+
 export interface Entered {
+  /** A request that wasn't answered. */
   readonly said: string | undefined
+  readonly refused: Refused
   readonly sequence: SetValuesResult["sequence"]
 }
+
+/** What says an entry wasn't taken whole, or nothing. */
+export const lineOfEntry = (entered: Entered): string | undefined => {
+  if (entered.said !== undefined) return entered.said
+  const lines = Object.values(entered.refused)
+  return lines.length === 0 ? undefined : lines.join(" ")
+}
+
+/** What a view asks the engine, but for values, which are entered. */
+type Command = Exclude<ViewRequest, { readonly _tag: "SetValues" }>
 
 export interface Following {
   readonly live: LiveStore
@@ -145,7 +160,7 @@ export const FollowingContext = createContext<Following>({
   sessionFolder: NO_SESSION_FOLDER,
   pressed: NOTHING_PRESSED,
   act: () => Effect.succeed(undefined),
-  enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+  enter: () => Effect.succeed({ said: undefined, refused: {}, sequence: undefined }),
   enterOutput: () => Effect.succeed(undefined),
   markDone: () => Effect.succeed(undefined),
   tick: () => Effect.void,
@@ -179,34 +194,42 @@ export function useBlockView(block: string | undefined): BlockView | undefined {
 
 type FormPlace = { readonly id?: BlockView["block"] | undefined; readonly nestedIn?: number }
 
+/** The step whose press holds a block's form: the block, or the one its form is written in. */
+const stepOf = (live: LiveStore, { id, nestedIn }: FormPlace) =>
+  nestedIn === undefined ? id : live.get().document?.blocks[nestedIn]?.id
+
 export function formLocked(
-  { live, pressed, settings }: Pick<Following, "live" | "pressed" | "settings">,
-  { id, nestedIn }: FormPlace,
+  { live, pressed }: Pick<Following, "live" | "pressed">,
+  place: FormPlace,
 ): boolean {
-  const block = nestedIn === undefined ? id : live.get().document?.blocks[nestedIn]?.id
-  if (block === undefined) return false
-  const view = ifClass(live.get().blocks.get(block), "task")
-  if (view === undefined) return false
-  if (pressed.get().has(block)) return true
-  const agentStarting =
-    view.checkingSignIns !== undefined && settings.get()?.confirmAgentRuns === false
-  const runsByItself =
-    settings.get()?.autoAccept === true && live.get().generated?.has(block) === true
-  return (view.status._tag === "Running" || agentStarting) && !runsByItself
+  const step = stepOf(live, place)
+  // A press that isn't answered yet is all the engine can't know.
+  if (step !== undefined && pressed.get().has(step)) return true
+  const view = place.id === undefined ? undefined : live.get().blocks.get(place.id)
+  const form = ifClass(view, "task") ?? ifClass(view, "form")
+  return form?.fields !== undefined && !form.actions.includes("setValues")
 }
 
 export function useFormLocked(place: FormPlace): boolean {
   const following = useContext(FollowingContext)
   const subscribe = (listener: () => void) => {
-    const stops = [following.live, following.pressed, following.settings].map((store) =>
-      store.subscribe(listener),
-    )
+    const stops = [following.live, following.pressed].map((store) => store.subscribe(listener))
     return () => {
       for (const stop of stops) stop()
     }
   }
   const select = () => formLocked(following, place)
   return useSyncExternalStore(subscribe, select, select)
+}
+
+/** How many of this window's presses on the step of a block's form aren't let go yet. */
+export function usePresses(place: FormPlace): number {
+  const { live, pressed } = useContext(FollowingContext)
+  const select = () => {
+    const step = stepOf(live, place)
+    return step === undefined ? 0 : (pressed.get().get(step) ?? 0)
+  }
+  return useSyncExternalStore(pressed.subscribe, select, select)
 }
 
 export function useHeldRun(
@@ -394,6 +417,12 @@ export function followingOf(
   const inOrder = makeRequestOrder(pressed.held)
   const blocksNow = () => (live.get().document ?? opened.document).blocks
   const classOf = (block: BlockId) => blocksNow().find(({ id }) => id === block)?.class
+  const enter: Following["enter"] = (block, values, parts) => {
+    const long = valuesTooLong(values, parts)
+    return long === undefined
+      ? inOrder(block, "entry", () => enterValues(engine, session, block, values, parts))
+      : Effect.succeed({ said: long, refused: {}, sequence: undefined })
+  }
   const hidesInTurn = Semaphore.makeUnsafe(1)
   const widthsInTurn = Semaphore.makeUnsafe(1)
   return {
@@ -407,6 +436,8 @@ export function followingOf(
     sessionFolder,
     pressed,
     act: (block, request) => {
+      if (request._tag === "SetValues")
+        return Effect.map(enter(block, request.values, request.parts), lineOfEntry)
       const kind = kindOf(request, classOf(block))
       const sent = inOrder(
         block,
@@ -427,12 +458,7 @@ export function followingOf(
         (request._tag === "RunBlock" && kind !== "submit") || request._tag === "AcceptNextFiles"
       return runs ? pressed.during(block, sent) : sent
     },
-    enter: (block, values, parts) => {
-      const long = valuesTooLong(values, parts)
-      return long === undefined
-        ? inOrder(block, "entry", () => enterValues(engine, session, block, values, parts))
-        : Effect.succeed({ said: long, sequence: undefined })
-    },
+    enter,
     enterOutput: (block, output, value) => {
       const outputs = [{ ...output, value }]
       const long = tooLongToEnter(outputs)
@@ -561,10 +587,8 @@ function runKindOf(blockClass: DocumentBlock["class"] | undefined): RequestKind 
   }
 }
 
-function kindOf(request: ViewRequest, of: DocumentBlock["class"] | undefined): RequestKind {
+function kindOf(request: Command, of: DocumentBlock["class"] | undefined): RequestKind {
   switch (request._tag) {
-    case "SetValues":
-      return "entry"
     case "RunBlock":
       return runKindOf(of)
     case "CancelBlock":
@@ -820,7 +844,7 @@ const ask = (
   engine: EngineClient,
   session: SessionId,
   block: BlockId,
-  request: ViewRequest,
+  request: Command,
   subject: Subject,
   order: Order,
   blocks: () => ReadonlyArray<DocumentBlock>,
@@ -862,19 +886,6 @@ const ask = (
         )
       case "ResetBlock":
         return Effect.map(engine.ResetBlock({ session, block }), wasReset)
-      case "SetValues": {
-        const long = valuesTooLong(request.values, request.parts)
-        if (long !== undefined) return Effect.succeed(long)
-        return Effect.map(
-          engine.SetValues({
-            session,
-            block,
-            values: request.values,
-            ...(request.parts === undefined ? {} : { parts: request.parts }),
-          }),
-          entered,
-        )
-      }
       case "ActOnCredential":
         return Effect.map(
           engine.ActOnCredential({ session, block, action: request.action }),
@@ -920,13 +931,14 @@ const enterValues = (
   answered(
     Effect.map(
       engine.SetValues({ session, block, values, ...(parts === undefined ? {} : { parts }) }),
-      (result) => ({
-        said: entered(result),
+      (result): Entered => ({
+        said: undefined,
+        refused: linesByField(Object.entries(result.rejected)),
         sequence: result.sequence,
       }),
     ),
     block,
-    (said) => ({ said, sequence: undefined }),
+    (said) => ({ said, refused: {}, sequence: undefined }),
   )
 
 type AskFailure = Effect.Error<
@@ -1100,12 +1112,15 @@ function whyHeldBack(reason: StopRefusal): string {
   }
 }
 
-function entered(result: SetValuesResult): string | undefined {
-  const rejected = Object.entries(result.rejected)
-  return rejected.length === 0
-    ? undefined
-    : rejected.map(([field, why]) => `${markedOneLine(field)}: ${why}`).join(" ")
-}
+const linesByField = (rejected: ReadonlyArray<readonly [string, string]>): Refused =>
+  Object.fromEntries(rejected.map(([field, why]) => [field, `${markedOneLine(field)}: ${why}`]))
+
+const NOT_SENT =
+  "Not entered, because this step is running or about to run. Try again when the run ends."
+
+/** The lines for values the window didn't send, as its form is locked. */
+export const notSent = (names: ReadonlyArray<string>): Refused =>
+  linesByField(names.map((name) => [name, NOT_SENT]))
 
 const COUNT = new Intl.NumberFormat("en-US")
 

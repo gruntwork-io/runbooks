@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
+import { readFileSync } from "node:fs"
 import { DateTime, Effect, Exit, Schema, Scope } from "effect"
 import {
   BlockView,
@@ -69,9 +70,17 @@ const at = (sequence: number, more: Raw = {}) => task({ sequence, ...more })
 const running = (sequence: number) =>
   at(sequence, { status: { _tag: "Running" }, actions: ["cancel"] })
 const done = (sequence: number) =>
-  at(sequence, { status: { _tag: "Done", outcome: "success" }, actions: ["run", "reset"] })
+  at(sequence, {
+    status: { _tag: "Done", outcome: "success" },
+    actions: ["run", "reset", "setValues"],
+  })
 const failed = (sequence: number, error: Raw) =>
-  at(sequence, { status: { _tag: "Failed", error }, actions: ["run", "reset"] })
+  at(sequence, { status: { _tag: "Failed", error }, actions: ["run", "reset", "setValues"] })
+/** A run that started by itself leaves the form open, so the engine goes on offering setValues. */
+const byItself = (view: (sequence: number) => Raw) => (sequence: number) => {
+  const each = view(sequence)
+  return { ...each, actions: [...(each["actions"] as ReadonlyArray<string>), "setValues"] }
+}
 const checking = (sequence: number) =>
   at(sequence, { actions: ["cancel"], checkingSignIns: ["azure"] })
 
@@ -129,26 +138,20 @@ const wait = (millis: number) =>
 interface Options {
   readonly views?: ReadonlyArray<Raw>
   readonly settings?: Partial<Record<keyof typeof SETTINGS, unknown>>
-  readonly generated?: ReadonlyArray<string>
   readonly blocks?: ReadonlyArray<Placed>
   readonly inside?: Record<number, number>
+  readonly values?: () => unknown
 }
 
-const page = async ({
-  views = [task()],
-  settings = {},
-  generated,
-  blocks,
-  inside,
-}: Options = {}) => {
-  const held: Array<{ tag: string; done: (value: unknown) => void }> = []
+const page = async ({ views = [task()], settings = {}, blocks, inside, values }: Options = {}) => {
+  const held: Array<{ tag: string; block: unknown; done: (value: unknown) => void }> = []
   let logged = 1
   const nextSequence = () => (logged += 1)
-  const main = fakeMain((tag) =>
+  const main = fakeMain((tag, payload) =>
     tag === "SetValues"
-      ? { ...TAKEN, sequence: nextSequence() }
+      ? (values?.() ?? { ...TAKEN, sequence: nextSequence() })
       : new Promise((resolve) => {
-          held.push({ tag, done: resolve })
+          held.push({ tag, block: (payload as { block?: unknown }).block, done: resolve })
         }),
   )
   const broken = new Set<string>()
@@ -188,15 +191,16 @@ const page = async ({
         blocks: new Map(decoded.map((view) => [view.block, view])),
         shown: new Map(),
         trust,
-        ...(generated === undefined ? {} : { generated: new Set(generated) }),
         ...more,
       })
     })
   const show = (view: Raw) =>
     set(current.map((each) => (each["block"] === view["block"] ? view : each)))
   const holds = (tag: string) => held.some((request) => request.tag === tag)
-  const answer = async (tag: string, value: unknown) => {
-    const found = held.findIndex((request) => request.tag === tag)
+  const answer = async (tag: string, value: unknown, block?: string) => {
+    const found = held.findIndex(
+      (request) => request.tag === tag && (block === undefined || request.block === block),
+    )
     const request = held[found]
     if (request === undefined) throw new Error(`nothing asked ${tag}`)
     held.splice(found, 1)
@@ -222,6 +226,10 @@ const type = async (box: Element, text: string) => {
   await user.type(box, text)
   await turns()
 }
+
+const NOT_SENT =
+  "Not entered, because this step is running or about to run. Try again when the run ends."
+const refusedLine = () => screen.getByTestId("block-refused").textContent
 
 const box = (name = "Region") => screen.getByRole<HTMLInputElement>("textbox", { name })
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
@@ -525,23 +533,19 @@ describe("a step's own form while its step runs", () => {
   })
 
   it.each([
-    ["stays open", "every agent run waits for approval", true, false],
-    ["is locked", "agent runs need no approval", false, true],
+    ["stays open", "the engine still offers setValues", ["cancel", "setValues"], false],
+    ["is locked", "the engine offers no setValues", ["cancel"], true],
   ])(
     "%s through a sign-in's check nobody here pressed for when %s",
-    async (_, __, confirmAgentRuns, isLocked) => {
-      const engine = await page({ settings: { confirmAgentRuns } })
-      await engine.show(checking(2))
+    async (_, __, actions, isLocked) => {
+      const engine = await page()
+      await engine.show({ ...checking(2), actions })
       expect(locked()).toBe(isLocked)
     },
   )
 
-  it.each<[string, Options]>([
-    ["Auto-accept is off", { settings: { autoAccept: false }, generated: ["deploy"] }],
-    ["the step has generated nothing yet", { settings: { autoAccept: true } }],
-    ["only another step has generated", { settings: { autoAccept: true }, generated: ["other"] }],
-  ])("is locked by a run nobody here pressed for when %s", async (_, options) => {
-    const engine = await page(options)
+  it("is locked by a run nobody here pressed for while the engine offers no setValues", async () => {
+    const engine = await page()
     await engine.show(running(2))
     expect(locked()).toBe(true)
     await type(box(), "x")
@@ -552,18 +556,13 @@ describe("a step's own form while its step runs", () => {
     expect(locked()).toBe(false)
   })
 
-  const BY_ITSELF: Options = {
-    settings: { autoAccept: true, confirmAgentRuns: false },
-    generated: ["deploy"],
-  }
-
   it.each([
     ["at once", 0],
     ["after a second", 1_000],
   ])(
     "takes every letter typed across a run that starts by itself and ends %s",
     async (_, lasting) => {
-      const engine = await page(BY_ITSELF)
+      const engine = await page()
       const word = "-green"
       const typed: string[] = []
       const letter = async (position: number) => {
@@ -578,15 +577,15 @@ describe("a step's own form while its step runs", () => {
           fields: [field("region", typed.at(-1) ?? ""), ...FIELDS.slice(1)],
         })
       await letter(0)
-      await read(checking)
+      await read(byItself(checking))
       await letter(1)
-      await read(running)
+      await read(byItself(running))
       await letter(2)
       await wait(lasting)
       await letter(3)
       await read(done)
       await letter(4)
-      await read(running)
+      await read(byItself(running))
       await wait(lasting)
       await letter(5)
       await read(done)
@@ -609,22 +608,19 @@ describe("a step's own form while its step runs", () => {
         await engine.show(running(2))
       },
     ],
-  ])(
-    "stays locked for the whole run pressed on %s, though the step's own runs would not lock",
-    async (_, start) => {
-      const engine = await page(BY_ITSELF)
-      await start(engine)
-      expect(locked()).toBe(true)
-      await wait(1_000)
-      expect(gray()).toBe(true)
-      await type(box(), "x")
-      expect(engine.entered()).toEqual([])
-      await engine.show(running(3))
-      expect(locked()).toBe(true)
-      await engine.show(done(4))
-      await expectOpenAgain(engine)
-    },
-  )
+  ])("stays locked for the whole run pressed on %s", async (_, start) => {
+    const engine = await page()
+    await start(engine)
+    expect(locked()).toBe(true)
+    await wait(1_000)
+    expect(gray()).toBe(true)
+    await type(box(), "x")
+    expect(engine.entered()).toEqual([])
+    await engine.show(running(3))
+    expect(locked()).toBe(true)
+    await engine.show(done(4))
+    await expectOpenAgain(engine)
+  })
 
   it("keeps Cancel and the log's copying working", async () => {
     const copied = installClipboard()
@@ -672,6 +668,7 @@ describe("a step's own form while its step runs", () => {
     await engine.answer("PickPath", { _tag: "Picked", path: "/elsewhere" })
     expect(engine.entered()).toEqual([])
     expect(box().value).toBe("eu-west-1")
+    expect(refusedLine()).toBe(`region: ${NOT_SENT}`)
     await engine.answer("RunBlock", refusedWith({ _tag: "AlreadyRunning" }))
     expect(locked()).toBe(false)
     expect(box().value).toBe("eu-west-1")
@@ -751,6 +748,18 @@ const embeddedIn = (options: Options = {}, more: Raw = {}) =>
     ...options,
   })
 
+const heldZone = (sequence: number): Raw => ({ ...zone(), actions: ["confirmValues"], sequence })
+const openZone = (sequence: number): Raw => ({ ...zone(), sequence })
+
+/** The press is let go once the step and the form in it both show the run. */
+const startNested = async (engine: Page) => {
+  await engine.answer("RunBlock", STARTED)
+  await engine.answer("GetBlock", running(2), "deploy")
+  await engine.answer("GetBlock", heldZone(2), "config")
+  await engine.show(running(2))
+  await engine.show(heldZone(2))
+}
+
 const zoneGray = () => box("Zone").closest("[data-gray]") !== null
 
 const expectZoneOpen = async (engine: Page) => {
@@ -766,20 +775,18 @@ describe("a form written inside a step while that step runs", () => {
     [
       "is done",
       async (engine) => {
-        await engine.answer("RunBlock", STARTED)
-        await engine.answer("GetBlock", running(2))
-        await engine.show(running(2))
+        await startNested(engine)
         expect(locked("Zone")).toBe(true)
         await engine.show(done(3))
+        await engine.show(openZone(3))
       },
     ],
     [
       "fails",
       async (engine) => {
-        await engine.answer("RunBlock", STARTED)
-        await engine.answer("GetBlock", running(2))
-        await engine.show(running(2))
+        await startNested(engine)
         await engine.show(failed(3, { _tag: "TaskTimedOut", afterMillis: 1 }))
+        await engine.show(openZone(3))
       },
     ],
     [
@@ -814,6 +821,7 @@ describe("a form written inside a step while that step runs", () => {
     await engine.answer("PickPath", { _tag: "Picked", path: "/elsewhere" })
     expect(engine.entered()).toEqual([])
     expect(box("Zone").value).toBe("a")
+    expect(refusedLine()).toBe(`zone: ${NOT_SENT}`)
   })
 
   it("stays open while the step waits for the values it asks for", async () => {
@@ -839,30 +847,41 @@ describe("a form written inside a step while that step runs", () => {
     await expectZoneOpen(engine)
   })
 
-  const BY_ITSELF: Options = {
-    settings: { autoAccept: true, confirmAgentRuns: false },
-    generated: ["deploy"],
-  }
+  it("holds its press until the step and the form in it both show the run, and no longer", async () => {
+    const engine = await embeddedIn()
+    await press("Run")
+    await engine.answer("RunBlock", STARTED)
+    await engine.answer("GetBlock", running(5), "deploy")
+    await engine.answer("GetBlock", heldZone(5), "config")
+    await engine.show(running(5))
+    expect(engine.following.pressed.get().has(DEPLOY)).toBe(true)
+    expect(locked("Zone")).toBe(true)
+    await engine.show(heldZone(5))
+    await turns()
+    expect(engine.following.pressed.get().size).toBe(0)
+    expect(locked("Zone")).toBe(true)
+  })
 
   it("stays open while the step runs by itself to write the change", async () => {
-    const engine = await embeddedIn(BY_ITSELF)
-    await engine.show(checking(2))
-    await engine.show(running(3))
+    const engine = await embeddedIn()
+    await engine.show(byItself(checking)(2))
+    await engine.show(byItself(running)(3))
     await wait(300)
     await expectZoneOpen(engine)
   })
 
-  it("is locked by a press on the button of a step that also runs by itself", async () => {
-    const engine = await embeddedIn(BY_ITSELF)
+  it("is locked by a press on the button of a step before the engine holds it", async () => {
+    const engine = await embeddedIn()
     fireEvent.click(button("Run"))
     expect(locked("Zone")).toBe(true)
     await type(box("Zone"), "x")
     expect(engine.entered()).toEqual([])
   })
 
-  it("is locked while an agent's run that needs no approval has its sign-ins checked", async () => {
-    const engine = await embeddedIn({ settings: { confirmAgentRuns: false } })
+  it("is locked while the engine holds it for a check nobody here pressed for", async () => {
+    const engine = await embeddedIn()
     await engine.show(checking(2))
+    await engine.show(heldZone(2))
     expect(locked("Zone")).toBe(true)
     await type(box("Zone"), "x")
     expect(engine.entered()).toEqual([])
@@ -879,5 +898,258 @@ describe("a form written inside a step while that step runs", () => {
     expect(locked()).toBe(true)
     expect(button("Submit")).toBeDefined()
     await expectZoneOpen(engine)
+  })
+})
+
+const answeredLater = () => {
+  const answer = Promise.withResolvers<unknown>()
+  return { values: () => answer.promise, answer: answer.resolve }
+}
+
+const HELD_REASON =
+  "Not entered, because deploy is about to run: its sign-ins are being checked. Try again when the run ends, or if it doesn't start."
+
+describe("what somebody typed and the step didn't take", () => {
+  const refusing = () => {
+    let refuse = true
+    let sequence = 100
+    return {
+      values: () => ({
+        errors: {},
+        rejected: refuse ? { region: HELD_REASON } : {},
+        unreviewed: [],
+        sequence: (sequence += 1),
+      }),
+      take: () => (refuse = false),
+    }
+  }
+  const LINE = `region: ${HELD_REASON}`
+
+  const lost = async () => {
+    const form = refusing()
+    const engine = await page({ values: form.values })
+    await type(box(), "x")
+    expect(refusedLine()).toBe(LINE)
+    await engine.show({ ...running(200), fields: FIELDS })
+    expect(box().value).toBe("eu-west-1")
+    return { engine, take: form.take }
+  }
+
+  it("is said in a line of its own, and the box shows the run's value", async () => {
+    await lost()
+    expect(screen.getByTestId("block-refused").getAttribute("role")).toBe("status")
+    expect(screen.queryByTestId("block-said")).toBeNull()
+  })
+
+  it.each<[string, (engine: Page) => Promise<void>]>([
+    ["the run is done", (engine) => engine.show(done(300))],
+    ["the run is cancelled", (engine) => engine.show(failed(300, { _tag: "TaskCancelled" }))],
+    [
+      "the step is reset to Idle",
+      async (engine) => {
+        await engine.show(done(300))
+        await engine.show(at(301))
+      },
+    ],
+  ])("stays said once %s", async (_, end) => {
+    const { engine } = await lost()
+    await end(engine)
+    expect(refusedLine()).toBe(LINE)
+  })
+
+  it("stays said through an entry in another field, and goes with a taken one of its own", async () => {
+    const { engine, take } = await lost()
+    await engine.show(done(300))
+    take()
+    await type(box("Notes"), "y")
+    expect(refusedLine()).toBe(LINE)
+    await type(box(), "2")
+    expect(screen.queryByTestId("block-refused")).toBeNull()
+  })
+
+  const APPROVAL = { block: "deploy", approval: "a-1", action: "run" }
+
+  it.each<[string, (engine: Page) => Promise<void>]>([
+    ["Run", () => press("Run")],
+    [
+      "Approve",
+      async (engine) => {
+        await engine.show({ ...done(301), approval: APPROVAL })
+        await press("Approve")
+      },
+    ],
+    [
+      "Accept",
+      async (engine) => {
+        await act(async () => {
+          Effect.runFork(engine.following.act(DEPLOY, ACCEPT))
+        })
+        await turns()
+      },
+    ],
+  ])("goes with a new press that starts the step: %s", async (_, start) => {
+    const { engine } = await lost()
+    await engine.show(done(300))
+    await start(engine)
+    expect(screen.queryByTestId("block-refused")).toBeNull()
+  })
+
+  it("is drawn on a folded block too", async () => {
+    const later = answeredLater()
+    const engine = await page({
+      blocks: [{ ...placed(0, "deploy", "task"), autoCollapse: true } as Placed],
+      values: later.values,
+    })
+    await type(box(), "x")
+    await engine.show(done(3))
+    expect(screen.queryByRole("textbox", { name: "Region" })).toBeNull()
+    await act(async () =>
+      later.answer({ ...TAKEN, rejected: { region: HELD_REASON }, sequence: 4 }),
+    )
+    await turns()
+    expect(refusedLine()).toBe(LINE)
+  })
+
+  it("stays at a separate form through an entry in another field, and goes with its Submit", async () => {
+    const form = refusing()
+    const engine = await page({
+      views: [{ ...zone(), actions: ["run", "setValues"], fields: FIELDS }],
+      values: form.values,
+    })
+    await type(box(), "x")
+    form.take()
+    await type(box("Notes"), "y")
+    expect(refusedLine()).toBe(LINE)
+    await press("Submit")
+    expect(engine.holds("RunBlock")).toBe(true)
+    expect(screen.queryByTestId("block-refused")).toBeNull()
+  })
+
+  it("is said at a separate form for an entry refused after its Submit was pressed", async () => {
+    const later = answeredLater()
+    await page({
+      views: [{ ...zone(), actions: ["run", "setValues"], fields: FIELDS }],
+      values: later.values,
+    })
+    await type(box(), "x")
+    await press("Submit")
+    await act(async () =>
+      later.answer({ ...TAKEN, rejected: { region: HELD_REASON }, sequence: 4 }),
+    )
+    await turns()
+    expect(refusedLine()).toBe(LINE)
+  })
+
+  it("stays at a form written in the step past its run, and goes with a press on the step", async () => {
+    const engine = await embeddedIn({}, { browse: { kind: "folder" } })
+    await press("Browse for Zone")
+    await press("Run")
+    await engine.answer("PickPath", { _tag: "Picked", path: "/elsewhere" })
+    await startNested(engine)
+    await engine.show(done(3))
+    await engine.show(openZone(3))
+    expect(refusedLine()).toBe(`zone: ${NOT_SENT}`)
+    await press("Run")
+    expect(screen.queryByTestId("block-refused")).toBeNull()
+  })
+})
+
+const PAGES: { readonly pullRequest: { readonly plain: string } } = JSON.parse(
+  readFileSync(`${import.meta.dir}/followedRuns/pages.json`, "utf8"),
+)
+/** The block that offers Git Push, read from a page so that the window names no block. */
+const PUSHER = /<(\w+) id="gen"/.exec(PAGES.pullRequest.plain)![1]!
+
+const pushField = (name: string, kind: string, value: unknown) => ({
+  ...field(name, ""),
+  type: kind,
+  value: { _tag: "Shown", value },
+})
+
+const opened = task({
+  block: "open",
+  status: { _tag: "Done", outcome: "success" },
+  actions: ["run", "reset", "setValues"],
+  findings: {
+    provider: "github",
+    number: 42,
+    url: "https://github.com/acme/infra/pull/42",
+    branch: "runbook/1",
+    alreadyOpen: false,
+    changed: true,
+  },
+  fields: [pushField("branchName", "string", ""), pushField("replaceExistingBranch", "bool", true)],
+})
+
+describe("Git Push, which enters its values and then runs", () => {
+  const push = async (
+    button_: string,
+    options: Omit<Options, "views" | "blocks"> & { readonly view?: Raw } = {},
+  ) => {
+    const { view = opened, ...rest } = options
+    const engine = await page({
+      ...rest,
+      views: [view],
+      blocks: [{ ...placed(0, "open", "task"), tag: PUSHER, block: PUSHER }],
+    })
+    const state = { _tag: "State", state: "open", branchLocal: true }
+    await turns()
+    await engine.answer("Lookup", state)
+    await press(button_)
+    if (engine.holds("Lookup")) await engine.answer("Lookup", state)
+    const sent = () =>
+      ["SetValues", "RunBlock", "ResetBlock"].flatMap((tag) => engine.asked(tag).map(() => tag))
+    return { engine, sent }
+  }
+  const REASON = "Not entered, because open is running. Try again when the run ends."
+  const answers = {
+    refused: () => ({ ...TAKEN, rejected: { branchName: REASON }, sequence: 2 }),
+    failed: () => fails({ _tag: "UnknownSession", session: SESSION }),
+  }
+
+  it.each([
+    ["Git Push", "RunBlock"],
+    ["or create another PR", "ResetBlock"],
+  ])("%s asks for nothing more until its values are taken", async (name, next) => {
+    const later = answeredLater()
+    const { sent } = await push(name, { values: later.values })
+    expect(sent()).toEqual(["SetValues"])
+    await act(async () => later.answer({ ...TAKEN, sequence: 2 }))
+    await turns()
+    expect(sent()).toEqual(["SetValues", next])
+  })
+
+  it.each(["Git Push", "or create another PR"])(
+    "%s does nothing when a value is refused, and says why",
+    async (name) => {
+      const { sent } = await push(name, { values: answers.refused })
+      expect(sent()).toEqual(["SetValues"])
+      expect(refusedLine()).toBe(`branchName: ${REASON}`)
+    },
+  )
+
+  it.each(["Git Push", "or create another PR"])(
+    "%s does nothing when its values can't be asked for, and says why",
+    async (name) => {
+      const { sent } = await push(name, { values: answers.failed })
+      expect(sent()).toEqual(["SetValues"])
+      expect(screen.getByTestId("block-said").textContent).not.toBe("")
+    },
+  )
+
+  it("sends nothing while the engine takes no values, and says why of each", async () => {
+    const { sent } = await push("Git Push", {
+      view: { ...opened, actions: ["run", "reset"] },
+    })
+    expect(sent()).toEqual([])
+    expect(refusedLine()).toBe(`branchName: ${NOT_SENT} replaceExistingBranch: ${NOT_SENT}`)
+  })
+
+  it("sends the two once for a second click while the values are on their way", async () => {
+    const { engine, sent } = await push("Git Push", { values: () => new Promise(() => {}) })
+    fireEvent.click(button("Git Push"), { detail: 2 })
+    await turns()
+    expect(engine.holds("Lookup")).toBe(false)
+    expect(sent()).toEqual(["SetValues"])
   })
 })

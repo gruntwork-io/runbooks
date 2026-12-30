@@ -3,8 +3,8 @@ import {
   type BlockId,
   type BlockView,
   type EngineClient,
+  ifClass,
   type SessionId,
-  statusOf,
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted } from "./defect.ts"
 import type { LiveStore } from "./live.ts"
@@ -48,6 +48,30 @@ const asNewAs = (view: BlockView, readAt: number | undefined): boolean =>
 
 const unnumbered = (view: BlockView) => ({ ...view, sequence: undefined })
 
+/** Until the live view of a block is what reading it now gives, or newer. */
+const untilShown = (engine: EngineClient, session: SessionId, live: LiveStore, block: BlockId) =>
+  Effect.flatMap(engine.GetBlock({ session, block }), (read) =>
+    liveShows(
+      live,
+      block,
+      (view) => asNewAs(view, read.sequence) || Equal.equals(unnumbered(view), unnumbered(read)),
+    ),
+  ).pipe(catchUnlessInterrupted(() => Effect.void))
+
+const formsNestedIn = (live: LiveStore, step: BlockId): ReadonlyArray<BlockId> => {
+  const blocks = live.get().document?.blocks ?? []
+  const index = blocks.find(({ id }) => id === step)?.index
+  return blocks.flatMap((block) => {
+    const form = ifClass(block, "form")
+    return form !== undefined &&
+      "nestedIn" in form &&
+      form.nestedIn === index &&
+      form.id !== undefined
+      ? [form.id]
+      : []
+  })
+}
+
 function makeHeldRuns(engine: EngineClient, session: SessionId, live: LiveStore) {
   const store = makeStore(NONE_HELD)
   const release = (block: BlockId, signIns: ReadonlyArray<BlockId>) => {
@@ -56,14 +80,6 @@ function makeHeldRuns(engine: EngineClient, session: SessionId, live: LiveStore)
     next.delete(block)
     store.set(next)
   }
-  const untilShown = (block: BlockId) =>
-    Effect.flatMap(engine.GetBlock({ session, block }), (read) =>
-      liveShows(
-        live,
-        block,
-        (view) => asNewAs(view, read.sequence) || Equal.equals(unnumbered(view), unnumbered(read)),
-      ),
-    ).pipe(catchUnlessInterrupted(() => Effect.void))
   return {
     get: store.get,
     subscribe: store.subscribe,
@@ -73,7 +89,7 @@ function makeHeldRuns(engine: EngineClient, session: SessionId, live: LiveStore)
     releaseOnceShown: (block: BlockId, signIns: ReadonlyArray<BlockId>) => {
       Effect.runFork(
         Effect.ensuring(
-          untilShown(block),
+          untilShown(engine, session, live, block),
           Effect.sync(() => release(block, signIns)),
         ),
       )
@@ -102,20 +118,17 @@ export function makePressed(
   }
   const release = (block: BlockId) => Effect.sync(() => count(block, -1))
 
-  const untilTheRunEnds = (block: BlockId) =>
+  /** The step and each form written in it then show what the engine holds. */
+  const untilTheHoldShows = (block: BlockId) =>
     Effect.suspend(() =>
       live.get().blocks.has(block)
-        ? Effect.flatMap(engine.GetBlock({ session, block }), (read) =>
-            statusOf(read)?._tag === "Running"
-              ? liveShows(
-                  live,
-                  block,
-                  (view) => statusOf(view)?._tag !== "Running" && asNewAs(view, read.sequence),
-                )
-              : Effect.void,
+        ? Effect.forEach(
+            [block, ...formsNestedIn(live, block)],
+            (each) => untilShown(engine, session, live, each),
+            { concurrency: "unbounded", discard: true },
           )
         : Effect.void,
-    ).pipe(catchUnlessInterrupted(() => Effect.void))
+    )
 
   return {
     get: store.get,
@@ -128,7 +141,7 @@ export function makePressed(
         (_, exit) =>
           exit._tag === "Success" && exit.value === undefined
             ? Effect.sync(() => {
-                Effect.runFork(Effect.ensuring(untilTheRunEnds(block), release(block)))
+                Effect.runFork(Effect.ensuring(untilTheHoldShows(block), release(block)))
               })
             : release(block),
       ),

@@ -99,7 +99,7 @@ const VIEWS = [
   },
 ] as const
 
-const viewsAt = (running: boolean) =>
+const viewsAt = (running: boolean, nested: boolean, page: boolean) =>
   new Map(
     VIEWS.map((view) =>
       Schema.decodeUnknownSync(BlockView)({
@@ -108,6 +108,10 @@ const viewsAt = (running: boolean) =>
         outputs: {},
         sequence: running ? 2 : 1,
         ...view,
+        // As the engine has it: a form written in a running step takes no values, a page's aside.
+        ...(running && nested && !page && view.block === "config"
+          ? { actions: ["confirmValues"] }
+          : {}),
       }),
     ).map((view) => [view.block, view]),
   )
@@ -147,7 +151,7 @@ const drawn = async (
   const show = (running: boolean) =>
     live.set({
       document,
-      blocks: viewsAt(running),
+      blocks: viewsAt(running, nested, inner.tag === EMBEDDED_PAGE),
       shown: shown as unknown as NonNullable<ReturnType<typeof live.get>["shown"]>,
       trust: Schema.decodeSync(TrustState)({ trusted: true, hash: HASH }),
     })

@@ -41,6 +41,7 @@ import {
   type TemplateRead,
   tooManyParts,
   unread,
+  type Waiting,
   waitingFor,
   waitMessages,
 } from "./linked.ts"
@@ -1283,7 +1284,9 @@ export const viewValuesOf = (
     }),
   )
 
-export type FormOutputs = ReadonlyMap<string, Held<string> | "rendering">
+type FormOutput = Held<string> | Waiting | "rendering"
+
+export type FormOutputs = ReadonlyMap<string, FormOutput>
 
 export function outputsOf(
   form: Form,
@@ -1292,15 +1295,15 @@ export function outputsOf(
 ): FormOutputs {
   const checked = checkedByName(form, sources)
   return new Map(
-    Object.entries(declared).flatMap(
-      ([output, { field: name }]): Array<[string, Held<string> | "rendering"]> => {
-        const found = checked.get(name)
-        if (found === undefined) return []
-        if (found.gives._tag === "Rendering") return [[output, "rendering"]]
-        const value = givenOf(found)
-        return [[output, hold(value.sensitive, templateText(reveal(value)))]]
-      },
-    ),
+    Object.entries(declared).flatMap(([output, { field: name }]): Array<[string, FormOutput]> => {
+      const found = checked.get(name)
+      if (found === undefined) return []
+      if (found.gives._tag === "Rendering") return [[output, "rendering"]]
+      if (found.gives._tag === "Waiting")
+        return [[output, { _tag: "Waiting", outputs: found.gives.outputs }]]
+      const value = givenOf(found)
+      return [[output, hold(value.sensitive, templateText(reveal(value)))]]
+    }),
   )
 }
 

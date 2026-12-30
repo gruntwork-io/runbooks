@@ -365,6 +365,33 @@ describe("runbooks test", () => {
     ).toEqual(Object.keys(takes).map((type) => [type, false, "gone.txt does not exist."]))
   })
 
+  it("blocks a step behind a form whose input uses the output of a block that hasn't run", async () => {
+    runbook(
+      [
+        '<Script id="make" outputs={["dir=prod"]} />',
+        '<Form id="config">\n```yaml\n- name: path\n  type: string\n```\n</Form>',
+        '<Script id="build" env={{ DIR: "{{ .outputs.config.path }}" }} />',
+      ].join("\n\n"),
+      `version: 1
+tests:
+  - name: waits
+    inputs:
+      config.path: "{{ .outputs.make.dir }}"
+    steps:
+      - block: config
+      - block: build
+        expect: blocked
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(test!.steps.map((s) => [s.block, s.actual])).toEqual([
+      ["config", "success"],
+      ["build", "blocked"],
+    ])
+    expect([code, seen.runs]).toEqual([0, 0])
+  })
+
   it("runs a passing runbook's steps in order and checks their assertions", async () => {
     const dir = runbook(BUILD, BUILD_TEST)
     const { code, stdout, stderr } = await runTest(["rb", "--output", "json"])

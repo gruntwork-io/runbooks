@@ -512,7 +512,7 @@ const openAndAsk = async (length: number, views = 0) => {
 type SessionCommands = Effect.Success<ReturnType<typeof commandsFor>>
 
 const tallied = async (
-  counted: "evaluated" | "derived" | "listed",
+  counted: "decided" | "evaluated" | "derived" | "listed",
   runbook: string,
   before: (rb: SessionCommands) => Effect.Effect<unknown, unknown, Caller>,
   steps: (rb: SessionCommands) => Effect.Effect<unknown, unknown, Caller>,
@@ -658,6 +658,28 @@ describe("Engine", () => {
     let four = 0
     for (let i = 0; i < 4; i++) four += await openAndAsk(5, 5)
     expect((await openAndAsk(20, 5)) / four).toBeLessThan(2)
+  })
+
+  it("decides a status no more than twice in a step on a page whose forms read upwards", async () => {
+    const forms = 8
+    const decided = await tallied(
+      "decided",
+      Array.from({ length: forms }, (_, k) =>
+        withFields(`<Form id="f${k}">`, [
+          "- name: region",
+          "  type: string",
+          `  default: ${k === 0 ? "us" : `"{{ .outputs.f${k - 1}.region }}"`}`,
+        ]),
+      ).join("\n\n"),
+      (rb) =>
+        Effect.forEach(
+          Array.from({ length: forms }, (_, k) => `f${k}`),
+          (id) => rb.run(id),
+        ),
+      (rb) => rb.set("f0", { region: "eu" }),
+    )
+    expect(decided).toBeGreaterThan(0)
+    expect(decided).toBeLessThanOrEqual(2 * forms)
   })
 
   it("works out what holds a block once for all the blocks it reads, not once for each", async () => {
@@ -4499,9 +4521,15 @@ describe("Engine values", () => {
         expect(yield* rb.run("b")).toEqual({ _tag: "Submitted" })
         expect(yield* rb.run("c")).toEqual({ _tag: "Submitted" })
         const [b] = (yield* rb.fields("b")) ?? []
-        expect(b?.unresolved).toEqual(["Waits for a to run: the default reads its output x."])
+        expect(b?.unresolved).toEqual([
+          "Waits for a to run: the default reads its output x.",
+          "Waits for c to run: the default reads its output x.",
+        ])
         const [c] = (yield* rb.fields("c")) ?? []
-        expect(c?.resolvedValue).toEqual(shown("c:"))
+        expect(c?.unresolved).toEqual([
+          "Waits for a to run: the default reads its output x.",
+          "Waits for b to run: the default reads its output x.",
+        ])
       }),
     )
   })
@@ -5653,23 +5681,10 @@ describe("an agent's run awaiting approval", () => {
     },
   )
 
-  const askedWhileATaskRuns = (
-    after: (
-      asked: Effect.Success<ReturnType<typeof askedReading>> & {
-        readonly finish: Effect.Effect<unknown, unknown, Engine | Caller>
-      },
-    ) => Effect.Effect<void, unknown, Engine | Caller>,
-  ) => {
+  it("refuses an agent's run while a task a form it reads from reads is running, naming the task, and asks no approval then or once it gives its output", async () => {
     const { script, seen } = recorder()
-    const gate = Deferred.makeUnsafe<void>()
-    const emit: Script = () =>
-      Stream.unwrap(
-        Effect.as(
-          Deferred.await(gate),
-          Stream.make({ _tag: "Output", key: "tag", value: "one" } as const),
-        ),
-      )
-    return withEngine(
+    const gate = makeGate()
+    await withEngine(
       [
         withFields(
           '<Valued id="build" command="emit">',
@@ -5679,81 +5694,29 @@ describe("an agent's run awaiting approval", () => {
         reading('<Form id="config">', "{{ .outputs.build.tag }}"),
         reading('<Ask id="deploy" command="record">', "{{ .outputs.config.region }}", "</Ask>"),
       ].join("\n\n"),
-      { record: script, emit },
+      { record: script, emit: gated(gate, [{ _tag: "Output", key: "tag", value: "one" }]) },
       Effect.gen(function* () {
-        const view = yield* open
-        const rb = yield* commandsFor(view)
-        const resolve = yield* resolving(view)
+        const rb = yield* commandsFor(yield* open)
         yield* rb.trust
+        const recording = yield* rb.record
         yield* rb.confirm("build")
         yield* rb.run("build")
         for (const form of ["config", "deploy"]) yield* asAgent(rb.confirm(form))
         yield* asAgent(rb.run("config"))
-        const approval = awaiting(yield* asAgent(rb.run("deploy")))
-        const finish = Effect.andThen(Deferred.succeed(gate, undefined), rb.wait("build"))
-        yield* after({ rb, resolve, approval, finish })
+        expect(yield* asAgent(rb.run("deploy"))).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [waitingFor("build")] },
+        })
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.wait("build")
+        yield* rb.close
+        expect(approvalsIn(yield* Fiber.join(recording))).toEqual([])
       }),
       "person",
       memorySessionDatabase(),
       AGENTS,
-    ).then(() => seen)
-  }
-
-  it("starts an agent's run on Approve with the value asked for while the task a form it reads from reads is still running", async () => {
-    const seen = await askedWhileATaskRuns(({ rb, resolve, approval }) =>
-      Effect.gen(function* () {
-        yield* resolve(approval, true)
-        yield* rb.wait("deploy")
-      }),
     )
-    expect(seen.map((values) => values["region"])).toEqual(["-prod"])
-  })
-
-  it("starts an agent's approved run with the value asked for, though a task gives another while the approval waits for a save", async () => {
-    const { script, seen } = recorder()
-    const database = memorySessionDatabase()
-    const [building, saved] = [makeGate(), makeGate()]
-    const saving = makeHold()
-    await withEngine(
-      [
-        '<Quiet id="build" command="build" outputs={["tag"]} />',
-        reading('<Form id="config">', "{{ .outputs.build.tag }}"),
-        reading('<Ask id="deploy" command="record">', "{{ .outputs.config.region }}", "</Ask>"),
-        '<Run id="other" command="other" />',
-      ].join("\n\n"),
-      {
-        record: script,
-        build: gated(building, [{ _tag: "Output", key: "tag", value: "one" }]),
-        other: gated(saved),
-      },
-      Effect.gen(function* () {
-        const view = yield* open
-        const rb = yield* commandsFor(view)
-        const resolve = yield* resolving(view)
-        yield* rb.trust
-        for (const block of ["build", "other"]) yield* rb.run(block)
-        yield* Deferred.await(building.taken)
-        yield* Deferred.await(saved.taken)
-        for (const form of ["config", "deploy"]) yield* asAgent(rb.confirm(form))
-        yield* asAgent(rb.run("config"))
-        const approval = awaiting(yield* asAgent(rb.run("deploy")))
-        database.holding.set("putEvent", saving)
-        yield* Deferred.succeed(saved.open, undefined)
-        yield* Deferred.await(saving.reached)
-        database.holding.delete("putEvent")
-        const approving = yield* Effect.forkChild(resolve(approval, true))
-        yield* settle
-        yield* Deferred.succeed(building.open, undefined)
-        yield* rb.wait("build")
-        yield* Deferred.succeed(saving.release, undefined)
-        yield* Fiber.join(approving)
-        yield* rb.wait("deploy")
-      }).pipe(Effect.ensuring(Deferred.succeed(saving.release, undefined))),
-      "person",
-      database,
-      AGENTS,
-    )
-    expect(seen.map((values) => values["region"])).toEqual(["-prod"])
+    expect(seen).toEqual([])
   })
 
   const approvingWhileSaving = <A>(
@@ -5815,21 +5778,6 @@ describe("an agent's run awaiting approval", () => {
         expect(statusOf(ended.block)).toEqual({ _tag: "Done", outcome: "success" })
       }),
     )
-  })
-
-  it("withdraws an agent's approval, asked while a task a form it reads from reads was running, once the task gives its output, starting nothing", async () => {
-    const seen = await askedWhileATaskRuns(({ rb, resolve, approval, finish }) =>
-      Effect.gen(function* () {
-        const recording = yield* rb.record
-        yield* finish
-        yield* Effect.exit(resolve(approval, true))
-        yield* rb.close
-        expect(
-          approvalsIn(yield* Fiber.join(recording)).filter((event) => "resolved" in event),
-        ).toEqual([{ resolved: approval, approved: false }])
-      }),
-    )
-    expect(seen).toEqual([])
   })
 
   it("holds no approval in a session it resumes: closing withdrew it, and none is saved", async () => {
@@ -8052,6 +8000,32 @@ describe("show conditions", () => {
         yield* rb.set("login", { token: "sk-FAKE-31a" })
         expect(yield* rb.run("login")).toEqual({ _tag: "Submitted" })
         expect(hiddenIn(yield* rb.view)).toEqual([1])
+        yield* rb.close
+      }),
+    )
+  })
+
+  it("goes by whenUnknown for a form's output whose field waits, until the output is there", async () => {
+    await withEngine(
+      [
+        '<Run id="make" command="make" outputs={["dir"]} />',
+        withFields('<Form id="src">', [
+          "- name: path",
+          "  type: string",
+          '  default: "{{ .outputs.make.dir }}"',
+        ]),
+        '<When of="src" key="path" is={["prod"]} whenUnknown="show" />',
+        '<When of="src" key="path" is={["prod"]} whenUnknown="hide" />',
+      ].join("\n\n"),
+      { make: () => Stream.make({ _tag: "Output", key: "dir", value: "prod" }) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect(yield* rb.run("src")).toEqual({ _tag: "Submitted" })
+        expect(hiddenIn(yield* rb.view)).toEqual([3])
+        yield* rb.run("make")
+        yield* rb.wait("make")
+        expect(hiddenIn(yield* rb.view)).toEqual([])
         yield* rb.close
       }),
     )

@@ -65,6 +65,8 @@ resource "aws_vpc" "this" {
 
 When a variable is in the template's own form and in a form `inputsId` names, the other form's value wins: the template's field shows it read-only, marked "(inherited)", and that form shows its error. A runbook's author fixes a value this way, and the person changes it only in the form it comes from.
 
+While a run that a person or an agent asked for goes on, such as one from **Generate** or **Accept**, nobody can change the block's form. A run that **Auto-accept** starts by itself leaves the form open, so you can go on typing.
+
 The form's fields come from the `boilerplate.yml` in `path`'s folder, as an [Inputs](/authoring/blocks/inputs/) block's do. More on [what the template reads](#what-the-template-reads) (`inputsId`). [Blocks](/authoring/blocks/) covers `title`, `description` and `autoCollapse`, and [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`.
 
 ## What the template reads

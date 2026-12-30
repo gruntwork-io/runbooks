@@ -22,7 +22,7 @@ export const fakeFollowing = (overrides: Partial<Following> = {}): Following => 
   sessionFolder: NO_SESSION_FOLDER,
   pressed: NOTHING_PRESSED,
   act: () => Effect.succeed(undefined),
-  enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+  enter: () => Effect.succeed({ said: undefined, refused: {}, sequence: undefined }),
   enterOutput: () => Effect.succeed(undefined),
   markDone: () => Effect.succeed(undefined),
   tick: () => Effect.void,

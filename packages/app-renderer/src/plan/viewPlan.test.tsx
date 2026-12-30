@@ -450,6 +450,7 @@ describe("ViewPlan", () => {
     const vpc: PlanUnit = {
       name: "vpc",
       planned: true,
+      outcome: "planned",
       counts: { add: 1, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
       resources: [{ address: "aws_vpc.main", action: "create", attributes: [] }],
       outputs: [],
@@ -702,6 +703,7 @@ describe("ViewPlan", () => {
       const unit: PlanUnit = {
         name: "live/every",
         planned: true,
+        outcome: "planned",
         counts: { add: 1, change: 2, destroy: 3, replace: 4, import: 5, forget: 6, move: 7 },
         resources: [],
         outputs: [],
@@ -1256,6 +1258,7 @@ describe("ViewPlan", () => {
       const unit: PlanUnit = {
         name: "platform/rbac",
         planned: true,
+        outcome: "planned",
         counts: { add: 4, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
         resources: ["a", "b", "c", "d"].map((key) => ({
           address: `terraform_data.role_assignment["${key}"]`,
@@ -1353,6 +1356,7 @@ describe("ViewPlan", () => {
       const dr: PlanUnit = {
         name: "subscriptions/dr",
         planned: false,
+        outcome: "stoppedEarly",
         counts: { add: 0, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
         resources: [],
         outputs: [],
@@ -1385,6 +1389,7 @@ describe("ViewPlan", () => {
     const assignments = (keys: string[]): PlanUnit => ({
       name: "platform/rbac",
       planned: true,
+      outcome: "planned",
       counts: {
         add: keys.length,
         change: 0,
@@ -1487,6 +1492,7 @@ describe("ViewPlan", () => {
       const unit: PlanUnit = {
         name: "platform/rbac",
         planned: true,
+        outcome: "planned",
         counts: { ...ZERO, add: 24, change: 1, destroy: 1 },
         resources: [
           ...Array.from({ length: 24 }, (_, i) => ({
@@ -1852,6 +1858,7 @@ describe("ViewPlan", () => {
       const unit: PlanUnit = {
         name: "live/odd",
         planned: true,
+        outcome: "planned",
         counts: { ...ZERO, add: 5 },
         resources: [
           { address: "a.one", action: "create", attributes: [] },
@@ -1871,6 +1878,7 @@ describe("ViewPlan", () => {
       const unit: PlanUnit = {
         name: "live/many",
         planned: true,
+        outcome: "planned",
         counts: { ...ZERO, add: 4, change: 1 },
         resources: [
           { address: "a.one", action: "create", attributes: [] },
@@ -1895,6 +1903,7 @@ describe("ViewPlan", () => {
       const unit: PlanUnit = {
         name: "live/many",
         planned: true,
+        outcome: "planned",
         counts: { ...ZERO, add: 2 },
         resources: [{ address: "a.one", action: "create", attributes: [] }],
         omittedResources: 1,
@@ -1923,6 +1932,7 @@ describe("ViewPlan", () => {
       const unit: PlanUnit = {
         name: "live/app",
         planned: true,
+        outcome: "planned",
         counts: { ...ZERO, change: 2, destroy: 2 },
         resources: [
           destroy("aws_instance.alpha"),
@@ -1968,6 +1978,7 @@ describe("ViewPlan", () => {
       const big = (add: number): PlanUnit => ({
         name: "live/big",
         planned: true,
+        outcome: "planned",
         counts: { ...ZERO, destroy: 3, add },
         resources: ["a", "b", "c"].map((key) => ({
           address: `terraform_data.old_${key}`,
@@ -2516,6 +2527,7 @@ describe("ViewPlan", () => {
       const unit: PlanUnit = {
         name: "platform/rbac",
         planned: true,
+        outcome: "planned",
         counts: { add: 0, change: 1, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
         resources: [
           {
@@ -3174,6 +3186,7 @@ describe("ViewPlan", () => {
       const spaced: PlanUnit = {
         name: "my unit",
         planned: true,
+        outcome: "planned",
         counts: { add: 1, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
         resources: [{ address: "a.b", action: "create", attributes: [] }],
         outputs: [],
@@ -3257,6 +3270,7 @@ describe("ViewPlan", () => {
       const vpc: PlanUnit = {
         name: "vpc",
         planned: true,
+        outcome: "planned",
         counts: { add: 1, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
         resources: [{ address: "aws_vpc.main", action: "create", attributes: [] }],
         outputs: [],
@@ -3273,6 +3287,7 @@ describe("ViewPlan", () => {
       const unit = (name: string): PlanUnit => ({
         name,
         planned: true,
+        outcome: "planned",
         counts: { add: 1, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
         resources: [{ address: "a.b", action: "create", attributes: [] }],
         outputs: [],
@@ -3465,6 +3480,23 @@ describe("ViewPlan of a plan with parts left out", () => {
     expect(
       within(unit).getByText("1 more output in this unit isn't listed. The log has the full plan."),
     ).toBeTruthy()
+  })
+
+  it("reads a unit that changes only outputs, every one left out, as planned", () => {
+    const counts = { add: 0, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 }
+    const unit: PlanUnit = {
+      name: "live/outputs",
+      planned: true,
+      outcome: "planned",
+      counts,
+      resources: [],
+      outputs: [],
+      omittedOutputs: 2,
+    }
+    renderPlan({ totals: counts, units: [unit] }, [])
+    expect(nameOf(unitRow("live/outputs"))).toBe("live/outputs: Planned. Only outputs change")
+    expect(screen.queryByRole("button", { name: /has no changes/ })).toBeNull()
+    expect(nameOf(totalsBar())).toBe("No resource changes")
   })
 
   it("says some units may be missing when the plan folder held more than Runbooks reads", async () => {

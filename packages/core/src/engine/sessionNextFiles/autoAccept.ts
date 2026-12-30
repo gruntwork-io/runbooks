@@ -28,7 +28,7 @@ export const makeAccepting = (host: AcceptingHost): Accepting => {
     return Effect.suspend(() => {
       if (!takeKept(slot.index, accepts.kept)) return Effect.void
       const read = runReadsOf(slot, runnable)
-      return start(slot, runnable, undefined, undefined, accepts, "person", read).pipe(
+      return start(slot, runnable, undefined, undefined, accepts, "person", read, "byItself").pipe(
         Effect.onExit((exit) =>
           Exit.isSuccess(exit) ? Effect.void : Scope.close(accepts.kept.scope, Exit.void),
         ),

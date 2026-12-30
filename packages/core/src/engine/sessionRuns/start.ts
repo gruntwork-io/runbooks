@@ -41,7 +41,7 @@ export interface RunStarts {
     accepts: Accepts | undefined,
     origin: Origin,
     read: RunReadsTaken,
-    wait?: WaitingRun,
+    wait?: WaitingRun | "byItself",
   ) => Effect.Effect<{ readonly _tag: "Started"; readonly run: RunId }>
   readonly stop: (slot: Slot, outputs: "keep" | "drop") => Effect.Effect<boolean>
   readonly dropRun: (slot: Slot, emit: (event: EngineEvent) => void) => void
@@ -59,7 +59,7 @@ export const makeRunStarts = (host: RunStartsHost): RunStarts => {
     accepts: Accepts | undefined,
     origin: Origin,
     read: RunReadsTaken,
-    wait?: WaitingRun,
+    wait?: WaitingRun | "byItself",
   ) =>
     Effect.gen(function* () {
       const runner = trustedRunner()
@@ -89,6 +89,7 @@ export const makeRunStarts = (host: RunStartsHost): RunStarts => {
             origin,
             keptBy: outputsByOf(previous),
             fromEarlierRun: previous?.fromEarlierRun === true,
+            byItself: wait === "byItself",
             state: {
               _tag: "Running",
               scope: runScope,
@@ -109,7 +110,7 @@ export const makeRunStarts = (host: RunStartsHost): RunStarts => {
             blockRecord.wrote = undefined
             settleFilesAtStart(slot.index, accepts)
             clearNotices(slot, emit)
-            overtakeWaits(slot, wait)
+            overtakeWaits(slot, wait === "byItself" ? undefined : wait)
           })
           yield* Effect.forkIn(
             task(

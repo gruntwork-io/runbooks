@@ -132,7 +132,13 @@ import {
   templateOf,
   writtenOf,
 } from "../document/valueTemplate.ts"
-import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
+import {
+  decidedPlan,
+  fitPlan,
+  fitSavedPlan,
+  type PlanSummary,
+  SavedPlan,
+} from "../domain/plan/summary.ts"
 import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
 import { enclosingConditions } from "../document/showCondition.ts"
 import { configuredAs, inputsReadBy, lookupOrder } from "./nodeReads.ts"
@@ -275,7 +281,7 @@ import {
   type Versioned,
 } from "./nextRun.ts"
 import { type Held, hold, outputsView, reveal, sameOutputs, shownValue } from "./held.ts"
-import { type LinkLookup, type ValueRender } from "./linked.ts"
+import { isWaiting, type LinkLookup, type ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, keptViewData, viewInputOf, viewReadKey } from "./viewData.ts"
 import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
@@ -457,6 +463,8 @@ export interface Run {
   readonly origin: Origin | undefined
   readonly keptBy: Origin | undefined
   fromEarlierRun: boolean
+  /** Started to write a change, not asked for by anybody. */
+  readonly byItself: boolean
 }
 
 export interface Wrote {
@@ -1561,20 +1569,20 @@ function restoredFindings(slot: Slot, saved: Schema.Json | undefined): Schema.Js
 const savedFindingsOf = (run: Run): { readonly findings?: Schema.Json } =>
   run.findings === undefined ? {} : { findings: run.findings }
 
-const encodePlan = Schema.encodeSync(PlanSummary)
-const decodePlan = Schema.decodeUnknownOption(PlanSummary)
+const encodePlan = Schema.encodeSync(SavedPlan)
+const decodePlan = Schema.decodeUnknownOption(SavedPlan)
 
 const savedPlanOf = (run: Run): { readonly plan?: Schema.Json } =>
   run.plan === undefined
     ? {}
-    : { plan: encodePlan(fitPlan(run.plan.summary, MAX_SAVED_PLAN_CHARS)) }
+    : { plan: encodePlan(fitSavedPlan(run.plan.summary, MAX_SAVED_PLAN_CHARS)) }
 
 const restoredPlan = (saved: Schema.Json | undefined): PlanView | undefined =>
   saved === undefined
     ? undefined
     : Option.getOrUndefined(
-        Option.map(decodePlan(saved), (summary) => ({
-          summary: fitPlan(summary, LIMITS.maxPlanChars),
+        Option.map(decodePlan(saved), (plan) => ({
+          summary: fitPlan(decidedPlan(plan), LIMITS.maxPlanChars),
           fromEarlierRun: true as const,
         })),
       )
@@ -1751,6 +1759,7 @@ function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined)
         state._tag === "Done" &&
         Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined),
       fromEarlierRun: true,
+      byItself: false,
     }
   }
   switch (saved._tag) {
@@ -2713,7 +2722,7 @@ const openSession = Effect.fnUntraced(function* (
 
   const movedPlaces = new Set<number>()
   const movePlace = (at: number) => {
-    outputsMoved()
+    outputsMoved(at)
     // While a Run that was let through waits, typing no step reads mustn't renew what it sends.
     const unread = !readsLive(at) && letThroughWaits()
     if (!unread) movedPlaces.add(at)
@@ -2870,6 +2879,19 @@ const openSession = Effect.fnUntraced(function* (
     })
   }
 
+  const settleOutputs = (): ReadonlyArray<ReadonlyArray<EngineEvent>> => {
+    const rounds: Array<ReadonlyArray<EngineEvent>> = []
+    const forms = runbook().slots.filter(({ node }) => ifClass(node, "form") !== undefined)
+    const givers = forms.length + runbook().credentialSlots.length
+    // An even number of rounds, so that a form that reads itself ends each step alike.
+    for (let left = givers + 2 - (givers % 2), again = true; again && left > 0; left--)
+      again = inOnePass((pass) => {
+        rounds.push(derivedOutputChanges())
+        return pass.readsMoved
+      })
+    return rounds
+  }
+
   const signingOut = (slot: Slot): boolean =>
     runbook().credentialSlotAt.has(slot.index) && credentials.signingOut(slot.index)
 
@@ -2891,6 +2913,11 @@ const openSession = Effect.fnUntraced(function* (
         ? []
         : [{ _tag: "BlockActionsChanged", block: slot.id, actions }]
     })
+
+  const statusesDecided = (): ReadonlyArray<EngineEvent> => {
+    for (const slot of runbook().slots) statusOf(slot)
+    return []
+  }
 
   const finishBy = (slot: Slot, at: DateTime.Utc) => {
     if (
@@ -3039,6 +3066,10 @@ const openSession = Effect.fnUntraced(function* (
         continue
       }
       const got = given.get(read.key)
+      if (isWaiting(got)) {
+        for (const block of got.outputs.keys()) unpublished.add(block)
+        continue
+      }
       rendering ||= got === "rendering"
       const held = got === "rendering" ? undefined : got
       outputs.set(
@@ -3210,8 +3241,14 @@ const openSession = Effect.fnUntraced(function* (
         }
         const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
         const result = change(emit, at)
-        events.push(...inOnePass(() => derivedOutputChanges()))
-        const restarted = restarts(emit)
+        const [firstRound = [], ...laterRounds] = settleOutputs()
+        events.push(...firstRound)
+        const restarted: Array<ReturnType<typeof restarts>[number]> = []
+        // A sign-in that starts over takes its outputs back, and another may read a form that read them.
+        for (let more = restarts(emit); more.length > 0; more = restarts(emit)) {
+          restarted.push(...more)
+          laterRounds.push(...settleOutputs())
+        }
         const started = credentials.enter(startWith, emit)
         const asked = credentials.syncRows(emit, !instructionMode())
         const reread = viewDataToRead()
@@ -3221,7 +3258,9 @@ const openSession = Effect.fnUntraced(function* (
           ...inOnePass(() => [
             ...approvalChanges(),
             ...askingChanges(),
-            ...derivedOutputChanges(),
+            ...laterRounds.flat(),
+            // In a circle the status asked first decides the others, so they are asked in page order.
+            ...statusesDecided(),
             ...shownChanges(),
             ...renewedApprovals(),
             ...linkedFieldChanges(),
@@ -3464,6 +3503,38 @@ const openSession = Effect.fnUntraced(function* (
       ? `The block's configuration has errors, so it holds no values: ${slot.node.errors.map((e) => e.message).join(" ")}`
       : "The block has no form."
 
+  /** The step whose run holds a block's form: the block, or the one its form is written in. */
+  const stepOf = (slot: Slot): Slot | undefined => {
+    switch (slot.node.class) {
+      case "task":
+        return slot
+      case "form": {
+        const { nestedIn } = slot.node
+        return nestedIn === undefined ? undefined : runbook().slotAt.get(nestedIn)
+      }
+      case "display":
+      case "credential":
+        return undefined
+    }
+  }
+
+  /** Why nobody can change this form now, or undefined while it is open. */
+  const heldForm = (slot: Slot): string | undefined => {
+    const form = formNowAt(slot.index)
+    // A page's values are sent once, so a refusal would lose them.
+    if (form === undefined || form.every(({ field }) => field.setBy === "view")) return undefined
+    const step = stepOf(slot)
+    if (step === undefined) return undefined
+    const run = runAt(step.index)
+    if (run?.state._tag === "Running")
+      return run.byItself
+        ? undefined
+        : `Not entered, because ${step.id} is running. Try again when the run ends.`
+    return liveWaits(step.id).some((wait) => wait.checking !== undefined && wait.startsItself)
+      ? `Not entered, because ${step.id} is about to run: its sign-ins are being checked. Try again when the run ends, or if it doesn't start.`
+      : undefined
+  }
+
   const changeForm = (
     slot: Slot,
     held: BlockForm,
@@ -3514,7 +3585,11 @@ const openSession = Effect.fnUntraced(function* (
 
   const actionsOf = (slot: Slot, status: BlockStatus | undefined): ReadonlyArray<BlockAction> => {
     const values: ReadonlyArray<BlockAction> =
-      formNowAt(slot.index) !== undefined ? ["setValues", "confirmValues"] : []
+      formNowAt(slot.index) === undefined
+        ? []
+        : heldForm(slot) === undefined
+          ? ["setValues", "confirmValues"]
+          : ["confirmValues"]
     switch (slot.node.class) {
       case "display":
         return []
@@ -4290,8 +4365,9 @@ const openSession = Effect.fnUntraced(function* (
             const slot = yield* formOrTaskSlot(block)
             const { result, ...logged } = yield* updateLogged((emit): SetValuesResult => {
               const held = recordAt(slot.index).form
-              if (held === undefined) {
-                const reason = noForm(slot)
+              const refusal = heldForm(slot)
+              if (held === undefined || refusal !== undefined) {
+                const reason = refusal ?? noForm(slot)
                 const rejected = Object.fromEntries(
                   [...Object.keys(values), ...Object.keys(parts)].map((key) => [key, reason]),
                 )

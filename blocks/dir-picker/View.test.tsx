@@ -138,6 +138,27 @@ describe("DirPicker's view", () => {
     cleanup()
   })
 
+  it("doesn't leave on the screen a pick made before its form was held", () => {
+    const view = (locked: boolean) => (
+      <DirPickerView
+        props={{}}
+        markdown={{}}
+        viewData={read(PROD)}
+        locked={locked}
+        act={() => {}}
+      />
+    )
+    const { rerender } = render(view(false))
+    const level = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Level 1" })
+    fireEvent.change(level(), { target: { value: "dev" } })
+    expect(level().value).toBe("dev")
+    rerender(view(true))
+    expect(level().value).toBe("prod")
+    rerender(view(false))
+    expect(level().value).toBe("prod")
+    cleanup()
+  })
+
   it("labels each dropdown for the person, by its own id", () => {
     const markup = drawn({ dirLabels: ["Environment"] }, PROD)
     const [, id] = /<label for="([^"]+)"[^>]*>Environment<\/label>/.exec(markup) ?? []

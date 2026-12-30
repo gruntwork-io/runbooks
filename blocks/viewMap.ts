@@ -62,7 +62,8 @@ export interface ViewProps<P, F = never, V = never> {
   readonly markdown: Readonly<Partial<Record<StringPropOf<P> | NestedMarkdownKey<P>, ReactNode>>>
   readonly status: BlockStatus | undefined
   readonly findings?: F
-  readonly act: (request: ViewRequest) => void
+  /** `next` is sent only once `request` was taken. */
+  readonly act: (request: ViewRequest, next?: ViewRequest) => void
   readonly lookup: Lookup
   readonly slot: (
     field: string,

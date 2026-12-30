@@ -80,6 +80,7 @@ const counts = (fields: Partial<PlanUnit["counts"]> = {}): PlanUnit["counts"] =>
 const unit = (name: string, fields: Partial<PlanUnit> = {}): PlanUnit => ({
   name,
   planned: true,
+  outcome: "noChanges",
   counts: counts(),
   resources: [],
   outputs: [],
@@ -96,6 +97,7 @@ function hostile(): PlanSummary {
   return {
     units: [
       unit(CHANGED, {
+        outcome: "planned",
         counts: counts({ add: 1, change: 1, destroy: 1 }),
         resources: [
           {
@@ -126,28 +128,37 @@ function hostile(): PlanSummary {
       }),
       unit(FAILED, {
         planned: false,
+        outcome: "failed",
         result: "failed",
         reason: hides("run error"),
         cause: `first line\n${hides("second line")}`,
       }),
       unit(path("early"), {
         planned: false,
+        outcome: "stoppedEarly",
         result: "early exit",
         cause: FAILED,
         reason: hides("ancestor error"),
       }),
       unit(path("orphan"), {
         planned: false,
+        outcome: "stoppedEarly",
         result: "early exit",
         cause: path("elsewhere"),
       }),
       unit(path("excluded"), {
         planned: false,
+        outcome: "excluded",
         result: "excluded",
         reason: hides("exclude block"),
       }),
-      unit(path("unread"), { planned: false, error: hides("could not be read") }),
+      unit(path("unread"), {
+        planned: false,
+        outcome: "unreadable",
+        error: hides("could not be read"),
+      }),
       unit(path("ignored"), {
+        outcome: "errorIgnored",
         result: "succeeded",
         reason: "error ignored",
         cause: hides("ignore block"),

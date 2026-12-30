@@ -12,7 +12,7 @@ import {
   readValuesOf,
 } from "../form.ts"
 import type { Held } from "../held.ts"
-import type { Linked } from "../linked.ts"
+import { isWaiting, type Linked, type Waiting } from "../linked.ts"
 import { inheritsFields, inputsReadBy } from "../nodeReads.ts"
 import type { BlockForm, Slot, Submit } from "../session.ts"
 import type { ReadsHost } from "../sessionReads.ts"
@@ -127,11 +127,12 @@ export const makeFormReads = (host: FormReadsHost): FormReads => {
         })
       },
       output: (block, key) => {
-        if (reading.has(index)) return "notRun"
+        const notRun: Waiting = { _tag: "Waiting", outputs: new Map([[block, key]]) }
+        if (reading.has(index)) return notRun
         const slot = runbook().slots.find((candidate) => candidate.id === block)
         return readingFrom(index, formAt, (read) => {
           const outputs = slot === undefined ? undefined : read.outputs(slot)
-          return outputs === undefined ? "notRun" : outputs.get(key)
+          return outputs === undefined ? notRun : outputs.get(key)
         })
       },
       render: renderOfValue(index),
@@ -217,7 +218,7 @@ export const makeFormReads = (host: FormReadsHost): FormReads => {
         const slot = runbook().slots.find((candidate) => candidate.id === block)
         const published = slot === undefined ? undefined : outputsAsRead(slot, formAt)
         const given = published?.get(key)
-        if (given === "rendering") return NOT_DONE
+        if (given === "rendering" || isWaiting(given)) return NOT_DONE
         return filledRead(
           decidedRead(
             given?.value,

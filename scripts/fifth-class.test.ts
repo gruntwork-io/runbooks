@@ -77,6 +77,7 @@ const CHOICES = [
   ["packages/core/src/engine/sessionReads/status.ts", "decideStatus"],
   ["packages/core/src/engine/session.ts", "documentViewOf"],
   ["packages/core/src/engine/session.ts", "summaryOf"],
+  ["packages/core/src/engine/session.ts", "stepOf"],
   ["packages/app-renderer/src/frame.tsx", "drawsOwnViewAlone"],
   ["packages/app-renderer/src/frame.tsx", "showsBlockersAtActions"],
   ["packages/app-renderer/src/following.ts", "runKindOf"],
