@@ -1,5 +1,5 @@
 import { type SavedSessionSummary, markedOneLine } from "@runbooks/core/protocol"
-import { runbookNameOf } from "@runbooks/core/domain/system/recentSessions"
+import { listedNameOf } from "@runbooks/core/domain/system/recentSessions"
 import type { MenuEntry } from "../system/menu.ts"
 
 export const SESSIONS_MENU: ReadonlyArray<MenuEntry> = [
@@ -30,10 +30,21 @@ export interface RecentSessionsMenu {
 
 export const NO_RECENT_SESSIONS: RecentSessionsMenu = { recent: [], openRecent: () => {} }
 
-const recentLabel = (platform: NodeJS.Platform, session: SavedSessionSummary): string => {
-  const title = session.title ?? runbookNameOf(session.path)
-  const label = `${markedOneLine(title)} (${session.name})`
-  return platform === "darwin" ? label : label.replaceAll("&", "&&")
+const recentLabels = (platform: NodeJS.Platform, recent: ReadonlyArray<SavedSessionSummary>) => {
+  const shown = recent.map((session) => {
+    const { name, folder } = listedNameOf(session)
+    return {
+      name: markedOneLine(name),
+      folder: markedOneLine(folder ?? name),
+      session,
+    }
+  })
+  return shown.map(({ name, folder, session }) => {
+    const namesake =
+      folder !== name && shown.some((other) => other.name === name && other.folder !== folder)
+    const label = `${name}${namesake ? ` (${folder})` : ""} (${session.name})`
+    return { session, label: platform === "darwin" ? label : label.replaceAll("&", "&&") }
+  })
 }
 
 export function recentSessionsMenu(
@@ -50,8 +61,8 @@ export function recentSessionsMenu(
         submenu:
           recent.length === 0
             ? [{ label: "No Recent Sessions", enabled: false }]
-            : recent.map((session) => ({
-                label: recentLabel(platform, session),
+            : recentLabels(platform, recent).map(({ session, label }) => ({
+                label,
                 click: () => openRecent(session),
               })),
       },

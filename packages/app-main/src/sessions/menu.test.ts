@@ -150,6 +150,73 @@ describe("the Open Recent submenu", () => {
     expect(items.map((item) => item.label)).toEqual(["Build[U+200B] && ship (brave-badger)"])
   })
 
+  const titled = (name: string, folder: string, title = "Deploy") => ({
+    ...session(name, `/work/${folder}/runbook.mdx`),
+    title,
+  })
+
+  const labels = (platform: NodeJS.Platform, ...recent: SavedSessionSummary[]) =>
+    submenu(platform, { recent, openRecent: () => {} }).map((item) => item.label)
+
+  it("adds the folder's name to each of two entries with one name in different folders", () => {
+    expect(
+      labels(
+        "linux",
+        titled("brave-badger", "team-a"),
+        titled("calm-crane", "team-b"),
+        titled("keen-kiwi", "network", "Network"),
+      ),
+    ).toEqual([
+      "Deploy (team-a) (brave-badger)",
+      "Deploy (team-b) (calm-crane)",
+      "Network (keen-kiwi)",
+    ])
+  })
+
+  it("adds no folder's name to two sessions of one runbook", () => {
+    expect(
+      labels("linux", titled("brave-badger", "team-a"), titled("calm-crane", "team-a")),
+    ).toEqual(["Deploy (brave-badger)", "Deploy (calm-crane)"])
+  })
+
+  it("adds the folder's name to both sessions of one runbook when another folder has its name", () => {
+    expect(
+      labels(
+        "linux",
+        titled("brave-badger", "team-a"),
+        titled("calm-crane", "team-a"),
+        titled("keen-kiwi", "team-b"),
+      ),
+    ).toEqual([
+      "Deploy (team-a) (brave-badger)",
+      "Deploy (team-a) (calm-crane)",
+      "Deploy (team-b) (keen-kiwi)",
+    ])
+  })
+
+  it("adds no folder's name where the folders of two entries have one name", () => {
+    expect(
+      labels("linux", titled("brave-badger", "x/deploy"), titled("calm-crane", "y/deploy")),
+    ).toEqual(["Deploy (brave-badger)", "Deploy (calm-crane)"])
+  })
+
+  it("adds no folder's name to an entry named by its folder, and adds one to its namesake", () => {
+    expect(
+      labels(
+        "linux",
+        session("brave-badger", "/work/deploy/runbook.mdx"),
+        titled("calm-crane", "team", "deploy"),
+      ),
+    ).toEqual(["deploy (brave-badger)", "deploy (team) (calm-crane)"])
+  })
+
+  it("doubles an ampersand in the folder's name it adds", () => {
+    expect(labels("linux", titled("brave-badger", "r&d"), titled("calm-crane", "team-b"))).toEqual([
+      "Deploy (r&&d) (brave-badger)",
+      "Deploy (team-b) (calm-crane)",
+    ])
+  })
+
   it("opens the session of the item that was clicked", () => {
     const opened: string[] = []
     const first = session("brave-badger", "/work/deploy/runbook.mdx")
