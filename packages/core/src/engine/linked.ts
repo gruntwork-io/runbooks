@@ -91,7 +91,7 @@ export function waitingFor(waits: ReadonlyArray<Waiting>): Waiting {
 export interface LinkLookup {
   readonly field: (name: string) => Linked<Held<FieldValue>> | undefined
   readonly output: (block: BlockId, key: string) => OutputGiven
-  readonly sensitive?: (source: ReadSource) => boolean
+  readonly sensitive?: (source: LinkedSource) => boolean
   readonly render: (
     template: string,
     variables: Readonly<Record<string, unknown>>,
@@ -100,7 +100,7 @@ export interface LinkLookup {
   ) => ValueRender | undefined
 }
 
-export type ReadSource =
+export type LinkedSource =
   | { readonly _tag: "Field"; readonly name: string }
   | { readonly _tag: "Output"; readonly block: BlockId; readonly key: string }
 
