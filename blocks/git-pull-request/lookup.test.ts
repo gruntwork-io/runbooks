@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
 import { BlockId, defineTask, LookupFailed } from "@runbooks/blocks-core/contract"
 import {
+  FileNotFoundError,
   GitError,
   GitHubApiError,
   GitLabApiError,
@@ -273,11 +274,18 @@ const withLookups = <A>(
   const heldAt = (at: string) => world?.files?.[at.replace(inRepository, "")]
   const files = {
     ...base,
-    exists: (at: string) =>
-      world?.folderThere === undefined || !at.endsWith("/infra")
-        ? base.exists(at)
-        : Effect.succeed(world.folderThere),
     stat: (at: string) => {
+      if (world?.folderThere !== undefined && at.endsWith("/infra"))
+        return world.folderThere
+          ? Effect.succeed({
+              size: 0,
+              isFile: false,
+              isDirectory: true,
+              mtime: new Date(0),
+              mode: Option.none(),
+              identity: Option.none(),
+            })
+          : Effect.fail(new FileNotFoundError({ path: at }))
       const held = heldAt(at)
       return held === undefined
         ? base.stat(at)
