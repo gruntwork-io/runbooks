@@ -54,7 +54,12 @@ import {
   writtenOf,
 } from "@runbooks/core/document/valueTemplate"
 import { LIMITS } from "@runbooks/core/protocol"
-import { hasUpPart, isAbsoluteAnywhere } from "@runbooks/core/relative-path"
+import {
+  hasUpPart,
+  isAbsoluteAnywhere,
+  pathParts,
+  windowsNameProblem,
+} from "@runbooks/core/relative-path"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { MAX_PREVIEW_CHARS, previewShape, RenderedFile } from "./shape.ts"
@@ -73,6 +78,13 @@ export function filePathProblem(
   const git = gitFolderPart(written)
   if (git !== undefined)
     return `a path into no folder named ${shown(git)}, which git reads as a repository's own`
+  for (const part of pathParts(written)) {
+    const why = windowsNameProblem(part)
+    if (why === undefined) continue
+    const named = shown(part)
+    const safe = shown(written).includes(named) ? named : "<redacted>"
+    return `a path that Windows can write too: its part ${inlineCode(safe)} ${why}`
+  }
   const name = written.split("/").at(-1)
   if (name === "" || name === ".") return "a file's path, which ends in the file's name"
   return undefined
@@ -92,7 +104,7 @@ const OutputPath = Schema.String.check(
   }),
 ).annotate({
   description:
-    "The file's path, relative to the folder it is written in, such as `config.yaml` or `docs/account.hcl`: the name the block shows above the file and, with `generateFile`, where Generate writes it, making any folders it needs. It may read values and outputs, as `{{ .inputs.Dir }}/app.yaml` does, and no other part of a template. It must be relative, with `/` between its folders, no `..` part and no folder named `.git`, and end in a file's name: one that isn't is a configuration error, and one a value fills to leave its folder fails Generate.",
+    "The file's path, relative to the folder it is written in, such as `config.yaml` or `docs/account.hcl`: the name the block shows above the file and, with `generateFile`, where Generate writes it, making any folders it needs. It may read values and outputs, as `{{ .inputs.Dir }}/app.yaml` does, and no other part of a template. It must be relative, with `/` between its folders, no `..` part and no folder named `.git`, and end in a file's name. No part of it may be one that Windows reads as something else: one with a colon, one that ends in a dot or a space, or a device's name, such as `nul` or `con.txt`. A path that breaks one of these rules is a configuration error, and one a value fills to leave its folder fails Generate.",
   default: DEFAULT_FILE,
 })
 

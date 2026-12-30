@@ -6,6 +6,7 @@ import {
   type TaskEvent,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
+import { pathParts, windowsNameProblem } from "../../relative-path.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
 import { separatorOf } from "./folderInside.ts"
 import { gitFolderPartReal } from "../git/git-folder.ts"
@@ -22,6 +23,19 @@ export interface Naming {
 const failed = (message: string) => new TaskFailed({ message })
 
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
+
+const checkNames = (files: ReadonlyArray<string>, naming: Naming): Effect.Effect<void, TaskError> =>
+  Effect.gen(function* () {
+    for (const file of files) {
+      const problem = pathParts(file)
+        .map((part) => windowsNameProblem(part))
+        .find((found) => found !== undefined)
+      if (problem !== undefined)
+        return yield* failed(
+          `Runbooks wrote no file ${naming.renderer} rendered: a name in the path of the ${naming.noun} ${naming.shown(file)} ${problem}, so Windows reads it as something else.`,
+        )
+    }
+  })
 
 const checkPlace = (
   fs: FileSystemShape,
@@ -177,6 +191,7 @@ export const writeRendered = (
   Stream.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem
+      yield* checkNames(rendered.files, naming)
       const written: string[] = []
       const folders = new Map(
         rendered.files.flatMap((file) => foldersOf(file).map((folder) => [folder, file] as const)),

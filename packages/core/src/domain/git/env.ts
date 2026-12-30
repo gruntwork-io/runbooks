@@ -21,7 +21,7 @@ const SSH_OPTIONS = [
   "-o ServerAliveCountMax=2",
 ].join(" ")
 
-const programName = (program: string) =>
+export const programName = (program: string) =>
   (program.split(/[\\/]/).pop() ?? "").toLowerCase().replace(/\.exe$/, "")
 
 const commandProgram = (commandLine: string) => {

@@ -127,7 +127,11 @@ interface Computer {
 
 function computer(
   installed: Readonly<Record<string, Installed>>,
-  { delayMs = 0, bash = true }: { readonly delayMs?: number; readonly bash?: boolean } = {},
+  {
+    delayMs = 0,
+    bash = true,
+    reason,
+  }: { readonly delayMs?: number; readonly bash?: boolean; readonly reason?: string } = {},
 ): Computer {
   const spawns: Spawned[] = []
   let running = 0
@@ -143,6 +147,7 @@ function computer(
             cause: Object.assign(new Error("spawn bash ENOENT in /home/someone/secret"), {
               code: "ENOENT",
             }),
+            ...(reason === undefined ? {} : { reason }),
           }),
         )
       const [, script, , ...rest] = args
@@ -449,6 +454,21 @@ tools:
       },
     })
     expect(JSON.stringify(status)).not.toContain("secret")
+  })
+
+  it("fails when Runbooks won't start bash, with the reason", async () => {
+    const status = await withSession(
+      block('id="tools" title="Tools"', "tools:\n  - git"),
+      (s) => s.run("tools"),
+      computer(USUAL, { bash: false, reason: "the bash on PATH is WSL's" }),
+    )
+    expect(status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        message:
+          "Runbooks could not look for the tools on PATH: bash couldn't run: the bash on PATH is WSL's.",
+      },
+    })
   })
 })
 

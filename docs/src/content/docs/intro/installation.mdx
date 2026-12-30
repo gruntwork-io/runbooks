@@ -47,7 +47,7 @@ Download the latest version of Runbooks from the [GitHub releases page](https://
 
     Run the installer and follow its prompts. Then launch Runbooks from the Start menu or desktop shortcut.
 
-    Scripts need `bash`: install [Git for Windows](https://gitforwindows.org/) and choose "Use Git and optional Unix tools from the Command Prompt" when it asks about your PATH, which puts Git's `bash` on it. The default choice doesn't. The first `bash` on your PATH must be Git's or MSYS2's: the one Windows installs for WSL can't read the scripts Runbooks writes. Without `bash` you can still read a runbook, fill in its forms and follow it in [instruction mode](/intro/instruction-mode/).
+    Scripts need `bash`: install [Git for Windows](https://gitforwindows.org/) and choose "Use Git and optional Unix tools from the Command Prompt" when it asks about your PATH, which puts Git's `bash` on it. The default choice doesn't. The first `bash` on your PATH must be Git's or MSYS2's: Runbooks refuses WSL's (`bash.exe` in `System32`, or its alias in `WindowsApps`), which can't read the scripts it writes. When that one comes first, a script and a `<Prerequisites>` check fail, even if another `bash` comes later: put Git's or MSYS2's before it on your PATH, then restart Runbooks. Without `bash` you can still read a runbook, fill in its forms and follow it in [instruction mode](/intro/instruction-mode/).
   </TabItem>
 </Tabs>
 
