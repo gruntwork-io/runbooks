@@ -2821,6 +2821,7 @@ tests:
       const { code, stdout } = await runTest(["rb", "--output", "json"])
       const report = decodeReport(JSON.parse(stdout))
       expect(report.runbooks[0]!.warnings.map((warning) => warning.code)).toEqual(["unknownProp"])
+      expect(report.summary.warnings).toBe(1)
       expect(report.runbooks[0]!.errors).toEqual([])
       expect(report.runbooks[0]!.tests.map((test) => test.outcome)).toEqual(["passed"])
       expect(code).toBe(0)

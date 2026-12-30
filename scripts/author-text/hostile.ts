@@ -1,17 +1,21 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Result, Schema } from "effect"
 import {
   type AnyBlock,
   blocksOf,
   folderOf,
   isAlias,
+  isChooser,
   type Registry,
 } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
+import { SharedProps } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
+import { writtenProps } from "@runbooks/core/document/parse"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { TOY_FOLDERS_VARIABLE, TOYS_FOLDER } from "../../baseline/gate/toyBlock.ts"
 
 export const INVISIBLE = "\u202E\u200B\u200D\u2066\u{E0041}\uFEFF\uFE0E\u3164\uFE0F"
 
@@ -52,6 +56,20 @@ export function blocksIn(registry: Registry): ReadonlyArray<AnyBlock> {
   for (const [tag, entry] of Object.entries(registry))
     if (!isAlias(entry)) for (const block of blocksOf(registry, tag)) found.set(block.name, block)
   return [...found.values()]
+}
+
+function onlyToysIn(registry: Registry): ReadonlyArray<AnyBlock> | undefined {
+  const folders = process.env[TOY_FOLDERS_VARIABLE]
+  if (folders === undefined) return undefined
+  const toys = blocksIn(registry).filter(({ name }) =>
+    existsSync(path.join(TOYS_FOLDER, `${folderOf(name)}.patch`)),
+  )
+  const inTree = toys.map(({ name }) => folderOf(name)).sort()
+  if (toys.length === 0 || folders.split(",").sort().join() !== inTree.join())
+    throw new Error(
+      `${TOY_FOLDERS_VARIABLE} is ${JSON.stringify(folders)}, and the toys in the tree are ${JSON.stringify(inTree.join())}. Set it to all of those, or leave it unset for every block. \`just gate-toy-block-put <name>\` puts a toy into the tree.`,
+    )
+  return toys
 }
 
 const filesUnder = (folder: string) =>
@@ -139,12 +157,33 @@ function flowItems(
   return items
 }
 
+const fieldsOf = ({ props }: AnyBlock) =>
+  "fields" in props
+    ? (props.fields as Readonly<Record<string, Schema.Codec<unknown, unknown>>>)
+    : undefined
+
+type Takes = (name: string, value: unknown) => boolean
+
+function takenBy(registry: Registry, block: AnyBlock, tag: string): Takes {
+  const own = fieldsOf(block)
+  // Another prop may make a chooser pick another block, which takes other props.
+  if (own === undefined || isChooser(registry[tag]!)) return () => true
+  const fields = new Map(Object.entries({ ...SharedProps.fields, ...own }))
+  const taken = new Set(
+    writtenProps(registry, block).flatMap((prop) => (prop.kind === "id" ? [] : [prop.name])),
+  )
+  return (name, value) =>
+    (Object.hasOwn(own, name) || taken.has(name)) &&
+    Result.isSuccess(Schema.decodeUnknownResult(fields.get(name)!)(value))
+}
+
 function editsFor(
   source: string,
   block: AnyBlock,
   tag: string,
   start: number,
   end: number,
+  takes: Takes,
 ): ReadonlyArray<Edit> {
   const edits: Edit[] = []
   const opening = tagEnd(source, start)
@@ -170,18 +209,19 @@ function editsFor(
       edits.push({ from: at, to: at, text: `${label}${INVISIBLE}`, label })
     })
   }
-  const props = "fields" in block.props ? Object.keys(block.props.fields as object) : []
-  for (const name of new Set([...props, "title", "description"])) {
-    if (written.has(name)) continue
-    const label = `${block.name}.${name}`
+  const unwritten = (name: string, value: unknown, text: string) => {
     const at = start + 1 + tag.length
-    edits.push({ from: at, to: at, text: ` ${name}="${label}${INVISIBLE}"`, label })
-    edits.push({ from: at, to: at, text: ` ${name}={["${label}${INVISIBLE}"]}`, label })
+    if (!written.has(name) && takes(name, value))
+      edits.push({ from: at, to: at, text: ` ${name}=${text}`, label: `${block.name}.${name}` })
   }
-  if (block.class !== "display" && !written.has("env")) {
-    const label = `${block.name}.env`
-    const at = start + 1 + tag.length
-    edits.push({ from: at, to: at, text: ` env={{ GUARD: "${label}${INVISIBLE}" }}`, label })
+  for (const name of new Set([...Object.keys(fieldsOf(block) ?? {}), "title", "description"])) {
+    const text = `${block.name}.${name}${INVISIBLE}`
+    unwritten(name, text, `"${text}"`)
+    unwritten(name, [text], `{["${text}"]}`)
+  }
+  if (block.class !== "display") {
+    const text = `${block.name}.env${INVISIBLE}`
+    unwritten("env", { GUARD: text }, `{{ GUARD: "${text}" }}`)
   }
   let fenced = false
   let lineStart = start
@@ -228,17 +268,20 @@ const applied = (source: string, edits: ReadonlyArray<Edit>): string =>
 interface HostileDocuments {
   readonly documents: ReadonlyArray<HostileDocument>
   readonly unusable: ReadonlyArray<string>
+  readonly only: ReadonlyArray<string> | undefined
 }
 
 export async function hostileDocuments(registry: Registry): Promise<HostileDocuments> {
+  const toys = onlyToysIn(registry)
   const documents: HostileDocument[] = []
   const unusable: string[] = []
-  for (const block of blocksIn(registry)) {
+  for (const block of toys ?? blocksIn(registry)) {
     const testdata = testdataOf(block)
     if (!existsSync(testdata)) {
       unusable.push(`${block.name}: no testdata folder`)
       continue
     }
+    const named = FINDS_A_LOGIN[block.name]
     let best: HostileDocument | undefined
     for (const fixture of readdirSync(testdata).sort()) {
       const folder = path.join(testdata, fixture)
@@ -261,6 +304,7 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
         unusable.push(`${block.name} ${fixture}: doesn't parse (${base._tag})`)
         continue
       }
+      if (named !== undefined && fixture !== named) continue
       const codes = (result: Awaited<ReturnType<typeof load>>) =>
         [
           ...configErrors(result).map((error) => error.code),
@@ -278,6 +322,8 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
           ),
         ),
       ]
+      // A prop its block refuses can silence another block's error of the same code.
+      const sound = configErrors(base).length === 0
       const editsOf = (own: boolean) =>
         base.document.blocks.flatMap((node) =>
           node._tag === "Configured" && (node.block.name === block.name) === own
@@ -287,6 +333,7 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
                 node.tag,
                 offsetOf(source, node.span.start.line, node.span.start.column),
                 offsetOf(source, node.span.end.line, node.span.end.column),
+                sound ? takenBy(registry, node.block, node.tag) : () => true,
               ).map((edit) => ({ ...edit, own }))
             : [],
         )
@@ -299,13 +346,10 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
       while (kept.length > 0 && !(await holds(kept))) kept = kept.slice(0, -1)
       const labels = [...new Set(kept.map((edit) => edit.label))]
       const ownLabels = new Set(kept.filter((edit) => edit.own).map((edit) => edit.label)).size
-      const named = FINDS_A_LOGIN[block.name]
       if (
-        named === undefined
-          ? best === undefined ||
-            ownLabels > best.ownLabels ||
-            (ownLabels === best.ownLabels && labels.length > best.labels.length)
-          : fixture === named
+        best === undefined ||
+        ownLabels > best.ownLabels ||
+        (ownLabels === best.ownLabels && labels.length > best.labels.length)
       )
         best = {
           block,
@@ -321,5 +365,5 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
     if (best === undefined) unusable.push(`${block.name}: no fixture opens`)
     else documents.push(best)
   }
-  return { documents, unusable }
+  return { documents, unusable, only: toys?.map(({ name }) => name) }
 }

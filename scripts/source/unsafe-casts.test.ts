@@ -18,7 +18,9 @@ interface Override {
   readonly excludeFiles?: ReadonlyArray<string>
   readonly rules?: Readonly<Record<string, unknown>>
 }
-const { overrides } = JSON.parse(read(".oxlintrc.json")) as {
+const { options, plugins, overrides } = JSON.parse(read(".oxlintrc.json")) as {
+  readonly options: unknown
+  readonly plugins: unknown
   readonly overrides: ReadonlyArray<Override>
 }
 const nameOf = (rule: string) => rule.split("/").at(-1)
@@ -26,10 +28,10 @@ const setting = overrides.filter(({ rules = {} }) =>
   Object.keys(rules).some((rule) => RULES.some((each) => nameOf(each) === nameOf(rule))),
 )
 
-const leftOut = (file: string) =>
-  (setting[0]?.excludeFiles ?? []).some((glob) => new Bun.Glob(glob).match(file))
+const excluded = setting[0]?.excludeFiles ?? []
+const leftOut = (file: string) => excluded.some((glob) => new Bun.Glob(glob).match(file))
 
-const found = (): ReadonlyArray<string> => {
+const found = (files: ReadonlyArray<string>): ReadonlyArray<string> => {
   const dir = mkdtempSync(path.join(tmpdir(), "runbooks-unsafe-"))
   try {
     const config = path.join(dir, "oxlintrc.json")
@@ -42,11 +44,11 @@ const found = (): ReadonlyArray<string> => {
         rules: all("error"),
       }),
     )
-    const oxlint = path.join(REPO, "node_modules/.bin/oxlint")
-    const run = Bun.spawnSync([oxlint, "-c", config, "-f", "json", "packages", "blocks"], {
-      cwd: REPO,
-    })
-    const { diagnostics } = JSON.parse(run.stdout.toString()) as {
+    const { stdout } = Bun.spawnSync(
+      [path.join(REPO, "node_modules/.bin/oxlint"), "-c", config, "-f", "json", ...files],
+      { cwd: REPO },
+    )
+    const { diagnostics } = JSON.parse(stdout.toString()) as {
       diagnostics: ReadonlyArray<{ readonly code: string; readonly filename: string }>
     }
     return diagnostics
@@ -60,23 +62,36 @@ const found = (): ReadonlyArray<string> => {
 
 describe("the casts and the any that the checker can't follow", () => {
   const listed = shrinkOnly(read("scripts/source/unsafe-casts.txt").trimEnd().split("\n"), 97)
-  const files = [...new Bun.Glob("{packages,blocks}/**/*.{ts,tsx}").scanSync({ cwd: REPO })]
+  const listedFiles = [...new Set(listed.map((line) => line.split(" ")[0] ?? ""))]
+  const programGlob = new Bun.Glob("{packages,blocks}/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}")
+  const files = [...programGlob.scanSync({ cwd: REPO, dot: true })]
 
   it("are the ones listed, and none more", () => {
-    expect(found()).toEqual([...listed])
+    expect(found(listedFiles)).toEqual([...listed])
   }, 120_000)
 
   it("are let off only in the files listed, and refused in every other program", () => {
+    expect({ options, plugins }).toMatchObject({
+      options: { typeAware: true },
+      plugins: expect.arrayContaining(["typescript"]),
+    })
     expect(setting.map(({ rules }) => rules)).toEqual([all("error"), all("off")])
-    expect(setting.map((each) => each.files)).toEqual([
-      ["packages/**", "blocks/**"],
-      [...new Set(listed.map((line) => line.split(" ")[0] ?? ""))],
-    ])
+    expect(setting.map((each) => each.files)).toEqual([["packages/**", "blocks/**"], listedFiles])
+    expect(excluded.filter((glob) => !/^(?:\*\*|packages|blocks)\//.test(glob))).toEqual([])
+    const nestedConfigs = new Bun.Glob("{packages,blocks}/**/{.oxlintrc,oxlint.config}.*")
+    expect([...nestedConfigs.scanSync({ cwd: REPO, dot: true })]).toEqual([])
     const programs = files.filter(
       (file) => productionOf(file) !== undefined && !CHECKED_TEST_SUPPORT.has(file),
     )
     expect(programs.length).toBeGreaterThan(400)
     expect(programs.filter(leftOut)).toEqual([])
+    const lint = Bun.spawnSync([process.execPath, "run", "lint", "--debug=files"], { cwd: REPO })
+    expect(lint.exitCode).toBe(0)
+    const linted = new Set(lint.stdout.toString().split("\n"))
+    expect(
+      programs.filter((file) => !linted.has(file)),
+      "Lint reads none of these (ignorePatterns in .oxlintrc.json), so it would let an unsafe cast in one by",
+    ).toEqual([])
   })
 
   it("are let through by no comment, which the list wouldn't show", () => {

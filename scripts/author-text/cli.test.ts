@@ -77,9 +77,10 @@ const FOLDERS = [
 ]
 
 const said: Record<string, string> = {}
+const ended: Record<string, object> = {}
 
-const runbooks = (...args: ReadonlyArray<string>): string => {
-  const ran = spawnSync(process.execPath, [MAIN, ...args, ...FOLDERS], {
+const runbooks = (command: "validate" | "test", ...flags: ReadonlyArray<string>) => {
+  const ran = spawnSync(process.execPath, [MAIN, command, ...flags, ...FOLDERS], {
     cwd: home,
     env: {
       PATH: process.env["PATH"] ?? "",
@@ -91,22 +92,37 @@ const runbooks = (...args: ReadonlyArray<string>): string => {
     },
     encoding: "utf8",
     timeout: 120_000,
+    killSignal: "SIGKILL",
   })
-  return `${ran.stdout}\n${ran.stderr}`
+  said[command] = `${ran.stdout}\n${ran.stderr}`
+  ended[command] = {
+    status: ran.status,
+    error: ran.error?.message,
+    totals: ran.stdout.trimEnd().split("\n").at(-1),
+  }
 }
 
+const lastLines = (command: string) => said[command]?.trimEnd().split("\n").slice(-20).join("\n")
+
 beforeAll(() => {
-  said["validate"] = runbooks("validate")
-  said["test"] = runbooks("test", "--verbose")
-}, 240_000)
+  runbooks("validate")
+  runbooks("test", "--verbose")
+}, 250_000)
 
 describe("the CLI, given runbooks whose texts hold characters a reader doesn't see", () => {
   it("is given only characters the core treats as ones a reader doesn't see", () => {
     expect(Array.from(INVISIBLE).filter((each) => !INVISIBLE_CHARACTER.test(each))).toEqual([])
   })
 
-  for (const command of ["validate", "test"] as const)
+  for (const [command, totals] of [
+    ["validate", `${FOLDERS.length} checked: `],
+    ["test", "failed, 0 skipped"],
+  ] as const)
     it(`writes each as its code point in what runbooks ${command} says`, () => {
+      expect(
+        ended[command],
+        `runbooks ${command} did not end as it should. Its last lines:\n${lastLines(command)}`,
+      ).toEqual({ status: 1, error: undefined, totals: expect.stringContaining(totals) })
       const found = new RegExp(INVISIBLE_CHARACTER.source, "gu")
       expect(
         [...(said[command] ?? "").matchAll(found)].map(([each]) => each.codePointAt(0)),

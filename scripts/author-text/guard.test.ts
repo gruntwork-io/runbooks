@@ -37,7 +37,7 @@ import {
 } from "./hostileProvider.ts"
 import { startPageClock } from "./pageClock.ts"
 
-const { documents, unusable } = await hostileDocuments(registry)
+const { documents, unusable, only } = await hostileDocuments(registry)
 
 const uninstall = installDom()
 const clock = startPageClock()
@@ -870,19 +870,18 @@ const LIST_HAS_TO_DRAW: Array<(typeof PROVIDER_LABELS)[number]> = [
 ]
 
 describe("a runbook that hides characters in every text a block takes", () => {
-  it("has a document to open for each block in the registry, each fixture of which parses", () => {
+  it("has a document to open for each block it is to draw, each fixture of which parses", () => {
     expect(unusable).toEqual([])
     expect(documents.map(({ block }) => block.name).sort()).toEqual(
-      blocksIn(registry)
-        .map(({ name }) => name)
-        .sort(),
+      [...(only ?? blocksIn(registry).map(({ name }) => name))].sort(),
     )
     for (const { block, labels } of documents)
       expect({ block: block.name, hostile: labels.length > 0 }).toEqual({
         block: block.name,
         hostile: true,
       })
-    const named = [...Object.keys(HAS_TO_DRAW), ...Object.keys(LOGIN_HAS_TO_DRAW)]
+    const named =
+      only === undefined ? [...Object.keys(HAS_TO_DRAW), ...Object.keys(LOGIN_HAS_TO_DRAW)] : []
     expect(named.filter((name) => !documents.some(({ block }) => block.name === name))).toEqual([])
   })
 
@@ -953,7 +952,7 @@ ${JSON.stringify({ variables })}
     120_000,
   )
 
-  it("opened a list of each sign-in block that suggests", () => {
+  it.skipIf(only !== undefined)("opened a list of each sign-in block that suggests", () => {
     expect(suggesting.map(({ name }) => name)).toEqual(
       expect.arrayContaining(["AwsAuth", "AzureAuth", "GoogleAuth"]),
     )
@@ -961,7 +960,7 @@ ${JSON.stringify({ variables })}
 })
 
 describe("a sign-in block whose provider's text hides characters", () => {
-  it("has a sign-in block to open", () => {
+  it.skipIf(only !== undefined)("has a sign-in block to open", () => {
     expect(signIns.map(({ block }) => block.name)).toEqual(
       expect.arrayContaining(["AwsAuth", "AzureAuth", "GoogleAuth"]),
     )
@@ -993,14 +992,18 @@ describe("a sign-in block whose provider's text hides characters", () => {
 })
 
 describe("a sign-in block whose provider names what a login lacks in long words that hide characters", () => {
-  it("draws no scope or role with a character a reader doesn't see as it is, and cuts each", async () => {
-    const [document] = signIns
-    if (document === undefined) throw new Error("No sign-in block opens.")
-    const { raw, shown } = await drawnInBothModes({ ...document, files: document.plain }, "unmet")
-    expect(raw).toEqual([])
-    expect(UNMET_LABELS.filter((label) => shown.includes(label))).toEqual([...UNMET_LABELS])
-    expect(shown).not.toContain("n".repeat(MAX_UNMET_NAME))
-  }, 60_000)
+  it.skipIf(only !== undefined)(
+    "draws no scope or role with a character a reader doesn't see as it is, and cuts each",
+    async () => {
+      const [document] = signIns
+      if (document === undefined) throw new Error("No sign-in block opens.")
+      const { raw, shown } = await drawnInBothModes({ ...document, files: document.plain }, "unmet")
+      expect(raw).toEqual([])
+      expect(UNMET_LABELS.filter((label) => shown.includes(label))).toEqual([...UNMET_LABELS])
+      expect(shown).not.toContain("n".repeat(MAX_UNMET_NAME))
+    },
+    60_000,
+  )
 })
 
 describe("a sign-in block whose provider needs a tool that hides characters", () => {

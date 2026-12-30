@@ -25,7 +25,9 @@ const decodeBlockId = Schema.decodeUnknownOption(BlockId)
 
 export const TOYS_FOLDER = path.join(import.meta.dir, "toys")
 
-/** The unit tests that run with the toys in: each that a toy can change, and so all of scripts/ but what LEFT_OUT names. Not the feature list's: a toy has no row. */
+export const TOY_FOLDERS_VARIABLE = "RUNBOOKS_TOY_FOLDERS"
+
+/** The unit tests a toy can change, run with the toys in: all of scripts/ but LEFT_OUT. TOY_FOLDERS_VARIABLE has author-text's guard and cli open only the toys' fixtures, since the Unit Tests jobs open every block's. Not the feature list's: a toy has no row. */
 export const UNIT_TESTS = [
   "blocks/index.test.ts",
   "blocks/views.test.ts",
@@ -307,7 +309,8 @@ async function step(
   env: Readonly<Record<string, string>> = {},
 ): Promise<boolean> {
   if (signal.aborted) return false
-  console.log(`== ${name}: ${command.join(" ")}`)
+  const given = Object.entries(env).map(([variable, value]) => `${variable}=${value}`)
+  console.log(`== ${name}: ${[...given, ...command].join(" ")}`)
   const ran = Bun.spawn([...command], {
     cwd: ROOT,
     env: { ...process.env, ...env },
@@ -748,13 +751,18 @@ async function run(window: boolean): Promise<number> {
       step("covered", [bun, import.meta.path, "covered"], signal),
     )
     if (!isCovered) return
-    const check = (name: string, command: ReadonlyArray<string>) =>
-      ran(name, "check", () => step(name, command, signal))
+    const check = (
+      name: string,
+      command: ReadonlyArray<string>,
+      env?: Readonly<Record<string, string>>,
+    ) => ran(name, "check", () => step(name, command, signal, env))
     await check("typecheck", [bun, "check"])
     await check("lint", [bun, "run", "lint"])
     await check("format", [bun, "run", "fmt:check"])
     await check("knip", [bun, "run", "knip"])
-    await check("unit tests", [bun, ...UNIT_TEST_ARGS])
+    await check("unit tests", [bun, ...UNIT_TEST_ARGS], {
+      [TOY_FOLDERS_VARIABLE]: folders.map((folder) => path.basename(folder)).join(","),
+    })
     await ran(
       "runbooks test",
       "check",
