@@ -3466,6 +3466,58 @@ describe("where a step's Changed files link opens", () => {
     await lands(inRepository("infra2"))
   })
 
+  const GONE = "That repository is no longer there."
+  const unlisted = async () => {
+    const all = await openOn([INFRA, INFRA_2], `${INFRA_2.folder}/main.tf`)
+    all.given.repositories = [INFRA]
+    stepRan(all.live)
+    await settle()
+    return all
+  }
+
+  it("says a repository is gone, and opens it once it is listed again", async () => {
+    const { given, live } = await unlisted()
+    await follow()
+    await waitFor(() => screen.getByText(GONE, { selector: "p" }))
+    await waitFor(() =>
+      expect(screen.getAllByRole("status").map((each) => each.textContent)).toContain(GONE),
+    )
+    expect(place()).toBe("")
+    await userEvent.click(screen.getByRole("heading", { name: "Files" }))
+    screen.getByText(GONE, { selector: "p" })
+    await userEvent.click(screen.getByRole("button", { name: "Repository" }))
+    expect(screen.queryByText(GONE)).toBeNull()
+    expect(place()).toBe(inRepository("infra"))
+    await follow()
+    await waitFor(() => screen.getByText(GONE, { selector: "p" }))
+    given.repositories = [INFRA, INFRA_2]
+    ranApp(live)
+    await lands(inRepository("infra2"))
+    expect(screen.queryByText(GONE)).toBeNull()
+  })
+
+  it("shows the generated files when they are asked for over a repository that is gone", async () => {
+    await unlisted()
+    await follow()
+    await waitFor(() => screen.getByText(GONE, { selector: "p" }))
+    const tabs = within(screen.getByRole("group", { name: "Generated files" }))
+    await userEvent.click(tabs.getByRole("button", { name: "Generated files" }))
+    expect(screen.queryByText(GONE)).toBeNull()
+    expect(place()).toBe("generated")
+  })
+
+  it("waits for a repository that left the list and is back in the answer to the click", async () => {
+    const { given } = await unlisted()
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    expect(screen.queryByText(GONE)).toBeNull()
+    expect(place()).toBe(inRepository("infra"))
+    await next.answer([INFRA, INFRA_2])
+    await lands(inRepository("infra2"))
+    expect(screen.queryByText(GONE)).toBeNull()
+  })
+
   it("opens a repository inside another at the next click, once the list has it", async () => {
     const { given } = await openOn([INFRA], `${INNER.folder}/main.tf`)
     const next = held()

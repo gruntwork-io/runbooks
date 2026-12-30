@@ -23,6 +23,7 @@ import {
   type ReviewedFile,
   type SessionId,
 } from "@runbooks/core/protocol"
+import { Announced } from "../announced.tsx"
 import { ContentsPanel } from "../contents/contentsPanel.tsx"
 import { type PanelStands, PanelStandsContext } from "../contents/open.ts"
 import { usePanelFocus } from "../contents/panelFocus.ts"
@@ -359,6 +360,7 @@ type Context = "repository" | "generated"
 type Place =
   | { readonly _tag: "Repository"; readonly block: Repository["block"] }
   | { readonly _tag: "Generated" }
+  | { readonly _tag: "Gone" }
 
 interface Asked {
   readonly request: Reveal
@@ -372,6 +374,7 @@ function placeOf(
   path: string | undefined,
   repositories: RepositoriesRead,
   read: GeneratedRead,
+  had: ReadonlyArray<string>,
 ): Place | undefined {
   if (path === undefined) return undefined
   const places: ReadonlyArray<{ readonly folder: string; readonly place: Place }> = [
@@ -384,6 +387,9 @@ function placeOf(
     ...(read._tag === "Read"
       ? [{ folder: read.generated.folder, place: { _tag: "Generated" } as const }]
       : []),
+    ...(repositories._tag === "Read"
+      ? had.map((folder) => ({ folder, place: { _tag: "Gone" } as const }))
+      : []),
   ]
   let deepest: (typeof places)[number] | undefined
   for (const one of places) {
@@ -395,6 +401,26 @@ function placeOf(
 
 const waitingFolder = (pending: ReadonlyArray<PendingGroup>, block: BlockId) =>
   pending.find((group) => group.block === block)?.next.folder
+
+function useFoldersHad(repositories: RepositoriesRead): ReadonlyArray<string> {
+  const [had, setHad] = useState<ReadonlyArray<string>>([])
+  const listed =
+    repositories._tag === "Read" ? repositories.repositories.map(({ folder }) => folder) : []
+  if (!listed.every((folder) => had.includes(folder)))
+    setHad(Array.from(new Set([...had, ...listed])))
+  return had
+}
+
+const GONE = "That repository is no longer there."
+
+function GoneNote() {
+  return (
+    <>
+      <p className="files-note">{GONE}</p>
+      <Announced>{GONE}</Announced>
+    </>
+  )
+}
 
 export function FilesPanel({
   engine,
@@ -455,19 +481,24 @@ export function FilesPanel({
     ...(read._tag === "Read" ? [read.generated.folder] : []),
   ]
   const answered = read._tag !== "Reading" && repositories._tag !== "Reading"
+  const had = useFoldersHad(repositories)
+  const folder = request && waitingFolder(pending, request.block)
+  const path = folder ?? request?.file
+  const place = placeOf(path, repositories, read, had)
+  const readSince =
+    request !== undefined && asked?.request === request && repositories !== asked.before
+  const gone = readSince && answered && request.tab === "changed" && place?._tag === "Gone"
   if (request !== undefined && request !== asked?.request) {
     setAsked({ request, before: repositories })
     setTab(tabOf(request))
-  } else if (request !== undefined && asked?.found === undefined && answered) {
-    const folder = waitingFolder(pending, request.block)
-    const path = folder ?? request.file
-    const place = placeOf(path, repositories, read)
-    if (path === undefined || place !== undefined || repositories !== asked?.before) {
-      setAsked({ request, before: repositories, found: { place } })
+  } else if (request !== undefined && asked?.found === undefined && answered && !gone) {
+    const at = place?._tag === "Gone" ? undefined : place
+    if (path === undefined || at !== undefined || readSince) {
+      setAsked({ request, before: repositories, found: { place: at } })
       const toGenerated =
-        place === undefined
+        at === undefined
           ? (folder !== undefined || repository === undefined) && holdsFiles(read)
-          : place._tag === "Generated"
+          : at._tag === "Generated"
       setChosen(toGenerated ? "generated" : "repository")
       setTab(tabOf(request))
     }
@@ -485,11 +516,11 @@ export function FilesPanel({
   }, [request, found, onChoose, reveals])
   const context: Context = chosen ?? "repository"
   const inRepositoryView =
-    context === "repository" && repositories._tag === "Read" && repository !== undefined
+    !gone && context === "repository" && repositories._tag === "Read" && repository !== undefined
   const onPending = tab === "pending" && repositories._tag !== "Reading"
   const listed =
     read._tag === "Read" && read.generated.files.length > 0 ? read.generated : undefined
-  const drawsList = !inRepositoryView && !onPending && listed !== undefined
+  const drawsList = !inRepositoryView && !onPending && !gone && listed !== undefined
   const [lastMounted, setLastMounted] = useState<GeneratedFiles | undefined>(undefined)
   const switchedAway =
     onPending || (inRepositoryView && (holdsFiles(read) || chosen === "repository"))
@@ -500,7 +531,15 @@ export function FilesPanel({
       <aside
         className="files-panel"
         aria-label="Files"
-        onClickCapture={reveals.drop}
+        // A real click can redraw between capture and bubble, and unmount the button pressed.
+        onClickCapture={gone ? undefined : reveals.drop}
+        onClick={
+          gone
+            ? ({ target }) => {
+                if (target instanceof Element && target.closest("button")) reveals.drop()
+              }
+            : undefined
+        }
         onChangeCapture={reveals.drop}
       >
         <header className="files-panel-header">
@@ -527,18 +566,18 @@ export function FilesPanel({
             </button>
           ) : null}
         </header>
-        {repository !== undefined && (holdsFiles(read) || context === "generated") ? (
+        {repository !== undefined && (holdsFiles(read) || context === "generated" || gone) ? (
           <div className="files-contexts" role="group" aria-label="Files to show">
             <button
               type="button"
-              aria-pressed={context === "repository"}
+              aria-pressed={context === "repository" && !gone}
               onClick={() => setChosen("repository")}
             >
               Repository
             </button>
             <button
               type="button"
-              aria-pressed={context === "generated"}
+              aria-pressed={context === "generated" && !gone}
               aria-description={changed ? SOME_UNREVIEWED : undefined}
               onClick={() => setChosen("generated")}
             >
@@ -570,8 +609,11 @@ export function FilesPanel({
               <div className="files-tabs" role="group" aria-label="Generated files">
                 <button
                   type="button"
-                  aria-pressed={tab !== "pending"}
-                  onClick={() => setTab("all")}
+                  aria-pressed={tab !== "pending" && !gone}
+                  onClick={() => {
+                    setTab("all")
+                    if (gone) setChosen("generated")
+                  }}
                 >
                   Generated files
                 </button>
@@ -584,7 +626,13 @@ export function FilesPanel({
                 </button>
               </div>
             )}
-            {onPending ? <PendingTab roots={roots} /> : <FilesNote read={read} />}
+            {onPending ? (
+              <PendingTab roots={roots} />
+            ) : gone ? (
+              <GoneNote />
+            ) : (
+              <FilesNote read={read} />
+            )}
           </>
         )}
         {mounted === undefined ? null : (
