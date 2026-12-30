@@ -22,7 +22,7 @@ const { FollowingContext, OpeningContext } = await import("./following.ts")
 const { makeOpening, SETTLED } = await import("./opening.ts")
 const { RunbookFileNotice } = await import("./fileNotice.tsx")
 const { Runbook } = await import("./runbook.tsx")
-const { onJumped, onSaid, tellJumped, tellWaiting } = await import("./jumps.ts")
+const { onJumped, onSaid, tellFound, tellJumped, tellWaiting } = await import("./jumps.ts")
 const { find, findInPage } = await import("./find/commands.ts")
 const { landOnTrust } = await import("./step.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
@@ -1301,6 +1301,61 @@ describe("loaded again before the column has resized", () => {
   it("measures again once the person has moved", () => {
     open({ place })
     wheel()
+    scroll(under(800))
+    expect(leave()?.at).toEqual(titled("Notes"))
+  })
+})
+
+describe("a page left after a jump", () => {
+  const stepJumpedTo = () => {
+    const change = open()
+    scroll(under(800))
+    act(() => tellJumped(globalThis.document.getElementById("runbook-block-second")!))
+    return change
+  }
+
+  it("keeps the step jumped to, though an earlier mark is at the line", () => {
+    stepJumpedTo()
+    scroll(under(800))
+    expect(leave()?.at).toEqual(step("second"))
+  })
+
+  it.each<[string, () => void]>([
+    ["the wheel", wheel],
+    ["a press on the scroller", () => pointer(pane)],
+    ["a key that scrolls", () => press({ key: "PageUp" })],
+    ["Find going to a match", () => tellFound(undefined)],
+    ["a Find command", () => find("next")],
+  ])("measures the page after %s", (_, move) => {
+    stepJumpedTo()
+    move()
+    expect(leave()?.at).toEqual(titled("Notes"))
+  })
+
+  it("keeps the step through a key that doesn't scroll", () => {
+    stepJumpedTo()
+    press({ key: "Enter" })
+    expect(leave()?.at).toEqual(step("second"))
+  })
+
+  it("measures the page once the step jumped to is hidden", () => {
+    stepJumpedTo()
+    globalThis.document.getElementById("runbook-block-second")!.hidden = true
+    expect(leave()?.at).toEqual(titled("Notes"))
+  })
+
+  it("drops the step once the chapter changes, though its own shows again", () => {
+    const change = stepJumpedTo()
+    const asks = (block: string) =>
+      change({
+        blocks: new Map([
+          [block, viewOf(block, { approval: { block, approval: block, action: "run" } })],
+        ]),
+      })
+    asks("third")
+    expect(chapter()).toBe("Part 2")
+    asks("first")
+    expect(chapter()).toBe("Part 1")
     scroll(under(800))
     expect(leave()?.at).toEqual(titled("Notes"))
   })

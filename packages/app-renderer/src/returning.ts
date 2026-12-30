@@ -1,7 +1,7 @@
 import { type RefObject, useContext, useEffect, useLayoutEffect, useRef } from "react"
 import { type DocumentView, framedBlocksIn, stepsAmong } from "@runbooks/core/protocol"
 import { elementOf, frameId } from "./blockLink.tsx"
-import { FIELDS } from "./files/userScrolls.ts"
+import { FIELDS, scrollsByKey } from "./files/userScrolls.ts"
 import { onFindCommand } from "./find/commands.ts"
 import { isDrawn } from "./find/matches.ts"
 import {
@@ -12,7 +12,7 @@ import {
   useTrust,
 } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
-import { onJumped, onWaiting, tellJumped, tellSaid } from "./jumps.ts"
+import { onFound, onJumped, onWaiting, tellJumped, tellSaid } from "./jumps.ts"
 import { type KeptHeight, keepHeight } from "./keptHeight.ts"
 import { lendFocus } from "./lendFocus.ts"
 import { movesOn, type Opening } from "./opening.ts"
@@ -122,6 +122,11 @@ function measured({ article, scroller, section, landmarks }: Shown): At {
     (element) => section === null || follows(section, element),
   )
   return last?.at ?? (section === null ? TOP : PAGE_START)
+}
+
+function standing({ landmarks }: Shown, jumped: Element | undefined): At | undefined {
+  const found = landmarks.find((each) => each.element === jumped)
+  return found && isDrawn(found.element) ? found.at : undefined
 }
 
 function matches(one: At, other: Landmark["at"], paged: boolean): boolean {
@@ -236,6 +241,41 @@ function openOnStep(
   })
 }
 
+function useJumped(article: RefObject<HTMLElement | null>): RefObject<Element | undefined> {
+  const jumped = useRef<Element>(undefined)
+  useEffect(() => {
+    if (jumped.current?.closest("[hidden]")) jumped.current = undefined
+    const box = article.current
+    const scroller = box === null ? null : scrollParent(box)
+    if (scroller === null) return
+    const drop = () => {
+      jumped.current = undefined
+    }
+    const pressed = (event: KeyboardEvent) => {
+      if (scrollsByKey(event)) drop()
+    }
+    window.addEventListener("keydown", pressed, true)
+    scroller.addEventListener("wheel", drop, { capture: true, passive: true })
+    scroller.addEventListener("pointerdown", drop, true)
+    const unfollow = onJumped((landed) => {
+      jumped.current = landed
+    })
+    const unwait = onWaiting(drop)
+    const unfind = onFindCommand(drop)
+    const unfound = onFound(drop)
+    return () => {
+      window.removeEventListener("keydown", pressed, true)
+      scroller.removeEventListener("wheel", drop, true)
+      scroller.removeEventListener("pointerdown", drop, true)
+      unfollow()
+      unwait()
+      unfind()
+      unfound()
+    }
+  })
+  return jumped
+}
+
 export function useReturning({
   session,
   document,
@@ -260,6 +300,7 @@ export function useReturning({
   const rested = useRef<Pick<Place, "page" | "at">>(undefined)
   const remembered = useRef<Remembered>(undefined)
   const keptAtNotice = useRef<number>(undefined)
+  const jumped = useJumped(article)
   const hold = useRef<Hold>(undefined)
   // The step whose link led to the trust notice.
   const stepLeft = useRef<{ readonly at: Landmark["at"]; readonly chapter: number }>(undefined)
@@ -465,7 +506,9 @@ export function useReturning({
       if (now === undefined) return
       const covered = scroller.clientHeight === 0
       const last = rested.current?.page === current ? rested.current.at : undefined
-      const at = covered ? (last ?? (now.section === null ? TOP : PAGE_START)) : measured(now)
+      const at =
+        standing(now, jumped.current) ??
+        (covered ? (last ?? (now.section === null ? TOP : PAGE_START)) : measured(now))
       return { session, page: current, at }
     }
     const leaving = () => {
