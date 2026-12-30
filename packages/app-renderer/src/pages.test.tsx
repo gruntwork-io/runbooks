@@ -376,10 +376,17 @@ describe("a runbook's pages", () => {
     const user = userEvent.setup()
     page()
     await user.click(screen.getByRole("button", { name: /^Next part/ }))
-    expect(secondClickArrives()).toBe(true)
     await user.click(pageLink(new RegExp(link)))
     expect(position()).toBe(to)
     expect(secondClickArrives()).toBe(false)
+  })
+
+  it("stays on the part a press of the foot's Next shows, through a second click on it", async () => {
+    const user = userEvent.setup()
+    page()
+    await user.click(pageLink(/Next/))
+    expect(secondClickArrives(pageLink(/Next/))).toBe(false)
+    expect(position()).toBe("Part 2 of 3 · Part 2")
   })
 
   it("moves with the links, the bar's buttons and Contents, and puts focus on the page shown, or at the start of the first", async () => {

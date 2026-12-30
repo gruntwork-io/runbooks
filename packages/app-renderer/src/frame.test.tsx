@@ -6295,8 +6295,9 @@ describe("a double click on what a step offers", () => {
         </ViewsContext>
       </FollowingContext>,
     )
-    await userEvent.click(screen.getByRole("button", { name }))
-    const arrives = secondClickArrives()
+    const pressed = screen.getByRole("button", { name })
+    await userEvent.click(pressed)
+    const arrives = secondClickArrives(pressed.isConnected ? pressed : undefined)
     cleanup()
     return arrives
   }
