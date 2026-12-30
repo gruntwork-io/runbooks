@@ -10,7 +10,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import { createPortal } from "react-dom"
 import {
   type EngineClient,
   markedOneLine,
@@ -286,12 +285,13 @@ export function SessionMenu({
     })
     setOpen(false)
   }
-  const chooseOffered = (copyIt: () => void) => {
+  const chooseOffered = (copyIt: (path: string) => void) => {
+    if (offered === undefined) return
     setOffered(undefined)
     // A held Enter would press what gets the focus.
     ignoreHeldKey()
     focusUnder()
-    copyIt()
+    copyIt(offered.path)
   }
   // Also with no `refocus`: Tab goes on from there, and a click moves the focus afterwards.
   const closeOffered = () => {
@@ -435,21 +435,14 @@ export function SessionMenu({
           )}
         </PopoverContent>
       </Popover>
-      {offered === undefined
-        ? null
-        : // Outside the header, whose container queries can frame what is fixed and hide it.
-          createPortal(
-            <div className="session-path-menu" {...FIND_IGNORE}>
-              <PathMenu
-                place={offered}
-                openers={openersUnder}
-                onAsWritten={() => chooseOffered(() => copy(offered.path, PATH_COPIED_FOR_MS))}
-                onForShell={() => chooseOffered(() => copyPath(offered.path))}
-                onClose={closeOffered}
-              />
-            </div>,
-            globalThis.document.body,
-          )}
+      <PathMenu
+        place={offered}
+        box={{ className: "session-path-menu", ...FIND_IGNORE }}
+        openers={openersUnder}
+        onAsWritten={() => chooseOffered((written) => copy(written, PATH_COPIED_FOR_MS))}
+        onForShell={() => chooseOffered(copyPath)}
+        onClose={closeOffered}
+      />
       <StatusRegion said={said} />
     </>
   )

@@ -839,18 +839,14 @@ describe("both forms of a path, from the session menu", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Menu" }))
   })
 
-  it("closes on a click elsewhere, leaving the focus where the click put it", async () => {
+  it("only closes on a press beside it, giving the focus to the session's button", async () => {
     const user = userEvent.setup()
     const written = installClipboard()
     await barOf(renaming())
-    const elsewhere = document.body.appendChild(document.createElement("input"))
-    for (const target of [elsewhere, document.body]) {
-      await offer(user)
-      await user.click(target)
-      gone()
-      expect(document.activeElement).toBe(target)
-    }
-    elsewhere.remove()
+    await offer(user)
+    await user.click(document.querySelector('[data-slot="press-cover"]')!)
+    gone()
+    expect(document.activeElement).toBe(sessionButton())
     expect(written).toEqual([])
   })
 
