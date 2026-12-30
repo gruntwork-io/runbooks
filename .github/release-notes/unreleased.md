@@ -361,7 +361,6 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - A run pressed after a value changed two blocks up, through a block with fields of its own, is refused, so nothing runs with a value you didn't see.
 - The agent access line says **Asked to fill in** and **Asked to confirm** for what an agent asked, not **Filled in** and **Confirmed**. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
 - A screen reader no longer hears "No changes" for a plan in which units were left out, failed or stopped early.
-- A very large plan folder no longer counts a unit twice among the units it leaves out.
 - GitClone's browser keeps the ref you picked when you pick a repository again after its URL was refused, and takes no default branch of the repository before.
 - In GitClone's browser, a branch or tag you pick from a search, or type as the **Ref**, is no longer replaced by the repository's default branch.
 - **Git Push** pushes to the branch it showed when you pressed it. If an AI agent changes the block's form at the same moment, the push goes with your values or is refused. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitpullrequest/#after-a-run)
