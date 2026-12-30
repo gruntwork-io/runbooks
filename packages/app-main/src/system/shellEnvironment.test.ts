@@ -436,13 +436,14 @@ describe("appendPathEntries", () => {
 })
 
 describe("the live PATH", () => {
-  it("gives runs no PATH until a read adds to it, then the PATH with the new folders on the end", async () => {
+  it("gives runs no PATH until a read changes it, then, after a desktop start, the login shell's folders first", async () => {
     const logged: string[] = []
     const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", SHELL: "/bin/zsh" }
     let login = "/usr/bin:/bin"
     const live = makeLivePath({
       platform: "darwin",
       env,
+      launched: { ...env },
       log: (line) => logged.push(line),
       read: () => Promise.resolve({ shell: "/bin/zsh", path: login }),
     })
@@ -452,12 +453,80 @@ describe("the live PATH", () => {
     login = "/opt/homebrew/bin:/usr/bin:/bin"
     live.refresh()
     await until(() => env.PATH !== "/usr/bin:/bin")
-    expect(env.PATH).toBe("/usr/bin:/bin:/opt/homebrew/bin")
+    expect(env.PATH).toBe("/opt/homebrew/bin:/usr/bin:/bin")
     expect(await Effect.runPromise(live.runEnvironment)).toEqual({
-      PATH: "/usr/bin:/bin:/opt/homebrew/bin",
+      PATH: "/opt/homebrew/bin:/usr/bin:/bin",
     })
-    expect(logged).toEqual(["shell-env: Added to PATH from /bin/zsh: /opt/homebrew/bin"])
+    expect(logged).toEqual([
+      "shell-env: PATH changed by a read from /bin/zsh: /opt/homebrew/bin:/usr/bin:/bin",
+    ])
   })
+
+  async function pathsAfterReads(
+    launched: NodeJS.ProcessEnv,
+    env: NodeJS.ProcessEnv,
+    logins: readonly string[],
+  ) {
+    let login = ""
+    const live = makeLivePath({
+      platform: "linux",
+      env,
+      launched,
+      log: () => {},
+      read: () => Promise.resolve({ shell: "/bin/zsh", path: login }),
+    })
+    const paths: Array<string | undefined> = []
+    for (const next of logins) {
+      login = next
+      await Effect.runPromise(live.freshPath)
+      paths.push((await Effect.runPromise(live.runEnvironment)).PATH)
+    }
+    return paths
+  }
+
+  it("after a terminal start, keeps the terminal's folders in their places and adds new ones at the end", async () => {
+    const env = { PATH: "/project/bin:/old:/usr/bin", TERM: "xterm-256color" }
+    expect(await pathsAfterReads({ ...env }, env, ["/new:/old:/usr/bin"])).toEqual([
+      "/project/bin:/old:/usr/bin:/new",
+    ])
+  })
+
+  it("after a desktop start, puts the login shell's order first, though no folder is new", async () => {
+    const env = { PATH: "/old:/new:/usr/bin" }
+    expect(await pathsAfterReads({ ...env }, env, ["/new:/old:/usr/bin"])).toEqual([
+      "/new:/old:/usr/bin",
+    ])
+  })
+
+  it("after a desktop start, keeps at the end the folders it started with that a read lacks, and drops those only an earlier read gave", async () => {
+    const env = { PATH: "/app:/usr/bin" }
+    const logins = ["/one:/usr/bin", "/two:/usr/bin", "/three:/usr/bin"]
+    expect(await pathsAfterReads({ ...env }, env, logins)).toEqual([
+      "/one:/usr/bin:/app",
+      "/two:/usr/bin:/app",
+      "/three:/usr/bin:/app",
+    ])
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "after a desktop start, reads from the environment the app was given, so a shell that keeps a version already on PATH gives the new one",
+    async () => {
+      const chosen = nodePath.join(tmpDir, "chosen-version")
+      const [old, next] = ["1", "2"].map((version) => nodePath.join(tmpDir, "versions", version))
+      const shell = fakeShell([
+        `case ":$PATH:" in *':${nodePath.join(tmpDir, "versions")}/'*) ;; *) PATH="$(cat '${chosen}'):$PATH" ;; esac`,
+        "export PATH TERM=xterm-256color",
+      ])
+      const launched = { PATH: "/usr/bin:/bin", SHELL: shell }
+      const env: NodeJS.ProcessEnv = { ...launched }
+      fs.writeFileSync(chosen, `${old}\n`)
+      populateShellEnv({ platform: "linux", env, log: () => {} })
+      const live = makeLivePath({ platform: "linux", env, launched, log: () => {} })
+      fs.writeFileSync(chosen, `${next}\n`)
+      expect(await Effect.runPromise(live.freshPath)).toEqual(Option.none())
+      expect(env.PATH).toBe(`${next}:/usr/bin:/bin:${old}`)
+    },
+  )
 
   function heldReads() {
     const reads: Array<{ finish: (path: string) => void; fail: (why: string) => void }> = []
@@ -492,6 +561,7 @@ describe("the live PATH", () => {
     const live = makeLivePath({
       platform: "linux",
       env: { PATH: "/usr/bin", SHELL: "/bin/zsh" },
+      launched: {},
       log: () => {},
       read: held.read,
     })
@@ -514,7 +584,13 @@ describe("the live PATH", () => {
   it("has a check wait for a read that starts after it asks: the one queued after the read running, or else one it starts", async () => {
     const held = heldReads()
     const env: NodeJS.ProcessEnv = { PATH: "/usr/bin", SHELL: "/bin/zsh" }
-    const live = makeLivePath({ platform: "linux", env, log: () => {}, read: held.read })
+    const live = makeLivePath({
+      platform: "linux",
+      env,
+      launched: { ...env },
+      log: () => {},
+      read: held.read,
+    })
     live.refresh()
     const queued = check(live)
     live.refresh()
@@ -525,7 +601,7 @@ describe("the live PATH", () => {
     held.nth(1).finish("/usr/bin:/opt/two")
     await until(() => queued.done)
     expect(queued.answer).toEqual(Option.none())
-    expect(env.PATH).toBe("/usr/bin:/opt/one:/opt/two")
+    expect(env.PATH).toBe("/usr/bin:/opt/two")
     expect(held.reads).toHaveLength(2)
 
     const started = check(live)
@@ -534,7 +610,7 @@ describe("the live PATH", () => {
     expect(started.done).toBe(false)
     held.nth(2).finish("/usr/bin:/opt/three")
     await until(() => started.done)
-    expect(env.PATH).toBe("/usr/bin:/opt/one:/opt/two:/opt/three")
+    expect(env.PATH).toBe("/usr/bin:/opt/three")
   })
 
   it("keeps PATH as it was when a read fails, and says why in main's log and to each check that waited for it", async () => {
@@ -544,6 +620,7 @@ describe("the live PATH", () => {
     const live = makeLivePath({
       platform: "linux",
       env,
+      launched: { ...env },
       log: (line) => logged.push(line),
       read: held.read,
     })
@@ -552,7 +629,7 @@ describe("the live PATH", () => {
     await until(() => env.PATH !== "/usr/bin")
     live.refresh()
     const checks = [check(live), check(live)]
-    held.nth(1).finish("/usr/bin")
+    held.nth(1).finish("/usr/bin:/opt/homebrew/bin")
     await until(() => held.reads.length === 3)
     held.nth(2).fail("/bin/zsh printed no PATH.")
     await until(() => checks.every(({ done }) => done))
@@ -565,7 +642,7 @@ describe("the live PATH", () => {
       PATH: "/usr/bin:/opt/homebrew/bin",
     })
     expect(logged).toEqual([
-      "shell-env: Added to PATH from /bin/zsh: /opt/homebrew/bin",
+      "shell-env: PATH changed by a read from /bin/zsh: /usr/bin:/opt/homebrew/bin",
       "shell-env: PATH was not read again: /bin/zsh printed no PATH.",
     ])
   })
@@ -575,6 +652,7 @@ describe("the live PATH", () => {
     const live = makeLivePath({
       platform: "linux",
       env: { PATH: "/usr/bin", SHELL: "/bin/zsh" },
+      launched: {},
       log: () => {},
       read: () => {
         reads++
@@ -603,7 +681,13 @@ describe("the live PATH", () => {
   it("says the reads fail once for each failure: from a read that fails until one ends well, whoever asked", async () => {
     const held = heldReads()
     const env: NodeJS.ProcessEnv = { PATH: "/usr/bin", SHELL: "/bin/zsh" }
-    const live = makeLivePath({ platform: "linux", env, log: () => {}, read: held.read })
+    const live = makeLivePath({
+      platform: "linux",
+      env,
+      launched: { ...env },
+      log: () => {},
+      read: held.read,
+    })
     const reads = following(live)
     await until(() => reads.said.length === 1)
     const noPath =
@@ -659,6 +743,7 @@ describe("the live PATH", () => {
     const windows = makeLivePath({
       platform: "win32",
       env: {},
+      launched: {},
       log: () => {},
       read: () => {
         reads++
@@ -682,7 +767,9 @@ describe.skipIf(process.platform === "win32")(
       const shell = fakeShell(stuck())
       const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", SHELL: shell }
       const notRead = await stoppedAtItsLimit(() =>
-        Effect.runPromise(makeLivePath({ platform: "linux", env, log: () => {} }).freshPath),
+        Effect.runPromise(
+          makeLivePath({ platform: "linux", env, launched: env, log: () => {} }).freshPath,
+        ),
       )
       expect(Option.map(notRead, ({ message }) => message)).toEqual(
         Option.some(

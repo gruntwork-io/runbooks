@@ -45,7 +45,18 @@ On macOS and Linux, however you started it, Runbooks reads `PATH` again from you
 - each time its window comes to the front;
 - before each [Prerequisites](/authoring/blocks/prerequisites/) check, **Check again** too, which waits for the read.
 
-It adds the folders your login shell's `PATH` has and Runbooks' doesn't to the end of the `PATH` every script starts with. It removes and reorders none, and changes no other variable. So a tool you install in a terminal, even into a folder your profile only now puts on `PATH`, is found once you come back to Runbooks. An AWS, Google Cloud or Azure sign-in block finds it too on **Check again**, which opens the block's credential provider again with `PATH` as it is then. A block that is signed in keeps the provider it has.
+The read starts your login shell with the environment Runbooks was started with, as a restart would. How it joins the result into the `PATH` every script starts with depends on how you started Runbooks:
+
+| Started from | `PATH` after a read |
+|--------------|---------------------|
+| Finder, the Dock or a desktop entry | Your login shell's folders, in its order, then any it lacks that were on the `PATH` scripts got when Runbooks started |
+| A terminal, with the `runbooks` command too | The folders already there, in their order, then those your login shell's `PATH` has and they don't |
+
+So a tool you install in a terminal, even into a folder your profile only now puts on `PATH`, is found once you come back to Runbooks. An AWS, Google Cloud or Azure sign-in block finds it too on **Check again**, which opens the block's credential provider again with `PATH` as it is then. A block that is signed in keeps the provider it has. After a start from the desktop, a new version of a tool that your login shell now finds is the one later steps run, even while the old one is still installed. After a start from a terminal, that terminal's folders stay first, so a project's own version still wins. To pick up a changed default version there, quit Runbooks and open it again from a new terminal, unless the version's folder keeps its name.
+
+After a start from the desktop, a script that changes your shell profile, or a tool's default version, changes which tools later steps run, from the next read on, in every open session, and which `git`, `gh` and `glab` Runbooks itself runs.
+
+A read changes only `PATH`. Another variable your version manager sets, such as `JAVA_HOME`, stays as Runbooks started with it. A block whose `env` or `envFrom` sets `PATH` keeps that `PATH`.
 
 One read runs at a time. A read asked for while one runs, by the window or by a check, starts when that one ends, and a check waits for it, so it sees what changed before you clicked. A login shell that doesn't finish within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. A read that is stopped or fails leaves `PATH` as it was. A Prerequisites check that waited for it says so under its block's description and in its log, and looks on the `PATH` from before; the app's log says why too.
 
