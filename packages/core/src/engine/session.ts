@@ -676,6 +676,20 @@ const readBlocks = Effect.fnUntraced(function* (
   }
 })
 
+function lookupSignInRefusal(block: BlockId, { credential }: TaskFailed): LookupRefused {
+  return credential?.kind === "timedOut"
+    ? new LookupRefused({
+        block,
+        reason: "tookTooLong",
+        message: "The credential provider did not answer.",
+      })
+    : new LookupRefused({
+        block,
+        reason: "notSignedIn",
+        message: `${credential?.block ?? "The sign-in"} can't give its git credential now. Sign in there, then try again.`,
+      })
+}
+
 const namedAs = (reference: Reference): string =>
   reference._tag === "Input"
     ? reference.path.join(".")
@@ -3700,12 +3714,7 @@ const openSession = Effect.fnUntraced(function* (
         const { runner } = trust
         const answer = Effect.gen(function* () {
           const gitCredential = yield* gitCredentialFor(slot).pipe(
-            Effect.mapError((failed) =>
-              refuse(
-                "notSignedIn",
-                `${failed.credential?.block ?? "The sign-in"} can't give its git credential now. Sign in there, then try again.`,
-              ),
-            ),
+            Effect.mapError((failed) => lookupSignInRefusal(block, failed)),
           )
           return yield* runner
             .lookup(

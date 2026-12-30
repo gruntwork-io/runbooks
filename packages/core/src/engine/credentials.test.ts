@@ -9642,7 +9642,8 @@ describe("a provider whose env stops answering", () => {
       expect(holding.pollUnsafe()).toBeUndefined()
       expect(yield* Fiber.join(waiting)).toMatchObject({
         _tag: "LookupRefused",
-        reason: "notSignedIn",
+        reason: "tookTooLong",
+        message: "The credential provider did not answer.",
       })
       yield* Fiber.interrupt(holding)
       answers = true
