@@ -25,8 +25,8 @@ const LINE = 20
 const TO_LINE = 45
 const HEADER = 40
 
-/** What a page laid out by hand has above the step, above the row in it, and below it. */
-const laid = { before: 600, list: 100, after: 2000 }
+/** What a page laid out by hand has above its body, then above the step, above the row in it, and below it. */
+const laid = { message: 0, before: 600, list: 100, after: 2000 }
 let place = 0
 let writes = 0
 let pane = document.createElement("main")
@@ -52,7 +52,7 @@ const isLine = (element: Element) =>
   element.querySelector(':scope > [data-testid="block-status"]') !== null
 const isFolded = () => step().dataset["folded"] === "true"
 const tallStep = () => (isFolded() ? HEADER : HEADER + laid.list + TO_LINE + LINE)
-const content = () => laid.before + tallStep() + laid.after
+const content = () => laid.message + laid.before + tallStep() + laid.after
 const cut = (to: number) => Math.max(0, Math.min(to, content() - VIEW))
 
 const prototype = window.Element.prototype
@@ -64,7 +64,7 @@ const own = {
 
 beforeEach(() => {
   jest.useFakeTimers()
-  Object.assign(laid, { before: 600, list: 100, after: 2000 })
+  Object.assign(laid, { message: 0, before: 600, list: 100, after: 2000 })
   place = 0
   writes = 0
   checks = false
@@ -88,7 +88,9 @@ beforeEach(() => {
   prototype.getBoundingClientRect = function (this: Element) {
     if (this.closest("[hidden]") !== null) return DOMRect.fromRect()
     if (this === pane) return DOMRect.fromRect({ y: TOP, height: VIEW })
-    const from = TOP + laid.before - pane.scrollTop
+    const body = TOP + laid.message - pane.scrollTop
+    if (this.matches('[data-testid="runbook-body"]')) return DOMRect.fromRect({ y: body })
+    const from = body + laid.before
     if (this === step()) return DOMRect.fromRect({ y: from, height: tallStep() })
     const row = from + HEADER + laid.list
     if (this.matches("#runbook-block-aws *")) return DOMRect.fromRect({ y: row + 100, height: ROW })
@@ -209,6 +211,11 @@ const click = (name: string) =>
     fireEvent.click(pressed)
   })
 const anchored = () => pane.style.overflowAnchor !== "none"
+/** An embedded page takes the focus with no focusin here, which jsdom's focus() would raise. */
+const goTo = (element: Element | null) => {
+  Object.defineProperty(document, "activeElement", { configurable: true, get: () => element })
+  fireEvent.blur(window)
+}
 
 describe("the row of buttons after a press in its step", () => {
   it("stays at its height as what is above it in the step grows and shrinks, until the result stands", async () => {
@@ -351,6 +358,73 @@ describe("what the app never scrolls for", () => {
     expect(anchored()).toBe(false)
     await act(async () => void does())
     await nothingMoved(show)
+  })
+
+  it("a run during which the person scrolls just as the page grows", async () => {
+    const show = await opened()
+    await click("Run")
+    await show(RUNNING)
+    writes = 0
+    place = 400
+    await resized({ list: 130 })
+    expect([place, writes]).toEqual([400, 0])
+    await nothingMoved(show)
+  })
+})
+
+describe("an embedded page", () => {
+  it("ends the hold as it takes the focus, which another app doesn't", async () => {
+    const show = await opened()
+    await click("Run")
+    await show(RUNNING)
+    await act(async () => goTo(button("Run")))
+    await resized({ list: 188 })
+    expect(heightOf(rowIn())).toBe(300)
+    await act(async () => goTo(pane.appendChild(document.createElement("webview"))))
+    writes = 0
+    await resized({ list: 250 })
+    expect([writes, anchored()]).toEqual([0, true])
+    Reflect.deleteProperty(document, "activeElement")
+  })
+})
+
+describe("a run with the page at its very top", () => {
+  const running = async (before: number, height: number, message = 0) => {
+    Object.assign(laid, { before, message })
+    const show = await opened(IDLE, height)
+    await click("Run")
+    await show(RUNNING)
+    return show
+  }
+  const placed = () => [pane.scrollTop, heightOf(rowIn())]
+
+  it("leaves a message that comes above the runbook in view, and holds the row where that put it", async () => {
+    await running(100, 240)
+    await resized({ message: 60 })
+    expect(placed()).toEqual([0, 300])
+    await resized({ list: 140 })
+    expect(placed()).toEqual([40, 300])
+  })
+
+  it("scrolls for that message where the page is scrolled", async () => {
+    await running(200, 240)
+    expect(placed()).toEqual([100, 240])
+    await resized({ message: 60 })
+    expect(placed()).toEqual([160, 240])
+  })
+
+  it("scrolls for what grows in the runbook above the step", async () => {
+    await running(100, 240)
+    await resized({ before: 150 })
+    expect(placed()).toEqual([50, 240])
+  })
+
+  it("scrolls nothing as that message goes, and holds the row where that put it", async () => {
+    await running(100, 300, 60)
+    await resized({ message: 0 })
+    expect(placed()).toEqual([0, 240])
+    await resized({ list: 140 })
+    expect(placed()).toEqual([40, 240])
   })
 })
 

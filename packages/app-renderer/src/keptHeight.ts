@@ -35,6 +35,7 @@ export function keepHeight(
   element: HTMLElement,
   height: number,
   limitMillis: number | null = LIMIT_MILLIS,
+  atTop?: Element | null,
 ): KeptHeight {
   holds.get(scroller)?.stop()
   let holding = true
@@ -42,8 +43,13 @@ export function keepHeight(
   let wanted = height
   let left = scroller.scrollTop
   const keeps = () => holding && held.isConnected && isDrawn(held)
+  const placeOf = () => (atTop ? heightIn(scroller, atTop) + scroller.scrollTop : 0)
+  let placed = placeOf()
   const correct = () => {
     if (scroller.clientHeight === 0 || !keeps()) return
+    const place = placeOf()
+    if (scroller.scrollTop === 0) wanted += place - placed
+    placed = place
     scroller.scrollTop += heightIn(scroller, held) - wanted
     left = scroller.scrollTop
   }

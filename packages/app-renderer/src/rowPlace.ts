@@ -82,15 +82,20 @@ export function followRowPlace(page: Document): () => void {
     const scroller = scrollParent(step)
     if (row === null || scroller === null || !isDrawn(row)) return
     if (roomAbove(scroller, row) < 0 || pastEnd(scroller, row) > 0) return
-    const kept = keepHeight(scroller, row, heightIn(scroller, row), null)
+    const body = scroller.querySelector(".runbook-body")
+    const scrolled = () => {
+      if (held?.kept.scrolledAway() === true) letGo()
+    }
+    // Before keepHeight's own observer, which would put a scroll of the same frame back.
+    const sizes = new ResizeObserver(scrolled)
+    for (const each of [scroller, ...scroller.children]) sizes.observe(each)
+    const kept = keepHeight(scroller, row, heightIn(scroller, row), null, body)
     const changes = new MutationObserver(changed)
     changes.observe(step, { childList: true, subtree: true, attributeFilter: ["data-look"] })
-    const scrolled = () => {
-      if (kept.scrolledAway()) letGo()
-    }
     scroller.addEventListener("scroll", scrolled, { passive: true })
     const stop = () => {
       scroller.removeEventListener("scroll", scrolled)
+      sizes.disconnect()
       changes.disconnect()
       kept.stop()
     }
@@ -104,6 +109,10 @@ export function followRowPlace(page: Document): () => void {
   const focused = ({ target }: Event) => {
     if (target instanceof Node && held?.step.contains(target) === false) letGo()
   }
+  const blurred = () => {
+    if (page.activeElement?.matches("webview") === true) letGo()
+  }
+  page.defaultView?.addEventListener("blur", blurred)
   // Not on the window: the second press of a double click is held back there, and ends nothing.
   page.addEventListener("mousedown", letGo, true)
   page.addEventListener("keydown", keyed, true)
@@ -115,5 +124,6 @@ export function followRowPlace(page: Document): () => void {
     page.removeEventListener("keydown", keyed, true)
     page.removeEventListener("click", pressed, true)
     page.removeEventListener("focusin", focused, true)
+    page.defaultView?.removeEventListener("blur", blurred)
   }
 }
