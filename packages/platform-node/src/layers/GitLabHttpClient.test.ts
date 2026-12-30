@@ -645,6 +645,15 @@ describe("GitLabHttpClient.createPullRequest", () => {
     ])
   })
 
+  it("gives GitLab's words for a 409 that isn't a duplicate", async () => {
+    mockFetch(() => json({ message: "409 Conflict: Resource lock" }, 409))
+
+    const failure = await Effect.runPromise(Effect.flip(createMR("glpat-abc")))
+
+    expect(failure.status).toBe(409)
+    expect(failure.message).toContain("Resource lock")
+  })
+
   it("URL-encodes the nested project path, maps iid (not id), and sends labels as a comma string", async () => {
     let requestedUrl: string | null = null
     let sentBody: Record<string, unknown> | null = null

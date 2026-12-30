@@ -6,6 +6,7 @@ import {
   redactSourceCredentials,
   resolveRef,
 } from "./remote-source.ts"
+import { UNENCODED_PASSWORD } from "./domain/git/remote-url.ts"
 import { GitError } from "./errors/index.ts"
 import type { OutputLine } from "./services/ProcessSpawner.ts"
 import { FileSystem } from "./services/FileSystem.ts"
@@ -153,12 +154,9 @@ describe("redactSourceCredentials", () => {
   })
 
   it.each([
-    [`https://CORP\\me:${PASSWORD}@host/o/r.git`, "https://CORP\\me:[REDACTED]@host/o/r.git"],
-    [
-      `git::https://CORP\\me:${PASSWORD}@host/o/r.git//x`,
-      "git::https://CORP\\me:[REDACTED]@host/o/r.git//x",
-    ],
-    [`https://CORP\\me:p@${PASSWORD}@host/o/r.git`, "https://CORP\\me:[REDACTED]@host/o/r.git"],
+    [`https://CORP\\me:${PASSWORD}@host/o/r.git`, "https://host/o/r.git"],
+    [`git::https://CORP\\me:${PASSWORD}@host/o/r.git//x`, "git::https://host/o/r.git//x"],
+    [`https://CORP\\me:p@${PASSWORD}@host/o/r.git`, "https://host/o/r.git"],
     [`git::ssh://CORP\\me:${PASSWORD}@host/o/r.git`, "git::ssh://CORP\\me@host/o/r.git"],
     [`CORP\\me:${PASSWORD}@host/o/r.git`, "host/o/r.git"],
   ])("takes the password out of a Windows domain login: %s", (input, expected) => {
@@ -217,6 +215,14 @@ describe("redactSourceCredentials", () => {
   })
 
   it.each([
+    [`https://us/${PASSWORD}:pw@host/r`, "https://host/r"],
+    [`git::https://u:12/${PASSWORD}@host/r.git//x`, "git::https://host/r.git//x"],
+    [`https://u:p@ss/${PASSWORD}@host/r`, "https://host/r"],
+  ])("shows nothing before the last @ of %s", (input, shown) => {
+    expect(redactSourceCredentials(input)).toBe(shown)
+  })
+
+  it.each([
     "token",
     "access_token",
     "private_token",
@@ -247,6 +253,47 @@ describe("redactSourceCredentials", () => {
 })
 
 describe("parseRemoteSource", () => {
+  it.each([
+    `https://us/${PASSWORD}:pw@github.com/o/r`,
+    `https://u:12/${PASSWORD}@github.com/o/r.git`,
+    `https://u:p@${PASSWORD}@github.com/o/r`,
+    `git::https://u:pa/${PASSWORD}@host/o/r.git//x`,
+  ])("says to percent-encode the password of %s, and shows none of it", (input) => {
+    const failure = Effect.runSync(Effect.flip(parseRemoteSource(input)))
+    expect(failure.message).toBe(UNENCODED_PASSWORD)
+    expect(failure.url).not.toContain(PASSWORD)
+  })
+
+  it.each([
+    "https://github.com/o/r//runbooks/foo@1/x?ref=main",
+    "git::https://github.com/o/r//runbooks/foo@1/x?ref=main",
+    "https://gitlab.com/g/s/r//runbooks/foo@1/x?ref=main",
+  ])("opens %s, whose folder holds an @", (input) => {
+    expect(parse(input).path).toBe("runbooks/foo@1/x")
+    expect(redactSourceCredentials(input)).toBe(input)
+  })
+
+  it.each([
+    `https://u:pa/${PASSWORD}@host//x`,
+    `https://u:pa/${PASSWORD}@host/o/r//x`,
+    `https://u:p@${PASSWORD}@host/o/r//x@1`,
+    `https://u:pa//${PASSWORD}@host/o/r`,
+    `https://u:p/a//${PASSWORD}@host/o/r`,
+  ])("still refuses %s, and shows none of its password", (input) => {
+    const failure = Effect.runSync(Effect.flip(parseRemoteSource(input)))
+    expect(failure.message).toBe(UNENCODED_PASSWORD)
+    expect(failure.url).not.toContain(PASSWORD)
+  })
+
+  it.each([
+    ["https://github.com/o/r/tree/pkg@1.0.0/runbook", "pkg@1.0.0/runbook"],
+    ["https://github.com/o/r/blob/pkg@1.0.0/runbook.mdx", "pkg@1.0.0/runbook.mdx"],
+    ["https://gitlab.com/g/s/r/-/tree/pkg@1.0.0/runbook", "pkg@1.0.0/runbook"],
+    ["github.com/o/r/tree/pkg@1.0.0", "pkg@1.0.0"],
+  ])("opens %s, whose tag holds an @", (input, refAndPath) => {
+    expect(parse(input).refAndPath).toBe(refAndPath)
+  })
+
   describe("GitHub browser URLs", () => {
     it("tree URL: ref and path stay joined until resolveRef", () => {
       expect(parse("https://github.com/owner/repo/tree/main/path/to/dir")).toEqual({

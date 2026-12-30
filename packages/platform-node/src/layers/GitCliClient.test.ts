@@ -3239,7 +3239,7 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
   const spawnedBefore = (subcommand: string) =>
     spawns[spawns.findIndex((s) => s.args.includes(subcommand)) - 1]?.args
-  const ownRepositoryQuestion = ["rev-parse", "--resolve-git-dir", ".git"]
+  const ownRepositoryQuestion = ["rev-parse", "--resolve-git-dir", ".git", "--show-cdup"]
 
   it("clones with the token without writing it into the checkout's origin URL", async () => {
     const dest = path.join(root, "clone-full")

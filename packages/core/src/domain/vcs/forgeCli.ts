@@ -27,7 +27,7 @@ export const GH_ENV_OVERRIDES: CliEnvOverrides = {
 
 /** Every glab spawn runs with these, NO_PROMPT unset and never set: glab deprecates it, and warns on stdout ahead of what is parsed. */
 export const GLAB_ENV_OVERRIDES: CliEnvOverrides = {
-  unset: [...GITLAB_TOKEN_ENV_VARS, "NO_PROMPT"],
+  unset: [...GITLAB_TOKEN_ENV_VARS, "GIT_DIR", "GIT_WORK_TREE", "NO_PROMPT"],
   set: {
     GLAB_CHECK_UPDATE: "false",
     GLAB_SEND_TELEMETRY: "false",
@@ -36,12 +36,18 @@ export const GLAB_ENV_OVERRIDES: CliEnvOverrides = {
   },
 }
 
-const outputOf = (command: string, overrides: CliEnvOverrides, args: string[], timeoutMs: number) =>
+const outputOf = (
+  command: string,
+  overrides: CliEnvOverrides,
+  args: string[],
+  timeoutMs: number,
+  cwd?: string,
+) =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
     const environment = yield* Environment
     const childEnv = buildCliEnv(yield* environment.getAll(), overrides)
-    const proc = yield* spawner.spawn(command, args, { env: childEnv })
+    const proc = yield* spawner.spawn(command, args, { cwd, env: childEnv })
     return yield* collectOutput(proc, timeoutMs)
   }).pipe(Effect.scoped)
 
@@ -62,4 +68,4 @@ export const withGlab = <A, E, R>(
 ): Effect.Effect<A, E, R> => glabRuns.withPermits(1)(Effect.suspend(() => use({} as GlabPermit)))
 
 export const runGlab = (_: GlabPermit, args: string[], timeoutMs: number) =>
-  outputOf("glab", GLAB_ENV_OVERRIDES, args, timeoutMs)
+  outputOf("glab", GLAB_ENV_OVERRIDES, args, timeoutMs, "/")

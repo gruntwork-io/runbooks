@@ -107,6 +107,15 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
   ["git@bücher.example:o/r.git", { host: "bücher.example" }],
   ["https://me:p%40ss@github.com/o/r.git", { host: "github.com" }],
   ["HTTPS://github.com/o/r.git", { scheme: "https", host: "github.com" }],
+  ["https://host/@user/repo", { path: "/@user/repo" }],
+  ["https://github.com/o/r/tree/pkg@1.0.0/runbook", { host: "github.com" }],
+  ["https://github.com/o/r/blob/pkg@1.0.0/runbook.mdx", { host: "github.com" }],
+  ["https://gitlab.com/g/s/r/-/tree/pkg@1.0.0", { host: "gitlab.com" }],
+  ["https://github.com/o/r.git?ref=pkg@1.0.0", { path: "/o/r.git" }],
+  ["ssh://git@host/o/pkg@1.0.0", { path: "/o/pkg@1.0.0" }],
+  ["git@host:o/pkg@1.0.0", { path: "o/pkg@1.0.0" }],
+  ["https://github.com/o/r//a/b@1/x?ref=main", { path: "/o/r//a/b@1/x" }],
+  ["https://gitlab.com/g/s/r//a/b@1", { path: "/g/s/r//a/b@1" }],
 ]
 
 const REJECTS: Array<[string, string]> = [
@@ -144,6 +153,10 @@ const REJECTS: Array<[string, string]> = [
   ["[fe80::1%eth0]:g/p.git", "IPv6 zone id"],
   ["ssh://git@[fe80::1%25eth0]/g/p.git", "IPv6 zone id"],
   ["git@host:", "no path"],
+  ["https://us/er:pw@host/r", "a web address with an @ after text in its path"],
+  ["https://u:12/ss@host/r", "a web address with an @ after text in its path"],
+  ["https://u:p@ss@host/r", "a web address with two @ before its path"],
+  ["http://u:pa/ss@host/r", "a web address with an @ after text in its path"],
   [" git@host:o/r", "leading whitespace"],
   ["https://git\nhub.com/o/r", "newline"],
   ["https://github.com\\@evil.example/o/r", "backslash"],
@@ -203,6 +216,13 @@ describe("parseGitRemoteUrl", () => {
 })
 
 describe("gitRemoteWebHost", () => {
+  it.each(["https://us/er:pw@host/r", "https://u:p@ss@host/r"])(
+    "reads no host out of %s",
+    (address) => {
+      expect(gitRemoteWebHost(address)).toBeUndefined()
+    },
+  )
+
   it.each([
     ["https://github.com/o/r.git", "github.com"],
     ["https://gitlab.example.com:8443/g/p.git", "gitlab.example.com:8443"],

@@ -284,10 +284,20 @@ const checkRepository = (cwd: string, env: GitEnvironment) =>
         GIT_READ_DEADLINE_MS,
       )
     const command = "git rev-parse --resolve-git-dir .git"
-    const { exitCode, stderr } = yield* ask(["rev-parse", "--resolve-git-dir", ".git"], command)
-    if (exitCode === 0) return
+    const { exitCode, stdout, stderr } = yield* ask(
+      ["rev-parse", "--resolve-git-dir", ".git", "--show-cdup"],
+      command,
+    )
+    if (exitCode === 0) {
+      if (stdout.split("\n").slice(1).join("") === "") return
+      return yield* stopped(
+        command,
+        `The git config of ${namedWord(cwd, NAMED_PATH_CHARS)} keeps its files in another folder (core.worktree). A commit there would take that folder's files, so Runbooks runs no git there. Run git config --unset core.worktree in ${namedWord(cwd, NAMED_PATH_CHARS)}, or open the folder it names if that has a .git of its own.`,
+      )
+    }
     const gitWorks =
       exitCode === 128 &&
+      stdout === "" &&
       (yield* checkGitVersion(env).pipe(
         Effect.as(true),
         Effect.orElseSucceed(() => false),
@@ -746,6 +756,16 @@ function diffStats(deps: Deps, repoPath: string, paths?: ReadonlyArray<string>) 
     }
 
     return { head, env, stats, addedPaths }
+  })
+}
+
+function listTracked(deps: Deps, repoPath: string, folders: ReadonlyArray<string>) {
+  return Effect.gen(function* () {
+    const env = withVariables(yield* repoEnv(deps, repoPath), LITERAL_PATHSPECS)
+    const outputs = yield* Effect.forEach(pathRuns(folders), (run) =>
+      runGit(deps, ["ls-files", "-z", "--", ...run], repoPath, undefined, env, LISTING),
+    )
+    return outputs.flatMap(nulFields)
   })
 }
 
@@ -1227,6 +1247,8 @@ function makeGitClient(deps: Deps): GitClientShape {
         )
       }),
 
+    trackedFiles: (repoPath, folders) => listTracked(deps, repoPath, folders),
+
     createBranch: (repoPath: string, branch: string) =>
       Effect.asVoid(runGit(deps, ["checkout", "-b", branch], repoPath)),
 
@@ -1249,9 +1271,7 @@ function makeGitClient(deps: Deps): GitClientShape {
     commit: (repoPath: string, message: string, options?: CommitOptions) =>
       Effect.gen(function* () {
         const args = ["commit", "-m", message]
-        if (options?.allowEmpty) {
-          args.push("--allow-empty")
-        }
+        if (options?.allowEmpty) args.push("--allow-empty")
 
         let env: GitEnvironment | undefined
         if (options?.author && !(yield* hasConfiguredIdentity(deps, repoPath))) {

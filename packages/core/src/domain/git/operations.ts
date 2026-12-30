@@ -16,6 +16,7 @@ import { GIT_PROVIDER_FACTS, type GitProvider, type GitProviderFacts } from "./p
 import { isNoOrigin, isNoRepository } from "./failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import { MAX_SHELL_WORD, namedWord } from "../exec/blockEnv.ts"
+import { embeddedFolders } from "./embeddedFolders.ts"
 import { gitCredentialUsername } from "./url.ts"
 import { forgeClientFor } from "../vcs/forgeClient.ts"
 import { withTrustReread } from "../vcs/forge-failure.ts"
@@ -114,33 +115,19 @@ export const gitUnreadIn =
           isNoRepository(error) ? noRepositoryIn(folder) : gitUnread(lead, secrets)(error),
         )
 
-const inRepo = (repoPath: string, rel: string) =>
-  repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`
-
 const detectEmbeddedRepos = (repoPath: string) =>
   Effect.gen(function* () {
     const git = yield* GitClient
-    const fs = yield* FileSystem
-    const entries = yield* git
-      .status(repoPath)
-      .pipe(
-        Effect.mapError(
-          whileAsking(
-            "Runbooks could not tell which folders are repositories of their own, so it committed nothing.",
-          ),
-        ),
-      )
-    const dirs = entries
-      .filter((e) => e.status === "??" && e.path.endsWith("/"))
-      .map((e) => e.path.replace(/\/+$/, ""))
-    const embedded: string[] = []
-    for (const rel of dirs) {
-      if (yield* fs.exists(inRepo(repoPath, `${rel}/.git`))) {
-        embedded.push(rel)
-      }
-    }
-    return embedded
-  })
+    const entries = yield* git.status(repoPath)
+    const untracked = entries.filter((e) => e.status === "??").map((e) => e.path)
+    return yield* embeddedFolders(repoPath, untracked)
+  }).pipe(
+    Effect.mapError(
+      whileAsking(
+        "Runbooks could not tell which folders are repositories of their own, so it committed nothing.",
+      ),
+    ),
+  )
 
 const FALLBACK_COMMIT_EMAIL = "runbooks-noreply@gruntwork.io"
 

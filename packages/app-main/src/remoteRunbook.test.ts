@@ -918,9 +918,28 @@ describe("resolveRemoteRunbook (real git)", () => {
     expect(nodeFs.readdirSync(folder)).toEqual([])
   }, 30_000)
 
-  it("reports the source without a password typed into it, even one holding an @", async () => {
-    // Built at runtime so secret scanners don't flag the fixture.
-    const password = ["p@hunter", "22"].join("")
+  it.each(["", "git::"])(
+    "refuses %shttps:// with an unencoded @ in its password before running git, and shows none of it",
+    async (prefix) => {
+      // Built at runtime so secret scanners don't flag the fixture.
+      const password = ["p@hunter", "22"].join("")
+      const folder = nodePath.join(root, `unencoded clones ${prefix.length}`)
+      const error = await openErrorIn(
+        folder,
+        `${prefix}https://user:${password}@git.example.com/org/repo.git//runbooks/vpc`,
+      )
+
+      expect(error.message).toContain("percent-encode")
+      expect(error.url).toBe(`${prefix}https://git.example.com/org/repo.git//runbooks/vpc`)
+      expect(error.message).not.toContain("hunter")
+      expect(spawns).toEqual([])
+      expect(others).toEqual([])
+      expect(nodeFs.existsSync(folder)).toBe(false)
+    },
+  )
+
+  it("opens with that @ written %40, and reports a failed open without the password", async () => {
+    const password = ["p%40hunter", "22"].join("")
     const runbook = await open(
       `https://user:${password}@git.example.com/org/repo/tree/main/runbooks/vpc`,
     )
@@ -930,7 +949,7 @@ describe("resolveRemoteRunbook (real git)", () => {
 
     expect(nodeFs.readFileSync(runbook, "utf8")).toBe("# VPC\n")
     expect(failed.url).toBe("https://git.example.com/org/missing/tree/main/runbooks/vpc")
-    expect(`${failed.url} ${failed.message}`).not.toContain("hunter")
+    expect(failed.message).not.toContain("hunter")
   }, 30_000)
 
   it("reports the source without go-getter's sshkey (a private key)", async () => {

@@ -167,6 +167,7 @@ const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone 
   countCommitsNotIn: givesUp(git((c) => c.countCommitsNotIn(REPO, "main"))),
   hasCommitsNotOnRemote: givesUp(git((c) => c.hasCommitsNotOnRemote(REPO, "origin"))),
   checkIgnored: givesUp(git((c) => c.checkIgnored(REPO, ["a"]))),
+  trackedFiles: givesUp(git((c) => c.trackedFiles(REPO, ["a"]))),
   createBranch: givesUp(git((c) => c.createBranch(REPO, "topic"))),
   stageAll: givesUp(git((c) => c.stageAll(REPO))),
   commit: givesUp(git((c) => c.commit(REPO, "message"))),

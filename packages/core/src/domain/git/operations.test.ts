@@ -285,6 +285,7 @@ describe("openRequest on GitLab", () => {
             { path: "file.txt", status: stagedExcludes ? "A" : "??" },
             { path: "sub/", status: "??" },
           ]),
+        trackedFiles: () => Effect.succeed([]),
         createBranch: () => Effect.void,
         stageAll: (_repoPath, excludePaths) =>
           Effect.sync(() => {
@@ -329,6 +330,7 @@ describe("openRequest on GitLab", () => {
             { path: "sub/", status: "??" },
             { path: "tools/cli/", status: "??" },
           ]),
+        trackedFiles: () => Effect.succeed([]),
         createBranch: () => Effect.void,
         stageAll: (_repoPath, excludePaths) =>
           Effect.sync(() => {

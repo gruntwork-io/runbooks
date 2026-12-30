@@ -185,6 +185,29 @@ describe("reading a repository's changed files with real git", () => {
     expect(await read()).toEqual({ folder: at("repo"), files: [], total: 0 })
   })
 
+  it("lists the changes under a folder with a .git in which the repository tracks a file", async () => {
+    nodeFs.writeFileSync(at("repo", "modules", "b.tf"), "# b\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "more modules")
+    for (const folder of [at("repo", "modules"), at("repo", "modules", "half")]) {
+      nodeFs.mkdirSync(nodePath.join(folder, ".git"), { recursive: true })
+      nodeFs.writeFileSync(nodePath.join(folder, ".git", "HEAD"), "")
+    }
+    nodeFs.writeFileSync(at("repo", "modules", "half", "main.tf"), "x\n")
+    nodeFs.writeFileSync(at("repo", "modules", "vpc.tf"), "# changed\n")
+    nodeFs.writeFileSync(at("repo", "modules", "new.tf"), "# new\n")
+    nodeFs.renameSync(at("repo", "modules", "b.tf"), at("repo", "modules", "renamed.tf"))
+
+    const changes = await read()
+    expect(changes.files.map(({ path, change }) => [path, change])).toEqual([
+      ["modules/b.tf", "deleted"],
+      ["modules/half", "created"],
+      ["modules/new.tf", "created"],
+      ["modules/renamed.tf", "created"],
+      ["modules/vpc.tf", "modified"],
+    ])
+  })
+
   it("fails with the folder when it is not a repository", async () => {
     nodeFs.rmSync(at("repo", ".git"), { recursive: true, force: true })
     const failed = await Effect.runPromise(Effect.flip(reading))
@@ -271,6 +294,30 @@ describe("summarizing a repository's changes with real git", () => {
     git("add", file)
     git("commit", "-q", "-m", file)
   }
+
+  it("leaves the files of a half-made clone out, and names its folder as nested", async () => {
+    nodeFs.mkdirSync(at("repo", "vendor", "half", ".git"), { recursive: true })
+    nodeFs.writeFileSync(at("repo", "vendor", "half", ".git", "HEAD"), "")
+    nodeFs.mkdirSync(at("repo", "vendor", "half", "src"))
+    nodeFs.writeFileSync(at("repo", "vendor", "half", "src", "x.tf"), "x\n")
+    nodeFs.writeFileSync(at("repo", "vendor", "half", "y.tf"), "y\n")
+    nodeFs.writeFileSync(at("repo", "new.txt"), "one\n")
+
+    expect(await summarize(undefined)).toMatchObject({
+      files: 1,
+      counted: 1,
+      additions: 1,
+      nested: ["vendor/half"],
+      nestedCount: 1,
+      listed: [{ path: "new.txt", change: "created" }],
+    })
+    const changes = await read()
+    expect(changes.total).toBe(2)
+    expect(changes.files.map(({ path, diff }) => [path, diff._tag])).toEqual([
+      ["new.txt", "Lines"],
+      ["vendor/half", "Unreadable"],
+    ])
+  })
 
   it("counts the files and lines the commit would carry, names a repository of its own it leaves out, and counts the commits the branch has that main hasn't", async () => {
     git("switch", "-q", "-c", "work")
