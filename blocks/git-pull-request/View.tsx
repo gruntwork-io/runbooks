@@ -8,7 +8,6 @@ import {
   GitMerge,
   GitPullRequestClosed,
   Info,
-  Loader2,
 } from "lucide-react"
 import { Option, Schema } from "effect"
 import { Fragment, type ReactNode, useState } from "react"
@@ -16,12 +15,13 @@ import { type BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { type Listing, type Lookup, useReply } from "@runbooks/ui/lookup"
-import { StepButton } from "@runbooks/ui/step-button"
+import { type RowButton, StepButton } from "@runbooks/ui/step-button"
 import { ChangesReply, LabelsReply, MAX_LABELS, type PullRequestAsk, StateReply } from "./asks.ts"
 import { COMMIT_SECTION, fieldsFor, formNoun } from "./fields.ts"
 import type { PullRequestFindings } from "./findings.ts"
 import { gitPullRequestShape } from "./shape.ts"
 import { usePolled, useSettled } from "./useLookup.ts"
+import { usePush } from "./usePush.ts"
 
 const LOADING = "Loading labels..."
 const SELECT = "Select labels..."
@@ -85,8 +85,12 @@ export function GitPullRequestView({
   act,
   lookup,
   fields,
+  locked = false,
   slot,
   sectionSlot,
+  resultLine,
+  belowLine,
+  rowButton,
 }: {
   readonly props: typeof gitPullRequestShape.props.Type
   readonly status: BlockStatus | undefined
@@ -96,8 +100,12 @@ export function GitPullRequestView({
   readonly oneLine: (text: string) => ReactNode
   readonly lookup: Lookup
   readonly fields?: ReadonlyArray<FieldView>
+  readonly locked?: boolean
   readonly slot: Slot
   readonly sectionSlot: (section: string, content: { readonly node?: ReactNode }) => ReactNode
+  readonly resultLine: (words: ReactNode, busy?: boolean) => ReactNode
+  readonly belowLine: (content: ReactNode) => ReactNode
+  readonly rowButton: (button: RowButton) => ReactNode
 }) {
   const [attempt, setAttempt] = useState(0)
   const [open, setOpen] = useState(false)
@@ -128,7 +136,8 @@ export function GitPullRequestView({
       : undefined
   const listedState = useReply(lookup, stateAsk, StateReply)
   const [checked, setChecked] = useState<{ readonly url: string; readonly reply: StateReply }>()
-  const [checking, setChecking] = useState(false)
+  const running = status?._tag === "Running"
+  const push = usePush(locked, running, opened?.url)
   const known =
     opened !== undefined && checked?.url === opened.url
       ? checked.reply
@@ -141,55 +150,86 @@ export function GitPullRequestView({
     attempt,
   })
   const base = useSettled(baseOf(fields), BASE_SETTLE_MILLIS)
-  const unfolded =
-    opened === undefined ? open : status?._tag !== "Running" && pushOpen && pushOffered
+  const unfolded = opened === undefined ? open : !running && pushOpen && pushOffered
   const asked =
     !asks || !unfolded ? undefined : changesAsk(opened === undefined ? base : opened.branch)
   const changes = usePolled(lookup, asked, ChangesReply)
-  if (opened !== undefined)
-    return (
-      <Opened
-        opened={opened}
-        headline={headline}
-        running={status?._tag === "Running"}
-        checking={checking}
-        known={known}
-        oneLine={oneLine}
-        push={() => {
-          const pushNow = () =>
-            act(
-              {
-                _tag: "SetValues",
-                values: { [BRANCH_NAME]: opened.branch, [REPLACE_BRANCH]: false },
-              },
-              { _tag: "RunBlock" },
-            )
-          if (stateAsk === undefined) return pushNow()
-          setChecking(true)
-          lookup(stateAsk, (outcome) => {
-            setChecking(false)
-            const reply =
-              outcome._tag === "Replied"
-                ? Schema.decodeUnknownOption(StateReply)(outcome.reply)
-                : Option.none()
-            if (
-              Option.isSome(reply) &&
-              (endedOf(reply.value) !== undefined || !reply.value.branchLocal)
-            )
-              return setChecked({ url: opened.url, reply: reply.value })
-            pushNow()
-          })
-        }}
-        another={() =>
-          act({ _tag: "SetValues", values: { [BRANCH_NAME]: "" } }, { _tag: "ResetBlock" })
+  const pushing = running && (opened !== undefined || push.runs) ? resultLine("Pushing…") : null
+  if (opened !== undefined) {
+    const noun = GIT_PROVIDER_FACTS[opened.provider].request
+    const gitPush: RowButton = {
+      does: "run",
+      label: "Git Push",
+      off: push.checking,
+      press: () => {
+        const pushNow = () => {
+          push.send()
+          act(
+            {
+              _tag: "SetValues",
+              values: { [BRANCH_NAME]: opened.branch, [REPLACE_BRANCH]: false },
+            },
+            { _tag: "RunBlock" },
+          )
         }
-        open={pushOpen}
-        onToggle={() => setPushOpen(!pushOpen)}
-        changes={changes}
-      />
+        if (stateAsk === undefined) return pushNow()
+        const stillAsked = push.ask()
+        lookup(stateAsk, (outcome) => {
+          if (!stillAsked()) return
+          const reply =
+            outcome._tag === "Replied"
+              ? Schema.decodeUnknownOption(StateReply)(outcome.reply)
+              : Option.none()
+          if (
+            Option.isSome(reply) &&
+            (endedOf(reply.value) !== undefined || !reply.value.branchLocal)
+          ) {
+            push.end()
+            return setChecked({ url: opened.url, reply: reply.value })
+          }
+          pushNow()
+        })
+      },
+    }
+    const another: RowButton = {
+      does: "startOver",
+      label: `${pushOffered ? "or create" : "Create"} another ${noun.abbrev}`,
+      press: () =>
+        act({ _tag: "SetValues", values: { [BRANCH_NAME]: "" } }, { _tag: "ResetBlock" }),
+    }
+    const summary =
+      running || !pushOffered ? null : (
+        <Disclosure label={PUSH_DISCLOSURE} open={pushOpen} onToggle={() => setPushOpen(!pushOpen)}>
+          <PushSummary
+            changes={changes}
+            noun={noun.lower}
+            branch={<Branch name={opened.branch} oneLine={oneLine} />}
+            oneLine={oneLine}
+          />
+        </Disclosure>
+      )
+    // The row is the form's own once a run failed.
+    const besideForm = status?._tag === "Failed"
+    return (
+      <>
+        {pushing ?? (push.slow ? resultLine(`Checking the ${noun.lower}…`, true) : null)}
+        <Opened opened={opened} headline={headline} known={known} oneLine={oneLine}>
+          {besideForm ? (
+            <>
+              <CardButtons push={pushOffered ? gitPush : undefined} another={another} />
+              {summary}
+            </>
+          ) : null}
+        </Opened>
+        {besideForm || !pushOffered ? null : rowButton(gitPush)}
+        {besideForm || running || (push.checking && pushOffered) ? null : rowButton(another)}
+        {besideForm ? null : belowLine(summary)}
+      </>
     )
+  }
   return (
     <>
+      {pushing}
       {labelsSlot(labels, { slot, oneLine, tryAgain: () => setAttempt(attempt + 1) })}
       {asks
         ? sectionSlot(COMMIT_SECTION, {
@@ -447,44 +487,80 @@ const headlineOf = (found: PullRequestFindings): Headline | undefined =>
 const linksTo = (url: string): boolean =>
   /^https?:\/\/\S+$/i.test(url) && markedOneLine(url) === url
 
+function Branch({
+  name,
+  oneLine,
+}: {
+  readonly name: string
+  readonly oneLine: (text: string) => ReactNode
+}) {
+  return (
+    <code
+      title={markedOneLine(name)}
+      className="rounded bg-muted px-1 py-0.5 font-mono [overflow-wrap:anywhere]"
+    >
+      {oneLine(name)}
+    </code>
+  )
+}
+
+/** For the card above the form, whose row of buttons is the form's. */
+function CardButtons({
+  push,
+  another,
+}: {
+  readonly push: RowButton | undefined
+  readonly another: RowButton
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      {push === undefined ? null : (
+        <StepButton
+          variant="outline"
+          size="sm"
+          unavailable={push.off === true}
+          onPress={push.press}
+        >
+          {push.label}
+        </StepButton>
+      )}
+      {push === undefined ? (
+        <StepButton key="another" variant="outline" size="sm" onPress={another.press}>
+          {another.label}
+        </StepButton>
+      ) : (
+        <StepButton
+          key="or another"
+          variant="plain"
+          unavailable={push.off === true}
+          onPress={another.press}
+          className="cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+        >
+          {another.label}
+        </StepButton>
+      )}
+    </div>
+  )
+}
+
 function Opened({
   opened,
   headline,
-  running,
-  checking,
   known,
   oneLine,
-  push,
-  another,
-  open,
-  onToggle,
-  changes,
+  children,
 }: {
   readonly opened: PullRequestFindings
   readonly headline: Headline | undefined
-  readonly running: boolean
-  readonly checking: boolean
   readonly known: StateReply | undefined
   readonly oneLine: (text: string) => ReactNode
-  readonly push: () => void
-  readonly another: () => void
-  readonly open: boolean
-  readonly onToggle: () => void
-  readonly changes: Listing<ChangesReply>
+  readonly children: ReactNode
 }) {
   const noun = GIT_PROVIDER_FACTS[opened.provider].request
   const number = `${GIT_PROVIDER_FACTS[opened.provider].sign}${opened.number}`
-  const branch = (
-    <code
-      title={markedOneLine(opened.branch)}
-      className="rounded bg-muted px-1 py-0.5 font-mono [overflow-wrap:anywhere]"
-    >
-      {oneLine(opened.branch)}
-    </code>
-  )
+  const branch = <Branch name={opened.branch} oneLine={oneLine} />
   const ended = endedBy(opened, known)
   const branchGone = ended === undefined && known !== undefined && !known.branchLocal
-  const pushOffered = ended === undefined && !branchGone
   const tone = ended === undefined ? "text-success-muted-foreground" : "text-warning-foreground"
   return (
     <div className="mb-3 flex flex-col gap-3">
@@ -533,51 +609,7 @@ function Opened({
           The {branch} branch isn't in the repository, so Git Push can't add to this {noun.lower}.
         </Note>
       ) : null}
-      <div className="flex items-center gap-3">
-        {pushOffered ? (
-          <>
-            <StepButton
-              key="push"
-              variant="outline"
-              size="sm"
-              unavailable={running || checking}
-              onPress={push}
-            >
-              {running || checking ? (
-                <>
-                  <Loader2 aria-hidden="true" className="animate-spin" />
-                  {running ? "Pushing..." : "Checking..."}
-                </>
-              ) : (
-                "Git Push"
-              )}
-            </StepButton>
-            <StepButton
-              variant="plain"
-              unavailable={running || checking}
-              onPress={another}
-              className="cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-            >
-              or create another {noun.abbrev}
-            </StepButton>
-          </>
-        ) : (
-          <StepButton
-            key="another"
-            variant="outline"
-            size="sm"
-            unavailable={running}
-            onPress={another}
-          >
-            Create another {noun.abbrev}
-          </StepButton>
-        )}
-      </div>
-      {running || !pushOffered ? null : (
-        <Disclosure label={PUSH_DISCLOSURE} open={open} onToggle={onToggle}>
-          <PushSummary changes={changes} noun={noun.lower} branch={branch} oneLine={oneLine} />
-        </Disclosure>
-      )}
+      {children}
     </div>
   )
 }

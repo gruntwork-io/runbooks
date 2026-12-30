@@ -36,32 +36,41 @@ type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
 type TaskMessages = NonNullable<Extract<Configured, { readonly class: "task" }>["messages"]>
 
 export interface OwnLine {
-  readonly claim: "words" | "none" | undefined
+  readonly claim: "words" | "busy" | "none" | undefined
   readonly setPlace: (place: HTMLElement | null) => void
-  readonly resultLine: (words: ReactNode) => ReactNode
+  readonly setBelow: (place: HTMLElement | null) => void
+  readonly resultLine: (words: ReactNode, busy?: boolean) => ReactNode
+  readonly belowLine: (content: ReactNode) => ReactNode
 }
 
 export function useOwnLine(): OwnLine {
   const [claim, setClaim] = useState<OwnLine["claim"]>(undefined)
   const [place, setPlace] = useState<HTMLElement | null>(null)
+  const [below, setBelow] = useState<HTMLElement | null>(null)
   return {
     claim,
     setPlace,
-    resultLine: (words) => <Claimed words={words} place={place} take={setClaim} />,
+    setBelow,
+    resultLine: (words, busy = false) => (
+      <Claimed words={words} busy={busy} place={place} take={setClaim} />
+    ),
+    belowLine: (content) => (below === null ? null : createPortal(content, below)),
   }
 }
 
 function Claimed({
   words,
+  busy,
   place,
   take,
 }: {
   readonly words: ReactNode
+  readonly busy: boolean
   readonly place: HTMLElement | null
   readonly take: (claim: OwnLine["claim"]) => void
 }) {
   const given = Children.toArray(words).length > 0
-  useLayoutEffect(() => take(given ? "words" : "none"), [take, given])
+  useLayoutEffect(() => take(given ? (busy ? "busy" : "words") : "none"), [take, given, busy])
   useLayoutEffect(() => () => take(undefined), [take])
   return given && place !== null ? createPortal(words, place) : null
 }
@@ -74,6 +83,7 @@ interface Now {
   readonly look: Look
   readonly folded: boolean
   readonly words: boolean
+  readonly busy: boolean
   readonly pressed: boolean
   readonly byItself: boolean
   readonly hadNext: boolean
@@ -126,6 +136,7 @@ function drawnAfter(seen: Drawn, now: Now, form: boolean, away: boolean): Drawn 
     const news = isNews(seen, now.look, byItself, form) ? toldOf(now.tag, known) : "none"
     return { ...drawn, news }
   }
+  if (seen.busy !== now.busy) return { ...drawn, news: now.busy ? "said" : "none" }
   if (seen.news === "due") return { ...drawn, news: toldOf(now.tag, known) }
   const stays = !seen.line || (line && seen.folded === now.folded)
   return { ...drawn, news: stays ? seen.news : "none" }
@@ -186,11 +197,13 @@ export function ResultLine({
   const task = ifClass(view, "task")
   const status = statusOf(view)
   const run = task?.log?.run
-  const { claim, setPlace } = ownLine
+  const { claim, setPlace, setBelow } = ownLine
+  const viewSays = claim === "words" || claim === "busy"
+  const busy = claim === "busy" && status?._tag !== "Running"
   const words =
     task?.question !== undefined || claim === "none"
       ? null
-      : claim === "words"
+      : viewSays
         ? undefined
         : (message ?? wordsOf(status, task, onPage))
   const { line: hasLine, news } = useNews(
@@ -200,6 +213,7 @@ export function ResultLine({
       look,
       folded,
       words: words !== null,
+      busy,
       pressed,
       byItself: task?.byItself === true,
       hadNext: nextFiles !== undefined,
@@ -210,13 +224,11 @@ export function ResultLine({
   )
   const said = news === "said"
   const line = hasLine ? (
-    <div key={run} className="block-result-line">
-      {createElement(look === "notRun" ? Circle : SIGN_OF[look], { "aria-hidden": "true" })}
-      <p
-        className="block-status"
-        data-testid="block-status"
-        ref={claim === "words" ? setPlace : undefined}
-      >
+    <div key={run} className="block-result-line" data-busy={busy || undefined}>
+      {createElement(busy ? SIGN_OF.running : look === "notRun" ? Circle : SIGN_OF[look], {
+        "aria-hidden": "true",
+      })}
+      <p className="block-status" data-testid="block-status" ref={viewSays ? setPlace : undefined}>
         {words}
       </p>
     </div>
@@ -235,6 +247,7 @@ export function ResultLine({
         </div>
       )}
       {folded ? null : reply}
+      {folded ? null : <div ref={setBelow} className="mt-3 empty:hidden" />}
     </>
   )
 }

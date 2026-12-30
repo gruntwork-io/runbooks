@@ -439,6 +439,18 @@ describe("the step's result line", () => {
       expect(icon?.getAttribute("class")).toContain(sign)
   })
 
+  it.each([
+    ["done", DONE],
+    ["failed", FAILED],
+  ])("starts a busy line with the running sign and leaves the step %s", (look, status) => {
+    const Busy: View<Schema.Json, Schema.Json, Schema.Json> = ({ resultLine }) =>
+      resultLine("Checking…", true)
+    const page = shownPage(view(status), { view: Busy })
+    const sign = page.box()?.querySelector("[data-busy] > svg")
+    expect(sign?.getAttribute("class")).toContain("lucide-loader-circle")
+    expect(page.box()?.closest("[data-look]")?.getAttribute("data-look")).toBe(look)
+  })
+
   it("starts a view's words before a run with a circle", () => {
     const page = shownPage(view(IDLE), { view: Says })
     expect(page.seen()).toBe("3 tools found")
