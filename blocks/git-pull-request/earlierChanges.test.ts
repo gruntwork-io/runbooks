@@ -49,7 +49,7 @@ const realGitWithoutANetwork = Layer.succeed(
         ? { stdout: "", stderr: "", status: 0 }
         : spawnSync("git", args, {
             cwd: options?.cwd,
-            env: { ...options?.env, ...GIT_ENV },
+            env: { PATH: "/usr/bin:/bin", ...GIT_ENV },
             input: options?.stdin,
             encoding: "utf8",
             maxBuffer: 64 * 1024 ** 2,
