@@ -21,7 +21,6 @@ import type { makeStore } from "./store.ts"
 
 const LOW = mediaStore("(height < 450px)", false)
 
-/** Lends the page the focus for a key that scrolls, only until a press or a focus elsewhere. */
 function lendForKeyScroll(page: HTMLElement): () => void {
   let touched = false
   const touch = () => {
@@ -47,10 +46,7 @@ function lendForKeyScroll(page: HTMLElement): () => void {
   }
 }
 
-/**
- * The runbook's page, with what stays above it: one notice, then Find's row. In a low window the
- * notice is in the page instead. The notice is drawn again as it goes from one place to the other.
- */
+/** In a low window the notice is in the page, and moving it there or back draws it anew. */
 export function RunbookColumn({
   notice,
   findWords,
@@ -64,7 +60,6 @@ export function RunbookColumn({
   const { known, late } = useOpening()
   const page = useRef<HTMLElement>(null)
   const above = useRef(0)
-  /** The page's scroll as last seen, and the height from there to the page's end. */
   const seen = useRef({ top: 0, below: 0 })
   const noticeBox = <div className="runbook-column-notice">{notice}</div>
 
@@ -72,10 +67,7 @@ export function RunbookColumn({
     if (clientHeight > 0) seen.current = { top: scrollTop, below: scrollHeight - scrollTop }
   }
 
-  /**
-   * Keeps each line where it is on the screen as what stands above the page gets taller or lower.
-   * The browser does so for what changes in the page, but cuts the scroll off at the page's end.
-   */
+  /** Keeps lines still as what is above resizes: at the page's end the browser cuts the scroll. */
   const follow = () => {
     const scroller = page.current
     const column = scroller?.parentElement

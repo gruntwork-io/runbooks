@@ -67,7 +67,6 @@ export function AgentAccess({
   foot = NO_FOOT,
 }: {
   readonly control: AgentAccessControl
-  /** Where the notice stands while there is one, in place of the window's corner. */
   readonly foot?: Store<HTMLElement | null>
 }) {
   useEffect(() => control.start(), [control])

@@ -38,7 +38,6 @@ function elementFor(article: HTMLElement, row: ContentsRow): HTMLElement | null 
   return heading !== null && isDrawn(heading) ? heading : elementOf(document, row.index)
 }
 
-/** Only the rows of the chapter on screen and those outside the chapters can be on the page. */
 function marksOf(article: HTMLElement, rows: ReadonlyArray<ContentsRow>): ReadonlyArray<Mark> {
   let onScreen = true
   return rows.flatMap((row) => {
@@ -49,10 +48,6 @@ function marksOf(article: HTMLElement, rows: ReadonlyArray<ContentsRow>): Readon
   })
 }
 
-/**
- * The row the reader is at: that of the place they went to or worked in last, or, once they have
- * scrolled, the last one above a line a third of the way down.
- */
 export function hereOf(
   article: HTMLElement,
   rows: ReadonlyArray<ContentsRow>,
@@ -81,7 +76,6 @@ export function hereOf(
   return lastReached(marks, line)?.key ?? chapter
 }
 
-/** Gives what reads the row the reader is at. The reader's own scrolling forgets the last place. */
 export function useHere(
   article: RefObject<HTMLElement | null>,
   rows: ReadonlyArray<ContentsRow> | undefined,

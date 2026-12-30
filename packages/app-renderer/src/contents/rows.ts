@@ -61,7 +61,6 @@ export interface Contents {
   readonly rows: ReadonlyArray<ContentsRow>
   /** The key of the row the reader is at. Reads the page, so not for a render. */
   readonly here: () => string | undefined
-  /** Calls when that row may be another one. Gives what stops it. */
   readonly onMoved: (moved: () => void) => () => void
 }
 
@@ -85,9 +84,7 @@ export interface RowsSource {
   readonly steps: ReadonlyArray<CountedStep>
   readonly views: ReadonlyMap<string, BlockView>
   readonly shownViews: ReadonlyMap<number, ShownView> | undefined
-  /** The number of the chapter on screen. */
   readonly chapter: number
-  /** The block Next step goes to. */
   readonly next: number | undefined
 }
 
@@ -119,7 +116,6 @@ function whyOf(step: CountedStep, source: RowsSource): string | undefined {
     if (!("block" in blocker)) continue
     const found = source.document.blocks.find(({ id }) => id === blocker.block)
     if (found === undefined) continue
-    // A step's own form is part of it, and another step's form counts as that step.
     named.add("nestedIn" in found ? found.nestedIn : found.index)
   }
   named.delete(step.index)
@@ -158,7 +154,6 @@ export function rootPages({ tree, blocks }: RowsSource["document"]) {
 
 type Counting = { -readonly [K in keyof ChapterRow]: ChapterRow[K] }
 
-/** A step's row stands for the heading with the same words before it too. */
 function merged(rows: ReadonlyArray<ContentsRow>): ReadonlyArray<ContentsRow> {
   const found: ContentsRow[] = []
   for (const row of rows) {
@@ -175,7 +170,6 @@ function merged(rows: ReadonlyArray<ContentsRow>): ReadonlyArray<ContentsRow> {
   return found
 }
 
-/** The contents list, in the runbook's order. None without a step or two rows. */
 export function contentsRowsOf(source: RowsSource): ReadonlyArray<ContentsRow> | undefined {
   const found = rowsOf(source, false)
   return source.steps.length === 0 && found.length < 2 ? undefined : found
