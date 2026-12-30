@@ -127,6 +127,7 @@ function rowsOf(document: DocumentView, given: Given = {}) {
     steps: progress.steps,
     views,
     shownViews,
+    instructionMode,
     chapter: given.chapter ?? 0,
     next: given.next?.(progress),
   })
@@ -286,6 +287,23 @@ describe("the rows of the contents list", () => {
   ] as const)("shows how a step stands (%#)", (status, sign) => {
     const document = documentOf([step("a")], [at(0)])
     expect(signs(rowsOf(document, { views: [viewOf("a", status)] }))).toEqual([sign])
+  })
+
+  it.each([{ _tag: "Idle" }, DONE, WARNED, FAILED, STOPPED])(
+    "shows a step as done by its mark alone in instruction mode, however its last run ended (%#)",
+    (status) => {
+      const document = documentOf([step("a")], [at(0)])
+      const signed = (more: Record<string, unknown>) =>
+        signs(rowsOf(document, { views: [viewOf("a", status, more)], instructionMode: true }))
+      expect(signed({})).toEqual(["notDone"])
+      expect(signed({ markedDone: true })).toEqual(["done"])
+    },
+  )
+
+  it("shows a step that runs as running in instruction mode", () => {
+    const document = documentOf([step("a")], [at(0)])
+    const views = [viewOf("a", { _tag: "Running" })]
+    expect(signs(rowsOf(document, { views, instructionMode: true }))).toEqual(["running"])
   })
 
   it("shows a mistake as can't run, a finishing step's warning as not done, and a mark as done", () => {

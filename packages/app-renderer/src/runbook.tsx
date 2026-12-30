@@ -117,6 +117,7 @@ export function Runbook({
     shownViews,
     chapter: pages.moves?.current ?? 0,
     next: next?._tag === "Step" ? next.step.index : undefined,
+    instructionMode,
   }
   const rows = contentsRowsOf(rowsSource)
   usePublished("allRows", () => allRowsOf(rowsSource))

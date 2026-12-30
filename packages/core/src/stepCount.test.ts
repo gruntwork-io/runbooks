@@ -195,6 +195,67 @@ describe("countSteps", () => {
     expect(count(document, idle, { marked: ["a"] }).of).toEqual([0, 1, 0])
   })
 
+  it("counts a step in instruction mode by its mark alone, whatever its run or sign-in did", () => {
+    const document = documentOf([
+      task("ran"),
+      form("submitted"),
+      { ...task("signed"), class: "credential" },
+      task("itself"),
+      task("warned"),
+      task("failed"),
+    ])
+    const shownAs: Readonly<Record<string, Fields>> = {
+      ran: { status: DONE },
+      submitted: { class: "form", status: DONE },
+      signed: { class: "credential", status: DONE },
+      itself: { status: { _tag: "Running" }, byItself: true },
+      warned: { status: WARNED },
+      failed: {
+        status: { _tag: "Failed", error: { _tag: "TaskFailed", message: "no", exitCode: 1 } },
+      },
+    }
+    const tally = (instructionMode: boolean, more: Fields = {}) => {
+      const views = new Map(
+        Object.entries(shownAs).map(([block, view]) => [
+          block,
+          Schema.decodeUnknownSync(BlockView)(
+            withCanRun({
+              block,
+              tag: "X",
+              class: "task",
+              actions: [],
+              outputs: {},
+              ...view,
+              ...more,
+            }),
+          ),
+        ]),
+      )
+      const found = countSteps(document, views, shown, instructionMode)
+      return [found.done, found.failed, found.running]
+    }
+    expect(tally(false)).toEqual([5, 1, 0])
+    expect(tally(true)).toEqual([0, 0, 0])
+    expect(tally(true, { markedDone: true })).toEqual([6, 0, 0])
+  })
+
+  it("counts a task marked as done whose own form is broken as done in instruction mode only", () => {
+    const brokenForm = { ...broken("opts"), class: "form", step: false, nestedIn: 0 }
+    const document = documentOf([task("deploy"), brokenForm], [at(0, at(1))])
+    const of = (instructionMode: boolean, marked: ReadonlyArray<string>) =>
+      count(document, { deploy: { _tag: "Idle" } }, { marked, instructionMode }).of
+    expect(of(true, ["deploy"])).toEqual([1, 1, 0])
+    expect(of(true, [])).toEqual([0, 1, 1])
+    expect(of(false, ["deploy"])).toEqual([0, 1, 1])
+  })
+
+  it("counts a step that runs as running in instruction mode, marked or not", () => {
+    const document = documentOf([task("a"), task("b")])
+    const running = { a: { _tag: "Running" }, b: { _tag: "Running" } }
+    const found = countSteps(document, viewsOf(running, ["b"]), shown, true)
+    expect([found.done, found.running]).toEqual([1, 2])
+  })
+
   it("goes next to the first step not done that can run and isn't waiting, a running one too", () => {
     const document = documentOf([task("done"), broken("bad"), task("waits"), task("runs")])
     const statuses = { done: DONE, waits: waitingFor("done"), runs: { _tag: "Running" } }
@@ -258,7 +319,12 @@ describe("countSteps", () => {
     expect(now.steps.map(({ state }) => state)).toEqual(["done", "open", "waiting"])
     expect([now.done, now.running, now.next?.index]).toEqual([1, 0, 1])
     expect(now.steps.map(({ checking }) => checking)).toEqual([true, false, false])
-    expect(counted({ checkingSavedLogin: true }, true).done).toBe(1)
+    const unmarked = counted({ checkingSavedLogin: true }, true)
+    expect([unmarked.done, unmarked.running]).toEqual([0, 0])
+    expect(unmarked.steps.map(({ checking }) => checking)).toEqual([false, false, false])
+    const marked = counted({ checkingSavedLogin: true, markedDone: true }, true)
+    expect([marked.done, marked.running]).toEqual([1, 0])
+    expect(marked.steps.map(({ checking }) => checking)).toEqual([false, false, false])
 
     const lost = counted({})
     expect(lost.steps.map(({ state }) => state)).toEqual(["open", "waiting", "waiting"])

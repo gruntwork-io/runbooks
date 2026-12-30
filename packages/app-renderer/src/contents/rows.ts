@@ -87,15 +87,19 @@ export interface RowsSource {
   readonly shownViews: ReadonlyMap<number, ShownView> | undefined
   readonly chapter: number
   readonly next: number | undefined
+  readonly instructionMode: boolean
 }
 
 const viewOf = (views: RowsSource["views"], block: DocumentBlock) =>
   block.id === undefined ? undefined : views.get(block.id)
 
-function signOf({ state, running, failed, block }: CountedStep, views: RowsSource["views"]): Sign {
+function signOf(
+  { state, running, failed, block }: CountedStep,
+  { views, instructionMode }: RowsSource,
+): Sign {
   if (state === "cantRun") return "cantRun"
   if (running) return "running"
-  const look = lookOf(statusOf(viewOf(views, block)))
+  const look = lookOf(instructionMode ? undefined : statusOf(viewOf(views, block)))
   if (state === "done") {
     const finishes = block._tag === "Configured" && ifClass(block, "task")?.finishesSession === true
     return look === "warning" && !finishes ? "warnings" : "done"
@@ -211,7 +215,7 @@ function rowsOf(source: RowsSource, everyLevel: boolean): ReadonlyArray<Contents
       }
       const step = steps.get(index)
       if (step !== undefined) {
-        const sign = signOf(step, source.views)
+        const sign = signOf(step, source)
         rows.push({
           kind: "step",
           key: `step-${index}`,

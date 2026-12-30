@@ -42,7 +42,11 @@ export function useProgress(opened: DocumentView): StepCount {
   const [before, setBefore] = useState(now)
   // While a run that started by itself goes, the engine says that steps after it wait or are hidden.
   const goes = [...views.values()].some((view) => ifClass(view, "task")?.byItself === true)
-  const kept = goes && before.document === document && before.instructionMode === instructionMode
+  const kept =
+    goes &&
+    !instructionMode &&
+    before.document === document &&
+    before.instructionMode === instructionMode
   if (
     !kept &&
     (before.document !== document ||

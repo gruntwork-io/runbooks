@@ -75,11 +75,11 @@ Clicking the count goes to the **Contents** panel, and opens it if it is hidden.
 
 Until every step is done, the title bar has a **Next step** button, also **Cmd+J** on macOS or **Ctrl+J** on Windows and Linux. It goes to the first step, in the runbook's order, that isn't done, isn't waiting for another block and can run, and shows that step's [chapter](/authoring/blocks/chapter) first if it is hidden. A step someone skips on purpose stays the next one, and they go past it with **Contents**. While the runbook asks for trust, the button reads **Go to trust notice** and goes to that notice, and trusts nothing. When no step can be done, it is grey and says so.
 
-After the count the title bar says how many steps failed, such as "1 failed": their last run or sign-in failed. One that someone stopped, or that is running again, hasn't failed. Clicking it goes to the first of them.
+After the count the title bar says how many steps failed, such as "1 failed": their last run or sign-in failed. One that someone stopped, or that is running again, hasn't failed. Clicking it goes to the first of them. [Instruction mode](/intro/instruction-mode/#tracking-your-progress) shows no step as failed.
 
 A step with a configuration error, such as a duplicate ID or a script that isn't there, can't run. It still counts as a step, is never done, and after the count the title bar says how many there are, such as "4 can't run". Clicking that goes to the first of them.
 
-Each block the user acts on is a step. It is done once the block shows it's done, and stops being done if the block goes back:
+Each block the user acts on is a step. Outside instruction mode, it is done once the block shows it's done, and stops being done if the block goes back:
 
 | Block | Done when |
 |-------|-----------|
@@ -99,7 +99,7 @@ Each block the user acts on is a step. It is done once the block shows it's done
 
 `<Admonition>`, `<Chapter>` and `<ShowWhen>` aren't steps, and neither is a `<TemplateInline>` without `generateFile` or an `<Iframe>` without `outputs`, as there is nothing in them for the user to do. The blocks inside a `<Chapter>` are steps as they would be anywhere else, and its table of contents counts them per chapter. The blocks inside a `<ShowWhen>` are steps only while its content shows. Neither is an `<Inputs>` nested in a `<Command>` or `<Check>`, which is part of that block.
 
-A [resumed session](/commands/sessions/#resuming-a-session) brings the blocks back as the user left them, so their steps are done as they were. In [instruction mode](/intro/instruction-mode/#tracking-your-progress), a step is done once the user marks it as done.
+A [resumed session](/commands/sessions/#resuming-a-session) brings the blocks back as the user left them, so their steps are done as they were. In [instruction mode](/intro/instruction-mode/#tracking-your-progress), a step is done only once the user marks it as done.
 
 ## Folding done blocks
 
