@@ -4,12 +4,15 @@ import tls from "node:tls"
 import { pathToFileURL } from "node:url"
 import {
   app,
+  autoUpdater,
   BrowserWindow,
   clipboard,
   dialog,
   Menu,
+  type MessageBoxOptions,
   nativeTheme,
   net,
+  powerMonitor,
   protocol,
   safeStorage,
   screen,
@@ -62,6 +65,7 @@ import {
   serveLaunch,
   waitToOpen,
   watchModeOf,
+  type Launches,
 } from "./launch.ts"
 import { makeLaunchNotices } from "./launchNotices.ts"
 import { allowLogDownloads, pageOrigin } from "./logs/downloads.ts"
@@ -85,6 +89,8 @@ import { cliActions } from "./system/cliInstallDialogs.ts"
 import { splitEnvironment } from "./system/electronEnvironment.ts"
 import { shellFolderOpener } from "./system/folderOpener.ts"
 import { dialogPathPicker } from "./system/pathPicker.ts"
+import { type Leaving, makeLeaving } from "./system/leaving.ts"
+import { makeStopQuestion, type StopQuestion } from "./system/stopQuestion.ts"
 import { chooseCustomCa } from "./system/customCaChoice.ts"
 import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
@@ -319,11 +325,23 @@ if (firstInstance)
       const shown = showWhenReady(appWindow)
       appWindow.on("focus", livePath.refresh)
       followDropped(appWindow.webContents, page, laterLaunches, (line) => console.error(line))
+      const showBox = boxesOn(appWindow)
+      const stopQuestion = makeStopQuestion({ front: focusWindow, show: showBox })
+      const leaving = makeLeaving({
+        window: appWindow,
+        quit: () => app.quit(),
+        stopping: () => quitting !== "no",
+        log: (line) => console.error(line),
+      })
+      powerMonitor.on("shutdown", leaving.shuttingDown)
+      autoUpdater.on("before-quit-for-update", leaving.quittingForUpdate)
       startUpdater({
         packaged: app.isPackaged,
         updater: () => electronUpdater.autoUpdater,
         dialog,
         log: (line) => console.warn(line),
+        restart: (install) => leaving.leave("restart", install),
+        installFailed: leaving.installFailed,
       })
       const cliDialogs = {
         host: {
@@ -337,12 +355,8 @@ if (firstInstance)
         log: (line: string) => console.error(line),
       }
       const cli = cliActions(cliDialogs)
-      const boxes = oneBoxAtATime(
-        (box) =>
-          appWindow.isDestroyed()
-            ? Promise.resolve(undefined)
-            : dialog.showMessageBox(appWindow, box).then(({ response }) => response),
-        (error) => console.error("The window could not show why a runbook did not open:", error),
+      const boxes = oneBoxAtATime(showBox, (error) =>
+        console.error("The window could not show why a runbook did not open:", error),
       )
       const notices = makeLaunchNotices({
         later: laterLaunches,
@@ -375,6 +389,7 @@ if (firstInstance)
             closeRunbook: () =>
               void run(
                 closeRunbook(person, {
+                  stopQuestion,
                   reload: () => {
                     if (!appWindow.isDestroyed()) appWindow.webContents.reload()
                   },
@@ -412,7 +427,7 @@ if (firstInstance)
                         boxes.ask,
                         folderOpener,
                       ),
-                      serveRunbookAssets,
+                      Effect.andThen(serveRunbookAssets, askOnLeaving(leaving, stopQuestion)),
                     ),
                     Effect.andThen(serveTheme(nativeTheme), zoom.serve),
                   ),
@@ -422,6 +437,7 @@ if (firstInstance)
                   window: appWindow,
                   shown,
                   later: laterLaunches,
+                  stopQuestion,
                   openInBrowser,
                   log: (line) => console.error(line),
                   cli: cli.actions,
@@ -446,6 +462,7 @@ if (firstInstance)
                 if (!appWindow.isDestroyed()) appWindow.webContents.reload()
               },
               notices,
+              mayReplace: mayOpenInPlace(stopQuestion),
             }),
           ).pipe(
             Effect.scoped,
@@ -510,6 +527,31 @@ if (firstInstance)
       console.error("The app could not open its window:", error)
       app.exit(1)
     })
+
+const boxesOn =
+  (appWindow: BrowserWindow) =>
+  (box: MessageBoxOptions): Promise<number | undefined> =>
+    appWindow.isDestroyed()
+      ? Promise.resolve(undefined)
+      : dialog.showMessageBox(appWindow, box).then(({ response }) => response)
+
+const askOnLeaving = (leaving: Leaving, stopQuestion: StopQuestion) =>
+  Effect.gen(function* () {
+    const person = yield* makeInProcessClient("person")
+    yield* leaving.asks((why) => stopQuestion.mayStop(person, why))
+  })
+
+const mayOpenInPlace =
+  (stopQuestion: StopQuestion): Launches["mayReplace"] =>
+  (client, replaced) =>
+    stopQuestion.mayStop(client, "open", replaced).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          console.error(`Runbooks could not ask before opening: ${error.message}`)
+          return false
+        }),
+      ),
+    )
 
 function focusWindow(): void {
   const [appWindow] = BrowserWindow.getAllWindows()

@@ -207,7 +207,13 @@ export {
 
 export { listedNameOf, recentSessionsOf, runbookNameOf } from "../domain/system/recentSessions.ts"
 
-export { type ScriptCheck, scriptRunningIn, type StopCheck, stopAsk } from "./stopAsk.ts"
+export {
+  type ScriptCheck,
+  scriptsRunningIn,
+  type StopAsk,
+  stopAsk,
+  type Stopping,
+} from "./stopAsk.ts"
 
 export { MAX_MARKS } from "../document/invisible.ts"
 
@@ -1033,6 +1039,7 @@ export const SessionSummary = Schema.Struct({
   blocks: Schema.Int,
   openedBy: Origin,
   remote: Schema.optionalKey(Schema.Literal(true)),
+  closing: Schema.optionalKey(Schema.Literal(true)),
 })
 export type SessionSummary = typeof SessionSummary.Type
 
@@ -1100,7 +1107,7 @@ export const NotSaved = Schema.Struct({
 export type NotSaved = typeof NotSaved.Type
 
 export const SessionView = Schema.Struct({
-  ...Struct.omit(SessionSummary.fields, ["openedBy", "remote"]),
+  ...Struct.omit(SessionSummary.fields, ["openedBy", "remote", "closing"]),
   sequence: Schema.optionalKey(Sequence),
   trust: TrustState,
   blocks: Schema.Array(BlockSummary),
@@ -1490,6 +1497,12 @@ export const LaunchResult = Schema.Union([
 ])
 export type LaunchResult = typeof LaunchResult.Type
 
+export const CheckLaunchResult = Schema.Union([
+  Schema.TaggedStruct("WouldOpen", { session: Schema.optionalKey(SessionId) }),
+  OpenResult.members[1],
+])
+export type CheckLaunchResult = typeof CheckLaunchResult.Type
+
 export const RenameResult = Schema.Union([
   Schema.TaggedStruct("Renamed", { name: SessionName }),
   Schema.TaggedStruct("NameInvalid", { problem: Schema.String }),
@@ -1820,6 +1833,15 @@ export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
     watch: Schema.optionalKey(WatchMode),
   },
   success: LaunchResult,
+  error: Schema.Union([RunbookUnreadable, Forbidden]),
+}).middleware(PersonOnlyMiddleware) {}
+
+export class CheckLaunch extends Rpc.make("CheckLaunch", {
+  payload: {
+    path: AbsolutePath,
+    remote: LaunchRunbook.payloadSchema.fields.remote,
+  },
+  success: CheckLaunchResult,
   error: Schema.Union([RunbookUnreadable, Forbidden]),
 }).middleware(PersonOnlyMiddleware) {}
 
@@ -2360,6 +2382,7 @@ export const EngineProtocol = RpcGroup.make(
   ResetSession,
   DeleteSavedSession,
   LaunchRunbook,
+  CheckLaunch,
   GetSessionFolder,
   OpenSessionFolder,
   ShowRunbookFile,
@@ -2468,6 +2491,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "ResetSession":
     case "DeleteSavedSession":
     case "LaunchRunbook":
+    case "CheckLaunch":
     case "GetSessionFolder":
     case "OpenSessionFolder":
     case "ShowRunbookFile":

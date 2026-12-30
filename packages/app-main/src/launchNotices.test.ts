@@ -143,6 +143,23 @@ describe("the launch notice main keeps", () => {
     expect(notice()).toEqual(failure("a").notice)
   })
 
+  it("takes down no dialog but the one that waits on the retry the person kept the runbook for", () => {
+    const { notices, notice, queued } = setUp()
+    notices.failed(launch("a"), failure("a"))
+    notices.kept(launch("a"))
+    expect(notice()).toEqual(failure("a").notice)
+    notices.retry()
+    const [again] = queued()
+    notices.opened(launch("b"), "/work/b/runbook.mdx", undefined)
+    notices.failed(launch("c"), failure("c"))
+    notices.kept(again!)
+    expect(notice()).toEqual(failure("c").notice)
+    notices.retry()
+    const [kept] = queued()
+    notices.kept(kept!)
+    expect(notice()).toBeNull()
+  })
+
   it("says how many others didn't open after a retry that failed late, with those it said before", () => {
     const { notices, notice, queued } = setUp()
     notices.failed(launch("a"), failure("a"))

@@ -19,6 +19,7 @@ export interface LaunchNotices {
   readonly failed: (launch: Launch, failure: Failure) => void
   readonly opened: (launch: Launch, runbook: string, box: LaunchBox | undefined) => void
   readonly close: () => void
+  readonly kept: (launch: Launch) => void
   readonly retry: () => void
   readonly noPage: () => void
 }
@@ -66,6 +67,16 @@ export function makeLaunchNotices({
     ...failure,
     notice: { ...failure.notice, retry },
   })
+
+  const close = () => {
+    if (shown === undefined) return
+    const running = failureShown()?.retrying
+    if (running !== undefined) Deferred.doneUnsafe(running, Effect.void)
+    shown = others.size > 0 ? { _tag: "OthersNotOpened", count: others.size } : undefined
+    counted = new Set(others)
+    others.clear()
+    changed()
+  }
 
   return {
     service: {
@@ -116,14 +127,9 @@ export function makeLaunchNotices({
       others.clear()
       changed()
     },
-    close: () => {
-      if (shown === undefined) return
-      const running = failureShown()?.retrying
-      if (running !== undefined) Deferred.doneUnsafe(running, Effect.void)
-      shown = others.size > 0 ? { _tag: "OthersNotOpened", count: others.size } : undefined
-      counted = new Set(others)
-      others.clear()
-      changed()
+    close,
+    kept: (launch) => {
+      if (launch.retryOf !== undefined && failureShown()?.retrying === launch.retryOf) close()
     },
     retry: () => {
       const current = failureShown()

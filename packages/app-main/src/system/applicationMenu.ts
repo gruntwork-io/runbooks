@@ -13,6 +13,7 @@ import {
 import type { CliActions } from "./cliInstallDialogs.ts"
 import { applicationMenu } from "./menu.ts"
 import { menuEntries } from "./menuEntries.ts"
+import type { StopQuestion } from "./stopQuestion.ts"
 import { askToOpenRunbook, closeRunbook, rereadShownRunbook } from "./systemMenu.ts"
 import type { ZoomActions } from "./zoom.ts"
 
@@ -21,6 +22,7 @@ export interface ApplicationMenuOptions {
   /** Settles once the window has been shown. */
   readonly shown: Promise<void>
   readonly later: Queue.Enqueue<Launch>
+  readonly stopQuestion: StopQuestion
   readonly openInBrowser: (url: string) => void
   readonly log: (line: string) => void
   readonly cli: CliActions
@@ -57,14 +59,14 @@ export const serveApplicationMenu = (
   options: ApplicationMenuOptions,
 ): Effect.Effect<void, never, Scope.Scope | EngineServed | RunbookReloads> =>
   Effect.gen(function* () {
-    const { window, shown, later, openInBrowser, log, cli, recents, zoom } = options
+    const { window, shown, later, stopQuestion, openInBrowser, log, cli, recents, zoom } = options
     const client = yield* makeInProcessClient("person")
     const run = yield* FiberSet.makeRuntimePromise()
     const reload = () => {
       if (!window.isDestroyed()) window.webContents.reload()
     }
     const reloadRunbook = yield* runbookReloader(window, log)
-    const close = () => void run(closeRunbook(client, { reload, log }))
+    const close = () => void run(closeRunbook(client, { stopQuestion, reload, log }))
     const openRunbook = () => void run(askToOpenRunbook(client, { window, dialog, later, log }))
     const send = (command: WindowCommand) =>
       void run(
@@ -87,7 +89,7 @@ export const serveApplicationMenu = (
           {
             recent,
             openRecent: (target) =>
-              void run(openRecentSession(client, target, { window, dialog, later, log })),
+              void run(openRecentSession(client, target, { stopQuestion, later, log })),
           },
         ),
         app.name,

@@ -34,7 +34,7 @@ export const FEATURES = {
         "menu: Open Runbook…",
       ],
       docs: ["authoring/opening-runbooks.mdx"],
-      commands: ["LaunchRunbook", "SendAppCommand", "WatchAppCommands"],
+      commands: ["LaunchRunbook", "CheckLaunch", "SendAppCommand", "WatchAppCommands"],
     },
     "open-from-terminal": {
       is: "Open a runbook with `runbooks open`",
@@ -69,7 +69,7 @@ export const FEATURES = {
       commands: ["LaunchRunbook", "GetLaunchNotice", "SendAppCommand", "WatchWindowCommands"],
     },
     "close-runbook": {
-      is: "Close the runbook, which stops a script running in it without asking",
+      is: "Close the runbook, which asks first while a script runs in it",
       ways: ["Menu", "Cmd+Shift+W", "palette: closeRunbook", "menu: Close Runbook"],
       docs: ["intro/ui_tour.md"],
       commands: ["CloseSession"],
@@ -207,7 +207,7 @@ export const FEATURES = {
       safety: true,
     },
     "quit-while-running": {
-      is: "Quit: a running script gets 5 seconds to clean up on macOS and Linux, then is killed",
+      is: "Quit, or close the window, which asks first while a script runs: a script you stop gets 5 seconds to clean up on macOS and Linux, then is killed",
       ways: ["quit", "close the window"],
       docs: ["blocks/command/docs.mdx", "commands/sessions.mdx"],
       safety: true,
@@ -1185,7 +1185,7 @@ export const FEATURES = {
       safety: true,
     },
     "auto-update": {
-      is: "Check for a new release at each start of the installed app, download it, and install it at a restart you choose or when you quit; no setting turns this off",
+      is: "Check for a new release at each start of the installed app, download it, and install it when you quit or at a restart you choose, which asks first while a script runs; no setting turns this off",
       ways: ["dialog after launch"],
       docs: ["security/telemetry.md"],
       safety: true,

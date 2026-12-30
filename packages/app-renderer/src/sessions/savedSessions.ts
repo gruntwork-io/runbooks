@@ -20,7 +20,7 @@ import {
   markedInvisible,
   markedOneLine,
   runbookNameOf,
-  scriptRunningIn,
+  scriptsRunningIn,
   tallyProblems,
   unreadableReason,
 } from "@runbooks/core/protocol"
@@ -175,8 +175,8 @@ export const scriptRunning = (
   session: SessionId,
 ): Effect.Effect<ScriptCheck> =>
   engine.GetSession({ session }).pipe(
-    Effect.map(({ blocks }): ScriptCheck => (scriptRunningIn(blocks) ? "running" : "none")),
-    Effect.catchTag("UnknownSession", () => Effect.succeed<ScriptCheck>("none")),
+    Effect.map(({ blocks }): ScriptCheck => scriptsRunningIn(blocks)),
+    Effect.catchTag("UnknownSession", () => Effect.succeed<ScriptCheck>(0)),
     catchUnlessInterrupted(() => Effect.succeed<ScriptCheck>("unknown")),
   )
 
@@ -251,7 +251,7 @@ export const resuming = (
           Effect.succeed(
             error.session === target.session
               ? said(`${target.name} is no longer saved, so it can't be opened.`)
-              : said(NOT_SWITCHED.closed),
+              : said("The session on screen is already closed, so nothing was switched."),
           ),
         SessionBusy: (error) =>
           Effect.succeed(

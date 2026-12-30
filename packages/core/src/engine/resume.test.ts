@@ -33,6 +33,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { hashOf } from "../domain/files/generated.ts"
+import { RecentSessions } from "../domain/system/recentSessions.ts"
 import { countSteps } from "../stepCount.ts"
 import { tickedItemsIn } from "../document/ticks.ts"
 import type { CredentialAction, CredentialStateTag } from "../credential/lifecycle.ts"
@@ -412,6 +413,7 @@ const start = <A, E>(
     registry = REGISTRY,
     processEnvironment = {},
     trash,
+    recents,
   }: {
     cipher?: TestCipherOptions
     testClock?: boolean
@@ -421,6 +423,7 @@ const start = <A, E>(
     processEnvironment?: Readonly<Record<string, string>>
     trash?: Layer.Layer<Trash>
     settings?: SettingsChange
+    recents?: string[]
   } = {},
 ): Promise<A> =>
   Effect.runPromise(
@@ -443,6 +446,12 @@ const start = <A, E>(
       Effect.provideService(Caller, { origin: "person" }),
       testClock ? Effect.provide(TestClock.layer()) : (effect) => effect,
       trash === undefined ? (effect) => effect : Effect.provide(trash),
+      recents === undefined
+        ? (effect) => effect
+        : Effect.provideService(RecentSessions, {
+            opened: (runbook) => Effect.sync(() => void recents.push(runbook)),
+            changed: Effect.sync(() => void recents.push("changed")),
+          }),
     ),
   )
 
@@ -3830,6 +3839,102 @@ describe("a launch", () => {
     Effect.flatMap(Engine, (engine) =>
       engine.setValues({ session, block: blockId("form"), values: { region } }),
     )
+
+  const check = (payload: Parameters<Engine["Service"]["checkLaunch"]>[0]) =>
+    Effect.flatMap(Engine, (engine) => engine.checkLaunch(payload))
+  const kept = (on: Machine, recents: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      return {
+        open: yield* engine.listSessions,
+        saved: yield* engine.listSavedSessions({}),
+        rows: on.database.sessions(),
+        recents: [...recents],
+      }
+    })
+
+  it("checks a launch of a runbook that is not open: it would open anew, with errors it is invalid, a missing file is unreadable, and nothing changes", async () => {
+    const BROKEN = "/rb/broken/runbook.mdx"
+    const on = machine(FORM, {
+      [OTHER_RUNBOOK]: FORM,
+      [BROKEN]: `<Run id="${"n".repeat(101)}" />`,
+    })
+    await start(on, launched({ path: OTHER_RUNBOOK }))
+    const recents: string[] = []
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        yield* launched({ path: RUNBOOK })
+        const before = yield* kept(on, recents)
+        const fresh = yield* check({ path: OTHER_RUNBOOK })
+        const invalid = yield* check({ path: BROKEN })
+        const missing = yield* Effect.flip(check({ path: "/rb/gone/runbook.mdx" }))
+        const after = yield* kept(on, recents)
+        return { before, after, fresh, invalid, missing, launch: yield* launch({ path: BROKEN }) }
+      }),
+      { recents },
+    )
+    expect(found.fresh).toEqual({ _tag: "WouldOpen" })
+    expect(found.invalid._tag).toBe("Invalid")
+    expect<unknown>(found.launch).toEqual(found.invalid)
+    expect(found.missing._tag).toBe("RunbookUnreadable")
+    expect(found.after).toEqual(found.before)
+  })
+
+  it("checks a launch of a runbook open behind another, by its path or its remote source: it names that session and shows it no sooner", async () => {
+    const CLONE_A = "/rb/clone-a/runbook.mdx"
+    const CLONE_B = "/rb/clone-b/runbook.mdx"
+    const SOURCE = "https://github.com/acme/runbooks/tree/main/rb"
+    const on = machine(FORM, { [OTHER_RUNBOOK]: FORM, [CLONE_A]: FORM, [CLONE_B]: FORM })
+    const recents: string[] = []
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const byPath = (yield* launched({ path: RUNBOOK })).session
+        const bySource = (yield* launched({ path: CLONE_A, remote: SOURCE })).session
+        yield* launched({ path: OTHER_RUNBOOK })
+        const before = yield* kept(on, recents)
+        const answers = [
+          yield* check({ path: RUNBOOK }),
+          yield* check({ path: CLONE_B, remote: SOURCE }),
+        ]
+        const after = yield* kept(on, recents)
+        return { byPath, bySource, answers, before, after }
+      }),
+      { recents },
+    )
+    expect(found.answers).toEqual([
+      { _tag: "WouldOpen", session: found.byPath },
+      { _tag: "WouldOpen", session: found.bySource },
+    ])
+    expect(found.after).toEqual(found.before)
+  })
+
+  it("keeps no remote source for a clone it only checks: opening the clone's path lists it in the recents", async () => {
+    const recents: string[] = []
+    await start(
+      machine(FORM),
+      Effect.gen(function* () {
+        yield* check({ path: RUNBOOK, remote: "https://github.com/acme/runbooks" })
+        yield* launched({ path: RUNBOOK })
+      }),
+      { recents },
+    )
+    expect(recents).toEqual([RUNBOOK])
+  })
+
+  it("checks a launch of an open runbook whose file has changed on disk: it would open anew", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        yield* launched({ path: RUNBOOK })
+        on.files[RUNBOOK] = FORM_AND_DEPLOY
+        return yield* check({ path: RUNBOOK })
+      }),
+    )
+    expect(found).toEqual({ _tag: "WouldOpen" })
+  })
 
   it("answers the session its runbook is open in, as it is, when a launch names the runbook again: no other session opens", async () => {
     const on = machine(FORM)

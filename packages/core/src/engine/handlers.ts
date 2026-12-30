@@ -116,6 +116,7 @@ const handlers = EngineProtocol.toLayer(
       RenameSession: engine.renameSession,
       ListSavedSessions: engine.listSavedSessions,
       LaunchRunbook: engine.launchRunbook,
+      CheckLaunch: engine.checkLaunch,
       GetSessionFolder: engine.getSessionFolder,
       OpenSessionFolder: ({ session }) =>
         Effect.gen(function* () {

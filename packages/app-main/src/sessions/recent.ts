@@ -1,4 +1,3 @@
-import type { BrowserWindow, MessageBoxOptions, MessageBoxReturnValue } from "electron"
 import { Effect, FiberSet, type Queue, type Scope, Semaphore } from "effect"
 import { RecentSessions } from "@runbooks/core/domain/system/recentSessions"
 import { errorMessage } from "@runbooks/core/errors/message"
@@ -7,12 +6,11 @@ import {
   type EngineClient,
   markedOneLine,
   type SavedSessionSummary,
-  scriptRunningIn,
   shownSession,
-  stopAsk,
 } from "@runbooks/core/protocol"
 import { type Launch, waitToOpen } from "../launch.ts"
 import { isRunbookFile } from "../runbookFile.ts"
+import type { StopQuestion } from "../system/stopQuestion.ts"
 
 export interface RecentChanges {
   readonly service: RecentSessions["Service"]
@@ -98,48 +96,30 @@ export const keepRecentSessionsListed = (
   })
 
 export interface OpenRecentOptions {
-  readonly window: BrowserWindow
-  readonly dialog: {
-    readonly showMessageBox: (
-      window: BrowserWindow,
-      options: MessageBoxOptions,
-    ) => Promise<MessageBoxReturnValue>
-  }
+  readonly stopQuestion: StopQuestion
   readonly later: Queue.Enqueue<Launch>
   readonly log: (line: string) => void
 }
 
+const maySwitch = (client: EngineClient, stopQuestion: StopQuestion) =>
+  client.ListSessions().pipe(
+    Effect.map(shownSession),
+    Effect.matchEffect({
+      onFailure: () => stopQuestion.mayStop(client, "switch"),
+      onSuccess: (shown) =>
+        shown === undefined
+          ? Effect.succeed(true)
+          : stopQuestion.mayStop(client, "switch", shown.session),
+    }),
+  )
+
 export const openRecentSession = (
   client: EngineClient,
   target: Pick<SavedSessionSummary, "session" | "name" | "path">,
-  { window, dialog, later, log }: OpenRecentOptions,
+  { stopQuestion, later, log }: OpenRecentOptions,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    const check = yield* Effect.gen(function* () {
-      const shown = shownSession(yield* client.ListSessions())
-      if (shown === undefined) return "none" as const
-      const { blocks } = yield* client.GetSession({ session: shown.session })
-      return scriptRunningIn(blocks) ? ("running" as const) : ("none" as const)
-    }).pipe(
-      Effect.catchTag("UnknownSession", () => Effect.succeed("none" as const)),
-      Effect.orElseSucceed(() => "unknown" as const),
-    )
-    if (check !== "none") {
-      const ask = stopAsk(target.name, check)
-      const { response } = yield* Effect.tryPromise({
-        try: () =>
-          dialog.showMessageBox(window, {
-            type: "warning",
-            message: ask.title,
-            detail: ask.detail,
-            buttons: [ask.keep, ask.stop],
-            defaultId: 0,
-            cancelId: 0,
-          }),
-        catch: (cause) => cause,
-      })
-      if (response !== 1) return
-    }
+    if (!(yield* maySwitch(client, stopQuestion))) return
     waitToOpen(
       later,
       {

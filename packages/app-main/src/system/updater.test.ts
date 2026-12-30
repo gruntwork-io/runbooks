@@ -26,13 +26,24 @@ function fakeUpdater(check: () => Promise<unknown> = () => Promise.resolve(null)
   return { updater: updater as unknown as Updater, fake: updater, asked, emit }
 }
 
-function starting(packaged: boolean, response = 0, check?: () => Promise<unknown>) {
+const installNow = (install: () => void) => {
+  install()
+  return Promise.resolve()
+}
+
+function starting(
+  packaged: boolean,
+  response = 0,
+  check?: () => Promise<unknown>,
+  restart: (install: () => void) => Promise<void> = installNow,
+) {
   const { updater, fake, asked, emit } = fakeUpdater(check)
   const logged: string[] = []
   const shown: MessageBoxOptions[] = []
   const scheduled: number[] = []
   let checkLater: (() => void) | undefined
   let loaded = false
+  const failed: string[] = []
   startUpdater({
     packaged,
     updater: () => {
@@ -46,12 +57,14 @@ function starting(packaged: boolean, response = 0, check?: () => Promise<unknown
       }) as never,
     },
     log: (line) => logged.push(line),
+    restart,
+    installFailed: () => void failed.push("failed"),
     later: (run, millis) => {
       scheduled.push(millis)
       checkLater = run
     },
   })
-  return { fake, asked, emit, logged, shown, scheduled, checkLater, loaded: () => loaded }
+  return { fake, asked, emit, logged, shown, scheduled, checkLater, failed, loaded: () => loaded }
 }
 
 const settle = () => Bun.sleep(0)
@@ -113,6 +126,45 @@ describe("the updater", () => {
     await settle()
     expect(later.asked).toEqual([])
     expect(later.fake.autoInstallOnAppQuit).toBe(true)
+  })
+
+  it("leaves it to restart whether and when Restart installs, and logs its failure", async () => {
+    const installs: Array<() => void> = []
+    const held = starting(true, 0, undefined, (install) => {
+      installs.push(install)
+      return Promise.reject(new Error("no window"))
+    })
+    held.emit("update-downloaded", { version: "0.32.0" })
+    await settle()
+    expect(held.asked).toEqual([])
+    expect(held.logged).toContain("updater: Restart prompt failed: no window")
+    installs[0]?.()
+    expect(held.asked).toEqual(["quitAndInstall"])
+    const later = starting(true, 1, undefined, (install) => {
+      installs.push(install)
+      return Promise.resolve()
+    })
+    later.emit("update-downloaded", { version: "0.32.0" })
+    await settle()
+    expect(installs).toHaveLength(1)
+  })
+
+  it("says the install failed at an error from quitAndInstall or after it, and at none before", async () => {
+    const atOnce = starting(true)
+    atOnce.fake.quitAndInstall = () => {
+      atOnce.emit("error", new Error("no password"))
+    }
+    atOnce.emit("error", new Error("bad feed"))
+    expect(atOnce.failed).toEqual([])
+    atOnce.emit("update-downloaded", { version: "0.32.0" })
+    await settle()
+    expect(atOnce.failed).toEqual(["failed"])
+    const afterwards = starting(true)
+    afterwards.emit("update-downloaded", { version: "0.32.0" })
+    await settle()
+    expect(afterwards.failed).toEqual([])
+    afterwards.emit("error", new Error("no fetch"))
+    expect(afterwards.failed).toEqual(["failed"])
   })
 
   it("logs each step and each failure", async () => {

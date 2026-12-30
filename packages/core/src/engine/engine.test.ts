@@ -1643,6 +1643,34 @@ describe("Engine", () => {
     )
   })
 
+  it("lists a session as closing while Close Session ends it, and no more after", async () => {
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    const listedClosing = Effect.gen(function* () {
+      return (yield* (yield* Engine).listSessions).map(({ closing }) => closing)
+    })
+    await withAgentOpening(
+      undefined,
+      '<Run id="a" command="ok" />',
+      Effect.gen(function* () {
+        const given = yield* commandsFor(yield* open)
+        yield* given.trust
+        expect(yield* listedClosing).toEqual([undefined])
+        database.holding.set("putSession", saving)
+        const closing = yield* Effect.forkChild(given.close)
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putSession")
+        const whileEnding = yield* listedClosing
+        yield* Deferred.succeed(saving.release, undefined)
+        yield* Fiber.join(closing)
+
+        expect(whileEnding).toEqual([true])
+        expect(yield* listedClosing).toEqual([])
+      }),
+      database,
+    )
+  })
+
   it("answers agents that share sessions and open a runbook at once with one session", async () => {
     const files = testFileSystem({ [RUNBOOK]: '<Run id="a" command="ok" />' })
     await withEngine(

@@ -1,20 +1,13 @@
 import path from "node:path"
 import type { BrowserWindow, OpenDialogOptions, OpenDialogReturnValue } from "electron"
 import { Effect, type Queue } from "effect"
-import type { RpcClientError } from "effect/rpc"
 import { errorMessage } from "@runbooks/core/errors/message"
 import type { RunbookReloads } from "@runbooks/core/handlers"
-import {
-  DOCS_URL,
-  type EngineClient,
-  type Forbidden,
-  ISSUES_URL,
-  shownSession,
-  type UnknownSession,
-} from "@runbooks/core/protocol"
+import { DOCS_URL, type EngineClient, ISSUES_URL, shownSession } from "@runbooks/core/protocol"
 import { type Launch, waitToOpen } from "../launch.ts"
 import { RUNBOOK_EXTENSIONS } from "../runbookFile.ts"
 import type { MenuEntry } from "./menu.ts"
+import type { StopQuestion } from "./stopQuestion.ts"
 import type { ZoomActions } from "./zoom.ts"
 
 export interface SystemActions extends ZoomActions {
@@ -190,22 +183,29 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
   ]
 }
 
-export const closeShownSession = (
-  client: EngineClient,
-): Effect.Effect<boolean, UnknownSession | Forbidden | RpcClientError.RpcClientError> =>
-  Effect.gen(function* () {
-    const shown = shownSession(yield* client.ListSessions())
-    if (shown === undefined) return false
-    yield* client.CloseSession({ session: shown.session })
-    return true
-  })
-
 export const closeRunbook = (
   client: EngineClient,
-  { reload, log }: { readonly reload: () => void; readonly log: (line: string) => void },
+  {
+    stopQuestion,
+    reload,
+    log,
+  }: {
+    readonly stopQuestion: StopQuestion
+    readonly reload: () => void
+    readonly log: (line: string) => void
+  },
 ): Effect.Effect<void> =>
-  closeShownSession(client).pipe(
-    Effect.flatMap((closed) => (closed ? Effect.sync(reload) : Effect.void)),
+  Effect.gen(function* () {
+    const asked = shownSession(yield* client.ListSessions())?.session
+    if (asked === undefined) return
+    if (!(yield* stopQuestion.mayStop(client, "close", asked))) return
+    // Another can have taken its place on screen while the box was up.
+    const onScreen = shownSession(yield* client.ListSessions())?.session === asked
+    yield* client
+      .CloseSession({ session: asked })
+      .pipe(Effect.catchTag("UnknownSession", () => Effect.void))
+    if (onScreen) reload()
+  }).pipe(
     Effect.catch((error) =>
       Effect.sync(() => log(`Runbooks could not close the runbook: ${error.message}`)),
     ),
