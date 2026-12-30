@@ -206,7 +206,6 @@ import {
 } from "./protocol.ts"
 import {
   confirm,
-  enter,
   fieldErrors,
   fieldViews,
   type Form,
@@ -214,8 +213,6 @@ import {
   heldValuesOf,
   hasPrefill,
   isReadOnly,
-  fieldsReading,
-  namesSecret,
   readsOthers,
   renderingFieldsOf,
   viewValuesOf,
@@ -236,6 +233,7 @@ import { makeSaving, type Rows, startedBy } from "./saving.ts"
 import { makeNextFiles } from "./sessionNextFiles.ts"
 import { makeReload } from "./sessionReload.ts"
 import { giveTimeAgain, NEW, reloadedRecord } from "./sessionReload/records.ts"
+import { makeEnterValues } from "./sessionRequests/enterValues.ts"
 import { makeRequests } from "./sessionRequests.ts"
 import { makeRuns } from "./sessionRuns.ts"
 import { makeShown } from "./sessionShown.ts"
@@ -1792,6 +1790,7 @@ export interface Followed {
 export interface RequestOrder {
   readonly submit?: SubmitName | undefined
   readonly follows?: Follows | undefined
+  readonly values?: Readonly<Record<string, FieldValue>> | undefined
 }
 
 export interface WaitingRun {
@@ -3244,11 +3243,6 @@ const openSession = Effect.fnUntraced(function* (
       }
     })
 
-  const noForm = (slot: Slot): string =>
-    slot.node._tag === "Misconfigured"
-      ? `The block's configuration has errors, so it holds no values: ${slot.node.errors.map((e) => e.message).join(" ")}`
-      : "The block has no form."
-
   const changeForm = (
     slot: Slot,
     held: BlockForm,
@@ -3341,6 +3335,20 @@ const openSession = Effect.fnUntraced(function* (
   const { acceptingChanged, nextFilesToRender, renderNextFilesFor, getNextFiles, keepNextFiles } =
     sessionNextFiles
 
+  const enterValues = makeEnterValues({
+    heldForm: (slot) => heldForm(slot),
+    updateLogged,
+    recordAt,
+    formSourcesOf,
+    formNowAt,
+    countSecret: () => (valuesSent += 1),
+    movePlace,
+    valuesSentTo,
+    changeForm,
+    saver,
+    resume,
+  })
+
   const sessionRequests = makeRequests({
     ...sessionReads,
     runReadsOf,
@@ -3369,6 +3377,7 @@ const openSession = Effect.fnUntraced(function* (
     propsKeyOf,
     submitForm,
     reset,
+    enterValues,
     keptVersion,
     nextFilesFor,
     takeKept,
@@ -3764,46 +3773,7 @@ const openSession = Effect.fnUntraced(function* (
           Effect.gen(function* () {
             yield* notClosing
             const slot = yield* formOrTaskSlot(block)
-            const { result, ...logged } = yield* updateLogged((emit): SetValuesResult => {
-              const held = recordAt(slot.index).form
-              const refusal = heldForm(slot)
-              if (held === undefined || refusal !== undefined) {
-                const reason = refusal ?? noForm(slot)
-                const rejected = Object.fromEntries(
-                  [...Object.keys(values), ...Object.keys(parts)].map((key) => [key, reason]),
-                )
-                return { errors: {}, rejected, unreviewed: [] }
-              }
-              const sources = formSourcesOf(slot.index)
-              const named = new Set([...Object.keys(values), ...Object.keys(parts)])
-              if (namesSecret(held.now, sources, named)) valuesSent += 1
-              const entered = enter(held.now, values, origin, sources, parts)
-              movePlace(slot.index)
-              valuesSentTo.add(slot.index)
-              changeForm(slot, held, entered.form, emit)
-              // Against a form whose saved values are unread, any accepted value may differ.
-              if (
-                saver.locked() &&
-                !resume?.values.has(slot.id) &&
-                resume?.resumed.problems.some(
-                  (problem) => problem._tag === "Unreadable" && problem.blocks.includes(slot.id),
-                ) === true &&
-                [...named].some((name) => !Object.hasOwn(entered.rejected, name))
-              )
-                held.confirmations = (held.confirmations ?? 0) + 1
-              return {
-                errors: Object.fromEntries(fieldErrors(entered.form, sources)),
-                rejected: entered.rejected,
-                unreviewed: unreviewedOf(entered.form, sources),
-              }
-            }, origin)
-            const form = formNowAt(slot.index)
-            const set = [...Object.keys(values), ...Object.keys(parts)].filter(
-              (name) => !Object.hasOwn(result.rejected, name),
-            )
-            const awaited =
-              form === undefined ? new Set<string>() : fieldsReading(form, new Set(set))
-            return { slot, awaited, result: { ...result, ...logged } }
+            return yield* enterValues(slot, values, origin, parts)
           }),
         )
         .pipe(
