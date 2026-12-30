@@ -8,6 +8,7 @@ import {
   SessionSummary,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
+import type { SessionRequests } from "./requests.ts"
 import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 import { secondClickArrives } from "../test-utils/secondClick.ts"
@@ -1174,6 +1175,31 @@ describe("a session chosen outside the dialog", () => {
     await waitFor(() => expect(opened).toEqual([OTHER]))
     button.remove()
   })
+
+  it.each([
+    ["Start New Session", (requests: SessionRequests) => requests.resetSession()],
+    ["a chosen session", (requests: SessionRequests) => requests.openSession(CHOSEN)],
+  ])(
+    "closes the question %s asked when Switch Session… opens the list, which takes the keyboard",
+    async (_, ask) => {
+      const user = userEvent.setup()
+      const { main, requests } = await sessionsOf({ GetSession: () => viewWith(true) })
+      act(() => ask(requests))
+      await screen.findByRole("alertdialog")
+      act(() => requests.switchSession())
+      await within(dialog()).findByText("brave-badger")
+      await nothingFollows()
+      expect(screen.queryByRole("alertdialog")).toBeNull()
+      expect(document.activeElement).toBe(
+        screen.getByRole("searchbox", { name: "Filter sessions" }),
+      )
+      await user.tab()
+      await user.keyboard("{Enter}")
+      await nothingFollows()
+      expect(asked(main, "ResetSession")).toEqual([])
+      expect(asked(main, "ResumeSession")).toEqual([])
+    },
+  )
 
   it("says why it did not open above the runbook, until dismissed or another is chosen", async () => {
     const user = userEvent.setup()

@@ -96,6 +96,7 @@ export function Sessions({
     () =>
       requests.onSwitchSession(() => {
         recentPlace.current = recentPlaceOf(document.activeElement)
+        setStopping(undefined)
         setOpen(true)
       }),
     [requests],
