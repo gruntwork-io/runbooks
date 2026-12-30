@@ -869,6 +869,32 @@ const withToken = (
     withGitHttpAuth(env, url, auth?.token, auth?.username, addresses, tokenGuards(entries), netrc),
   )
 
+const withheldFrom = (pushUrls: ReadonlyArray<string>) => {
+  const [only, ...more] = pushUrls
+  return only !== undefined && more.length === 0 && isHttpRemoteUrl(only)
+    ? { host: new URL(only).host }
+    : {}
+}
+
+const sayingNoTokenWasSent = <A, E, R>(
+  push: Effect.Effect<A, E, R>,
+  url: string,
+  pushUrls: ReadonlyArray<string>,
+) =>
+  Effect.mapError(push, (error) =>
+    error instanceof GitError &&
+    error.stoppedByRunbooks === undefined &&
+    isHttpRemoteUrl(url) &&
+    pushUrls.length > 0
+      ? new GitError({
+          command: error.command,
+          stderr: error.stderr,
+          exitCode: error.exitCode,
+          tokenWithheld: withheldFrom(pushUrls),
+        })
+      : error,
+  )
+
 const pushAddresses = (
   entries: ReadonlyArray<ScopedConfigEntry>,
   remote: string,
@@ -1046,7 +1072,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         const pushWith = (pushEnv: GitEnvironment) =>
           Effect.andThen(
             checkOwnRepository(repoPath, pushEnv),
-            runGit(deps, args, repoPath, undefined, pushEnv, REMOTE),
+            Effect.asVoid(runGit(deps, args, repoPath, undefined, pushEnv, REMOTE)),
           )
 
         const auth = options?.auth
@@ -1072,9 +1098,9 @@ function makeGitClient(deps: Deps): GitClientShape {
               auth,
               pushAddresses(entries, remote, pushUrls),
             )
-            yield* pushWith(authEnv)
-            return
+            return yield* pushWith(authEnv)
           }
+          if (auth?.token) return yield* sayingNoTokenWasSent(pushWith(env), auth.url, pushUrls)
         }
 
         yield* pushWith(env)

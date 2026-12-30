@@ -614,6 +614,124 @@ describe("the browsers, while a list is on the way", () => {
     ])
   })
 
+  it.each([
+    ["tag", "v1.0.0", /^v1\.0\.0$/],
+    ["branch", "release", /^release$/],
+  ])(
+    "keeps a %s picked from the ref search when the full list of refs is shown again",
+    async (_kind, ref, option) => {
+      const user = userEvent.setup()
+      const { sent } = draw((request) =>
+        request._tag === "Refs"
+          ? {
+              _tag: "Replied",
+              reply: {
+                _tag: "Refs",
+                refs: (GITHUB.refs[request.path] ?? []).filter(
+                  ({ name }) => request.search === undefined || name.includes(request.search),
+                ),
+                truncated: request.search === undefined,
+              },
+            }
+          : answerOf(GITHUB, request),
+      )
+      await user.click(await browserButton("Browse GitHub repositories"))
+      await pickIn(user, /Select organization/, /^acme$/)
+      await pickIn(user, /Select repository/, /infra/)
+      await waitFor(() => expect(sentValues(sent)).toContainEqual({ ref: "main" }))
+      await user.click(screen.getByRole("combobox", { name: /^Ref/ }))
+      jest.useFakeTimers()
+      await act(
+        async () =>
+          void fireEvent.change(screen.getByPlaceholderText("Search branches and tags..."), {
+            target: { value: ref },
+          }),
+      )
+      await act(async () => void jest.advanceTimersByTime(300))
+      jest.useRealTimers()
+      await user.click(await screen.findByRole("option", { name: option }))
+      await act(async () => {})
+      expect(sentValues(sent).at(-1)).toEqual({ ref })
+      expect(screen.getByRole("combobox", { name: /^Ref/ }).textContent).toBe(ref)
+    },
+  )
+
+  it("keeps a Ref typed into the form while the refs are on the way", async () => {
+    const user = userEvent.setup()
+    const { redraw, reply, sent } = draw(GITHUB, { holds: (request) => request._tag === "Refs" })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /Select repository/, /infra/)
+    redraw({ refValue: "v2" })
+    await reply(ofRefs("acme/infra"), fromAccount(GITHUB))
+    expect(sentValues(sent)).not.toContainEqual({ ref: "main" })
+  })
+
+  it("takes the default branch while the form still holds the Ref of the repository before", async () => {
+    const user = userEvent.setup()
+    const { redraw, reply, sent } = draw(GITHUB, { holds: (request) => request._tag === "Refs" })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /Select repository/, /infra/)
+    redraw({ refValue: "main" })
+    await pickIn(user, /^Repository/, /secrets/)
+    await reply(ofRefs("acme/secrets"), fromAccount(GITHUB))
+    expect(sentValues(sent).at(-1)).toEqual({ ref: "trunk" })
+  })
+
+  it("keeps the Ref of the repository before when you type it again for the one picked now", async () => {
+    const user = userEvent.setup()
+    const { redraw, reply, sent } = draw(GITHUB, { holds: (request) => request._tag === "Refs" })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /Select repository/, /infra/)
+    redraw({ refValue: "main" })
+    await pickIn(user, /^Repository/, /secrets/)
+    redraw({ refValue: "" })
+    redraw({ refValue: "main" })
+    await reply(ofRefs("acme/secrets"), fromAccount(GITHUB))
+    expect(sentValues(sent)).not.toContainEqual({ ref: "trunk" })
+  })
+
+  it("keeps a Ref typed into the form when the full list of refs is shown again", async () => {
+    const user = userEvent.setup()
+    const { redraw, sent } = draw((request) =>
+      request._tag === "Refs"
+        ? {
+            _tag: "Replied",
+            reply: {
+              _tag: "Refs",
+              refs: (GITHUB.refs[request.path] ?? []).filter(
+                ({ name }) => request.search === undefined || name.includes(request.search),
+              ),
+              truncated: request.search === undefined,
+            },
+          }
+        : answerOf(GITHUB, request),
+    )
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /Select repository/, /infra/)
+    await waitFor(() => expect(sentValues(sent)).toContainEqual({ ref: "main" }))
+    redraw({ refValue: "v2" })
+    await user.click(screen.getByRole("combobox", { name: /^Ref/ }))
+    const searchFor = async (value: string) => {
+      await act(
+        async () =>
+          void fireEvent.change(screen.getByPlaceholderText("Search branches and tags..."), {
+            target: { value },
+          }),
+      )
+      await act(async () => void jest.advanceTimersByTime(300))
+    }
+    jest.useFakeTimers()
+    await searchFor("v1")
+    await searchFor("")
+    jest.useRealTimers()
+    await act(async () => {})
+    expect(sentValues(sent).filter(({ ref }) => ref === "main")).toHaveLength(1)
+  })
+
   it("leaves the Ref alone when the refs of a repository come after another organization was picked", async () => {
     const user = userEvent.setup()
     const { reply, sent } = draw(GITHUB, { holds: (request) => request._tag === "Refs" })

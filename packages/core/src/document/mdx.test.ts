@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import * as expressionWork from "./expressionWork.ts"
-import { attributeValue, type MdxNode, parseMdx as parseWhole } from "./mdx.ts"
+import { attributeValue, type MdxNode, parseMdx as parseWhole, splitFrontMatter } from "./mdx.ts"
 
 /** mdx.ts loaded anew: no other import names this query, so its next parse is its processor's first. */
 const freshMdx = async () => (await import("./mdx.ts?first-parse")) as typeof import("./mdx.ts")
@@ -305,5 +305,14 @@ describe("attributeValue", () => {
       const [toy] = read.tree.children ?? []
       expect(attributeValue(toy?.attributes?.[0]?.value)).toBe("one\ntwo")
     }
+  })
+})
+
+describe("splitFrontMatter", () => {
+  it("reads the front matter after a byte order mark, and keeps each later line's number", () => {
+    expect(splitFrontMatter("\uFEFF---\ntitle: Deploy\n---\ntext\n")).toEqual({
+      yaml: "title: Deploy",
+      body: "\n\n\ntext\n",
+    })
   })
 })

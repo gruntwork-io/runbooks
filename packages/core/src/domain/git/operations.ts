@@ -1,4 +1,4 @@
-import { Effect, Option, Result } from "effect"
+import { Effect, Option, Predicate, Result } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
 import type { GitClientShape, GitIdentity, StatusEntry } from "../../services/GitClient.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
@@ -10,7 +10,7 @@ import type {
   PullRequestResult,
 } from "../../services/ForgeClient.ts"
 import { SystemTrust } from "../../services/SystemTrust.ts"
-import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
+import { GitError, isMissing, PullRequestAlreadyOpen } from "../../errors/index.ts"
 import type { SpawnError } from "../../errors/index.ts"
 import { GIT_PROVIDER_FACTS, type GitProvider, type GitProviderFacts } from "./providers.ts"
 import { isNoOrigin, isNoRepository } from "./failure.ts"
@@ -91,15 +91,27 @@ export const gitUnread =
       ? `${lead} Runbooks could not start ${error.command}. Install Git and try again.`
       : redactSecrets(failedWhile(lead, error).trim(), secrets)
 
+const unreadableFolder = (folder: string): string =>
+  `Check that you can read the repository's folder and the folders above it, then try again: the folder was ${folder}.`
+
 export const couldNotStart = (
-  { command }: SpawnError,
+  { command, cause }: SpawnError,
   folder: string,
 ): Effect.Effect<string, never, FileSystem> =>
-  Effect.flatMap(FileSystem, (files) => files.exists(folder)).pipe(
-    Effect.map((there) =>
-      there
-        ? `Runbooks could not start ${command}. Install Git and try again.`
-        : `The repository's folder is gone. Clone the repository again, then try again. The folder was ${folder}.`,
+  Effect.flatMap(FileSystem, (files) => files.stat(folder)).pipe(
+    Effect.map(({ isDirectory }) => {
+      if (!isDirectory)
+        return `Move away the file that is in the place of the repository's folder, clone the repository again, then try again: the folder was ${folder}.`
+      return Predicate.hasProperty(cause, "code") && cause.code === "EACCES"
+        ? unreadableFolder(folder)
+        : `Runbooks could not start ${command}. Install Git and try again.`
+    }),
+    Effect.catch((error) =>
+      Effect.succeed(
+        isMissing(error)
+          ? `The repository's folder is gone. Clone the repository again, then try again. The folder was ${folder}.`
+          : unreadableFolder(folder),
+      ),
     ),
   )
 

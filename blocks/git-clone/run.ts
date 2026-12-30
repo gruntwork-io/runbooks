@@ -34,6 +34,7 @@ import {
   isNoOrigin,
   isNoRepository,
   lastLineOf,
+  reasonLinesOf,
 } from "@runbooks/core/domain/git/failure"
 import { gitUnread, gitUnreadIn } from "@runbooks/core/domain/git/operations"
 import {
@@ -159,6 +160,11 @@ const withAccessRefusal = (
   })
 }
 
+const whyGitSaid = (stderr: string): string =>
+  reasonLinesOf({ stderr })
+    .map((line) => quoted(line, undefined))
+    .join("\n")
+
 const gitStep = (
   args: ReadonlyArray<string>,
   env: GitEnvironment,
@@ -204,7 +210,7 @@ const gitStep = (
           const failure = gitFailureOf({ stderr })
           return Stream.fail(
             withAccessRefusal(
-              `git could not ${what} (exit ${code})${ended(quoted(lastLineOf({ stderr }), undefined))}`,
+              `git could not ${what} (exit ${code})${ended(whyGitSaid(stderr))}`,
               code,
               failure,
               hint,
@@ -1632,7 +1638,7 @@ const seeded = (
           if (error._tag === "SpawnError")
             return failed(`Runbooks could not start git to ${what}. Install Git and try again.`)
           if (isNoRepository(error)) return failed(noRepository(folder, ` ${otherwise}`))
-          const said = quoted(lastLineOf({ stderr: unsecret(error.stderr) }), undefined)
+          const said = whyGitSaid(unsecret(error.stderr))
           return withAccessRefusal(
             `git could not ${what} (exit ${error.exitCode})${ended(said)}`,
             error.exitCode,

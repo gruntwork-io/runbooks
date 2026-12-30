@@ -407,7 +407,7 @@ const hostIssues = (
 }
 
 const GitAuthProps = Schema.Struct({
-  title: requiredTitle('name it, such as title="Sign in to GitHub"'),
+  title: requiredTitle('name it, such as title="Sign in to Git"'),
   provider: Schema.optionalKey(
     Provider.annotate({
       description:

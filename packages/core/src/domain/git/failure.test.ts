@@ -1,5 +1,12 @@
 import { describe, expect, it } from "bun:test"
-import { ended, type GitFailure, gitFailureOf, lastLineOf, withFetchHint } from "./failure.ts"
+import {
+  ended,
+  type GitFailure,
+  gitFailureOf,
+  lastLineOf,
+  reasonLinesOf,
+  withFetchHint,
+} from "./failure.ts"
 
 const ACCESS_RIGHTS = [
   "fatal: Could not read from remote repository.",
@@ -384,6 +391,38 @@ describe("lastLineOf", () => {
       ["fatal: last\n\n   \n", "fatal: last"],
     ] as const)
       expect(lastLineOf({ stderr }), JSON.stringify(stderr)).toBe(last)
+  })
+})
+
+describe("reasonLinesOf", () => {
+  it("is the last five lines that give a reason, leaving out empty and banner remote lines", () => {
+    const stderr = [
+      "remote: one",
+      "remote: two",
+      "remote:        ",
+      "remote: --------",
+      "remote: —— Scanning ——",
+      "remote: - three",
+      "hint: not this",
+      "error: four",
+      "gpg: five",
+      "fatal: six",
+      "To https://example.com/r.git",
+    ].join("\n")
+    expect(reasonLinesOf({ stderr })).toEqual([
+      "remote: two",
+      "remote: - three",
+      "error: four",
+      "gpg: five",
+      "fatal: six",
+    ])
+  })
+
+  it("is git's last line where no line names the remote, an error or a fatal one", () => {
+    expect(reasonLinesOf({ stderr: "gpg: one\nHost key verification failed.\n" })).toEqual([
+      "Host key verification failed.",
+    ])
+    expect(reasonLinesOf({ stderr: "" })).toEqual([""])
   })
 })
 

@@ -3412,11 +3412,14 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     const work = path.join(root, "push-other-origin")
     git(root, "clone", path.join(root, "server", "repo.git"), work)
     git(work, "remote", "set-url", "origin", repoUrl)
-    git(work, "remote", "set-url", "--push", "origin", repoUrl.replace("127.0.0.1", "localhost"))
+    const other = new URL(repoUrl.replace("127.0.0.1", "localhost"))
+    other.username = "someone"
+    other.password = "hunter2"
+    git(work, "remote", "set-url", "--push", "origin", other.href)
     git(work, "checkout", "-b", "other-origin")
     git(work, "commit", "--allow-empty", "-m", "empty")
 
-    await run(
+    const result = await run(
       Effect.flatMap(GitClient, (g) =>
         g.push(work, "origin", "other-origin", {
           auth: { token: TOKEN, username: "oauth2", url: repoUrl },
@@ -3424,6 +3427,9 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
       ),
     )
 
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      tokenWithheld: { host: other.host },
+    })
     expect(server.seenAuthorization).not.toContain(basic("oauth2", TOKEN))
     const push = spawns.find((s) => s.args.includes("push"))
     expect(heldToken(push)).toBe(false)
@@ -3479,7 +3485,7 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     git(work, "commit", "--allow-empty", "-m", "empty")
     spawns.length = 0
 
-    await run(
+    const result = await run(
       Effect.flatMap(GitClient, (g) =>
         g.push(work, "origin", "two-urls", {
           auth: { token: TOKEN, username: "oauth2", url: repoUrl },
@@ -3487,9 +3493,29 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
       ),
     )
 
+    expect(Result.isFailure(result) && result.failure).toHaveProperty("tokenWithheld", {})
     expect(server.seenAuthorization).not.toContain(basic("oauth2", TOKEN))
     const push = spawns.find((s) => s.args.includes("push"))
     expect(heldToken(push)).toBe(false)
+  }, 30_000)
+
+  it("says nothing of a withheld token where the push with it is refused", async () => {
+    const work = path.join(root, "push-refused")
+    git(root, "clone", path.join(root, "server", "repo.git"), work)
+    git(work, "remote", "set-url", "origin", repoUrl)
+    git(work, "checkout", "-b", "refused")
+    git(work, "commit", "--allow-empty", "-m", "empty")
+
+    const result = await run(
+      Effect.flatMap(GitClient, (g) =>
+        g.push(work, "origin", "refused", {
+          auth: { token: "wrong-token", username: "oauth2", url: repoUrl },
+        }),
+      ),
+    )
+
+    expect(Result.isFailure(result) && result.failure._tag).toBe("GitError")
+    expect(Result.isFailure(result) && result.failure).not.toHaveProperty("tokenWithheld")
   }, 30_000)
 
   it("reaches the user's credential helper when a clone has no token, the control for a rejected token never reaching it", async () => {

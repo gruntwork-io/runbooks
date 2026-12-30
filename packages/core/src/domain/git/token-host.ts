@@ -27,6 +27,14 @@ export const FORGE_TOKENS: ReadonlySet<string> = new Set([...FORGE_TOKEN_ENV_VAR
 /** Windows reads variable names case aside, so each name is compared in capitals. */
 export const isForgeToken = (name: string): boolean => FORGE_TOKENS.has(name.toUpperCase())
 
+const withSignInForms = (token: string): ReadonlyArray<string> => [
+  token,
+  ...GIT_PROVIDERS.map((provider) => {
+    const login = `${GIT_PROVIDER_FACTS[provider].credentialUsername}:${token.trim()}`
+    return Buffer.from(login).toString("base64").replace(/=+$/, "")
+  }),
+]
+
 export const heldTokens = ({
   env,
   gitCredential,
@@ -40,6 +48,7 @@ export const heldTokens = ({
   ]
     .map((held) => Redacted.value(held))
     .filter((token) => token.trim() !== "")
+    .flatMap(withSignInForms)
 
 export interface VariablesToken {
   readonly provider: GitProvider

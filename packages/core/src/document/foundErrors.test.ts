@@ -209,6 +209,26 @@ describe("FoundErrors", () => {
   })
 })
 
+describe("an error found twice", () => {
+  it("is listed once for each block that has it, at each place, in each wording", () => {
+    const errors = new FoundErrors(RUNBOOK)
+    for (const index of [0, 0, 1]) errors.add(found(1, { index }))
+    errors.add(found(1, { index: 0, message: () => "other words" }))
+    errors.add(found(1, { index: 0, message: () => "other words" }))
+    errors.add(found(2, { index: 0, message: "at 1" }))
+    expect(
+      errors
+        .list()
+        .errors.map(({ error, index }) => [index, error.location.span.start.line, error.message]),
+    ).toEqual([
+      [0, 1, "at 1"],
+      [1, 1, "at 1"],
+      [0, 1, "other words"],
+      [0, 2, "at 1"],
+    ])
+  })
+})
+
 describe("the error that counts the rest", () => {
   it("carries how many errors it counts, and no other error carries one", () => {
     const errors = new FoundErrors(RUNBOOK, 2)
