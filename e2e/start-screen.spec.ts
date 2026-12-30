@@ -135,10 +135,12 @@ test.describe("the start screen", () => {
     await saveTitled(page, testInfo, 7)
     const rows = recentRows(page)
     await expect(rows).toHaveText(
-      [7, 6, 5, 4, 3].map((n) => new RegExp(`^Launch service ${n}.*0 of 2 steps done · [a-z-]+$`)),
+      [7, 6, 5, 4, 3].map(
+        (n) => new RegExp(`^Launch service ${n}.*0 of 2 steps done · [a-z-]+ · titled-${n}$`),
+      ),
     )
     await expect(rows.first()).toHaveAccessibleName(
-      /^Launch service 7 .+ 0 of 2 steps done · [a-z]+-[a-z]+$/,
+      /^Launch service 7 .+ 0 of 2 steps done · [a-z]+-[a-z]+ · titled-7$/,
     )
     await expect(page.getByRole("heading", { level: 2 })).toHaveText([
       "Recent sessions",
@@ -153,7 +155,7 @@ test.describe("the start screen", () => {
 
     await page.getByRole("button", { name: "All sessions…" }).click()
     const dialog = page.getByRole("dialog", { name: "Sessions" })
-    const first = (await rows.first().locator(".welcome-recent-session").textContent())!
+    const first = (await rows.first().getByTestId("welcome-recent-session").textContent())!
     await dialog.getByRole("button", { name: `Delete ${first}` }).click()
     await dialog.getByRole("button", { name: "Delete", exact: true }).click()
     await expect(dialog.getByRole("button", { name: `Delete ${first}` })).toHaveCount(0)

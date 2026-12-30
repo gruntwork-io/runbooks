@@ -43,9 +43,9 @@ const ABOVE = ["above the page", "Resumed at your next step", NEXT, BUTTONS]
 const RESUMED = `Resumed at your next step. ${NEXT}`
 const STAGING = "step staging, whole, in the middle"
 const STOOD = "step staging, where it stood"
-const START_LINE = "4 of 6 steps done · name 1"
+const START_LINE = "4 of 6 steps done · name 1 · runbook"
 const FIRST_LISTED = `session 1: Release it; ${START_LINE}; some time ago`
-const SECOND_LISTED = "session 2: Order the parts; 0 of 1 step done · name 2; some time ago"
+const SECOND_LISTED = "session 2: Order the parts; 0 of 1 step done · name 2 · other; some time ago"
 
 const FILES = ["other/", "other/runbook.mdx", "runbook/", "runbook/build.sh", "runbook/runbook.mdx"]
 
