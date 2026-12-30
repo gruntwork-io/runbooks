@@ -46,9 +46,11 @@ const nameOf = (on: Element): string =>
 
 const isFirst = (on: Element): boolean =>
   first !== undefined &&
-  nameOf(on) === first.name &&
   (on === first.on ||
-    (!first.on.isConnected && !first.there.has(on) && layerOf(on) === first.layer))
+    (!first.on.isConnected &&
+      !first.there.has(on) &&
+      layerOf(on) === first.layer &&
+      nameOf(on) === first.name))
 
 function hear(event: MouseEvent): void {
   const repeated = isRepeatedClick(event)

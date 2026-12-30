@@ -735,6 +735,29 @@ describe("the marked row of a list of suggestions", () => {
     expect(sent).toEqual([{ Region: ["eu-west-1"] }])
   })
 
+  const listedAgainByAPress = () =>
+    form([fieldOf("Region", "list")], ({ query }) =>
+      query === "" ? REGIONS : listOf(["eu-west-1", "Ireland"]),
+    )
+
+  it("takes no quick second press on the row that a press put under the pointer", async () => {
+    const { user } = listedAgainByAPress()
+    await user.type(box(), "e")
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2))
+    await user.click(row("Ireland"))
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(3))
+    pointerMove(row("us-east-1"))
+    expect(secondClickArrives(row("us-east-1"))).toBe(false)
+  })
+
+  it("chooses an option of a list's field and takes it away again on a double click that leaves the list as it was", async () => {
+    const { sent, user } = listedAgainByAPress()
+    await user.click(box())
+    await rows()
+    await user.dblClick(row("us-east-1"))
+    expect(sent).toEqual([{ Region: ["us-east-1"] }, { Region: [] }])
+  })
+
   const movedTo = (name: string) => {
     fireEvent.pointerLeave(list()!)
     fireEvent.pointerEnter(row(name))

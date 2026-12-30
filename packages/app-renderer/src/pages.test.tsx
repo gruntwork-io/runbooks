@@ -369,6 +369,15 @@ describe("a runbook's pages", () => {
     expect(fireEvent.keyDown(inFocus()!, { key: "Enter" })).toBe(true)
   })
 
+  it("moves a part at each press of a double click on ›", async () => {
+    const user = userEvent.setup()
+    page()
+    const next = screen.getByRole("button", { name: /^Next part/ })
+    await user.click(next)
+    expect(secondClickArrives(next)).toBe(true)
+    expect(position()).toBe("Part 3 of 3 · Three")
+  })
+
   it.each([
     ["Previous", "Part 1 of 3 · One"],
     ["Next", "Part 3 of 3 · Three"],

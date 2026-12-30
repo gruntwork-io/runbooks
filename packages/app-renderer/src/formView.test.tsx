@@ -17,6 +17,7 @@ import { partIn, saysItIsCut } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -1512,6 +1513,33 @@ describe("FormView's lists and maps", () => {
     expect(ireland.getAttribute("aria-checked")).toBe("false")
     expect(screen.getByRole("dialog", { name: "Allowed Regions" })).toBeDefined()
     expect(sent().at(-1)).toEqual(["us-east-1", "ap-south-1"])
+  })
+
+  it("unchecks an option of several choices at the second press of a double click on it", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("AllowedRegions", "list", {
+        items: { _tag: "Choices", options: ["us-east-1", "eu-west-1"] },
+        value: shown([]),
+      }),
+    ])
+    engine.page()
+    await user.click(screen.getByRole("combobox", { name: "Allowed Regions" }))
+    const option = screen.getByRole("option", { name: "eu-west-1" })
+    await user.click(option)
+    expect(secondClickArrives(option)).toBe(true)
+    expect(option.getAttribute("aria-checked")).toBe("false")
+  })
+
+  it("removes one entry at three quick presses on its ×", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([field("AllowedIPs", "list", { value: shown(["a", "b", "c"]) })])
+    engine.page()
+    const remove = screen.getByRole("button", { name: "Remove a" })
+    await user.click(remove)
+    expect(secondClickArrives(remove)).toBe(false)
+    expect(secondClickArrives(remove)).toBe(false)
+    expect(entries("AllowedIPs")).toEqual(["b", "c"])
   })
 
   it("opens the options from the keyboard, and chooses one with the arrow keys and Enter", async () => {

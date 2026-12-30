@@ -442,7 +442,7 @@ export function SuggestInput({
                 const picked = row._tag === "Item" && chosen.includes(row.item.value)
                 return (
                   <div
-                    key={index}
+                    key={`${index} ${row._tag === "Item" ? row.item.value : row._tag}`}
                     role="option"
                     id={`${id}-${index}`}
                     aria-selected={index === keyed}

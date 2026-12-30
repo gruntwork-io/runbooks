@@ -297,7 +297,7 @@ describe("a press the browser counts with the one before it", () => {
     expect(pressed).toEqual(["Create"])
   })
 
-  it("presses no button that has taken another name at the first press", async () => {
+  it("counts on the same button whatever it is named by then", async () => {
     const pressed: Array<string> = []
     function Push() {
       const [name, setName] = useState("Push")
@@ -316,10 +316,10 @@ describe("a press the browser counts with the one before it", () => {
     await draw(<Push />)
     click(named("Push"), 1)
     click(named("Create another"), 2)
-    expect(pressed).toEqual(["Push"])
+    expect(pressed).toEqual(["Push", "Create another"])
   })
 
-  it("counts twice on a stepper and on a checkbox, which keep their names", async () => {
+  it("counts twice on a stepper whose words change, and on a checkbox", async () => {
     function Controls() {
       const [count, setCount] = useState(0)
       const [on, setOn] = useState(false)
