@@ -1624,6 +1624,54 @@ describe("a clone", () => {
     })
   })
 
+  const failedCloneAndPush = async (url: string, said: ReadonlyArray<string>, props = "") => {
+    const runbook = `<GitClone id="c" title="Clone" prefilledUrl="${url}" ${props} />`
+    const cloned = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const
+        }),
+      { cloneError: said },
+    )
+    const pushed = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          yield* s.ask("c", "seed", `${s.working}/infra`)
+          return yield* s.wait("c")
+        }),
+      { remotes: { [url]: { commits: false } }, pushError: said },
+    )
+    return [cloned, pushed] as const
+  }
+
+  it.each([
+    ["fake-only-login-for-tests-7d2b", "[REDACTED]"],
+    ["x-access-token", "x-access-token"],
+  ])(
+    "shows Git URL's only login %s as %s where git asks for its password, in a clone or a push",
+    async (login, printed) => {
+      const said = (user: string) =>
+        `could not read Password for 'https://${user}@github.com': terminal prompts disabled`
+      const [cloned, pushed] = await failedCloneAndPush(`https://${login}@github.com/acme/infra`, [
+        `fatal: ${said(login)}`,
+      ])
+      const [ended, log] = cloned
+      expect(log).toContain(`fatal: ${said(printed)}`)
+      for (const end of [ended, pushed]) {
+        expect(end).toMatchObject({
+          _tag: "Failed",
+          error: { message: expect.stringContaining(said(printed)) },
+        })
+      }
+      if (printed !== login) expect(JSON.stringify([cloned, pushed])).not.toContain(login)
+    },
+  )
+
   it("never shows a token it holds and didn't send, where git's words hold it, in a clone or a push", async () => {
     const held = "SECONDFAKESECRET99"
     const tokens = JSON.stringify({ GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: held })

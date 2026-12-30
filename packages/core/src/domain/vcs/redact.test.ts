@@ -247,6 +247,35 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
   })
 })
 
+describe("redactSecrets: the login in git's question for a password", () => {
+  const asked = (login: string) =>
+    `fatal: could not read Password for 'https://${login}@example.com': terminal prompts disabled`
+
+  it.each(["git", "alice", "oauth2", "x-access-token", "alice-smith", "gruntwork-io", "ab12cd3"])(
+    "leaves %s readable",
+    (login) => {
+      expect(redactSecrets(asked(login))).toBe(asked(login))
+    },
+  )
+
+  it.each([
+    "AliceSmith",
+    "alice%40corp.example",
+    "ab12cd34",
+    "0123456789abcdef0123456789abcdef01234567",
+    "Kx7aq2ZpkW9mR3tY2vLb",
+    "Kx7%2Fq%2BZpW9mR3tY2vLb",
+    "Kx7/q+Zp=W9m'R3:t@Y2vLb",
+  ])("hides %s", (login) => {
+    expect(redactSecrets(asked(login))).toBe(asked("[REDACTED]"))
+  })
+
+  it("leaves an address that a server sends of itself as it is", () => {
+    const said = "remote: see https://mirror-user@mirror.example/o/r.git"
+    expect(redactSecrets(said)).toBe(said)
+  })
+})
+
 const COLOURED: ReadonlyArray<readonly [string, string]> = [
   ["\x1b[1mtoken=fakeopaque0042", "\x1b[1mtoken=[REDACTED]"],
   ["\x1b[0;31mtoken=fakeopaque0042\x1b[0m", "\x1b[0;31mtoken=[REDACTED]\x1b[0m"],

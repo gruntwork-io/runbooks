@@ -47,6 +47,10 @@ const URL_PASSWORD_PATTERN = /(?<=\b[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/?#@:]*:[^\
 /** ssh and git name the user of an ssh or git address as `user:password@host`, with no scheme before it. */
 const LOGIN_PASSWORD_PATTERN =
   /(?<=^|\s)[^\s/:]*:\S+@(?=[^\s@/\\]+(?:: Permission denied \(| \(port \d+\)))/gm
+const ASKED_USER_PATTERN = new RegExp(
+  String.raw`(could not read Password for '[a-z][a-z0-9+.-]*:\/\/)(?![a-z]+(?:[-._][a-z]+)*@)\S{${MIN_SECRET_LENGTH},}(?=@[^\s@']+')`,
+  "g",
+)
 const AUTHORIZATION_PATTERN = new RegExp(
   String.raw`((?:proxy-)?authorization["']?\s*[:=]\s*(?:\[\s*(?!REDACTED\]))?["']?(?:[A-Za-z][\w-]*[ \t]+)?)(?:\[REDACTED\]|[^\s"',;\]${ESC}]+)`,
   "gi",
@@ -84,7 +88,7 @@ function secretSpans(text: string, parts: ReadonlyArray<Patterns>, valuesOnly: b
   for (const pattern of [URL_CREDENTIAL_PATTERN, URL_PASSWORD_PATTERN, LOGIN_PASSWORD_PATTERN])
     for (const found of text.matchAll(pattern))
       spans.push([found.index, found.index + found[0].length - 1])
-  for (const pattern of [AUTHORIZATION_PATTERN, TOKEN_PARAMETER_PATTERN])
+  for (const pattern of [ASKED_USER_PATTERN, AUTHORIZATION_PATTERN, TOKEN_PARAMETER_PATTERN])
     for (const found of text.matchAll(pattern))
       spans.push([found.index + (found[1] ?? "").length, found.index + found[0].length])
   for (const pattern of SHAPE_PATTERNS)
