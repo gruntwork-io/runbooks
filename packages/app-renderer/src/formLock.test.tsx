@@ -198,10 +198,10 @@ const page = async ({ views = [task()], settings = {}, blocks, inside, values }:
   const show = (view: Raw) =>
     set(current.map((each) => (each["block"] === view["block"] ? view : each)))
   const holds = (tag: string) => held.some((request) => request.tag === tag)
-  const answer = async (tag: string, value: unknown, block?: string) => {
-    const found = held.findIndex(
-      (request) => request.tag === tag && (block === undefined || request.block === block),
-    )
+  const answer = async (tag: string, value: unknown, block?: string, newest = false) => {
+    const asks = (request: (typeof held)[number]) =>
+      request.tag === tag && (block === undefined || request.block === block)
+    const found = newest ? held.map(asks).lastIndexOf(true) : held.findIndex(asks)
     const request = held[found]
     if (request === undefined) throw new Error(`nothing asked ${tag}`)
     held.splice(found, 1)
@@ -1040,6 +1040,25 @@ describe("what somebody typed and the step didn't take", () => {
     )
     await turns()
     expect(refusedLine()).toBe(LINE)
+  })
+
+  it("leaves the line of the earlier of two Submits when an entry made between them is taken last", async () => {
+    const later = answeredLater()
+    const engine = await page({
+      views: [{ ...zone(), actions: ["run", "setValues"], fields: FIELDS }],
+      values: later.values,
+    })
+    await press("Submit")
+    await type(box(), "x")
+    await press("Submit")
+    expect(engine.asked("RunBlock")).toHaveLength(2)
+    await engine.answer("RunBlock", refusedWith({ _tag: "AlreadyRunning" }), undefined, true)
+    await engine.answer("RunBlock", refusedWith({ _tag: "Stopped", action: "cancel" }))
+    await act(async () => later.answer({ ...TAKEN, sequence: 4 }))
+    await turns()
+    expect(screen.getByTestId("block-said").textContent).toBe(
+      "It didn't run: it was stopped before it started.",
+    )
   })
 
   it.each<[string, Raw, string]>([

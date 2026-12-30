@@ -363,7 +363,8 @@ export function BlockFrame({
       return Effect.tap(following.act(target, request, rejected), (line) =>
         Effect.sync(() => {
           // A stopped run's line may be there before its Cancel is answered.
-          if (line !== undefined || _tag !== "CancelBlock") say(press, line)
+          if (line !== undefined || _tag !== "CancelBlock")
+            say(press, line, _tag === "RunBlock" || _tag === "AcceptNextFiles")
         }),
       )
     })
