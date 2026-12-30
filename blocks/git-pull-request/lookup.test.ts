@@ -793,6 +793,29 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
     }
   })
 
+  it("says to update Git where the git it finds is too old", async () => {
+    const needs =
+      "Runbooks needs Git 2.31.0 or later, and found Git 2.20.0. Update Git and try again."
+    await withLookups(
+      never,
+      ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          for (const request of [LABELS, { _tag: "State", number: 7, branch: "add-vpc" }]) {
+            const failed = yield* Effect.flip(ask("pr-gh", request))
+            expect(failed).toEqual(new LookupFailed({ message: needs }))
+          }
+        }),
+      {
+        world: {
+          status: [],
+          ahead: () => Effect.succeed(0),
+          originUnread: new GitError({ command: "git --version", stderr: needs, exitCode: 1 }),
+        },
+      },
+    )
+  })
+
   it("says the repository's folder is gone where git can't start in it, and to install Git only where it is there", async () => {
     const originUnread = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
     for (const folderThere of [false, true])
