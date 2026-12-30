@@ -29,11 +29,31 @@ import * as PopoverPrimitive from "@radix-ui/react-popover"
 
 import { cn } from "./cn.ts"
 import { unlessComposing } from "./composing.ts"
+import { onThePage } from "./openers.ts"
+import { passOn, PressCover } from "./press-cover.tsx"
 import { ignoreRepeatedClicks } from "./repeated-clicks.ts"
 
-function Popover({ open, ...props }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
+const OpenContext = React.createContext(false)
+const ChangeContext = React.createContext<((open: boolean) => void) | undefined>(undefined)
+
+function Popover({
+  open,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof PopoverPrimitive.Root>) {
   React.useLayoutEffect(() => (open ? ignoreRepeatedClicks : undefined), [open])
-  return <PopoverPrimitive.Root data-slot="popover" open={open} {...props} />
+  return (
+    <OpenContext value={open === true}>
+      <ChangeContext value={onOpenChange}>
+        <PopoverPrimitive.Root
+          data-slot="popover"
+          open={open}
+          onOpenChange={onOpenChange}
+          {...props}
+        />
+      </ChangeContext>
+    </OpenContext>
+  )
 }
 
 function PopoverTrigger({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
@@ -48,23 +68,56 @@ function PopoverContent({
   className,
   align = "center",
   sideOffset = 4,
+  pressCover = false,
+  ref,
   onEscapeKeyDown,
+  onPointerDownOutside,
+  onCloseAutoFocus,
   ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+}: React.ComponentProps<typeof PopoverPrimitive.Content> & { readonly pressCover?: boolean }) {
+  const open = React.useContext(OpenContext)
+  const onOpenChange = React.useContext(ChangeContext)
+  const list = React.useRef<HTMLDivElement>(null)
+  const pressed = React.useRef(false)
   return (
-    <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Content
-        data-slot="popover-content"
-        align={align}
-        sideOffset={sideOffset}
-        onEscapeKeyDown={unlessComposing(onEscapeKeyDown)}
-        className={cn(
-          "bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 w-72 origin-(--radix-popover-content-transform-origin) rounded-md border p-4 shadow-md outline-hidden",
-          className,
-        )}
-        {...props}
-      />
-    </PopoverPrimitive.Portal>
+    <>
+      {pressCover ? (
+        <PressCover
+          open={open}
+          under={list}
+          onPress={() => {
+            pressed.current = true
+            onOpenChange?.(false)
+          }}
+        />
+      ) : null}
+      <PopoverPrimitive.Portal>
+        <PopoverPrimitive.Content
+          ref={(node) => {
+            list.current = node
+            passOn(ref, node)
+          }}
+          data-slot="popover-content"
+          align={align}
+          sideOffset={sideOffset}
+          onEscapeKeyDown={unlessComposing(onEscapeKeyDown)}
+          onPointerDownOutside={(event) => {
+            onPointerDownOutside?.(event)
+            if (pressed.current) event.preventDefault()
+          }}
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event)
+            if (pressed.current && onThePage(document.activeElement)) event.preventDefault()
+            pressed.current = false
+          }}
+          className={cn(
+            "bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 w-72 origin-(--radix-popover-content-transform-origin) rounded-md border p-4 shadow-md outline-hidden",
+            className,
+          )}
+          {...props}
+        />
+      </PopoverPrimitive.Portal>
+    </>
   )
 }
 

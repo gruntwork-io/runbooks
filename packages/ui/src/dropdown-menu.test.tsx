@@ -20,6 +20,7 @@ const {
   DropdownMenuTrigger,
 } = await import("./dropdown-menu.tsx")
 const { openerLeft, openersOf } = await import("./openers.ts")
+const { COVER } = await import("./press-cover.tsx")
 afterEach(cleanup)
 
 // Radix keeps a closing menu on the page until its animation ends, which jsdom never runs.
@@ -218,7 +219,7 @@ const later = () =>
 const repeat = (key: string) => fireEvent.keyDown(document.activeElement!, { key, repeat: true })
 
 describe("a press beside the kit's menu", () => {
-  const cover = () => document.querySelector('[data-slot="dropdown-menu-cover"]')
+  const cover = () => document.querySelector(COVER)
   const drawn = () => document.querySelector("[data-radix-menu-content]")!
   const opened = async () => {
     render(<Menu chosen={[]} />)

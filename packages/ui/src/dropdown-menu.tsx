@@ -27,12 +27,12 @@
 import * as React from "react"
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
-import { createPortal } from "react-dom"
 
 import { ignoreStillPointer } from "./still-pointer.ts"
 import { cn } from "./cn.ts"
 import { ignoreHeldKey } from "./held-key.ts"
 import { onThePage, openersOf, setOpeners } from "./openers.ts"
+import { passOn, PressCover } from "./press-cover.tsx"
 import { ignoreRepeatedClicks } from "./repeated-clicks.ts"
 
 // Not the arrows: their repeats go on through the rows.
@@ -52,11 +52,6 @@ const TriggerContext = React.createContext<React.RefObject<HTMLButtonElement | n
   current: null,
 })
 const OpenContext = React.createContext(false)
-
-function passOn<T>(ref: React.Ref<T> | undefined, node: T | null): void {
-  if (typeof ref === "function") ref(node)
-  else if (ref) ref.current = node
-}
 
 function DropdownMenu({
   open: given,
@@ -113,50 +108,6 @@ function DropdownMenuTrigger({
   )
 }
 
-const keep = (event: React.SyntheticEvent) => event.preventDefault()
-
-/** Lies over the window under an open menu, and until the press that closed it is over: Radix closes a menu as a press starts, so its click would press what is there. */
-function PressCover({
-  ref: cover,
-  menu,
-}: {
-  readonly ref: React.RefObject<HTMLDivElement | null>
-  readonly menu: React.RefObject<HTMLElement | null>
-}) {
-  const open = React.useContext(OpenContext)
-  const [pressed, setPressed] = React.useState(false)
-  const lies = open || pressed
-  // A menu opened again while it fades out is on the page already.
-  React.useLayoutEffect(() => {
-    if (lies && cover.current !== null)
-      menu.current?.closest("[data-radix-popper-content-wrapper]")?.before(cover.current)
-  }, [lies, cover, menu])
-  if (!lies) return null
-  const released = () => setPressed(false)
-  return createPortal(
-    <div
-      ref={cover}
-      aria-hidden
-      data-slot="dropdown-menu-cover"
-      className="fixed inset-0 z-50 [body:has([aria-haspopup=menu]:active)_&]:pointer-events-none"
-      onPointerDown={() => setPressed(true)}
-      onPointerMove={(event) => {
-        if (event.buttons === 0) released()
-      }}
-      onPointerUp={() => setTimeout(released)}
-      onPointerCancel={released}
-      onMouseDown={(event) => {
-        event.preventDefault()
-        ignoreRepeatedClicks()
-      }}
-      onClick={released}
-      onTouchEnd={keep}
-      onContextMenu={keep}
-    />,
-    document.body,
-  )
-}
-
 /** Workaround: Radix DropdownMenu 2.2.1's fading menu takes a trigger press as an outside click, lacking Popover's trigger check (https://github.com/radix-ui/primitives/blob/925c88b773bb32aecf1b52a296a1a21ba7a720b9/packages/react/dropdown-menu/src/dropdown-menu.tsx#L198-L203), and the closing menu's focus scope gives the trigger focus on a later tick (https://github.com/radix-ui/primitives/blob/925c88b773bb32aecf1b52a296a1a21ba7a720b9/packages/react/focus-scope/src/focus-scope.tsx#L191-L202), which a menu opened again by then takes as focus outside. */
 function DropdownMenuContent({
   className,
@@ -171,14 +122,20 @@ function DropdownMenuContent({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const triggerRef = React.useContext(TriggerContext)
-  const cover = React.useRef<HTMLDivElement>(null)
+  const open = React.useContext(OpenContext)
   const menu = React.useRef<HTMLDivElement>(null)
   const pressedCover = React.useRef(false)
   const onTrigger = (target: EventTarget | null): boolean =>
     target instanceof Node && triggerRef.current?.contains(target) === true
   return (
     <>
-      <PressCover ref={cover} menu={menu} />
+      <PressCover
+        open={open}
+        under={menu}
+        onPress={() => {
+          pressedCover.current = true
+        }}
+      />
       <DropdownMenuPrimitive.Portal>
         <DropdownMenuPrimitive.Content
           // Radix takes aria-controls off the trigger as the menu closes.
@@ -190,7 +147,6 @@ function DropdownMenuContent({
           }}
           onPointerDownOutside={(event) => {
             onPointerDownOutside?.(event)
-            if (event.target === cover.current) pressedCover.current = true
             if (onTrigger(event.target)) event.preventDefault()
           }}
           onFocusOutside={(event) => {
