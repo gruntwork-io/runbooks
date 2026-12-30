@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -33,6 +33,11 @@ const git = (cwd: string, ...args: string[]) =>
     stdio: "pipe",
     env: { ...process.env, GIT_CONFIG_GLOBAL: at("gitconfig"), GIT_CONFIG_NOSYSTEM: "1" },
   }).toString()
+
+const saidBy = (cwd: string, ...args: string[]) =>
+  spawnSync("git", args, { cwd, env: { ...process.env, LC_ALL: "C" } })
+    .stderr.toString()
+    .trim()
 
 const write = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -297,6 +302,89 @@ describe("fails, saying that the folder is no repository (real git)", () => {
   }
 })
 
+const linkedWorktree = () => {
+  const main = at("main-repo")
+  git(root, "clone", "-q", ownOrigin(), main)
+  const folder = at("outer", "sub", "worktree")
+  git(main, "worktree", "add", "-q", "-b", "linked", folder)
+  return { folder, main, gitDir: path.join(main, ".git") }
+}
+
+const submodule = () => {
+  const superproject = at("outer", "sub", "super")
+  git(root, "init", "-q", superproject)
+  git(superproject, "submodule", "add", "-q", ownOrigin(), "module")
+  return {
+    folder: path.join(superproject, "module"),
+    main: path.join(superproject, ".git", "modules", "module"),
+  }
+}
+
+const ELSEWHERE = [
+  { kind: "a linked worktree", put: linkedWorktree },
+  { kind: "a submodule", put: submodule },
+]
+
+const readsNoFileOfMode000 = process.platform !== "win32" && process.getuid?.() !== 0
+
+const ownRepositoryQuestion = ["rev-parse", "--resolve-git-dir", ".git"]
+
+const failsWithGitsWords = async (method: RepoMethod, folder: string, asked: string[]) => {
+  const said = saidBy(folder, ...asked)
+  const before = outerPicture()
+
+  expect(await answerOf(method, folder)).toMatchObject({
+    _tag: "GitError",
+    stderr: expect.stringContaining(said),
+  })
+  expect(outerPicture()).toEqual(before)
+}
+
+describe("fails with git's own words where a .git file leads nowhere or can't be read (real git)", () => {
+  describe.each(ELSEWHERE)("$kind", ({ put }) => {
+    it.each(Object.keys(METHODS) as RepoMethod[])(
+      "%s fails where its main repository moved",
+      async (method) => {
+        const { folder, main } = put()
+        fs.renameSync(main, at("moved"))
+
+        await failsWithGitsWords(method, folder, ownRepositoryQuestion)
+      },
+    )
+
+    it.skipIf(!readsNoFileOfMode000).each(Object.keys(METHODS) as RepoMethod[])(
+      "%s fails where its .git file has mode 000",
+      async (method) => {
+        const { folder } = put()
+        const dotGit = path.join(folder, ".git")
+        const { mode } = fs.statSync(dotGit)
+        fs.chmodSync(dotGit, 0)
+        try {
+          const asked =
+            method === "checkOwnRepository" ? ownRepositoryQuestion : ["config", "--list"]
+          await failsWithGitsWords(method, folder, asked)
+        } finally {
+          fs.chmodSync(dotGit, mode)
+        }
+      },
+    )
+  })
+
+  it.each([
+    { holds: "rubbish", text: "rubbish\n" },
+    { holds: "nothing", text: "" },
+    { holds: "no path", text: "gitdir: \n" },
+  ])("a linked worktree whose .git file holds $holds is no repository", async ({ text }) => {
+    const { folder } = linkedWorktree()
+    fs.writeFileSync(path.join(folder, ".git"), text)
+    const before = outerPicture()
+
+    expect(await answerOf("status", folder)).toBe("no repository")
+    expect(await answerOf("stageAll", folder)).toBe("no repository")
+    expect(outerPicture()).toEqual(before)
+  })
+})
+
 const HEALTHY = [
   { healthy: "a plain clone", here: true, put: () => cloneAt("sub", "clone") },
   {
@@ -312,21 +400,12 @@ const HEALTHY = [
   {
     healthy: "a linked worktree",
     here: true,
-    put: () => {
-      const folder = at("outer", "sub", "worktree")
-      git(cloneAt("sub", "clone"), "worktree", "add", "-q", "-b", "linked", folder)
-      return folder
-    },
+    put: () => linkedWorktree().folder,
   },
   {
     healthy: "a submodule",
     here: true,
-    put: () => {
-      const superproject = at("outer", "sub", "super")
-      git(root, "init", "-q", superproject)
-      git(superproject, "submodule", "add", "-q", ownOrigin(), "module")
-      return path.join(superproject, "module")
-    },
+    put: () => submodule().folder,
   },
 ]
 
@@ -350,15 +429,14 @@ describe("acts on the repository of the folder it is given (real git)", () => {
   }
 
   it("a healthy repository whose submodule's git directory is missing fails, and not as no repository", async () => {
-    const superproject = at("outer", "sub", "super")
-    git(root, "init", "-q", superproject)
-    git(superproject, "submodule", "add", "-q", ownOrigin(), "module")
-    fs.rmSync(path.join(superproject, ".git", "modules", "module"), { recursive: true })
+    const { folder, main } = submodule()
+    const superproject = path.dirname(folder)
+    fs.rmSync(main, { recursive: true })
 
     expect(await answerOf("checkOwnRepository", superproject)).toEqual({ succeeded: undefined })
     expect(await answerOf("status", superproject)).toMatchObject({
       _tag: "GitError",
-      stderr: expect.stringContaining("not a git repository"),
+      stderr: expect.stringContaining(saidBy(superproject, "status", "--porcelain")),
     })
   })
 })

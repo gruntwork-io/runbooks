@@ -279,13 +279,14 @@ const ownRepository = (
   env: GitEnvironment,
   what: string,
   secrets: ReadonlyArray<string>,
+  next = "",
 ) =>
   Effect.gen(function* () {
     yield* (yield* GitClient).checkOwnRepository(folder, env)
   }).pipe(
     Effect.catch((error) =>
       (isNoRepository(error)
-        ? Effect.succeed(noRepository(folder))
+        ? Effect.succeed(noRepository(folder, next))
         : gitUnreadIn(folder, `Runbooks could not ${what}.`, secrets)(error)
       ).pipe(Effect.flatMap((why) => Effect.fail(failed(why)))),
     ),
@@ -1622,7 +1623,7 @@ const seeded = (
           ),
           Effect.onError(() => undo),
         )
-      yield* ownRepository(folder, env, "read the clone", secrets).pipe(
+      yield* ownRepository(folder, env, "read the clone", secrets, ` ${otherwise}`).pipe(
         Effect.mapError((error) =>
           failed(`Runbooks pushed the default branch ${named} to ${shown}. ${error.message}`),
         ),

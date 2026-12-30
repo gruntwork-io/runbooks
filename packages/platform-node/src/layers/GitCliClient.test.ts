@@ -1681,9 +1681,39 @@ describe("GitCliClientLive's git version", () => {
       searched: "echo 'fatal: not a git repository' >&2; exit 128",
       expected: noRepository,
     },
+    {
+      name: "a command fails in a folder with no repository",
+      command: "echo 'bad config' >&2; exit 128",
+      asked: `echo "fatal: not a gitdir '.git'" >&2; exit 128`,
+      searched: "echo 'bad config' >&2; exit 128",
+      expected: noRepository,
+    },
+    {
+      name: "a .git file names a repository that is gone, and git says 'fatal: gitfile does not point to a valid repository: .git'",
+      dotGit: "gitdir: /gone/.git/worktrees/infra\n",
+      command: "echo 'fatal: gitfile does not point to a valid repository: .git' >&2; exit 128",
+      asked: "echo 'fatal: gitfile does not point to a valid repository: .git' >&2; exit 128",
+      expected: {
+        command: question,
+        stderr: "fatal: gitfile does not point to a valid repository: .git",
+        exitCode: 128,
+      },
+    },
+    {
+      name: "a .git file names a repository that is gone, and git says 'Schwerwiegend: Kein Git-Repository: /weg/.git/worktrees/infra'",
+      dotGit: "gitdir: /gone/.git/worktrees/infra\n",
+      command: "echo 'Schwerwiegend: Kein Git-Repository: /weg/.git/worktrees/infra' >&2; exit 128",
+      asked: "echo 'Schwerwiegend: Kein Git-Repository: /weg/.git/worktrees/infra' >&2; exit 128",
+      expected: {
+        command: "git config --list",
+        stderr: "Schwerwiegend: Kein Git-Repository: /weg/.git/worktrees/infra",
+        exitCode: 128,
+      },
+    },
   ])(
     "answers noRepository only for a folder with none: $name",
-    async ({ versionAgain = ":", asked, searched = ":", expected }) => {
+    async ({ dotGit, versionAgain = ":", command = ":", asked, searched = ":", expected }) => {
+      if (dotGit !== undefined) fs.writeFileSync(path.join(tmp, ".git"), dotGit)
       const bin = path.join(tmp, "asked")
       fs.mkdirSync(bin)
       const seen = path.join(bin, "seen")
@@ -1694,6 +1724,7 @@ case "$1 $2" in
   "--version ") if [ -e '${seen}' ]; then ${versionAgain}; fi; : > '${seen}'; echo 'git version 2.38.0' ;;
   "rev-parse --resolve-git-dir") ${asked} ;;
   "rev-parse --git-dir") ${searched} ;;
+  *) ${command} ;;
 esac
 `,
         { mode: 0o755 },
@@ -3206,6 +3237,10 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
   const heldToken = (push: GitSpawn | undefined) =>
     push === undefined || JSON.stringify(push).includes(TOKEN)
 
+  const spawnedBefore = (subcommand: string) =>
+    spawns[spawns.findIndex((s) => s.args.includes(subcommand)) - 1]?.args
+  const ownRepositoryQuestion = ["rev-parse", "--resolve-git-dir", ".git"]
+
   it("clones with the token without writing it into the checkout's origin URL", async () => {
     const dest = path.join(root, "clone-full")
 
@@ -3245,6 +3280,8 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     expect(fs.readFileSync(path.join(dest, "docs", "guide.md"), "utf8")).toBe("# guide (pr)\n")
     expect(fs.readFileSync(path.join(dest, ".git", "config"), "utf8")).not.toContain(TOKEN)
     expect(spawns.some((s) => s.args[0] === "fetch" && s.args.includes(prCommit))).toBe(true)
+    expect(spawnedBefore("fetch")).toEqual(ownRepositoryQuestion)
+    expect(spawnedBefore("checkout")).toEqual(ownRepositoryQuestion)
     expect(tokenInAnyArg()).toBe(false)
     expect([...new Set(server.seenAuthorization)]).toEqual([undefined, basic("oauth2", TOKEN)])
   }, 30_000)
@@ -3274,6 +3311,7 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
       "feature",
     )
     expect(server.seenAuthorization).toContain(basic("oauth2", TOKEN))
+    expect(spawnedBefore("push")).toEqual(ownRepositoryQuestion)
     expect(spawns.some((s) => s.args.includes("set-url"))).toBe(false)
     expect(tokenInAnyArg()).toBe(false)
     const configAfter = fs.readFileSync(path.join(work, ".git", "config"), "utf8")

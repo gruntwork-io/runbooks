@@ -25,7 +25,7 @@ export const isNoRepository = (error: GitError | SpawnError): boolean =>
   error._tag === "GitError" && error.noRepository === true
 
 export const isNoCheckout = ({ stderr }: Pick<GitSaid, "stderr">): boolean =>
-  /^fatal: (?:not a git repository|this operation must be run in a work tree|cannot use bare repository )/im.test(
+  /^fatal: (?:not a git repository|gitfile does not point to a valid repository: |this operation must be run in a work tree|cannot use bare repository )/im.test(
     stderr,
   )
 

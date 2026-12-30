@@ -329,7 +329,7 @@ const EMPTY_CLONES = [
     onPush: "mv .git ../../moved",
     gitDir: "moved",
     branch: "refs/heads/main",
-    says: /pushed the default branch main to .+ is not a git checkout: git finds no repository there\./,
+    says: /pushed the default branch main to .+ is not a git checkout: git finds no repository there\. Choose Delete & Clone to clone it again, or set Local Path to another folder\./,
   },
   {
     clone: "whose folder goes away as the push ends",

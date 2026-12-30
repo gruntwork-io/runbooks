@@ -497,7 +497,7 @@ const gitOutsideOwner = {
     docs: { description: "Only GitClient's implementation may start git" },
     messages: {
       started:
-        "This call starts git, `{{command}}`. Only {{owner}} starts git: ask GitClient, by one of its methods, or by `start` with an environment it built.",
+        "This call starts git, `{{command}}`. Only {{owner}} starts git: ask GitClient, by one of its methods, or by `start` with an environment it built, after `checkOwnRepository` for one in a repository.",
     },
     schema: ROOT_OPTION,
   },

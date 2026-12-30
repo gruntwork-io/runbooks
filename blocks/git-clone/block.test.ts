@@ -5957,7 +5957,11 @@ describe("a resumed GitClone's check (checkResumed)", () => {
       "fatal: detected dubious ownership in repository at '/work/s-1/infra'",
     ])
       expect(await noticeFor(words), words).toBeUndefined()
-    expect(await noticeFor("fatal: not a git repository: /gone/.git/worktrees/infra")).toBe("Gone")
+    for (const words of [
+      "fatal: not a git repository: /gone/.git/worktrees/infra",
+      "fatal: gitfile does not point to a valid repository: /work/s-1/infra/.git",
+    ])
+      expect(await noticeFor(words), words).toBe("Gone")
   })
 
   const goneFor = (folder: string, why: string) => ({

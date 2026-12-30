@@ -87,7 +87,14 @@ import {
   userValue,
   withTransportsHeld,
 } from "./env.ts"
-import { ended, isNoRepository, isUnreadableFolder, lastLineOf, withFetchHint } from "./failure.ts"
+import {
+  ended,
+  isNoCheckout,
+  isNoRepository,
+  isUnreadableFolder,
+  lastLineOf,
+  withFetchHint,
+} from "./failure.ts"
 import { namedWord } from "../exec/blockEnv.ts"
 import { quoted } from "../vcs/forge-failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
@@ -255,6 +262,16 @@ const insideWorkTree = (
     ({ exitCode, stdout }) => exitCode === 0 && stdout.trim() === "true",
   )
 
+const namesAnotherFolder = (dotGit: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    if (!(yield* fs.stat(dotGit)).isFile) return false
+    return yield* fs.readFileUpTo(dotGit, 9).pipe(
+      Effect.map(({ text }) => /^gitdir: [^\r\n]/.test(text)),
+      Effect.catchTag("FileReadError", () => Effect.succeed(true)),
+    )
+  }).pipe(Effect.orElseSucceed(() => false))
+
 const checkRepository = (cwd: string, env: GitEnvironment) =>
   Effect.gen(function* () {
     const ask = (args: ReadonlyArray<string>, command: string) =>
@@ -275,7 +292,8 @@ const checkRepository = (cwd: string, env: GitEnvironment) =>
         Effect.as(true),
         Effect.orElseSucceed(() => false),
       ))
-    if (!gitWorks) return yield* new GitError({ command, stderr, exitCode })
+    if (!gitWorks || (yield* namesAnotherFolder(inFolder(cwd, ".git"))))
+      return yield* new GitError({ command, stderr, exitCode })
     const search = "git rev-parse --git-dir"
     const found = yield* ask(["rev-parse", "--git-dir"], search)
     return yield* new GitError(
@@ -467,7 +485,7 @@ function inRepo<A>(deps: Deps, cwd: string, read: Parameters<typeof inFolderWith
           ? Effect.void
           : check.pipe(
               Effect.catchIf(
-                (error) => !isNoRepository(error),
+                (error) => error._tag !== "GitError" || !isNoCheckout(error),
                 () => Effect.void,
               ),
             ),
@@ -816,7 +834,10 @@ const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
 function makeGitClient(deps: Deps): GitClientShape {
   const { platform } = deps.environment
   const checkOwnRepository = (repoPath: string, env: GitEnvironment) =>
-    checkRepository(repoPath, env).pipe(Effect.provideService(GitSpawner, deps.git))
+    checkRepository(repoPath, env).pipe(
+      Effect.provideService(GitSpawner, deps.git),
+      Effect.provideService(FileSystem, deps.files),
+    )
   return {
     cloneSimple: (url: string, dest: string, options?: CloneOptions) =>
       Effect.gen(function* () {
