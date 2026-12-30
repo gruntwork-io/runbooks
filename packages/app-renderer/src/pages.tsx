@@ -18,6 +18,7 @@ import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
 import { OpensContents } from "./contents/contentsButtons.tsx"
 import { PanelStandsContext } from "./contents/open.ts"
 import { capitalized, pageNameOf } from "./contents/rows.ts"
+import { AwayContext } from "./announced.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { onShowChapter, onShowIntroduction } from "./find/opening.ts"
 import { useBlockViews, useOpening, useShownViews } from "./following.ts"
@@ -310,7 +311,7 @@ function PageSection({
       aria-label={label}
       ref={ref}
     >
-      {children}
+      <AwayContext value={!shown}>{children}</AwayContext>
     </div>
   )
 }

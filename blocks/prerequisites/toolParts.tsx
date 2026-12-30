@@ -1,6 +1,10 @@
 import { Check as Tick, Dot, Minus, X } from "lucide-react"
 import type { ReactNode } from "react"
-import { type NestedMarkdownKey, nestedMarkdownKey } from "@runbooks/blocks-core/contract"
+import {
+  type NestedMarkdownKey,
+  nestedMarkdownKey,
+  type StringPropOf,
+} from "@runbooks/blocks-core/contract"
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
@@ -8,10 +12,19 @@ import { prerequisitesShape } from "./shape.ts"
 import { type ListText, type Requirement, type Tool, textKey, writtenVersion } from "./toolList.ts"
 
 export type Props = typeof prerequisitesShape.props.Type
-export type Markdown = { readonly [K in NestedMarkdownKey<Props>]?: ReactNode }
+export type Markdown = {
+  readonly [K in NestedMarkdownKey<Props> | StringPropOf<Props>]?: ReactNode
+}
+export interface Row {
+  readonly id: string
+  readonly tabIndex: -1
+  readonly "aria-label": string
+}
 
 export const CODE = "rounded-none bg-transparent p-0 font-mono text-xs [overflow-wrap:anywhere]"
 export const LINK = "cursor-pointer text-[var(--fgColor-accent)] underline underline-offset-2"
+export const ROW =
+  "m-0 flex items-start gap-2 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
 
 export const textAt = (
   markdown: Markdown,
@@ -87,6 +100,7 @@ export function AnyOf({
   sign,
   status,
   optional = false,
+  row,
   children,
 }: {
   readonly requirement: Extract<Requirement, { readonly _tag: "AnyOf" }>
@@ -95,13 +109,15 @@ export function AnyOf({
   readonly sign: Sign
   readonly status: "unchecked" | "unmet"
   readonly optional?: boolean
+  readonly row?: Row | undefined
   readonly children: ReactNode
 }) {
   return (
     <li
       data-testid={`any-of-${requirement.tools.map(({ name }) => name).join("-")}`}
       data-status={status}
-      className="m-0 flex items-start gap-2"
+      {...row}
+      className={ROW}
     >
       <SignIcon sign={sign} />
       <div className="min-w-0 flex-1">

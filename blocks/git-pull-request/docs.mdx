@@ -34,7 +34,7 @@ The `<GitPullRequest>` block opens a GitHub pull request or a GitLab merge reque
 />
 ```
 
-`github` is a block that signs in to GitHub and gives `GITHUB_TOKEN`. The block shows a form with the request's title filled in. When the user clicks **Create Pull Request**, it commits the repository's changes to a new branch, pushes the branch to `origin`, and opens the pull request, saying **Creating Pull Request...** while it runs. The log says what it is doing, and ends with the request's number and URL. With `provider="gitlab"`, the button is **Create Merge Request**.
+`github` is a block that signs in to GitHub and gives `GITHUB_TOKEN`. The block shows a form with the request's title filled in. When the user clicks **Create Pull Request**, it commits the repository's changes to a new branch, pushes the branch to `origin`, and opens the pull request, saying **Creating Pull Request…** while it runs. The log says what it is doing, and ends with the request's number and URL. With `provider="gitlab"`, the button is **Create Merge Request**.
 
 Nothing runs before the user trusts the runbook. Once it is trusted, and the repository and the sign-in `gitAuthId` names are ready, the block lists the repository's labels for its form (see [Labels](#labels)), and while **What files will be committed?** is open, it reads the repository's changes (see [What files will be committed?](#what-files-will-be-committed)). It commits, pushes and opens the request only when the user clicks the button.
 

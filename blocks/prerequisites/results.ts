@@ -18,6 +18,8 @@ import {
   versionCommand,
 } from "./toolList.ts"
 
+export const NOT_CHECKED = "Runbooks couldn't check the tools"
+
 const HowBroken = Schema.Literals(["printed", "silent", "tooSlow", "notStarted"])
 type HowBroken = typeof HowBroken.Type
 

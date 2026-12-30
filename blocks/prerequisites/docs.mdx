@@ -34,7 +34,7 @@ When the user clicks **Check the tools**, the block looks for each tool, then so
 - **You can do without:** optional tools that didn't pass.
 - **Nothing to do:** all the others.
 
-One line above the tools says how the check went: every tool installed, only optional ones missing (a warning, though the step looks done), or a required one missing or out of date (a failure). A check that you stop says **Stopped. It may already have changed things.**, and below it that there are no results, or that they are from the check before it. Once a check has ended, the button says **Check again**.
+The result line, under the buttons, says how the check went. After a failed check it names the tools to fix, each a link to its place in the list, and the optional tools that didn't pass. If only optional tools didn't pass, the step is done and the user can go on. After a check that you stop, it says that there are no results, or that they are from the check before it. Once a check has ended, the button says **Check again**.
 
 ## vs. Check
 
@@ -49,10 +49,10 @@ A [Check](/authoring/blocks/check/) can test anything, but you write the script,
 | `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The check runs in that repository, so a version manager such as mise or asdf uses the versions set there. The check can't run until that block is done, and if that block is done but made no repository, it fails without checking a tool. |
-| `successMessage` | `string` | No |  | Yes | What the line above the tools says once every tool is found, in place of "The tools this runbook needs are installed.". Inline markdown. |
-| `warnMessage` | `string` | No |  | Yes | What the line above the tools says once only optional tools are missing or out of date, in place of "The required tools are installed. Some optional ones are missing or out of date.". Inline markdown. |
-| `failMessage` | `string` | No |  | Yes | What the line above the tools says once a required tool fails the check, such as one that is missing or the wrong version, in place of "Install or update the tools marked below, then check again.". It doesn't show when the check is stopped or can't run. Inline markdown. |
-| `runningMessage` | `string` | No |  | Yes | What the line above the tools says while the check runs, in place of "Checking the tools...". Inline markdown. |
+| `successMessage` | `string` | No |  | Yes | What the result line says once every tool is found, in place of "The tools this runbook needs are installed.". Inline markdown. |
+| `warnMessage` | `string` | No |  | Yes | How the result line begins once only optional tools didn't pass, in place of "You can go on.". The names of those tools follow it. Inline markdown. |
+| `failMessage` | `string` | No |  | Yes | How the result line begins once a required tool didn't pass, in place of "Fix these, then check again:". The names of the tools follow it. It doesn't show when the check is stopped or can't run. Inline markdown. |
+| `runningMessage` | `string` | No |  | Yes | What the result line says while the check runs, in place of "Checking the tools…". Inline markdown. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
@@ -139,7 +139,7 @@ When the user clicks **Check the tools**, Runbooks:
 4. Reads the first version number in what each tool that ran printed, on stdout or stderr. A version number is two or more numbers joined by dots, such as `1.8.2`.
 5. Compares each version with the tool's constraint.
 
-The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/): a resumed session shows the last check's marks, a failed check's too, as it ended. While the check runs, **Stop** stops it. While it checks again, the last results stay, greyed. A check that is stopped gives no results. If there was one before it, its results stay, and a line above them says that they are from that check.
+The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/): a resumed session shows the last check's marks, a failed check's too, as it ended. While the check runs, **Stop** stops it. While it checks again, the last results stay, greyed. A check that is stopped gives no results. If there was one before it, its results stay, and the result line says that they are from that check.
 
 ### What it runs
 
@@ -333,4 +333,5 @@ tests:
 - Each of a tool's outputs is published, empty when it doesn't apply: `<tool>_version` and `<tool>_error` for each tool with a `version` or `versionArgs`. Before, `<tool>_version` was published only for a tool found on PATH, and `<tool>_error` only for a broken tool, so a block that read one waited.
 - The button says **Check the tools** before the first check, in place of **Check**. After a check it says **Check again**, as before.
 - After a check, the tools are sorted into **Fix these**, **You can do without** and **Nothing to do**. Before, they stayed in your order.
+- `failMessage` and `warnMessage` are followed by the names of the tools, and none of your messages shows when the check is stopped or can't run.
 - `<tool>_error` holds up to 10 lines of what the tool printed. Before, it held three.

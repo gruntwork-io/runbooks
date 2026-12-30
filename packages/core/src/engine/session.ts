@@ -1685,7 +1685,7 @@ function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined)
       return restore(
         {
           _tag: "Failed",
-          error: new TaskFailed({ message: "Runbooks stopped before the run ended." }),
+          error: new TaskFailed({ message: "Runbooks quit unexpectedly before the run ended." }),
           kept: Option.none(),
         },
         { omitted: 0, lines: [] },

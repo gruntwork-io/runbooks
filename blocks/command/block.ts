@@ -15,19 +15,19 @@ const CommandProps = Schema.Struct({
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the block\'s status line says once the script exits 0, in place of "Done". Inline markdown.',
+        'What the line under the buttons says once the script exits 0, in place of "Done". Inline markdown.',
     }),
   ),
   failMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says once the script exits with any code but 0 or 2, in place of "Failed:" and the exit code. Inline markdown.',
+        'What the line under the buttons says once the script exits with any code but 0 or 2, in place of "Failed:" and the exit code. Inline markdown.',
     }),
   ),
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the script runs, in place of "Running...". Inline markdown.',
+        'What the line under the buttons says while the script runs, in place of "Running…". Inline markdown.',
     }),
   ),
 }).check(oneScript)

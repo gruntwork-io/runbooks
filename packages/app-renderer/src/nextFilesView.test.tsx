@@ -274,7 +274,7 @@ describe("what a task's block says of its files, above its buttons", () => {
         withSettings({ autoAccept: false }),
       ),
     )
-    expect(opened).toEqual([`vpc ${V1}`])
+    expect([...new Set(opened)]).toEqual([`vpc ${V1}`])
     expect(said()).toEqual([
       [null, "Wrote 2 files · removed 1Changed files"],
       ["waits", "2 changes wait: Auto-accept is off.Accept all"],

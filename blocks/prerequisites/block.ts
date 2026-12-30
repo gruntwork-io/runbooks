@@ -19,39 +19,18 @@ import {
   writtenVersion,
 } from "./toolList.ts"
 
+const { yaml, ...messages } = prerequisitesShape.props.fields
+
 const PrerequisitesProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Tools this runbook needs"'),
-  ...prerequisitesShape.props.fields,
+  yaml,
   repository: Schema.optionalKey(
     BlockId.annotate({
       description:
         "ID of a block that gives a repository, such as a GitClone. The check runs in that repository, so a version manager such as mise or asdf uses the versions set there. The check can't run until that block is done, and if that block is done but made no repository, it fails without checking a tool.",
     }),
   ),
-  successMessage: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        'What the line above the tools says once every tool is found, in place of "The tools this runbook needs are installed.". Inline markdown.',
-    }),
-  ),
-  warnMessage: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        'What the line above the tools says once only optional tools are missing or out of date, in place of "The required tools are installed. Some optional ones are missing or out of date.". Inline markdown.',
-    }),
-  ),
-  failMessage: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        "What the line above the tools says once a required tool fails the check, such as one that is missing or the wrong version, in place of \"Install or update the tools marked below, then check again.\". It doesn't show when the check is stopped or can't run. Inline markdown.",
-    }),
-  ),
-  runningMessage: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        'What the line above the tools says while the check runs, in place of "Checking the tools...". Inline markdown.',
-    }),
-  ),
+  ...messages,
 })
 type PrerequisitesProps = typeof PrerequisitesProps.Type
 
@@ -115,13 +94,10 @@ export const prerequisites = defineTask({
     run: "Check the tools",
     running: "Checking the tools",
     again: "Check again",
-    done: "The tools this runbook needs are installed.",
-    warning: "The required tools are installed. Some optional ones are missing or out of date.",
-    failure: "Install or update the tools marked below, then check again.",
   }),
   folds: ["log", "outputs"],
   shown: {
-    props: ["yaml"],
+    props: ["yaml", "successMessage", "warnMessage", "failMessage", "runningMessage"],
     nestedMarkdown: { yaml: listTexts },
   },
   messages: {

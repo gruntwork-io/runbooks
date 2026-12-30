@@ -74,6 +74,8 @@ export interface ViewProps<P, F = never, V = never> {
     },
   ) => ReactNode
   readonly sectionSlot: (section: string, content: { readonly node?: ReactNode }) => ReactNode
+  /** Draws these words as the step's result line, in the frame's place for it. None for null. */
+  readonly resultLine: (words: ReactNode) => ReactNode
   readonly hidden: Hidden
   readonly fields?: ReadonlyArray<FieldView>
   readonly locked?: boolean

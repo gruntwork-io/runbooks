@@ -1,4 +1,7 @@
-import { type ReactNode, useEffect, useState } from "react"
+import { createContext, type ReactNode, useEffect, useState } from "react"
+
+/** Whether the part around is hidden, so that nothing in it is heard. */
+export const AwayContext = createContext(false)
 
 /** A screen reader announces a change to a live region, and may miss words drawn with it. */
 const ANNOUNCE_AFTER_MILLIS = 100

@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react"
 import type { ReactNode } from "react"
 import { markedOneLine } from "@runbooks/core/protocol"
+import { AwayContext } from "./announced.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import type { Introduction } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
@@ -48,7 +49,7 @@ export function arrangeIntroduction(
         data-find-opens={titleOnly ? undefined : ""}
         hidden={later && (titleOnly || !open)}
       >
-        {parts.slice(start, end)}
+        <AwayContext value={later && (titleOnly || !open)}>{parts.slice(start, end)}</AwayContext>
       </div>,
     )
     if (run === runs.length - 1 && later && open && !titleOnly)

@@ -653,10 +653,10 @@
     @apply text-warning;
   }
   .block-frame[data-class="task"][data-look="running"] > .block-header > .block-icon {
-    @apply animate-spin text-info;
+    @apply animate-spin text-info motion-reduce:animate-none;
   }
   .block-frame[data-class="credential"][data-look="running"] > .block-header > .block-icon {
-    @apply animate-spin;
+    @apply animate-spin motion-reduce:animate-none;
   }
   .block-frame[data-look="done"] > .block-header > .block-icon {
     @apply text-success;
@@ -847,22 +847,41 @@
   }
 
   .block-frame > .block-status {
-    @apply mb-3 text-sm font-semibold text-muted-foreground;
+    @apply mb-3 text-sm font-semibold text-destructive;
   }
-  .block-frame[data-status="NeedsInput"] > .block-status {
-    @apply text-warning-foreground;
+  .block-frame > .block-result {
+    @apply text-sm font-semibold text-muted-foreground;
   }
-  .block-frame[data-look="running"] > .block-status {
+  .block-frame[data-look="notRun"] > .block-result,
+  .block-frame[data-look="stopped"] > .block-result {
+    @apply font-medium;
+  }
+  .block-frame[data-look="running"] > .block-result {
     @apply text-info;
   }
-  .block-frame[data-look="done"] > .block-status {
-    @apply text-success;
+  .block-frame[data-look="done"] > .block-result {
+    @apply text-success-muted-foreground;
   }
-  .block-frame[data-look="warning"] > .block-status {
-    @apply text-warning;
+  .block-frame[data-look="warning"] > .block-result {
+    @apply text-warning-foreground;
   }
-  .block-frame[data-look="failed"] > .block-status {
+  .block-frame[data-look="failed"] > .block-result {
     @apply text-destructive;
+  }
+  .block-result-line {
+    @apply mt-3 flex items-start gap-2;
+  }
+  .block-result-line > svg {
+    @apply mt-0.5 size-4 shrink-0;
+  }
+  .block-frame[data-look="running"] .block-result-line > svg {
+    @apply animate-spin motion-reduce:animate-none;
+  }
+  .block-frame .block-result-line > .block-status {
+    @apply m-0 min-w-0 flex-1;
+  }
+  .block-frame > .block-result ~ .block-said {
+    @apply mt-2;
   }
   .block-blockers {
     @apply mb-3 flex items-start gap-2 text-sm text-warning-foreground;
@@ -1130,7 +1149,7 @@
     @apply size-3;
   }
   .block-earlier-run {
-    @apply mb-3;
+    @apply mt-2;
   }
 
   .block-outputs-box {
@@ -1591,10 +1610,12 @@
   .block-frame[data-class="credential"] > .block-header > .block-title {
     @apply text-foreground;
   }
-  .block-body .block-status {
+  .block-body .block-status:not(:where(.block-result-line > *, .block-frame > *)) {
     @apply m-0 text-sm font-semibold text-muted-foreground;
   }
-  .block-frame[data-status="Done"] .block-body .block-status {
+  .block-frame[data-status="Done"]
+    .block-body
+    .block-status:not(:where(.block-result-line > *, .block-frame > *)) {
     @apply text-success;
   }
   .block-body .block-outputs {

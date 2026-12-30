@@ -15,9 +15,7 @@ const { cleanup, fireEvent, render, screen } = await import("@testing-library/re
 afterEach(cleanup)
 
 type Props = Parameters<typeof PrerequisitesView>[0]["props"]
-type Markdown = Parameters<typeof PrerequisitesView>[0]["markdown"] & {
-  readonly failMessage?: ReactNode
-}
+type Markdown = Parameters<typeof PrerequisitesView>[0]["markdown"]
 
 const yaml = Schema.decodeUnknownSync(ToolListYaml)({
   tools: [
@@ -42,9 +40,11 @@ const FAILED = Schema.decodeUnknownSync(BlockStatus)({
   error: { _tag: "TaskFailed", message: "Tools to install or update: tofu." },
 })
 
+const resultLine = (words: ReactNode) => <p data-testid="result-line">{words}</p>
+
 const drawn = (
   status: BlockStatus | undefined,
-  props: Partial<Props> & { readonly failMessage?: string } = {},
+  props: Partial<Props> = {},
   markdown: Markdown = {},
   { findings }: { findings?: CheckFindings } = {},
 ) =>
@@ -53,6 +53,7 @@ const drawn = (
       props={{ yaml, ...props }}
       markdown={markdown}
       status={status}
+      resultLine={resultLine}
       {...(findings === undefined ? {} : { findings })}
     />,
   )
@@ -95,7 +96,10 @@ const text = (html: string) =>
     .replaceAll("&amp;", "&")
     .trim()
 
-const line = (html: string) => text(/<p [^>]*>(.*?)<\/p>/.exec(html)?.[1] ?? "no line")
+const line = (html: string) =>
+  text(/<p data-testid="result-line">(.*?)<\/p>/s.exec(html)?.[1] ?? "no line")
+
+const withoutLine = (html: string) => html.replace(/<p data-testid="result-line">.*?<\/p>/s, "")
 
 const failedWith = (error: unknown) =>
   Schema.decodeUnknownSync(BlockStatus)({ _tag: "Failed", error })
@@ -114,6 +118,7 @@ const element = (status: BlockStatus, findings?: CheckFindings, props: Props = {
     props={props}
     markdown={{}}
     status={status}
+    resultLine={resultLine}
     {...(findings === undefined ? {} : { findings })}
   />
 )
@@ -124,7 +129,7 @@ const stopLine = () => screen.queryByText(/^The check was stopped/)?.textContent
 
 const fineButton = () => screen.queryByRole("button", { name: /^Nothing to do/ })
 
-describe("the line above the tools, when no tool failed the check", () => {
+describe("the result line, when no tool failed the check", () => {
   it("says a stopped check has no results, whatever the runbook's failMessage, and still names the tools", () => {
     const html = drawn(STOPPED, OWN_WORDS, { failMessage: <b>Ask for tofu</b> })
     expect(line(html)).toBe(NO_RESULTS)
@@ -133,7 +138,7 @@ describe("the line above the tools, when no tool failed the check", () => {
   })
 
   it.each([
-    [{ _tag: "TaskFailed", message: "bash couldn't run: ENOENT." }],
+    [{ _tag: "TaskFailed", message: "The repository's folder is no longer there." }],
     [{ _tag: "TaskTimedOut", afterMillis: 1000 }],
   ])("has no words for a check that couldn't look for the tools: %o", (error) => {
     expect(line(drawn(failedWith(error)))).toBe("no line")
@@ -142,9 +147,7 @@ describe("the line above the tools, when no tool failed the check", () => {
 
   it("is held to that by the failMessage prop's description", () => {
     const { schema } = Schema.toJsonSchemaDocument(prerequisites.props)
-    expect(JSON.stringify(schema)).toContain(
-      "once a required tool fails the check, such as one that is missing or the wrong version",
-    )
+    expect(JSON.stringify(schema)).toContain("once a required tool didn't pass")
     expect(JSON.stringify(schema)).toContain(
       "It doesn't show when the check is stopped or can't run.",
     )
@@ -153,7 +156,7 @@ describe("the line above the tools, when no tool failed the check", () => {
 
 describe("Prerequisites' view", () => {
   it("says, before a check, what it looks for and runs, then each tool with what it needs, an optional one marked, and an anyOf list's tools under it", () => {
-    const html = drawn({ _tag: "Idle" })
+    const html = withoutLine(drawn({ _tag: "Idle" }))
     expect(text(html)).toBe(
       [
         INTRO,
@@ -166,8 +169,8 @@ describe("Prerequisites' view", () => {
         "glab needs >= 1.40 Runs glab --version",
       ].join(" "),
     )
-    expect(drawn({ _tag: "Running" })).toBe(html)
-    expect(drawn({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] })).toBe(html)
+    expect(withoutLine(drawn({ _tag: "Running" }))).toBe(html)
+    expect(withoutLine(drawn({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }))).toBe(html)
     expect(html.match(/data-testid="tool-[a-z]+"/g)?.length).toBe(5)
     expect(html.match(/data-testid="any-of-gh-glab"/g)?.length).toBe(1)
   })
@@ -217,6 +220,7 @@ describe("Prerequisites' view", () => {
         props={{ yaml: script }}
         markdown={{}}
         status={{ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }}
+        resultLine={resultLine}
       />,
     )
     // Drawn with white-space: pre-wrap (the class); jsdom has no Tailwind stylesheet to compute it from.
@@ -325,7 +329,6 @@ describe("Prerequisites' view, from one check to the next", () => {
 
     rerender(element(STOPPED))
     expect(stopLine()).toBe(EARLIER)
-    expect(screen.getByText(EARLIER).className).toContain("text-muted-foreground")
     expect(checkedTools()?.getAttribute("aria-busy")).toBeNull()
     expect(checkedTools()?.getAttribute("data-earlier")).toBe("true")
 
@@ -341,7 +344,10 @@ describe("Prerequisites' view, from one check to the next", () => {
   it("shows the list of before, with no stop line, after a check that couldn't run", () => {
     const { container, rerender } = render(element(FAILED, FOUND))
     rerender(element({ _tag: "Running" }))
-    rerender(element(failedWith({ _tag: "TaskFailed", message: "bash couldn't run: ENOENT." })))
+    const message =
+      "Runbooks couldn't check the tools, because it couldn't start bash (ENOENT). No tool was checked."
+    rerender(element(failedWith({ _tag: "TaskFailed", message })))
+    expect(screen.getByTestId("result-line").textContent).toBe(message)
     expect(checkedTools()).toBeNull()
     expect(stopLine()).toBeUndefined()
     expect(container.textContent).toContain(INTRO)
