@@ -155,6 +155,7 @@ export const watchSession = (
     const reloads = reloadsRunbook(mode)
     const batch = { runbook: false, look: false, folder: false, paths: new Set<RunbookPath>() }
     let folderFailed = false
+    const othersMoved = yield* Queue.unbounded<void>()
     const folderWatched = () =>
       mode === "runbookAndFiles" &&
       watched.copied?.() === true &&
@@ -334,6 +335,11 @@ export const watchSession = (
         Stream.filter((found) => found),
         Stream.as({ _tag: "back" } as const),
       )
+      const lookAgain = Stream.fromQueue(othersMoved).pipe(
+        Stream.debounce(WATCH_SETTLES_IN),
+        Stream.mapEffect(() => lookAtAll),
+      )
+      const nothing = { runbook: false, look: false, paths: [], folder: false }
       const reported = Stream.mergeAll(watches, { concurrency: "unbounded" }).pipe(
         Stream.mapEffect(({ event, ofFolder }) => {
           if (event.type !== "ready") {
@@ -346,12 +352,14 @@ export const watchSession = (
               .some((file) => path.resolve(file).toLowerCase() === at)
             return Effect.succeed({ ...news, look: reloads && refused })
           }
+          if (event.again) return Effect.as(Queue.offer(othersMoved, undefined), nothing)
           return --starting === 0
             ? Effect.andThen(Deferred.succeed(ready, undefined), lookAtAll)
-            : Effect.succeed({ runbook: false, look: false, paths: [], folder: false })
+            : Effect.succeed(nothing)
         }),
       )
-      const seen = Stream.merge(reported, Stream.fromEffect(secondLook)).pipe(
+      const looksAtAll = Stream.merge(Stream.fromEffect(secondLook), lookAgain)
+      const seen = Stream.merge(reported, looksAtAll).pipe(
         Stream.filter(
           (news) => (reloads && news.runbook) || news.look || news.paths.length > 0 || news.folder,
         ),

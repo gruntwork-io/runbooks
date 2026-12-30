@@ -27,7 +27,7 @@ import { type FileFact, NOT_COPIED } from "../document/files.ts"
 import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
 import { runbookHash } from "../document/parse.ts"
 import { FileReadError, FileWatchError, FileWatchLimitError } from "../errors/index.ts"
-import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
+import { FileSystem, type FileSystemShape, type WatchEvent } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -138,6 +138,8 @@ interface Watching {
   runbookReads: number
   runbookReadsRun: number
   readonly reads: Array<string>
+  /** What one of the watches reports besides what its files do. */
+  readonly besides: Queue.Queue<WatchEvent>
   slowRead?: { readonly path: string; readonly until: Deferred.Deferred<void> }
   /** The next read of `path` answers with what the file held as it began, once `open`. */
   heldRead?: {
@@ -209,6 +211,7 @@ const withWatch = async <A, E>(
     runbookReads: 0,
     runbookReadsRun: 0,
     reads: [],
+    besides: Effect.runSync(Queue.unbounded<WatchEvent>()),
   }
   const heldAt = <Read, Fault>(
     file: string,
@@ -284,7 +287,7 @@ const withWatch = async <A, E>(
             const reported = inner.watch(paths, options)
             const watched =
               options?.skipNames === undefined ? reported : (folderWatch?.(reported) ?? reported)
-            return watched.pipe(
+            return Stream.merge(watched, Stream.fromQueue(watching.besides)).pipe(
               Stream.filter(
                 (event) =>
                   event.type === "ready" ||
@@ -1755,6 +1758,72 @@ describe("a session's watcher", () => {
     expect(result.logged.filter((tag) => tag.startsWith("FilesOnDisk"))).toEqual([
       "FilesOnDiskChanged deploy",
     ])
+  })
+
+  it("sees a file saved without a report about a second after another watch opened or closed, and opens no watch for that look", async () => {
+    const { result, watching } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        const rb = yield* opened("notice")
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        const watches = watched.calls.length
+        watched.dropping = true
+        yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+        yield* Queue.offer(watched.besides, { type: "ready", again: true })
+        yield* tick(DEBOUNCE)
+        const before = (yield* rb.block("deploy")).filesOnDisk
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        const after = (yield* rb.block("deploy")).filesOnDisk
+        yield* tick(60_000)
+        return { watches, before, after }
+      }),
+    )
+    expect(result.before).toBeUndefined()
+    expect(result.after?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+    expect(watching.calls).toHaveLength(result.watches)
+  })
+
+  it("looks once for many watches opening and closing in a row", async () => {
+    const { result } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        yield* opened("notice")
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        const before = watched.reads.length
+        for (const _ of [1, 2, 3, 4]) {
+          yield* Queue.offer(watched.besides, { type: "ready", again: true })
+          yield* tick(SETTLES_IN / 2)
+        }
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        yield* tick(60_000)
+        return watched.reads.slice(before)
+      }),
+    )
+    expect(result).toEqual(["/rb/deploy.sh", "/rb/scripts/nested.sh", "/rb/templates/a.txt"])
+  })
+
+  it("in `runbook`, reloads a save no watch reported once another watch opened, and tells nothing on a look that finds no change", async () => {
+    const { result } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        const rb = yield* opened("runbook")
+        const lookAgain = Effect.gen(function* () {
+          yield* Queue.offer(watched.besides, { type: "ready", again: true })
+          yield* tick(SETTLES_IN)
+          yield* tick(DEBOUNCE)
+        })
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        watched.dropping = true
+        yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nSaved unreported.`)
+        yield* lookAgain
+        yield* lookAgain
+        yield* rb.close
+        return yield* rb.logged
+      }),
+    )
+    expect(result.filter((tag) => tag === "DocumentChanged")).toHaveLength(1)
   })
 
   it("still sees a file saved after the second look", async () => {
