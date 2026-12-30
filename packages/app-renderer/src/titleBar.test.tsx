@@ -955,6 +955,7 @@ describe("the session menu's recent sessions", () => {
   const SAVED = [
     SHOWN,
     savedAs(1, "calm-cedar", {
+      path: "/work/launch/runbook.mdx",
       title: "Launch a new\u202E service",
       progress: { done: 2, total: 6, cantRun: 1, next: "Staging" },
     }),
@@ -985,7 +986,7 @@ describe("the session menu's recent sessions", () => {
     expect(listings(main)).toEqual([])
     await openMenu(user)
     expect(texts()).toEqual([
-      ["Launch a newU+202E service", "2 of 6 steps done · calm-cedar"],
+      ["Launch a newU+202E service", "2 of 6 steps done · calm-cedar · launch"],
       ["quiet-otter", "0 of 1 step done · quiet-otter"],
       ["keen-kiwi", "keen-kiwi"],
     ])
@@ -993,7 +994,7 @@ describe("the session menu's recent sessions", () => {
     expect(within(group).getAllByRole("menuitem")).toHaveLength(3)
     expect(group.nextElementSibling?.textContent).toBe("Switch Session…")
     expect(within(group).getByTitle("Launch a new[U+202E] service")).toBeTruthy()
-    expect(within(group).getByTitle("2 of 6 steps done · calm-cedar")).toBeTruthy()
+    expect(within(group).getByTitle("2 of 6 steps done · calm-cedar · launch")).toBeTruthy()
   })
 
   it.each([

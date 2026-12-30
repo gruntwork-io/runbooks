@@ -271,7 +271,8 @@ test.describe("Saved sessions", () => {
       const start = page.locator(".welcome")
       const recent = page.getByRole("region", { name: "Recent sessions" })
       const rows = recent.getByRole("button")
-      const listed = (...names: string[]) => names.map((name) => new RegExp(`^runbook.*${name}$`))
+      const listed = (...names: string[]) =>
+        names.map((name) => new RegExp(`^Session runbook.*${name} · runbook$`))
       await expect(rows).toHaveText(listed(newest, middle, oldest))
       await expect.poll(openRecent).toHaveLength(3)
 
@@ -288,7 +289,9 @@ test.describe("Saved sessions", () => {
       await page.keyboard.press("Escape")
       await expect(dialog).toHaveCount(0)
       await expect(rows).toHaveText(listed(newest, oldest))
-      await expect.poll(openRecent).toEqual([`runbook (${newest})`, `runbook (${oldest})`])
+      await expect
+        .poll(openRecent)
+        .toEqual([`Session runbook (${newest})`, `Session runbook (${oldest})`])
       expect(fs.readdirSync(trashDir)).toEqual([path.basename(middleDir)])
 
       await clickMenuItem(app, ["File", "Switch Session…"])
@@ -488,10 +491,7 @@ test.describe("Saved sessions", () => {
         )
       expect(await sideways()).toEqual([])
       expect((await row.boundingBox())!.width).toBeLessThanOrEqual(512)
-      await expect(row).toHaveAttribute(
-        "title",
-        new RegExp(`^deploy-the-payments-service-to-production\n${long}\n`),
-      )
+      await expect(row).toHaveAttribute("title", new RegExp(`^Session runbook\n${long}\n`))
     } finally {
       await app.close()
     }
@@ -812,9 +812,9 @@ test.describe("Saved sessions", () => {
       await expect(first).toBeFocused()
       await expect(recent.locator("span > span")).toHaveText([
         LOCAL,
-        `1 of 2 steps done · ${localName}`,
+        `1 of 2 steps done · ${localName} · local-setup`,
         listedWords,
-        `0 of 1 step done · ${longName}`,
+        `0 of 1 step done · ${longName} · long`,
       ])
       await expect(recent.getByTitle(listedWords, { exact: true })).toHaveCount(1)
       await expect(recent.getByTitle(`0 of 1 step done · ${longName}`)).toHaveCount(1)

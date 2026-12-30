@@ -197,7 +197,7 @@ test.describe("launching the app", () => {
     async ({ launch, launchAgain }) => {
       const [from, named] = [path.dirname(RUNBOOK_FOLDER), path.basename(RUNBOOK_FOLDER)]
       const { app, page } = await launch({ args: [named], cwd: from })
-      await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
+      await expect(page.getByTestId("runbook-name")).toHaveText("Command, end to end")
 
       const second = await launchAgain(["walk"], { cwd: RUNBOOKS })
 
@@ -215,7 +215,7 @@ test.describe("launching the app", () => {
     launch,
   }) => {
     const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
-    await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
+    await expect(page.getByTestId("runbook-name")).toHaveText("Command, end to end")
     const walk = path.join(WALK, "runbook.mdx")
     const focused = await watchFocus(app)
 
@@ -237,11 +237,11 @@ test.describe("launching the app", () => {
     fs.mkdirSync(from, { recursive: true })
     const options = { env: INSECURE_SESSION_KEY, cwd: from }
     const first = await launch({ ...options, args: [RUNBOOK_FOLDER] })
-    await expect(first.page.getByTestId("runbook-name")).toHaveText("end-to-end")
+    await expect(first.page.getByTestId("runbook-name")).toHaveText("Command, end to end")
     await first.app.close()
 
     const resumed = await launch(options)
-    await expect(resumed.page.getByTestId("runbook-name")).toHaveText("end-to-end")
+    await expect(resumed.page.getByTestId("runbook-name")).toHaveText("Command, end to end")
     expect(await openRunbooks(resumed.page)).toEqual([endToEnd])
     await resumed.app.close()
 
@@ -263,13 +263,13 @@ test.describe("launching the app", () => {
     { tag: "@packaged" },
     async ({ launch, launchAgain }) => {
       const { page } = await launch({ args: [RUNBOOK_FOLDER] })
-      await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
+      await expect(page.getByTestId("runbook-name")).toHaveText("Command, end to end")
       const before = await openSessions(page)
 
       const second = await launchAgain([RUNBOOK_FOLDER])
 
       expect(second.code, second.output).toBe(0)
-      await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
+      await expect(page.getByTestId("runbook-name")).toHaveText("Command, end to end")
       expect(await openSessions(page)).toEqual(before)
     },
   )

@@ -293,7 +293,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   runbookTitle: {
     before: "The title bar names the runbook by its folder, and shows nothing of its front matter",
     after:
-      "The front matter's title, when it sets one, names it, with the folder's name and the file's path in its tooltip; a runbook with none is named by its folder, as before",
+      "The front matter's title, when it sets one, names it, with the folder's name and the file's path in its tooltip; without a title the first # heading names it, and then the folder",
     unpinned:
       "No baseline fixture or old e2e spec reads the runbook's name in the title bar. packages/app-renderer/src/titleBar.test.tsx tests the title and its tooltip, and e2e/launch.spec.ts reads the walk runbook's title there.",
   },

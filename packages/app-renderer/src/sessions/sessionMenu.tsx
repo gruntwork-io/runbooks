@@ -12,8 +12,8 @@ import {
 } from "react"
 import {
   type EngineClient,
+  listedNameOf,
   markedOneLine,
-  runbookNameOf,
   type SavedSessionSummary,
   type SessionId,
 } from "@runbooks/core/protocol"
@@ -126,9 +126,10 @@ function RecentRow({
   readonly session: SavedSessionSummary
   readonly onSelect: () => void
 }) {
-  const { name, path, progress } = session
-  const title = session.title ?? runbookNameOf(path)
-  const line = progress === undefined ? name : `${progressText(progress)} · ${name}`
+  const { name, progress } = session
+  const { name: title, folder } = listedNameOf(session)
+  const done = progress === undefined ? "" : `${progressText(progress)} · `
+  const line = `${done}${name}${folder === undefined ? "" : ` · ${markedOneLine(folder)}`}`
   return (
     <DropdownMenuItem onSelect={onSelect}>
       <span className="flex min-w-0 flex-col">

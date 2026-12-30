@@ -1,7 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import { DateTime, Schema } from "effect"
 import { type SavedSessionSummary, SessionId, SessionName } from "../../engine/protocol.ts"
-import { MAX_RECENT_SESSIONS, recentSessionsOf, runbookNameOf } from "./recentSessions.ts"
+import {
+  listedNameOf,
+  MAX_RECENT_SESSIONS,
+  recentSessionsOf,
+  runbookNameOf,
+} from "./recentSessions.ts"
 
 const sessionName = Schema.decodeSync(SessionName)
 
@@ -31,6 +36,27 @@ describe("runbookNameOf", () => {
   it("is the file's name when a runbook.mdx has no folder to name it", () => {
     for (const file of ["runbook.mdx", "/runbook.mdx", "\\runbook.md"])
       expect([file, runbookNameOf(file)]).toEqual([file, file.replace(/^[\\/]/, "")])
+  })
+})
+
+describe("listedNameOf", () => {
+  it("is the title, with the folder's name beside it", () => {
+    expect(listedNameOf({ path: "/work/deploy/runbook.mdx", title: "Deploy it" })).toEqual({
+      name: "Deploy it",
+      folder: "deploy",
+    })
+    expect(listedNameOf({ path: "/work/notes.md", title: "Notes" })).toEqual({
+      name: "Notes",
+      folder: "notes.md",
+    })
+  })
+
+  it("is the folder's name alone for a runbook with no title or one that is that name", () => {
+    for (const title of [undefined, "deploy"])
+      expect(listedNameOf({ path: "/work/deploy/runbook.mdx", title })).toEqual({
+        name: "deploy",
+        folder: undefined,
+      })
   })
 })
 
