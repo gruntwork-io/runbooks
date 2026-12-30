@@ -10072,7 +10072,7 @@ describe("what a list of saved sessions shows of each", () => {
       }),
     )
     let decrypted = 0
-    const cipher = { onDecrypt: () => void decrypted++ }
+    const cipher = { onDecrypt: () => decrypted++ }
     await start(on, listed(false), { cipher })
     expect(decrypted).toBe(0)
     const found = await start(on, listed(true), { cipher })

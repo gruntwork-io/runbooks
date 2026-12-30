@@ -115,7 +115,8 @@ function AppModal({
           if (wasHeldBack()) event.preventDefault()
         }}
         onInteractOutside={(event) => {
-          if (onTop || overOthers(event.target as Element | null)) event.preventDefault()
+          const pressed = event.target as Element | null
+          if (onTop || pressed?.isConnected === false || overOthers(pressed)) event.preventDefault()
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()

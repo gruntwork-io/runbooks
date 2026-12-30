@@ -161,6 +161,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - A finished step that can't run again says **It can't run again yet.** above its Run button, then why. A failed or stopped one shows every reason it waits for, as a step that hasn't run does. The preview of a step's next run names the form that holds an empty field.
 - Each unit of a plan that an AI agent reads has `outcome`, what became of it in one word, such as `planned`, `noChanges` or `stoppedEarly`, as **View Plan** shows it. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
 - An AI agent reads in `canRun` whether a task, or a form outside a step, can run now: `Ready`, or why not, such as `Blocked` with what it waits for, and why a target can't be reached. It says what your own press would get. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
+- The shell completions that `--completions` prints now also offer `--help`, `--version`, `--completions` and `--log-level`, with the values of the last two. [Docs](https://runbooks.gruntwork.io/commands/cli-reference/)
 
 ## 🐛 Fixes
 

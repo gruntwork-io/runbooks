@@ -410,7 +410,9 @@ describe("the Header menu", () => {
 })
 
 describe("the zoom", () => {
-  afterEach(() => void delete (globalThis.window as { pageZoom?: unknown }).pageZoom)
+  afterEach(() => {
+    delete (globalThis.window as { pageZoom?: unknown }).pageZoom
+  })
 
   const zoomedTo = (level: number) => {
     Object.assign(globalThis.window, { pageZoom: { level: () => level } })

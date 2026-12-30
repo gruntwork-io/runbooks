@@ -31,9 +31,13 @@ const CLOSING = new Set([tokTypes.bracketR, tokTypes.braceR, tokTypes.parenR])
 
 class NestsTooDeep extends Error {}
 
-/** acorn reads a nested bracket by calling itself, and throws a RangeError only out of stack. */
+const OUT_OF_STACK = /^Not enough stack space to parse input \(\d+:\d+\)$/
+
+/** acorn calls itself for each nested bracket, and out of stack raises a SyntaxError told only by its words. */
 const nestsTooDeep = (error: unknown): boolean =>
-  error instanceof NestsTooDeep || error instanceof RangeError
+  error instanceof NestsTooDeep ||
+  error instanceof RangeError ||
+  (error instanceof SyntaxError && OUT_OF_STACK.test(error.message))
 
 const readUnlessTooDeep = <Read>(read: () => Read): Read | undefined => {
   try {

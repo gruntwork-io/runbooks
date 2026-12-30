@@ -34,7 +34,7 @@ describe("the recent documents the app keeps", () => {
     const added: string[] = []
     const { changes } = kept((runbook) => added.push(runbook))
     let told = 0
-    changes.onChange(() => void told++)
+    changes.onChange(() => told++)
     Effect.runSync(changes.service.opened("/work/deploy/runbook.mdx"))
     expect(added).toEqual(["/work/deploy/runbook.mdx"])
     expect(told).toBe(1)
@@ -44,7 +44,7 @@ describe("the recent documents the app keeps", () => {
     const added: string[] = []
     const { changes } = kept((runbook) => added.push(runbook))
     let told = 0
-    changes.onChange(() => void told++)
+    changes.onChange(() => told++)
     Effect.runSync(changes.service.opened(`${CLONES}/abc/runbook.mdx`))
     Effect.runSync(changes.service.opened(`${CLONES}/abc/deep/er/runbook.mdx`))
     expect(added).toEqual([])
@@ -63,7 +63,7 @@ describe("the recent documents the app keeps", () => {
     const { changes, logged } = kept(() => {
       throw new Error("No recent documents here.")
     })
-    changes.onChange(() => void told++)
+    changes.onChange(() => told++)
     Effect.runSync(changes.service.opened(`/work/in${OVERRIDE}fra/runbook.mdx`))
     expect(told).toBe(1)
     expect(logged).toHaveLength(1)
@@ -74,7 +74,7 @@ describe("the recent documents the app keeps", () => {
   it("tells the listeners when the saved sessions change, and none once one has stopped listening", () => {
     const { changes } = kept()
     let told = 0
-    const stop = changes.onChange(() => void told++)
+    const stop = changes.onChange(() => told++)
     Effect.runSync(changes.service.changed)
     expect(told).toBe(1)
     stop()
@@ -109,7 +109,7 @@ describe("what the engine says opened", () => {
           testEngine(folder, {
             recentSessions: {
               opened: (runbook) => Effect.sync(() => void told.opened.push(runbook)),
-              changed: Effect.sync(() => void told.changed++),
+              changed: Effect.sync(() => told.changed++),
             },
             ...(remoteRunbooks === undefined ? {} : { remoteRunbooks }),
           }),

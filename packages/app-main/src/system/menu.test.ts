@@ -556,7 +556,7 @@ describe("the runbook the window shows", () => {
         let reloaded = 0
         const logged: string[] = []
         const close = closeRunbook(client, {
-          reload: () => void reloaded++,
+          reload: () => reloaded++,
           log: (line) => logged.push(line),
         })
         yield* close
@@ -593,7 +593,7 @@ describe("the runbook the window shows", () => {
         let reloaded = 0
         const logged: string[] = []
         yield* rereadShownRunbook(person, reloads, {
-          reload: () => void reloaded++,
+          reload: () => reloaded++,
           log: (line) => logged.push(line),
         })
         const after = yield* hashes
@@ -627,7 +627,7 @@ describe("the runbook the window shows", () => {
         let reloaded = 0
         const logged: string[] = []
         const reread = rereadShownRunbook(person, reloads, {
-          reload: () => void reloaded++,
+          reload: () => reloaded++,
           log: (line) => logged.push(line),
         })
         writeFileSync(file, '# The first runbook\n\n<div title="unclosed"\n')
@@ -662,7 +662,7 @@ describe("the runbook the window shows", () => {
         let reloaded = 0
         const logged: string[] = []
         const reread = rereadShownRunbook(person, reloads, {
-          reload: () => void reloaded++,
+          reload: () => reloaded++,
           log: (line) => logged.push(line),
         })
         yield* reread

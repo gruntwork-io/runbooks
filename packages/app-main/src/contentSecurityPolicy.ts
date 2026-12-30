@@ -5,7 +5,7 @@ import { DEV_SERVER_NONCE } from "./devServerNonce.ts"
 
 export const WEBVIEW_STYLE = ":host { display: flex; }"
 
-export const WEBVIEW_STYLE_CHECKED_ON = "45.4.1"
+export const WEBVIEW_STYLE_CHECKED_ON = "45.8.2"
 
 export const WEBVIEW_STYLE_HASH = "'sha256-XNfYdUW7S7AWSxlvq47SGsGIxvvzKwvUGdsFQQ/zXf4='"
 
