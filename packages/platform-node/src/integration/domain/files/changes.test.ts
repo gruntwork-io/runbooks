@@ -189,7 +189,20 @@ describe("reading a repository's changed files with real git", () => {
     nodeFs.rmSync(at("repo", ".git"), { recursive: true, force: true })
     const failed = await Effect.runPromise(Effect.flip(reading))
     expect(failed._tag).toBe("RepositoryUnreadable")
-    expect(failed.message).toStartWith(`git could not list the changes in ${at("repo")}`)
+    expect(failed.noRepository).toBe(true)
+    expect(failed.message).toBe(
+      `${at("repo")} is not a git repository any more: git finds no repository there. Clone it again, or select another checkout, then try again.`,
+    )
+  })
+
+  it("fails with git's words, and not as no repository, when a submodule's git directory is missing", async () => {
+    git("-c", "protocol.file.allow=always", "submodule", "add", "-q", at("repo"), "module")
+    nodeFs.rmSync(at("repo", ".git", "modules", "module"), { recursive: true })
+    const failed = await Effect.runPromise(Effect.flip(reading))
+    expect(failed.noRepository).toBeUndefined()
+    expect(failed.message).toStartWith(
+      `git could not list the changes in ${at("repo")}: fatal: not a git repository`,
+    )
   })
 })
 

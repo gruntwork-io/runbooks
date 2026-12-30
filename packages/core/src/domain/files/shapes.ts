@@ -158,7 +158,11 @@ export type RepositoryChanges = typeof RepositoryChanges.Type
 
 export class RepositoryUnreadable extends Schema.TaggedError<RepositoryUnreadable>()(
   "RepositoryUnreadable",
-  { folder: Schema.String, message: Schema.String },
+  {
+    folder: Schema.String,
+    message: Schema.String,
+    noRepository: Schema.optionalKey(Schema.Boolean),
+  },
 ) {}
 
 export const OutputPath = Schema.NonEmptyString.check(

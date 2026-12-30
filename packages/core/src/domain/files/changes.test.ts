@@ -6,9 +6,22 @@ import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import type { DiffEntry, GitClientShape, StatusEntry } from "../../services/GitClient.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../../test-utils/TestLayer.ts"
+import { noRepositoryIn } from "../git/operations.ts"
 import { readRepositoryChanges, repositoryChangeSummary } from "./changes.ts"
 
 const FOLDER = "/work/s1/infra"
+
+const notAGitRepository = makeTestGitClient({
+  status: () =>
+    Effect.fail(
+      new GitError({
+        command: "git status",
+        stderr: "fatal: not a git repository",
+        exitCode: 128,
+        noRepository: true,
+      }),
+    ),
+})
 
 const MAIN_TF = 'provider "aws" {\n  region = "us-east-1"\n}\n'
 
@@ -395,33 +408,49 @@ describe("reading a repository's changed files", () => {
     ])
   })
 
-  it("fails with the folder, and git's words, when git can't list the changes", async () => {
+  it.each(["fatal: unable to read tree", "fatal: not a git repository: sub/../.git/modules/sub"])(
+    "fails with the folder, and git's words, when git can't list the changes: %s",
+    async (stderr) => {
+      const failed = await Effect.runPromise(
+        Effect.flip(
+          readRepositoryChanges(FOLDER).pipe(
+            Effect.provide(
+              Layer.merge(
+                Layer.succeed(FileSystem, testFileSystem({}, [FOLDER])),
+                makeTestGitClient({
+                  status: () =>
+                    Effect.fail(
+                      new GitError({
+                        command: "git status",
+                        stderr,
+                        exitCode: 128,
+                      }),
+                    ),
+                }),
+              ),
+            ),
+          ),
+        ),
+      )
+      expect(failed).toMatchObject({
+        _tag: "RepositoryUnreadable",
+        folder: FOLDER,
+        message: `git could not list the changes in ${FOLDER}: ${stderr}`,
+      })
+    },
+  )
+
+  it("fails with what to do when git finds no repository in the folder", async () => {
     const failed = await Effect.runPromise(
       Effect.flip(
         readRepositoryChanges(FOLDER).pipe(
           Effect.provide(
-            Layer.merge(
-              Layer.succeed(FileSystem, testFileSystem({}, [FOLDER])),
-              makeTestGitClient({
-                status: () =>
-                  Effect.fail(
-                    new GitError({
-                      command: "git status",
-                      stderr: "fatal: not a git repository",
-                      exitCode: 128,
-                    }),
-                  ),
-              }),
-            ),
+            Layer.merge(Layer.succeed(FileSystem, testFileSystem({}, [FOLDER])), notAGitRepository),
           ),
         ),
       ),
     )
-    expect(failed).toMatchObject({
-      _tag: "RepositoryUnreadable",
-      folder: FOLDER,
-      message: `git could not list the changes in ${FOLDER}: fatal: not a git repository`,
-    })
+    expect(failed).toMatchObject({ noRepository: true, message: noRepositoryIn(FOLDER) })
   })
 })
 
@@ -818,7 +847,7 @@ describe("summarizing a repository's changed files", () => {
                   Effect.fail(
                     new GitError({
                       command: "git status",
-                      stderr: "fatal: not a git repository",
+                      stderr: "fatal: unable to read tree",
                       exitCode: 128,
                     }),
                   ),
@@ -830,6 +859,19 @@ describe("summarizing a repository's changed files", () => {
     )
     expect(exit._tag).toBe("RepositoryUnreadable")
     expect(exit.folder).toBe(FOLDER)
-    expect(exit.message).toContain("fatal: not a git repository")
+    expect(exit.message).toContain("fatal: unable to read tree")
+  })
+
+  it("fails with what to do when git finds no repository in the folder", async () => {
+    const failed = await Effect.runPromise(
+      Effect.flip(
+        repositoryChangeSummary(FOLDER, "main").pipe(
+          Effect.provide(
+            Layer.merge(Layer.succeed(FileSystem, testFileSystem({}, [FOLDER])), notAGitRepository),
+          ),
+        ),
+      ),
+    )
+    expect(failed).toMatchObject({ noRepository: true, message: noRepositoryIn(FOLDER) })
   })
 })

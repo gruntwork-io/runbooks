@@ -40,7 +40,7 @@ Nothing runs before the user trusts the runbook. Once it is trusted, and the rep
 
 ## The repository
 
-`repository` names the block whose repository the request is opened from, such as a GitClone. It is required: a `<GitPullRequest>` without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the run fails before it commits anything.
+`repository` names the block whose repository the request is opened from, such as a GitClone. It is required: a `<GitPullRequest>` without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the run fails before it commits anything. The run also fails before it commits anything when the repository's folder isn't a git repository any more.
 
 The request is opened on the host of the repository's `origin` remote, for the owner and repository its URL names, such as `acme/infrastructure-live` or, on GitLab, `group/sub/infra`. A repository with no `origin` fails the run. On GitHub, so does an `origin` that names no GitHub owner and repository, before anything is committed: an owner's name holds only letters, digits, `-` and `_`, and a repository's only letters, digits, `.`, `-` and `_`, and is neither `.` nor `..`.
 

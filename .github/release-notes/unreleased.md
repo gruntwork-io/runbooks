@@ -160,6 +160,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 
 ## 🐛 Fixes
 
+- `<GitPullRequest>` and the Files panel say what to do when the repository's folder isn't a git repository any more. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitpullrequest/#the-repository)
 - The second click of a double click no longer presses what the first one brought under the pointer, where it could run a step, stop a running script, overwrite a file you had changed, or sign in with a role you didn't choose. That goes for a step's buttons, an agent's request, the **Files** panel, a sign-in block, links and chapter buttons, notices, the trust button, lists, menus and dialogs, and a runbook or session as it opens.
 - A click beside the open **Menu** at the top right, or beside the menu of **Download Logs**, only closes the menu. In v0.36.0-beta.1 it also pressed what was there, such as a step's **Run**.
 - In a window 1250 pixels wide or more, opening or hiding the Files panel keeps your place in the runbook, where its text wrapping again moved it: the button, field or step you last used stays at the same height, or, with none in view, the text you were reading. A panel that opened by itself also stays open when its files are gone, until you hide it, where it closed and opened again. [Docs](https://runbooks.gruntwork.io/intro/files_workspace/)
