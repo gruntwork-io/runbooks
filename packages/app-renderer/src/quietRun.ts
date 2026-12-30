@@ -8,7 +8,7 @@ import {
   type RunId,
 } from "@runbooks/core/protocol"
 import { noticeOf } from "./files/pendingText.ts"
-import { useEditedFiles, useNextFiles } from "./following.ts"
+import { useEditedFiles, useNextFiles, usePresses } from "./following.ts"
 import { type NextFilesDrawn, OF_THE_RUN, SHOWS_AT_LEAST_MILLIS } from "./runTiming.ts"
 
 const QUIET_MILLIS = 500
@@ -156,7 +156,9 @@ export function useQuietRun(
   const choice = useEditedFiles()
   const [heldRun, setHeldRun] = useState(NO_RUN)
   const [heldFiles, setHeldFiles] = useState(NO_FILES)
-  const asks = instructionMode || given?.question !== undefined || given?.approval !== undefined
+  const pressed = usePresses({ id: given?.block }) > 0
+  const asks =
+    pressed || instructionMode || given?.question !== undefined || given?.approval !== undefined
   const task = asks ? undefined : given
   const now: NextFilesDrawn = { nextFiles, read }
   const running = runAfter(heldRun, task, nextFiles)

@@ -753,6 +753,19 @@ describe("the step's result line", () => {
     expect(t.now()).toEqual([[], undefined])
   })
 
+  it("says the result of an accept of a held file whose run the window never saw running", () => {
+    const t = templatePage()
+    t.generates("r-1")
+    t.reads("r-1", HELD)
+    t.tells()
+    t.press(1)
+    t.ends("r-2")
+    expect(t.now()).toEqual([[], undefined])
+    t.press(0)
+    t.reads("r-2", NOTHING)
+    expect(t.now()).toEqual([["Up to date"], "Up to date"])
+  })
+
   it("says each failure of a write by itself", () => {
     const t = templatePage()
     firstDone(t)

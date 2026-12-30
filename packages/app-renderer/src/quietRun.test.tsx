@@ -14,6 +14,8 @@ import { FilesRevealContext, type Reveal, type RevealStore } from "./files/revea
 import { FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import type { NextFilesShown, NextFilesStore } from "./nextFiles.ts"
+import { NOTHING_PRESSED, type PressedStore } from "./pressed.ts"
+import { makeStore } from "./store.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { partIn, partsIn } from "./test-utils/parts.ts"
@@ -139,10 +141,15 @@ interface Given {
 const quieting = ({
   first = done("r-1", 3),
   read = readOf(1),
-}: { readonly first?: BlockView; readonly read?: NextFilesShown } = {}) => {
+  pressed = NOTHING_PRESSED,
+}: {
+  readonly first?: BlockView
+  readonly read?: NextFilesShown
+  readonly pressed?: PressedStore
+} = {}) => {
   const { store, answer } = answering()
   answer(1, read)
-  const following = fakeFollowing({ nextFiles: store })
+  const following = fakeFollowing({ nextFiles: store, pressed })
   const hook = renderHook(
     ({ view, nextFiles, instructionMode = false }: Given) =>
       useQuietRun(view, nextFiles, instructionMode),
@@ -252,6 +259,24 @@ describe("a run that started by itself", () => {
     expect(step.now().view).toMatchObject({ status: { _tag: "Done" } })
     wait(1)
     expect(step.now().view).toMatchObject({ status: { _tag: "Running" } })
+  })
+
+  it("hides nothing while a press isn't let go, and hides the next letter after", () => {
+    const presses = makeStore<ReadonlyMap<BlockId, number>>(new Map())
+    const step = quieting({
+      read: NOTED[0]![1](1),
+      pressed: { ...presses, held: NOTHING_PRESSED.held },
+    })
+    act(() => presses.set(new Map([[deploy, 1]])))
+    const end = done("r-2", 1)
+    step.show(end, RENDERING)
+    expect(step.now().view).toBe(end)
+    expect(step.checking()).toBe(true)
+    step.answer(2, readOf(2))
+    step.show(end, rendered(2))
+    act(() => presses.set(new Map()))
+    step.show(done("r-2", 1, { fields: [] }), RENDERING)
+    expect(step.drawn()).toEqual({ nextFiles: rendered(2), read: readOf(2) })
   })
 
   it("is an ordinary run at once with no Done seen before", () => {

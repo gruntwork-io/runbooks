@@ -1396,6 +1396,69 @@ describe("the step count and the progress bar", () => {
     ])
   })
 
+  const WRITTEN = documentOf([
+    placed(0, { class: "task", id: "template", step: true }),
+    placed(1, { class: "task", id: "apply", step: true }),
+  ])
+  const WAITS = {
+    _tag: "Blocked",
+    by: [{ _tag: "WaitingFor", block: "template", capability: "run" }],
+  }
+  const viewAt = (block: string, status: unknown, fields: Record<string, unknown> = {}) =>
+    Schema.decodeUnknownSync(BlockView)(
+      withCanRun({
+        block,
+        tag: "Example",
+        class: "task",
+        status,
+        actions: [],
+        outputs: {},
+        ...fields,
+      }),
+    )
+  const writtenOf = (template: BlockView, apply: unknown): Live["blocks"] =>
+    new Map([
+      ["template", template],
+      ["apply", viewAt("apply", apply)],
+    ])
+  const drawn = () => [
+    count(),
+    screen.getByTestId("runbook-progress-count").hasAttribute("data-finished"),
+    screen.queryByRole("button", { name: /next step/i })?.getAttribute("aria-label"),
+  ]
+  const NEXT = "Go to next step: apply"
+  const LIVE = { trust: { trusted: true, hash: WRITTEN.hash }, shown: new Map() }
+
+  it.each([
+    [DONE, false, ["2 of 2 steps done", true, undefined]],
+    [{ _tag: "Idle" }, false, ["1 of 2 steps done", false, NEXT]],
+    [DONE, true, ["2 of 2 steps done", true, undefined]],
+    [{ _tag: "Idle" }, true, ["1 of 2 steps done", false, NEXT]],
+  ])(
+    "keeps the count, the tick and Next step while a task's run that started by itself goes (%#)",
+    async (second, hides, before) => {
+      const done = writtenOf(viewAt("template", DONE), second)
+      const { store } = await barOf(renaming(), { ...LIVE, blocks: done }, { document: WRITTEN })
+      expect(drawn()).toEqual(before)
+      const shown = hides ? new Map([[1, { index: 1, hidden: true as const }]]) : LIVE.shown
+      for (const log of [1, 2]) {
+        const goes = viewAt("template", { _tag: "Running" }, { byItself: true })
+        act(() => store.set({ ...store.get(), shown, blocks: writtenOf(goes, WAITS) }))
+        expect([log, ...drawn()]).toEqual([log, ...before])
+      }
+      act(() => store.set({ ...store.get(), shown: LIVE.shown, blocks: done }))
+      expect(drawn()).toEqual(before)
+    },
+  )
+
+  it("counts a step that waits for a run somebody started", async () => {
+    const done = writtenOf(viewAt("template", DONE), DONE)
+    const { store } = await barOf(renaming(), { ...LIVE, blocks: done }, { document: WRITTEN })
+    const goes = viewAt("template", { _tag: "Running" })
+    act(() => store.set({ ...store.get(), blocks: writtenOf(goes, WAITS) }))
+    expect(count()).toBe("0 of 2 steps done, 1 running")
+  })
+
   it("counts the runbook as the session holds it once the window read it, and shows neither for one with no steps", async () => {
     const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
     expect(count()).toBe("0 of 7 steps done")

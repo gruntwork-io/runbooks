@@ -17,6 +17,7 @@ import {
 import {
   countSteps,
   type DocumentView,
+  ifClass,
   markedOneLine,
   type StepCount,
   stepNameOf,
@@ -37,7 +38,26 @@ export function useProgress(opened: DocumentView): StepCount {
   const views = useBlockViews()
   const shown = useShownViews()
   const instructionMode = useInstructionMode()
-  return countSteps(document, views, (index) => shown?.get(index)?.hidden === true, instructionMode)
+  const now = { document, views, shown, instructionMode }
+  const [before, setBefore] = useState(now)
+  // While a run that started by itself goes, the engine says that steps after it wait or are hidden.
+  const goes = [...views.values()].some((view) => ifClass(view, "task")?.byItself === true)
+  const kept = goes && before.document === document && before.instructionMode === instructionMode
+  if (
+    !kept &&
+    (before.document !== document ||
+      before.views !== views ||
+      before.shown !== shown ||
+      before.instructionMode !== instructionMode)
+  )
+    setBefore(now)
+  const from = kept ? before : now
+  return countSteps(
+    from.document,
+    from.views,
+    (index) => from.shown?.get(index)?.hidden === true,
+    from.instructionMode,
+  )
 }
 
 export const progressText = ({ done, total }: Pick<StepCount, "done" | "total">) =>
