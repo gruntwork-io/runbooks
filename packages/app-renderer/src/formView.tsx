@@ -516,6 +516,12 @@ function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
   }
 }
 
+/** Not one that can't be used: nothing comes of that press, so the field's error has to show. */
+const isPressedToAct = (button: Element): boolean =>
+  button.matches(":active") &&
+  button.closest(BLOCK_ACTIONS) !== null &&
+  button.getAttribute("aria-disabled") !== "true"
+
 function FormField({
   field: written,
   value,
@@ -556,7 +562,7 @@ function FormField({
   const leave = (event: FocusEvent<HTMLDivElement>) => {
     const to = event.relatedTarget
     if (to instanceof Node && event.currentTarget.contains(to)) return
-    if (to instanceof Element && to.matches(":active") && to.closest(BLOCK_ACTIONS) !== null) return
+    if (to instanceof Element && isPressedToAct(to)) return
     onLeave()
   }
   const label = (
@@ -803,6 +809,7 @@ function Control(props: ControlProps) {
   if (entries === undefined && drawsChips(field, value, typing))
     return (
       <TemplateValue
+        id={id}
         labelId={props.labelId}
         field={field}
         lines={
