@@ -34,7 +34,7 @@ While it's on, the app serves MCP over Streamable HTTP at `http://127.0.0.1:4782
 - **Only small requests.** It refuses a request over 4 MiB.
 - **Off ends it.** When agent access goes off, the app stops listening and ends the calls in flight, and the engine refuses every command an agent sends.
 
-The dialog shows the URL agents reach, with the command and the configuration that connect Claude Code (see [Connect Claude Code](#connect-claude-code)). A copy icon at the top right of each box copies it, and says why when the clipboard refuses. It never shows the token. If another program holds the port, the dialog says why the app can't listen, the indicator says no agent can reach the app, and the app serves no agent. Once the port is free, turn agent access off and on again, or start the app again.
+The dialog shows the URL agents reach, with the command and the configuration that connect Claude Code (see [Connect Claude Code](#connect-claude-code)). A copy icon at the top right of each box copies it, and says why when the clipboard refuses. It never shows the token. When the [`runbooks` command](/intro/installation/#installing-the-runbooks-command) is missing or from an earlier version, the dialog says so and has the button **Install 'runbooks' Command in PATH**. If another program holds the port, the dialog says why the app can't listen, the indicator says no agent can reach the app, and the app serves no agent. Once the port is free, turn agent access off and on again, or start the app again.
 
 ## Approve what an agent asks
 
@@ -66,7 +66,7 @@ A block that writes files, such as [Template](/authoring/blocks/template/#genera
 
 ### Over stdio
 
-`runbooks mcp --app` serves the tools on stdio and forwards each call to the app. It needs the [`runbooks` command](/intro/installation/#installing-the-runbooks-command). If you haven't installed it yet, or did so with an earlier version of Runbooks, install it first:
+`runbooks mcp --app` serves the tools on stdio and forwards each call to the app. It needs the [`runbooks` command](/intro/installation/#installing-the-runbooks-command). If you haven't installed it yet, or did so with an earlier version of Runbooks, install it first (the dialog then has a button for it):
 
 ```bash
 claude mcp add runbooks -- runbooks mcp --app

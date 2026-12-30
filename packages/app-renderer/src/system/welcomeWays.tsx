@@ -124,7 +124,7 @@ export function OpenFromUrlWay({
   )
 }
 
-export function useCliInstall(engine: EngineClient) {
+export function useCliInstall(engine: EngineClient, settled?: () => void) {
   const [installing, setInstalling] = useState(false)
   const [said, setSaid] = useState<string | undefined>(undefined)
   const install = () => {
@@ -135,7 +135,12 @@ export function useCliInstall(engine: EngineClient) {
       engine.InstallCli().pipe(
         Effect.catch((error) => Effect.sync(() => setSaid(notInstalled(error)))),
         catchUnlessInterrupted((cause) => Effect.sync(() => setSaid(NOT_INSTALLED.failed(cause)))),
-        Effect.ensuring(Effect.sync(() => setInstalling(false))),
+        Effect.ensuring(
+          Effect.sync(() => {
+            setInstalling(false)
+            settled?.()
+          }),
+        ),
       ),
     )
   }

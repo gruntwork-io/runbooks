@@ -25,6 +25,7 @@ export interface AgentAccessView {
 }
 
 export interface AgentAccessControl {
+  readonly engine: EngineClient
   readonly view: Store<AgentAccessView>
   readonly open: () => void
   readonly close: () => void
@@ -68,6 +69,7 @@ export function agentAccessOf(engine: EngineClient): AgentAccessControl {
   })
   const update = (change: Partial<AgentAccessView>) => view.set({ ...view.get(), ...change })
   return {
+    engine,
     view,
     open: () => update({ open: true }),
     close: () => update({ open: false }),

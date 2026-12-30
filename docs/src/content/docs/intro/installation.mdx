@@ -53,12 +53,12 @@ Download the latest version of Runbooks from the [GitHub releases page](https://
 
 ## Installing the `runbooks` command
 
-To open runbooks from a terminal with the [`runbooks` command](/commands/overview/), click **Install the `runbooks` command** on the welcome screen. You can also choose **Install 'runbooks' Command in PATH** from the command palette (**Cmd/Ctrl+K**) or, on macOS, from the **Runbooks** menu.
+To open runbooks from a terminal with the [`runbooks` command](/commands/overview/), click **Install the `runbooks` command** on the welcome screen. You can also choose **Install 'runbooks' Command in PATH** from the command palette (**Cmd/Ctrl+K**) or, on macOS, from the **Runbooks** menu. The **AI Agent Access** dialog has an **Install 'runbooks' Command in PATH** button too, while the command is missing or from an earlier version.
 
 - On macOS and Linux, Runbooks writes a small launcher script to `/usr/local/bin/runbooks`. If you can't write to that folder, you're asked for your administrator password.
 - On Windows, Runbooks writes `runbooks.cmd` to `%LOCALAPPDATA%\Runbooks\bin` and adds that folder to your user `PATH`. Open a new terminal to pick up the change. Nothing else in your `PATH` changes. If Runbooks can't change it, it says which folder to add.
 
-Runbooks tells you once the command is installed. If it can't install the command, it says why: under the button on the welcome screen, or in an error dialog when you used the command palette or the **Runbooks** menu.
+Runbooks tells you once the command is installed. If it can't install the command, it says why: under the button on the welcome screen or in **AI Agent Access**, or in an error dialog when you used the command palette or the **Runbooks** menu.
 
 The `runbooks` command starts Runbooks and gives you your prompt back right away, and closing that terminal leaves Runbooks running. To keep the terminal and see the app's logs, run `runbooks --verbose`. If yours holds the terminal when it opens the app without `--verbose`, it is an outdated launcher. Install the command again to replace it.
 

@@ -25,6 +25,7 @@ import {
   installCli,
   uninstallCli,
   hasCliToUninstall,
+  readCliState,
   type CliHost,
 } from "./cliInstall.ts"
 import { PathNotEdited } from "./windowsPath.ts"
@@ -943,6 +944,90 @@ describe("hasCliToUninstall", () => {
     expect(hasCliToUninstall(windows)).toBe(false)
     fs.writeFileSync(nodePath.join(folder, "runbooks.cmd"), renderWindowsLauncher("C:\\R.exe"))
     expect(hasCliToUninstall(windows)).toBe(true)
+  })
+})
+
+describe("readCliState", () => {
+  const target = "/opt/Runbooks/runbooks"
+  const host = (platform: NodeJS.Platform, given: Partial<CliHost> = {}): CliHost => ({
+    platform,
+    execPath: target,
+    isPackaged: true,
+    env: {},
+    ...given,
+  })
+  const current = renderUnixLauncher(target)
+  const older = renderUnixLauncher("/opt/Older/runbooks")
+  const local = () => nodePath.join(tmp, "local-runbooks")
+  const packaged = () => nodePath.join(tmp, "usr-bin-runbooks")
+  const read = (cli: CliHost, addedToPath?: boolean) =>
+    readCliState(cli, {
+      launcherPath: local(),
+      packagedLauncherPath: packaged(),
+      ...(addedToPath === undefined ? {} : { addedToPath }),
+    })
+  const linkPackaged = (content: string) => {
+    const file = nodePath.join(tmp, "resources-command")
+    const alternative = nodePath.join(tmp, "alternative")
+    fs.writeFileSync(file, content)
+    fs.symlinkSync(file, alternative)
+    fs.symlinkSync(alternative, packaged())
+  }
+
+  it.skipIf(isWindows).each(["darwin", "linux"] as const)(
+    "is installed on %s only for the launcher this app would write",
+    (platform) => {
+      expect(read(host(platform))).toBe("notInstalled")
+      fs.writeFileSync(local(), current)
+      expect(read(host(platform))).toBe("installed")
+      fs.writeFileSync(local(), older)
+      expect(read(host(platform))).toBe("notInstalled")
+      fs.writeFileSync(local(), "#!/bin/sh\necho legacy runbooks\n")
+      expect(read(host(platform))).toBe("notInstalled")
+    },
+  )
+
+  it.each<[string, Partial<CliHost>]>([
+    ["a development build", { isPackaged: false }],
+    [
+      "a translocated app",
+      { execPath: "/private/var/T/AppTranslocation/0F/d/Runbooks.app/Contents/MacOS/Runbooks" },
+    ],
+  ])("is unknown for %s, whatever launcher is there", (_, given) => {
+    const cli = host("darwin", given)
+    fs.writeFileSync(local(), renderUnixLauncher(cli.execPath))
+    expect(read(cli)).toBe("unknown")
+  })
+
+  it.skipIf(isWindows)("is installed for the command a Linux package links to", () => {
+    linkPackaged(current)
+    expect(read(host("linux"))).toBe("installed")
+    expect(read(host("darwin"))).toBe("notInstalled")
+  })
+
+  it.skipIf(isWindows).each([
+    ["an earlier version's", older],
+    ["somebody else's", "#!/bin/sh\necho legacy runbooks\n"],
+  ])("is not installed when %s launcher comes before the package's", (_, first) => {
+    linkPackaged(current)
+    fs.writeFileSync(local(), first)
+    expect(read(host("linux"))).toBe("notInstalled")
+  })
+
+  it.skipIf(isWindows)("is not installed when the package's link leads nowhere", () => {
+    fs.symlinkSync(nodePath.join(tmp, "gone"), packaged())
+    expect(read(host("linux"))).toBe("notInstalled")
+  })
+
+  it("is installed on Windows only with the command's folder on PATH, or added to it", () => {
+    const folder = nodePath.join(tmp, "Runbooks", "bin")
+    const offPath = host("win32", { env: { LOCALAPPDATA: tmp, Path: "C:\\Windows" } })
+    const onPath = host("win32", { env: { LOCALAPPDATA: tmp, Path: `C:\\Windows;${folder}` } })
+    expect(read(offPath, true)).toBe("notInstalled")
+    fs.writeFileSync(local(), renderWindowsLauncher(target, tmp))
+    expect(read(onPath)).toBe("installed")
+    expect(read(offPath)).toBe("notInstalled")
+    expect(read(offPath, true)).toBe("installed")
   })
 })
 

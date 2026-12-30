@@ -20,6 +20,9 @@ export const CustomCaView = Schema.Struct({
 })
 export type CustomCaView = typeof CustomCaView.Type
 
+export const CliState = Schema.Literals(["installed", "notInstalled", "unknown"])
+export type CliState = typeof CliState.Type
+
 export const WINDOW_COMMANDS = [
   "find",
   "findNext",

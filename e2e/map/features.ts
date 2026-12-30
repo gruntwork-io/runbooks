@@ -972,7 +972,7 @@ export const FEATURES = {
         "runbooks mcp",
       ],
       docs: ["commands/mcp.mdx"],
-      commands: ["ChangeSettings", "WatchAgentListener"],
+      commands: ["ChangeSettings", "WatchAgentListener", "GetCliState"],
       safety: true,
     },
     "agent-approve": {
@@ -1090,9 +1090,10 @@ export const FEATURES = {
         "palette: uninstallCli",
         "menu: Install 'runbooks' Command in PATH",
         "menu: Uninstall 'runbooks' Command from PATH…",
+        "AI Agent Access dialog",
       ],
       docs: ["intro/installation.mdx"],
-      commands: ["InstallCli", "SendAppCommand"],
+      commands: ["InstallCli", "SendAppCommand", "GetCliState"],
       safety: true,
     },
     menus: {
