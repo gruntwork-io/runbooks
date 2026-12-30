@@ -63,6 +63,16 @@ function DialogOverlay({
   )
 }
 
+function inViewUpTo(control: Element, box: Element) {
+  const at = control.getBoundingClientRect()
+  for (let up = control.parentElement; up !== null && box.contains(up); up = up.parentElement) {
+    if (up !== box && up.scrollHeight <= up.clientHeight) continue
+    const within = up.getBoundingClientRect()
+    if (at.top < within.top - 1 || at.bottom > within.bottom + 1) return false
+  }
+  return true
+}
+
 function keepFocusedInView(box: HTMLElement | null) {
   if (box === null) return
   let height = box.clientHeight
@@ -71,9 +81,7 @@ function keepFocusedInView(box: HTMLElement | null) {
     // The scroll that a resize brings comes before the observer hears of the resize.
     if (box.clientHeight !== height) return
     const focused = document.activeElement
-    const within = box.getBoundingClientRect()
-    const at = box.contains(focused) ? focused?.getBoundingClientRect() : null
-    seen = at && at.top >= within.top - 1 && at.bottom <= within.bottom + 1 ? focused : null
+    seen = focused && box.contains(focused) && inViewUpTo(focused, box) ? focused : null
   }
   const sizes = new ResizeObserver(() => {
     const shorter = box.clientHeight < height
@@ -82,11 +90,11 @@ function keepFocusedInView(box: HTMLElement | null) {
     else look()
   })
   box.addEventListener("focusin", look)
-  box.addEventListener("scroll", look)
+  box.addEventListener("scroll", look, true)
   sizes.observe(box)
   return () => {
     box.removeEventListener("focusin", look)
-    box.removeEventListener("scroll", look)
+    box.removeEventListener("scroll", look, true)
     sizes.disconnect()
   }
 }

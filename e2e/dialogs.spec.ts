@@ -282,6 +282,39 @@ test.describe("a dialog taller than the window", () => {
     expect(await box.evaluate((element) => element.scrollTop)).toBe(place)
   })
 
+  test("leaves a person who scrolled the list of sessions away where they are as it gets smaller", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await launch({ env: INSECURE_SESSION_KEY })
+    await saveSessions(page, testInfo, 20)
+    await page.reload()
+    await expectFirstDraw(page)
+    await sizeWindow(app, page, 1024, 700)
+    await clickMenuItem(app, ["File", "Switch Session…"])
+    const dialog = page.getByRole("dialog", { name: "Sessions" })
+    const list = dialog.locator(".sessions-groups")
+    await expect(list.getByRole("listitem")).toHaveCount(20)
+    await settled(dialog)
+    const bin = list.getByRole("button", { name: /^Delete /, disabled: false }).first()
+    await bin.focus()
+    await expect(bin).toBeInViewport({ ratio: 1 })
+    await list.hover()
+    await page.mouse.wheel(0, 3000)
+    await expect
+      .poll(() =>
+        list.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight),
+      )
+      .toBeLessThanOrEqual(1)
+    await expect(bin).not.toBeInViewport()
+    const place = await list.evaluate((element) => element.scrollTop)
+
+    await sizeWindow(app, page, 1024, 600)
+    await expectToFit(page, dialog)
+    await expect(bin).toBeFocused()
+    await expect(bin).not.toBeInViewport()
+    expect(await list.evaluate((element) => element.scrollTop)).toBe(place)
+  })
+
   test("takes the focus and Tab as before, scrolls from the keyboard, and clips neither a focus ring nor what floats over it", async ({
     launch,
   }) => {
