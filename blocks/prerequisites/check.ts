@@ -1,5 +1,6 @@
 import { Clock, Effect, Option, Predicate, Redacted, Result, Stream } from "effect"
 import {
+  type RepositoryRef,
   type RunEnv,
   type TaskEvent,
   TaskFailed,
@@ -7,6 +8,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { tagLogLine } from "@runbooks/core/domain/exec/logChannels"
 import { LIMITS } from "@runbooks/core/protocol"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { type CutLine, linesCut, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import {
   type CheckFindings,
@@ -15,8 +17,10 @@ import {
   checkOutcome,
   checkOutputs,
   checkTool,
+  fittedResults,
   type ProbeOutcome,
   summary,
+  VERSION_LINES,
 } from "./results.ts"
 import { allTools, type ToolList } from "./toolList.ts"
 
@@ -32,7 +36,9 @@ export const PROBE_TIMEOUT_MS = 15_000
 
 export const PROBE_CONCURRENCY = 4
 
-export const PROBE_LINES_KEPT = 100
+export const PROBE_LINES_KEPT = 1_000
+
+const CHARS_KEPT = VERSION_LINES * LIMITS.maxLogLineLength
 
 export const lookupArgs = (names: ReadonlyArray<string>): string[] => [
   "-c",
@@ -62,26 +68,32 @@ export function parseLookupOutput(lines: ReadonlyArray<string>): ReadonlyMap<str
 const revealed = (env: RunEnv): Record<string, string> =>
   Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)]))
 
-const codeOf = (error: {
+const notStarted = ({
+  _tag,
+  cause,
+  reason,
+}: {
   readonly _tag: string
   readonly cause?: unknown
   readonly reason?: string
-}): string => {
-  const { cause, reason } = error
-  if (reason !== undefined) return reason
-  return Predicate.isObjectOrArray(cause) && "code" in cause && typeof cause.code === "string"
-    ? cause.code
-    : error._tag
+}): ProbeOutcome => {
+  if (reason !== undefined) return { _tag: "Refused", sentence: reason }
+  const code =
+    Predicate.isObjectOrArray(cause) && "code" in cause && typeof cause.code === "string"
+      ? cause.code
+      : _tag
+  return { _tag: "CouldNotRun", code }
 }
-
-type BashRun =
-  | { readonly _tag: "Ran"; readonly lines: ReadonlyArray<CutLine>; readonly exitCode: number }
-  | { readonly _tag: "TimedOut"; readonly afterMillis: number }
-  | { readonly _tag: "CouldNotRun"; readonly code: string }
 
 export interface Keep {
   readonly lines: number
   readonly stdoutOnly?: true
+}
+
+interface Kept {
+  readonly lines: ReadonlyArray<CutLine>
+  readonly chars: number
+  readonly more?: true
 }
 
 export const runBash = (
@@ -89,50 +101,67 @@ export const runBash = (
   input: Pick<TaskInput, "cwd" | "env">,
   timeoutMs: number,
   keep: Keep,
-): Effect.Effect<BashRun, never, ProcessSpawner> =>
+): Effect.Effect<ProbeOutcome, never, ProcessSpawner> =>
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ProcessSpawner
       const spawned = yield* Effect.result(
         spawner.spawn("bash", [...args], { cwd: input.cwd, env: revealed(input.env) }),
       )
-      if (Result.isFailure(spawned))
-        return { _tag: "CouldNotRun", code: codeOf(spawned.failure) } as const
+      if (Result.isFailure(spawned)) return notStarted(spawned.failure)
       const running = spawned.success
       const ran = Effect.gen(function* () {
-        const lines = yield* Stream.runFold(
+        const { lines, more } = yield* Stream.runFold(
           linesCut(running.output, LIMITS.maxLogLineLength),
-          (): ReadonlyArray<CutLine> => [],
-          (kept, line) =>
-            kept.length < keep.lines && (keep.stdoutOnly !== true || line.source === "stdout")
-              ? [...kept, line]
-              : kept,
+          (): Kept => ({ lines: [], chars: 0 }),
+          (kept, line): Kept => {
+            if (keep.stdoutOnly === true && line.source !== "stdout") return kept
+            if (kept.lines.length < keep.lines && kept.chars < CHARS_KEPT)
+              return { lines: [...kept.lines, line], chars: kept.chars + line.line.length }
+            return line.line.trim() === "" ? kept : { ...kept, more: true }
+          },
         )
-        return { _tag: "Ran", lines, exitCode: yield* running.exitCode } as const
+        return {
+          _tag: "Ran",
+          lines,
+          ...(more && { more }),
+          exitCode: yield* running.exitCode,
+        } as const
       })
       return yield* Effect.map(
         Effect.timeoutOption(ran, timeoutMs),
-        Option.getOrElse((): BashRun => ({ _tag: "TimedOut", afterMillis: timeoutMs })),
+        Option.getOrElse((): ProbeOutcome => ({ _tag: "TimedOut", afterMillis: timeoutMs })),
       )
     }),
   )
 
-const probeOutcome = (run: BashRun): ProbeOutcome =>
-  run._tag === "Ran" ? { ...run, lines: run.lines.map(({ line }) => line) } : run
-
-function lookupFailed(run: Exclude<BashRun, { readonly _tag: "Ran" }>): TaskFailed {
-  return new TaskFailed({
-    message:
-      run._tag === "TimedOut"
-        ? `Runbooks could not look for the tools on PATH: bash didn't finish within ${run.afterMillis / 1000} seconds.`
-        : `Runbooks could not look for the tools on PATH: bash couldn't run: ${run.code}.`,
-  })
+function lookupFailed(run: Exclude<ProbeOutcome, { readonly _tag: "Ran" }>): TaskFailed {
+  const why =
+    run._tag === "TimedOut"
+      ? `bash didn't finish within ${run.afterMillis / 1000} seconds.`
+      : `bash couldn't run: ${run._tag === "Refused" ? run.sentence : run.code}.`
+  return new TaskFailed({ message: `Runbooks could not look for the tools on PATH: ${why}` })
 }
+
+type CheckInput = Pick<TaskInput, "cwd" | "env"> & { readonly repository?: RepositoryRef }
+
+const lookupStopped = (
+  run: Exclude<ProbeOutcome, { readonly _tag: "Ran" }>,
+  { cwd, repository }: CheckInput,
+): Effect.Effect<never, TaskFailed, FileSystem> =>
+  Effect.gen(function* () {
+    if (run._tag === "CouldNotRun" && repository !== undefined) {
+      const fs = yield* FileSystem
+      if (!(yield* fs.exists(cwd)))
+        return yield* new TaskFailed({ message: "The repository's folder is no longer there." })
+    }
+    return yield* lookupFailed(run)
+  })
 
 export const runCheck = (
   list: ToolList,
-  input: Pick<TaskInput, "cwd" | "env">,
-): Stream.Stream<TaskEvent<string, CheckFindings>, TaskFailed, ProcessSpawner> =>
+  input: CheckInput,
+): Stream.Stream<TaskEvent<string, CheckFindings>, TaskFailed, FileSystem | ProcessSpawner> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const tools = allTools(list)
@@ -142,7 +171,7 @@ export const runCheck = (
         LOOKUP_TIMEOUT_MS,
         { lines: tools.length, stdoutOnly: true },
       )
-      if (lookup._tag !== "Ran") return yield* lookupFailed(lookup)
+      if (lookup._tag !== "Ran") return yield* lookupStopped(lookup, input)
       const paths = parseLookupOutput(lookup.lines.map(({ line }) => line))
       const checked = yield* Effect.forEach(
         tools,
@@ -154,7 +183,7 @@ export const runCheck = (
                 runBash(probeArgs(path, tool.versionArgs), input, PROBE_TIMEOUT_MS, {
                   lines: PROBE_LINES_KEPT,
                 }),
-                (run) => checkTool(tool, path, probeOutcome(run)),
+                (run) => checkTool(tool, path, run),
               )
         },
         { concurrency: PROBE_CONCURRENCY },
@@ -171,21 +200,23 @@ export const runCheck = (
           line: tagLogLine(text, level, at),
         }),
       )
-      const outputs = checkOutputs(results).map(
+      const folder = input.repository === undefined ? undefined : input.cwd
+      const fitted = fittedResults(results, folder)
+      const outputs = checkOutputs(fitted).map(
         ([key, value]): TaskEvent<string, CheckFindings> => ({
           _tag: "Output",
           key,
           value,
         }),
       )
-      const found = { _tag: "Findings", findings: checkFindings(results) } as const
+      const found = { _tag: "Findings", findings: checkFindings(fitted, folder) } as const
       return Stream.concat(
         Stream.fromIterable([...log, found]),
         outcome === "fail"
           ? Stream.fail(new TaskFailed({ message: summed, verdict: true }))
           : Stream.fromIterable(
               outcome === "warn"
-                ? [...outputs, { _tag: "Warning", message: summed } as const]
+                ? [...outputs, { _tag: "Warning", message: summed, optional: true } as const]
                 : outputs,
             ),
       )

@@ -66,6 +66,7 @@ import {
   takenInInstructionMode,
   viewDataDoesOf,
   foldedFindings,
+  stripAnsi,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
@@ -102,7 +103,6 @@ import { FieldSlot, FieldSlots, SectionSlot } from "./fieldSlots.tsx"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
-import { stripAnsi } from "./logs/ansi.ts"
 import { LogView, type LogViewHandle } from "./logs/logView.tsx"
 import { MarkDoneButton } from "./markDoneButton.tsx"
 import { useRunLog, wholeLog } from "./logs/runLog.ts"

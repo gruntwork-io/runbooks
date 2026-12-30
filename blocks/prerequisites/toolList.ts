@@ -122,6 +122,16 @@ export function versionCommand(tool: Tool): string | undefined {
     : [tool.name, ...tool.versionArgs.map(shellWord)].join(" ")
 }
 
+export function writtenVersion(constraint: string): string {
+  return constraint.replace(/~>\s*v?(\d+(?:\.\d+)*)/g, (_, version: string) => {
+    const upper = version.split(".").slice(0, -1).map(Number)
+    const last = upper.pop()
+    if (last === undefined) return `>= ${version}`
+    const bound = [...upper, last + 1]
+    return `>= ${version}, < ${bound.length === 1 ? `${bound[0]}.0` : bound.join(".")}`
+  })
+}
+
 export function checkCommands(list: ToolList): string {
   return list.requirements
     .map((requirement) =>

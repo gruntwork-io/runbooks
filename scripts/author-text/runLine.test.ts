@@ -160,7 +160,11 @@ const OWN = [
   'failMessage="Install **needed**"',
 ].join(" ")
 
-const STOPPED_WORDS = "You stopped the check, so there are no results."
+const STOPPED_WORDS = "The check was stopped, so there are no results."
+
+const STOPPED_AGAIN = "The check was stopped. These results are from the check before it."
+
+const INTRO = "The check looks for each tool on your PATH."
 
 const NO_LOOK = "Failed: Runbooks could not look for the tools on PATH: bash couldn't run: ENOENT."
 
@@ -204,12 +208,20 @@ describe("how a run went, in the window", () => {
           expect(frameOf("tools")?.querySelectorAll("[aria-live]").length).toBe(1)
           on.lookup = "answers"
           yield* run([failure])
+          on.lookup = "hangs"
+          yield* run([running])
+          yield* stop(window, "tools")
+          yield* shows("tools", ["Cancelled", STOPPED_AGAIN])
+          expect(frameOf("tools")?.textContent).toContain("Fix these")
+          on.lookup = "answers"
           on.installed = ["needed"]
           yield* run([warning])
           on.installed = ["needed", "extra"]
           yield* run([success])
           on.lookup = "cannotStart"
           yield* run([NO_LOOK])
+          expect(frameOf("tools")?.textContent).toContain(INTRO)
+          expect(frameOf("tools")?.textContent).not.toContain("Fix these")
 
           expect(frameOf("tools")?.querySelector('[data-testid="block-status"]') === line).toBe(
             true,

@@ -340,12 +340,14 @@ tools:
     const found = block.getByTestId(`tool-${tool}`)
     await block.getByRole("button", { name: "Check the tools", exact: true }).click()
     await expect(found).toHaveAttribute("data-status", "wrongVersion", { timeout: 30_000 })
-    await expect(found).toContainText(`1.0.0 at ${path.join(old, tool)} doesn't meet >= 2.`)
+    await expect(found).toContainText("Wrong version: you have 1.0.0, and this runbook needs >= 2.")
+    await expect(found.getByText(path.join(old, tool), { exact: true })).toBeVisible()
 
     loginShellGives(next)
     await block.getByRole("button", { name: "Check again", exact: true }).click()
     await expect(found).toHaveAttribute("data-status", "found", { timeout: 30_000 })
-    await expect(found).toContainText(`2.0.0 at ${path.join(next, tool)}`)
+    await expect(found.getByText("OK: 2.0.0", { exact: true })).toBeVisible()
+    await expect(found.getByText(path.join(next, tool), { exact: true })).toBeVisible()
     await expect(block).toHaveAttribute("data-status", "Done")
 
     const which = page.locator("#runbook-block-which")
@@ -461,7 +463,8 @@ tools:
     await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
     await expect(block).toHaveAttribute("data-outcome", "success")
     await expect(tool).toHaveAttribute("data-status", "found")
-    await expect(tool).toContainText(`Found at ${path.join(bin, "runbooks-e2e-profile-tool")}`)
+    await expect(tool).toContainText("Found, not run")
+    await expect(tool).toContainText(path.join(bin, "runbooks-e2e-profile-tool"))
 
     fs.writeFileSync(path.join(home, ".bash_profile"), "exit 3\n")
     const why =

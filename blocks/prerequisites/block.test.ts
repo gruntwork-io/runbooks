@@ -12,14 +12,16 @@ import {
   Stream,
 } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, type Instruction, TaskFailed } from "@runbooks/blocks-core/contract"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
+import { blockMarkdownTree } from "@runbooks/core/document/markdown"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import type { TreeNode } from "@runbooks/core/document/tree"
 import { SpawnError } from "@runbooks/core/errors"
 import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { BlockView, EngineClient, SessionId } from "@runbooks/core/protocol"
+import { type BlockView, type EngineClient, LIMITS, type SessionId } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import {
   type OutputLine,
@@ -303,7 +305,7 @@ describe("a check", () => {
     const [status, view] = await withSession(block('id="tools" title="Tools"', TOOLS), (s) =>
       Effect.all([s.run("tools"), s.block("tools")]),
     )
-    expect(status).toEqual({ _tag: "Done", outcome: "warning" })
+    expect(status).toEqual({ _tag: "Done", outcome: "warning", optional: true })
     expect(logOf(view)).toEqual([
       ["stdout", "[INFO]  git: found at /usr/bin/git"],
       ["stdout", "[INFO]  tofu 1.8.2 (needs >= 1.6): found at /usr/bin/tofu"],
@@ -479,7 +481,6 @@ const drawnOf = (view: BlockView) => {
       props: { yaml: Schema.decodeUnknownSync(ToolListYaml)({ tools: ["tofu"] }) },
       markdown: {},
       status,
-      instructionMode: false,
       ...(findings === undefined
         ? {}
         : { findings: Schema.decodeUnknownSync(CheckFindings)(findings) }),
@@ -504,7 +505,7 @@ describe("a resumed session", () => {
       stopped,
       {
         status: { _tag: "Failed", error: { _tag: "TaskCancelled" } },
-        line: "You stopped the check, so there are no results.",
+        line: "The check was stopped, so there are no results.",
         tool: "unchecked",
       },
     ],
@@ -822,7 +823,7 @@ describe("PATH read again before each check", () => {
       later(),
       live,
     )
-    expect(warned).toEqual({ _tag: "Done", outcome: "warning" })
+    expect(warned).toEqual({ _tag: "Done", outcome: "warning", optional: true })
     expect(asTask(warnedView).findings).toMatchObject({ tools: { gh: { status: "missing" } } })
     expect(asTask(warnedView).notices).toEqual(asTask(passedView).notices)
   })
@@ -1067,43 +1068,261 @@ tools:
 })
 
 describe("in instruction mode", () => {
-  it("lists the tools, with every install hint, and the commands that check them", () => {
-    const yaml = Schema.decodeUnknownSync(ToolListYaml)({
-      tools: [
-        "git",
-        { name: "tofu", version: ">= 1.6", install: "Run `brew install opentofu`." },
-        { anyOf: ["gh", "glab"], optional: true, description: "Opens the pull request." },
-      ],
-    })
-    expect(
-      prerequisites.instruction(
-        { title: "Tools", yaml },
-        {
-          values: new Map(),
-          outputs: new Map(),
-          sensitive: { values: new Set(), outputs: new Map() },
-          files: new Map(),
-          fileBytes: new Map(),
-        },
+  const written = (tools: ReadonlyArray<unknown>) =>
+    prerequisites.instruction(
+      { title: "Tools", yaml: Schema.decodeUnknownSync(ToolListYaml)({ tools }) },
+      {
+        values: new Map(),
+        outputs: new Map(),
+        sensitive: { values: new Set(), outputs: new Map() },
+        files: new Map(),
+        fileBytes: new Map(),
+      },
+    )
+  const text = (...lines: ReadonlyArray<string>): Instruction[number] => ({
+    kind: "text",
+    markdown: lines.join("\n"),
+  })
+  const bash = (...lines: ReadonlyArray<string>): Instruction[number] => ({
+    kind: "code",
+    language: "bash",
+    code: lines.join("\n"),
+  })
+  const mixed = [
+    {
+      name: "k9s",
+      version: "~> 0.30",
+      description: "Handy for watching the pods.\n",
+      install: "Run `brew install k9s`.",
+      optional: true,
+    },
+    "git",
+    {
+      anyOf: [{ name: "gh", install: "Run `brew install gh`." }, "glab"],
+      optional: true,
+      description: "Opens the pull request.",
+    },
+    { anyOf: ["terraform", "tofu"] },
+  ]
+
+  it("lists each requirement apart, saying only what applies to it, then how to check them", () => {
+    expect(written(mixed)).toEqual([
+      text(
+        "- **k9s** (needs >= 0.30, < 1.0, optional): Handy for watching the pods.  ",
+        "  How to install: Run `brew install k9s`.",
       ),
-    ).toEqual([
-      {
-        kind: "text",
-        markdown: [
-          "- **git**",
-          "- **tofu** `>= 1.6` Install: Run `brew install opentofu`.",
-          "- Any one of these (optional): Opens the pull request.",
-          "  - **gh**",
-          "  - **glab**",
-        ].join("\n"),
-      },
-      { kind: "text", markdown: "To check them, run:" },
-      {
-        kind: "code",
-        language: "bash",
-        code: "command -v git\ntofu --version\ncommand -v gh || command -v glab",
-      },
+      text("- **git**"),
+      text(
+        "- Any one of these (optional)  ",
+        "  Opens the pull request.",
+        "  - **gh**  ",
+        "    How to install: Run `brew install gh`.",
+        "  - **glab**",
+      ),
+      text("- Any one of these", "  - **terraform**", "  - **tofu**"),
+      text("To check them, run these, and compare each version with the one above:"),
+      bash(
+        "k9s --version",
+        "command -v git",
+        "command -v gh || command -v glab",
+        "command -v terraform || command -v tofu",
+      ),
+      text("A line with || needs only one of its tools. An error for another is fine."),
     ])
+  })
+
+  it("asks to compare no version, and says nothing of ||, where the list has neither", () => {
+    expect(written(["git", "jq"])).toEqual([
+      text("- **git**"),
+      text("- **jq**"),
+      text("To check them, run:"),
+      bash("command -v git", "command -v jq"),
+    ])
+  })
+
+  it("draws each install hint and a list's description on a line of its own", () => {
+    const afterBreaks = (node: TreeNode): ReadonlyArray<unknown> =>
+      (node.children ?? []).flatMap((child, at, all) => [
+        ...(child.type === "break" ? [all[at + 1]?.value] : []),
+        ...afterBreaks(child),
+      ])
+    const drawn = written(mixed).flatMap((step) => {
+      const tree = step.kind === "text" ? blockMarkdownTree(step.markdown) : undefined
+      return tree === undefined ? [] : afterBreaks(tree)
+    })
+    expect(drawn).toEqual([
+      "How to install: Run ",
+      "Opens the pull request.",
+      "How to install: Run ",
+    ])
+  })
+})
+
+describe("what it keeps of what a tool printed", () => {
+  const versioned = (names: ReadonlyArray<string>, extra = "") =>
+    block(
+      'id="tools" title="Tools"',
+      `tools:\n${names.map((name) => `  - name: ${name}\n    version: ">= 1"${extra}`).join("\n")}`,
+    )
+
+  it("hides a password and a token in the findings, the outputs and the log, across a cut line too", async () => {
+    const secrets = `\u001b[31mfatal:\u001b[0m https://me:hunter2-pw@example.com/x ghp_\u001b[1m${"a1".repeat(18)}`
+    const across = `${"x ".repeat(8_182)}https://me:hunter2-pw@example.com/x`
+    expect(across.slice(0, 16_384)).toEndWith("https://me:hunter2-p")
+    const prints = `${secrets}\n${across}`
+    const [status, view, outputs] = await withSession(
+      versioned(["gh", "glab"], "\n    optional: true"),
+      (s) => Effect.all([s.run("tools"), s.block("tools"), s.outputs]),
+      computer({
+        gh: { path: "/usr/bin/gh", prints, exit: 1 },
+        glab: { path: "/usr/bin/glab", prints },
+      }),
+    )
+    expect(status).toMatchObject({ outcome: "warning" })
+    for (const place of [logOf(view), asTask(view).findings, outputs]) {
+      const text = JSON.stringify(place)
+      expect(text).toContain("fatal: https://[REDACTED]@example.com/x [REDACTED]")
+      expect(text).not.toContain("hunter2")
+      expect(text).not.toContain("a1a1")
+    }
+    expect(JSON.stringify(logOf(view))).toContain("x x …")
+  })
+
+  it("gives findings for all of 30 tools that each print 100,000 characters", async () => {
+    const names = Array.from({ length: 30 }, (_, n) => `tool${n}`)
+    const prints = Array<string>(50)
+      .fill(`\u001b[31m${"noise ".repeat(332)}\u001b[0m`)
+      .join("\n")
+    expect(prints.length).toBeGreaterThan(100_000)
+    const view = await withSession(
+      versioned(names),
+      (s) => Effect.andThen(s.run("tools"), s.block("tools")),
+      computer(
+        Object.fromEntries(
+          names.map((name, n) => [name, { path: `/usr/bin/${name}`, prints, exit: n % 2 }]),
+        ),
+      ),
+    )
+    const findings = Schema.decodeUnknownSync(CheckFindings)(asTask(view).findings)
+    expect(Object.keys(findings.tools)).toEqual(names)
+    for (const finding of Object.values(findings.tools)) {
+      expect(finding).toMatchObject({ more: true })
+      expect(JSON.stringify(finding)).toContain("noise noise")
+    }
+    expect(JSON.stringify(findings).length).toBeLessThanOrEqual(LIMITS.maxFindingsChars)
+  })
+
+  it("reads a version from a command's first 100 lines and no further", async () => {
+    const after = (lines: number) =>
+      withSession(
+        versioned(["tofu"]),
+        (s) => s.run("tools"),
+        computer({
+          tofu: { path: "/usr/bin/tofu", prints: `${"noise\n".repeat(lines)}v1.8.2` },
+        }),
+      )
+    expect(await after(99)).toMatchObject({ _tag: "Done" })
+    expect(await after(100)).toMatchObject({ _tag: "Failed" })
+  })
+
+  it("logs 1,000 of the lines a broken tool printed, then says there was more", async () => {
+    const prints = Array.from({ length: 1_001 }, (_, n) => `line ${n + 1}.`).join("\n")
+    const view = await withSession(
+      versioned(["tofu"]),
+      (s) =>
+        Effect.andThen(
+          s.run("tools"),
+          s.client.GetBlock({ session: s.session, block: blockId("tools"), logLimit: 2_000 }),
+        ),
+      computer({ tofu: { path: "/usr/bin/tofu", prints, exit: 1 } }),
+    )
+    const log = JSON.stringify(logOf(view))
+    expect(log).toContain("line 1000.")
+    expect(log).not.toContain("line 1001.")
+    expect(log).toContain("  …")
+  })
+
+  it.each([
+    { reason: "the bash on PATH is WSL's", why: ": the bash on PATH is WSL's." },
+    { reason: undefined, why: " (EACCES)." },
+  ])("says Runbooks couldn't start a tool, as$why", async ({ reason, why }) => {
+    const usual = computer(USUAL)
+    const on: Computer = {
+      ...usual,
+      spawner: {
+        spawn: (command, args, options) =>
+          args[1] === PROBE_SCRIPT
+            ? Effect.fail(
+                new SpawnError({
+                  command,
+                  cause: Object.assign(new Error("spawn bash"), { code: "EACCES" }),
+                  ...(reason === undefined ? {} : { reason }),
+                }),
+              )
+            : usual.spawner.spawn(command, args, options),
+      },
+    }
+    const [view, outputs] = await withSession(
+      versioned(["tofu"], "\n    optional: true"),
+      (s) => Effect.andThen(s.run("tools"), Effect.all([s.block("tools"), s.outputs])),
+      on,
+    )
+    const error = `Runbooks couldn't start "tofu --version"${why}`
+    expect(asTask(view).findings).toMatchObject({
+      tools: { tofu: { error, how: "notStarted" } },
+    })
+    expect(JSON.stringify(outputs)).toContain(JSON.stringify(error))
+  })
+})
+
+describe("a check that names a repository", () => {
+  const gone = "The repository's folder is no longer there."
+  const noBash = "Runbooks could not look for the tools on PATH: bash couldn't run: ENOENT."
+
+  it("waits for the block that gives it, runs in its folder, and says the folder in its findings", async () => {
+    const [waiting, ended, view, spawns] = await withSession(
+      [
+        '<Clone id="clone" url="https://example.com/infra.git" />',
+        block('id="tools" title="Tools" repository="clone"', "tools:\n  - git"),
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const before = statusOf(yield* s.block("tools"))
+          yield* s.run("clone")
+          const after = yield* s.run("tools")
+          return [before, after, yield* s.block("tools"), s.computer.spawns] as const
+        }),
+    )
+    expect(waiting).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("clone"), capability: "repository" }],
+    })
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    const folder = spawns[0]?.cwd
+    expect(folder).toEndWith("/infra")
+    expect(asTask(view).findings).toMatchObject({ folder })
+  })
+
+  it.each([
+    { is: "gone", folders: [], message: gone },
+    { is: "there and bash can't run", folders: ["/work/s/infra"], message: noBash },
+  ])("fails when the repository's folder is $is", async ({ folders, message }) => {
+    const list = Schema.decodeUnknownSync(ToolListYaml)({ tools: ["git"] })
+    const repository = {
+      block: blockId("clone"),
+      path: "/work/s/infra",
+      remoteUrl: Option.none(),
+      branch: Option.none(),
+    }
+    const input = { cwd: repository.path, env: {}, repository }
+    const exit = await Effect.runPromise(
+      Stream.runCollect(runCheck(list, input)).pipe(
+        Effect.provideService(ProcessSpawner, computer({}, { bash: false }).spawner),
+        Effect.provideService(FileSystem, testFileSystem({}, folders)),
+        Effect.exit,
+      ),
+    )
+    expect(exit).toEqual(Exit.fail(new TaskFailed({ message })))
   })
 })
 
@@ -1113,7 +1332,11 @@ describe("its time limits", () => {
     env: { PATH: Redacted.make("/usr/bin") },
     envSources: new Map(),
   }
-  const timed = <A, E>(run: Effect.Effect<A, E, ProcessSpawner>, on: Computer, after: number) =>
+  const timed = <A, E>(
+    run: Effect.Effect<A, E, FileSystem | ProcessSpawner>,
+    on: Computer,
+    after: number,
+  ) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(run)
@@ -1121,6 +1344,7 @@ describe("its time limits", () => {
         return yield* Fiber.await(fiber)
       }).pipe(
         Effect.provide(Layer.succeed(ProcessSpawner, on.spawner)),
+        Effect.provide(Layer.succeed(FileSystem, testFileSystem())),
         Effect.provide(TestClock.layer()),
       ),
     )
@@ -1159,6 +1383,7 @@ describe("its time limits", () => {
               status: "broken",
               path: "/usr/bin/tofu",
               error: '"tofu --version" didn\'t finish within 15 seconds.',
+              how: "tooSlow",
             },
           },
         },

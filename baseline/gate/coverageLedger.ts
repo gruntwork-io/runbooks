@@ -178,7 +178,7 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   of(["Prerequisites"])(
     ["window"],
     "e2e/prerequisites.spec.ts",
-    "keeps its block's height and each tool's place as one block fails, is checked again and warns",
+    "sorts its tools into groups as one block fails, keeps them grey while it checks again, and warns",
   ),
 
   of(["Template"])(

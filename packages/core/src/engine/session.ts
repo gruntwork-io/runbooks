@@ -405,7 +405,7 @@ export type RunState =
       readonly scope: Scope.Closeable
       readonly outputs: Map<string, Held<string>>
       readonly env: Map<string, Redacted.Redacted<string>>
-      warned: boolean
+      warned: false | "optional" | "unmarked"
       exitCode: number | undefined
       repository: Option.Option<string>
       branch: Option.Option<string>
@@ -415,6 +415,7 @@ export type RunState =
       readonly _tag: "Done"
       readonly outcome: Outcome
       readonly exitCode?: number
+      readonly optional?: true
       readonly outputs: ReadonlyMap<string, Held<string>>
       readonly env: ReadonlyMap<string, Redacted.Redacted<string>>
       readonly repository: Option.Option<RepositoryRef>
@@ -1515,6 +1516,7 @@ function savedRunOf(run: Run): SavedRun {
         ...startedBy(run.origin),
         outcome: state.outcome,
         ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
+        ...(state.optional && { optional: state.optional }),
         outputs: savedOutputsOf(state.outputs),
         env: Object.fromEntries(
           Array.from(state.env, ([name, value]) => [name, Redacted.value(value)]),
@@ -1694,6 +1696,7 @@ function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined)
           _tag: "Done",
           outcome: saved.outcome,
           ...(saved.exitCode === undefined ? {} : { exitCode: saved.exitCode }),
+          ...(saved.optional && { optional: saved.optional }),
           outputs: restoredOutputs(saved.outputs),
           env: new Map(
             Object.entries(saved.env).map(([name, value]) => [name, Redacted.make(value)]),

@@ -1810,6 +1810,32 @@ describe("Engine", () => {
     )
   })
 
+  const optional: TaskEvent<string> = { _tag: "Warning", message: "no jq", optional: true }
+  const unmarked: TaskEvent<string> = { _tag: "Warning", message: "careful" }
+  const exitTwo: TaskEvent<string> = { _tag: "ExitWarning", exitCode: 2 }
+
+  it.each<[string, ReadonlyArray<TaskEvent<string>>, true | undefined]>([
+    ["marked warnings only", [optional, optional], true],
+    ["a marked warning, then an unmarked one", [optional, unmarked], undefined],
+    ["an unmarked warning, then a marked one", [unmarked, optional], undefined],
+    ["a marked warning and exit code 2", [optional, exitTwo], undefined],
+    ["exit code 2, then a marked warning", [exitTwo, optional], undefined],
+  ])("says a run warned of something optional only after %s", async (_, events, mark) => {
+    const noisy: Script = () => Stream.fromIterable(events)
+    await withEngine(
+      '<Run id="a" command="noisy" />',
+      { noisy },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        const status = statusOf((yield* rb.wait("a")).block)
+        expect(status).toMatchObject({ _tag: "Done", outcome: "warning" })
+        expect(status?._tag === "Done" ? status.optional : "not done").toBe(mark)
+      }),
+    )
+  })
+
   it("stamps each line of a run's log with the time the engine took it, as the log's page and events give it", async () => {
     const noisy: Script = () =>
       Stream.make(

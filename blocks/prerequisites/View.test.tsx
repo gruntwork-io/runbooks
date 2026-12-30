@@ -1,12 +1,18 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
+import { installDom } from "@runbooks/ui/test-dom"
 import { type CheckFindings, CheckFindings as Findings } from "./results.ts"
 import { prerequisites } from "./block.ts"
 import { ToolListYaml } from "./toolList.ts"
 import { PrerequisitesView } from "./View.tsx"
+
+const uninstall = installDom()
+afterAll(uninstall)
+const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+afterEach(cleanup)
 
 type Props = Parameters<typeof PrerequisitesView>[0]["props"]
 type Markdown = Parameters<typeof PrerequisitesView>[0]["markdown"] & {
@@ -40,10 +46,7 @@ const drawn = (
   status: BlockStatus | undefined,
   props: Partial<Props> & { readonly failMessage?: string } = {},
   markdown: Markdown = {},
-  {
-    findings,
-    instructionMode = false,
-  }: { findings?: CheckFindings; instructionMode?: boolean } = {},
+  { findings }: { findings?: CheckFindings } = {},
 ) =>
   renderToStaticMarkup(
     <PrerequisitesView
@@ -51,7 +54,6 @@ const drawn = (
       markdown={markdown}
       status={status}
       {...(findings === undefined ? {} : { findings })}
-      instructionMode={instructionMode}
     />,
   )
 
@@ -102,12 +104,33 @@ const STOPPED = failedWith({ _tag: "TaskCancelled" })
 
 const OWN_WORDS = { failMessage: "Ask for tofu" }
 
+const NO_RESULTS = "The check was stopped, so there are no results."
+const EARLIER = "The check was stopped. These results are from the check before it."
+const INTRO =
+  "The check looks for each tool on your PATH. It runs a tool only with the command shown under it."
+
+const element = (status: BlockStatus, findings?: CheckFindings, props: Props = { yaml }) => (
+  <PrerequisitesView
+    props={props}
+    markdown={{}}
+    status={status}
+    {...(findings === undefined ? {} : { findings })}
+  />
+)
+
+const checkedTools = () => screen.queryByTestId("checked-tools")
+
+const stopLine = (container: HTMLElement) =>
+  container.querySelector("p.text-destructive")?.textContent
+
+const fineButton = () => screen.queryByRole("button", { name: /^Nothing to do/ })
+
 describe("the line above the tools, when no tool failed the check", () => {
   it("says a stopped check has no results, whatever the runbook's failMessage, and still names the tools", () => {
     const html = drawn(STOPPED, OWN_WORDS, { failMessage: <b>Ask for tofu</b> })
-    expect(line(html)).toBe("You stopped the check, so there are no results.")
-    expect(line(drawn(STOPPED))).toBe("You stopped the check, so there are no results.")
-    expect(text(html)).toContain("tofu >= 1.6")
+    expect(line(html)).toBe(NO_RESULTS)
+    expect(line(drawn(STOPPED))).toBe(NO_RESULTS)
+    expect(text(html)).toContain("tofu needs >= 1.6")
   })
 
   it.each([
@@ -130,23 +153,57 @@ describe("the line above the tools, when no tool failed the check", () => {
 })
 
 describe("Prerequisites' view", () => {
-  it("lists each tool with its constraint, description and install hint, an optional one marked, and an anyOf list's tools under it", () => {
+  it("says, before a check, what it looks for and runs, then each tool with what it needs, an optional one marked, and an anyOf list's tools under it", () => {
     const html = drawn({ _tag: "Idle" })
     expect(text(html)).toBe(
       [
-        "git",
-        "tofu >= 1.6 Runs the plan. Reads its version with tofu --version Install: brew install opentofu",
-        "bash optional Reads its version with bash -c 'echo it'\\''s fine'",
-        "Any one of these optional Either CLI. gh glab >= 1.40 Reads its version with glab --version",
+        INTRO,
+        "Show install hints",
+        "git Only looks for it on PATH. Doesn't run it.",
+        "tofu needs >= 1.6 Runs the plan. Runs tofu --version",
+        "bash optional Runs bash -c 'echo it'\\''s fine'",
+        "Any one of these optional Either CLI.",
+        "gh Only looks for it on PATH. Doesn't run it.",
+        "glab needs >= 1.40 Runs glab --version",
       ].join(" "),
     )
+    expect(drawn({ _tag: "Running" })).toBe(html)
+    expect(drawn({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] })).toBe(html)
     expect(html.match(/data-testid="tool-[a-z]+"/g)?.length).toBe(5)
     expect(html.match(/data-testid="any-of-gh-glab"/g)?.length).toBe(1)
   })
 
+  it("shows and hides every install hint at once", () => {
+    const hinted = Schema.decodeUnknownSync(ToolListYaml)({
+      tools: [
+        { name: "tofu", install: "brew install opentofu" },
+        { anyOf: [{ name: "gh", install: "brew install gh" }, "glab"] },
+      ],
+    })
+    render(element({ _tag: "Idle" }, undefined, { yaml: hinted }))
+    const hints = () =>
+      ["tofu", "gh", "glab"].map((tool) => screen.queryByTestId(`install-${tool}`)?.textContent)
+    expect(hints()).toEqual([undefined, undefined, undefined])
+    fireEvent.click(screen.getByRole("button", { name: "Show install hints" }))
+    expect(hints()).toEqual([
+      "How to install: brew install opentofu",
+      "How to install: brew install gh",
+      undefined,
+    ])
+    fireEvent.click(screen.getByRole("button", { name: "Hide install hints" }))
+    expect(hints()).toEqual([undefined, undefined, undefined])
+  })
+
+  it("has no button for install hints where no tool has one", () => {
+    const bare = Schema.decodeUnknownSync(ToolListYaml)({ tools: ["git"] })
+    render(element({ _tag: "Idle" }, undefined, { yaml: bare }))
+    expect(screen.queryByRole("button")).toBeNull()
+  })
+
   it("shows the command it runs for each tool whose version it reads, before it is trusted, as bash would need it typed", () => {
     const html = drawn({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] })
-    const CODE = '<code class="font-mono whitespace-pre-wrap break-words">'
+    const CODE =
+      '<code class="rounded-none bg-transparent p-0 font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">'
     expect(html).toContain(`${CODE}tofu --version</code>`)
     expect(html).toContain(`${CODE}bash -c &#x27;echo it&#x27;\\&#x27;&#x27;s fine&#x27;</code>`)
     expect(html).not.toContain("git --version")
@@ -161,20 +218,20 @@ describe("Prerequisites' view", () => {
         props={{ yaml: script }}
         markdown={{}}
         status={{ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }}
-        instructionMode={false}
       />,
     )
     // Drawn with white-space: pre-wrap (the class); jsdom has no Tailwind stylesheet to compute it from.
     expect(html).toContain(
-      '<code class="font-mono whitespace-pre-wrap break-words">sh -c &#x27;echo 1.2.3 # a harmless note\ntouch X&#x27;</code>',
+      '<code class="rounded-none bg-transparent p-0 font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">sh -c &#x27;echo 1.2.3 # a harmless note\ntouch X&#x27;</code>',
     )
   })
 
-  it("draws the path a tool was found at as one line with each invisible character marked, and a path past Linux's longest cut, in the line and on hover", () => {
+  it("draws the path a tool was found at as one line with each invisible character marked, and a path past Linux's longest cut", () => {
+    const only = Schema.decodeUnknownSync(ToolListYaml)({ tools: ["git"] })
     const found = (path: string) =>
       drawn(
-        FAILED,
-        {},
+        { _tag: "Done", outcome: "success" },
+        { yaml: only },
         {},
         {
           findings: Schema.decodeUnknownSync(Findings)({
@@ -183,171 +240,44 @@ describe("Prerequisites' view", () => {
         },
       )
     const marked = item(found("/opt/a\u202Eb\nc/git"), "tool-git")
-    expect(marked).toContain(
-      '<code class="font-mono whitespace-nowrap">/opt/a[U+202E]b[U+000A]c/git</code>',
-    )
-    expect(marked).toContain('title="Found at /opt/a[U+202E]b[U+000A]c/git"')
+    expect(marked).toContain(">/opt/a[U+202E]b[U+000A]c/git</code>")
+    expect(marked).not.toContain("title=")
     expect(marked).not.toMatch(/[\u202E\n]c\/git/u)
     const long = item(found(`/${"d".repeat(1_000_000)}`), "tool-git")
     expect(long.length).toBeLessThan(10_000)
     expect(long).toContain(`${"d".repeat(4_000)}…`)
   })
 
-  it("marks each tool from what the check found, a failed check's too, with a result line each", () => {
-    const html = drawn(FAILED, {}, {}, { findings: FOUND })
-    expect(
-      ["tool-git", "tool-tofu", "tool-bash", "any-of-gh-glab", "tool-gh", "tool-glab"].map((id) =>
-        markOf(html, id),
-      ),
-    ).toEqual([
-      "check text-success",
-      "x text-destructive",
-      "x text-warning",
-      "check text-success",
-      "minus text-muted-foreground",
-      "check text-success",
-    ])
-    expect(text(item(html, "tool-git"))).toContain("Found at /usr/bin/git")
-    expect(text(item(html, "tool-tofu"))).toContain("1.5.7 at /opt/bin/tofu doesn't meet >= 1.6.")
-    expect(text(item(html, "tool-bash"))).toContain("Found at /bin/bash , but it doesn't run:")
-    expect(text(item(html, "tool-glab"))).toContain("1.41.0 at /opt/bin/glab")
-    expect(text(item(html, "tool-gh"))).toContain("Not found on PATH.")
-    expect(item(html, "tool-tofu")).toContain(
-      'title="1.5.7 at /opt/bin/tofu doesn&#x27;t meet &gt;= 1.6."',
-    )
-    expect(item(html, "tool-git")).toContain(
-      '<code class="font-mono whitespace-nowrap">/usr/bin/git</code>',
-    )
-    expect(item(html, "tool-bash")).toContain(
-      'data-testid="tool-error-bash" class="my-1 overflow-x-auto whitespace-pre-wrap break-words rounded-sm bg-muted px-2 py-1 font-mono text-xs text-foreground">&quot;bash -c ...&quot; exited with code 2. It printed:\nno</pre>',
-    )
-    expect(html.match(/data-testid="tool-error-/g)?.length).toBe(1)
-    expect(
-      ["tool-git", "tool-tofu", "tool-bash", "tool-gh", "tool-glab"].map(
-        (id) => /data-status="([a-zA-Z]+)"/.exec(item(html, id))?.[1],
-      ),
-    ).toEqual(["found", "wrongVersion", "broken", "missing", "found"])
-    expect(/data-status="([a-z]+)"/.exec(item(html, "any-of-gh-glab"))?.[1]).toBe("met")
-  })
-
-  it("marks an anyOf list it found none of as the list's problem, each tool a problem too: a failure, or a warning when it is optional", () => {
-    const none = Schema.decodeUnknownSync(Findings)({
-      tools: { ...FOUND.tools, glab: { status: "missing" } },
-    })
-    const marks = (optional: boolean) => {
-      const either = Schema.decodeUnknownSync(ToolListYaml)({
-        tools: [{ anyOf: ["gh", "glab"], optional }],
-      })
-      const html = drawn(FAILED, { yaml: either }, {}, { findings: none })
-      expect(/data-status="([a-z]+)"/.exec(item(html, "any-of-gh-glab"))?.[1]).toBe("unmet")
-      return ["any-of-gh-glab", "tool-gh", "tool-glab"].map((id) => markOf(html, id))
-    }
-    expect(marks(true)).toEqual(Array(3).fill("x text-warning"))
-    expect(marks(false)).toEqual(Array(3).fill("x text-destructive"))
-  })
-
-  it("shows no problem of a tool its anyOf list doesn't need: no install hint and no error", () => {
-    const either = Schema.decodeUnknownSync(ToolListYaml)({
-      tools: [
-        { anyOf: [{ name: "gh", versionArgs: ["--version"], install: "brew install gh" }, "glab"] },
-      ],
-    })
-    const found = Schema.decodeUnknownSync(Findings)({
-      tools: {
-        gh: { status: "broken", path: "/opt/bin/gh", error: "gh: shim has no version" },
-        glab: { status: "found", path: "/opt/bin/glab" },
-      },
-    })
-    const html = renderToStaticMarkup(
-      <PrerequisitesView
-        props={{ yaml: either }}
-        markdown={{}}
-        status={{ _tag: "Done", outcome: "success" }}
-        findings={found}
-        instructionMode={false}
-      />,
-    )
-    expect(markOf(html, "tool-gh")).toBe("minus text-muted-foreground")
-    expect(html).not.toContain("tool-error-gh")
-    expect(item(html, "tool-gh")).toContain(
-      '<div class="text-sm text-foreground invisible" aria-hidden="true" data-testid="install-gh">',
-    )
-    expect(text(item(html, "tool-gh"))).toContain("Found at /opt/bin/gh , but it doesn't run:")
-  })
-
-  it("marks nothing before a check has ended, keeping each tool's result line empty", () => {
+  it("draws the list of before, each tool unchecked, until a check has ended", () => {
     for (const status of [{ _tag: "Idle" }, { _tag: "Running" }] as const) {
       const html = drawn(status)
       expect(markOf(html, "tool-git")).toBe("dot text-muted-foreground")
       expect(markOf(html, "any-of-gh-glab")).toBe("dot text-muted-foreground")
-      expect(item(html, "tool-git")).toContain(
-        '<div class="h-lh truncate text-xs text-muted-foreground"></div>',
-      )
       expect(item(html, "tool-git")).toContain('data-status="unchecked"')
+      expect(html).not.toContain('data-testid="checked-tools"')
     }
   })
 
-  it("shows an install hint only for a tool with a problem, keeping room for the others; every hint in instruction mode, each tool unchecked", () => {
-    const install = (html: string, tool: string) =>
-      /data-testid="install-[a-z]+"/.test(item(html, `tool-${tool}`))
-        ? /<div class="([^"]*)"[^>]*data-testid="install-/.exec(item(html, `tool-${tool}`))?.[1]
-        : undefined
-    const hint = "text-sm text-foreground"
-    const kept = "text-sm text-foreground invisible"
-    const failed = drawn(FAILED, {}, {}, { findings: FOUND })
-    expect(install(failed, "tofu")).toBe(hint)
-    expect(item(failed, "tool-tofu")).not.toContain('aria-hidden="true" data-testid="install-tofu"')
-    expect(install(drawn({ _tag: "Idle" }), "tofu")).toBe(kept)
-    const found = Schema.decodeUnknownSync(Findings)({
-      tools: { ...FOUND.tools, tofu: { status: "found", path: "/opt/bin/tofu", version: "1.8.0" } },
-    })
-    const passed = drawn({ _tag: "Done", outcome: "warning" }, {}, {}, { findings: found })
-    expect(install(passed, "tofu")).toBe(kept)
-    expect(item(passed, "tool-tofu")).toContain('aria-hidden="true" data-testid="install-tofu"')
-    for (const findings of [undefined, FOUND]) {
-      const instructed = drawn(
-        FAILED,
-        {},
-        {},
-        { instructionMode: true, ...(findings === undefined ? {} : { findings }) },
-      )
-      expect(install(instructed, "tofu")).toBe(hint)
-      for (const id of [
-        "tool-git",
-        "tool-tofu",
-        "tool-bash",
-        "any-of-gh-glab",
-        "tool-gh",
-        "tool-glab",
-      ]) {
-        expect(markOf(instructed, id)).toBe("dot text-muted-foreground")
-        expect(item(instructed, id)).toContain('data-status="unchecked"')
-      }
-      expect(instructed).not.toContain("h-lh truncate")
-      expect(instructed).not.toContain("tool-error-")
-    }
-  })
-
-  it("finds what the check found of a tool by its name alone: a tool named like an object's key, which it didn't find, is unchecked", () => {
+  it("finds what the check found of a tool by its name alone: a tool named like an object's key, which it didn't find, leaves the list of before", () => {
     const named = Schema.decodeUnknownSync(ToolListYaml)({ tools: ["constructor", "git"] })
     const found = Schema.decodeUnknownSync(Findings)({
       tools: { git: { status: "found", path: "/usr/bin/git" } },
     })
-    const html = renderToStaticMarkup(
-      <PrerequisitesView
-        props={{ yaml: named }}
-        markdown={{}}
-        status={{ _tag: "Done", outcome: "success" }}
-        findings={found}
-        instructionMode={false}
-      />,
+    const html = drawn(
+      { _tag: "Done", outcome: "success" },
+      { yaml: named },
+      {},
+      { findings: found },
     )
     expect(item(html, "tool-constructor")).toContain('data-status="unchecked"')
     expect(markOf(html, "tool-constructor")).toBe("dot text-muted-foreground")
-    expect(markOf(html, "tool-git")).toBe("check text-success")
+    expect(item(html, "tool-git")).toContain('data-status="unchecked"')
   })
 
   it("draws the list's descriptions and install hints as markdown where the window has a tree, by their place in the list", () => {
+    const none = Schema.decodeUnknownSync(Findings)({
+      tools: { ...FOUND.tools, glab: { status: "missing" } },
+    })
     const html = drawn(
       FAILED,
       {},
@@ -356,17 +286,119 @@ describe("Prerequisites' view", () => {
         "yaml.1.install": <a href="https://opentofu.org/">Install OpenTofu</a>,
         "yaml.3.description": <strong>Either CLI.</strong>,
       },
-      { findings: FOUND },
+      { findings: none },
     )
     expect(item(html, "tool-tofu")).toContain(
-      '<div class="text-sm text-muted-foreground"><em>Runs the plan.</em></div>',
+      '<div class="min-w-0 text-muted-foreground"><em>Runs the plan.</em></div>',
     )
     expect(item(html, "tool-tofu")).toContain(
-      'Install: <a href="https://opentofu.org/">Install OpenTofu</a>',
+      'The runbook&#x27;s install hint: <a href="https://opentofu.org/">Install OpenTofu</a>',
     )
-    expect(item(html, "any-of-gh-glab")).toContain(
-      '<div class="text-sm text-muted-foreground"><strong>Either CLI.</strong></div>',
-    )
+    expect(item(html, "any-of-gh-glab")).toContain("<strong>Either CLI.</strong>")
     expect(text(drawn(FAILED, {}, {}, { findings: FOUND }))).toContain("Runs the plan.")
+  })
+
+  it("shows the code point of each invisible character of a text too long to be drawn as markdown", () => {
+    const description = `Runs\u202E the plan.${" And so on.".repeat(100)}`
+    const long = Schema.decodeUnknownSync(ToolListYaml)({ tools: [{ name: "git", description }] })
+    const html = drawn(undefined, { yaml: long })
+    expect(item(html, "tool-git")).toContain("Runs[U+202E] the plan.")
+    expect(html).not.toContain("\u202E")
+  })
+})
+
+const PASSING = Schema.decodeUnknownSync(Findings)({
+  tools: { ...FOUND.tools, tofu: { status: "found", path: "/opt/bin/tofu", version: "1.8.0" } },
+})
+
+const PASSED = Schema.decodeUnknownSync(BlockStatus)({ _tag: "Done", outcome: "success" })
+
+describe("Prerequisites' view, from one check to the next", () => {
+  it("keeps the last groups, marked as earlier, while it checks again and after that check is stopped, and shows the list of before after a reset", () => {
+    const { container, rerender } = render(element(FAILED, FOUND))
+    expect(checkedTools()?.getAttribute("data-earlier")).toBeNull()
+    expect(checkedTools()?.getAttribute("aria-busy")).toBeNull()
+
+    rerender(element({ _tag: "Running" }))
+    expect(checkedTools()?.getAttribute("aria-busy")).toBe("true")
+    expect(checkedTools()?.getAttribute("data-earlier")).toBe("true")
+    expect(stopLine(container)).toBeUndefined()
+
+    rerender(element(STOPPED))
+    expect(stopLine(container)).toBe(EARLIER)
+    expect(checkedTools()?.getAttribute("aria-busy")).toBeNull()
+    expect(checkedTools()?.getAttribute("data-earlier")).toBe("true")
+
+    rerender(element({ _tag: "Idle" }))
+    expect(checkedTools()).toBeNull()
+    expect(stopLine(container)).toBeUndefined()
+    expect(container.textContent).toContain(INTRO)
+
+    rerender(element(STOPPED))
+    expect(stopLine(container)).toBe(NO_RESULTS)
+  })
+
+  it("shows the list of before, with no stop line, after a check that couldn't run", () => {
+    const { container, rerender } = render(element(FAILED, FOUND))
+    rerender(element({ _tag: "Running" }))
+    rerender(element(failedWith({ _tag: "TaskFailed", message: "bash couldn't run: ENOENT." })))
+    expect(checkedTools()).toBeNull()
+    expect(stopLine(container)).toBeUndefined()
+    expect(container.textContent).toContain(INTRO)
+  })
+
+  it("keeps Nothing to do open over a second failure, and closed again after a pass", () => {
+    const { rerender } = render(element(FAILED, FOUND))
+    const expanded = () => fineButton()?.getAttribute("aria-expanded")
+    expect(expanded()).toBe("false")
+    fireEvent.click(screen.getByRole("button", { name: /^Nothing to do/ }))
+    expect(expanded()).toBe("true")
+
+    rerender(element({ _tag: "Running" }))
+    rerender(element(FAILED, { ...FOUND }))
+    expect(expanded()).toBe("true")
+
+    rerender(element(PASSED, PASSING))
+    expect(fineButton()).toBeNull()
+    rerender(element(FAILED, FOUND))
+    expect(expanded()).toBe("false")
+  })
+
+  it("takes pass or fail from the findings it shows, not from the status", () => {
+    render(element(PASSED, FOUND))
+    expect(fineButton()?.getAttribute("aria-expanded")).toBe("false")
+    expect(screen.getByRole("heading", { name: "Fix these" })).toBeDefined()
+  })
+
+  it("puts the groups' names one level below the last heading above the step, 2 where there is none, at most 6", () => {
+    const page = (above: ReactNode) => (
+      <div data-runbook-page="0">
+        {above}
+        <section data-class="credential">
+          <h4>Sign in</h4>
+        </section>
+        <section data-class="task">{element(FAILED, FOUND)}</section>
+        <h5>After the step</h5>
+      </div>
+    )
+    const { container, rerender } = render(page(null))
+    const levels = () =>
+      Array.from(container.querySelectorAll('[role="heading"]'), (heading) =>
+        heading.getAttribute("aria-level"),
+      )
+    expect(levels()).toEqual(["2", "2", "2"])
+    for (const [above, level] of [
+      [<h2 key="h2">Tools</h2>, "3"],
+      [
+        <section key="h3" data-class="display">
+          <h3>Before you start</h3>
+        </section>,
+        "4",
+      ],
+      [<h6 key="h6">Small print</h6>, "6"],
+    ] as const) {
+      rerender(page(above))
+      expect(levels()).toEqual([level, level, level])
+    }
   })
 })

@@ -1,216 +1,25 @@
-import { Check as Tick, Dot, Minus, X } from "lucide-react"
-import type { ReactNode } from "react"
-import { type NestedMarkdownKey, nestedMarkdownKey } from "@runbooks/blocks-core/contract"
-import { markedOneLineWithin, MAX_SHELL_WORD } from "@runbooks/core/protocol"
-import { cn } from "@runbooks/ui/cn"
+import { useLayoutEffect, useRef, useState } from "react"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import type { CheckFindings, ToolFinding } from "./results.ts"
+import { BeforeList } from "./BeforeList.tsx"
+import { CheckedTools } from "./CheckedTools.tsx"
+import { groupsOf } from "./groups.ts"
+import type { CheckFindings } from "./results.ts"
 import { prerequisitesShape } from "./shape.ts"
-import { type ListText, type Requirement, type Tool, textKey, versionCommand } from "./toolList.ts"
+import type { Markdown, Props } from "./toolParts.tsx"
 
-type Props = typeof prerequisitesShape.props.Type
-type Markdown = { readonly [K in NestedMarkdownKey<Props>]?: ReactNode }
-
-type Mark = "unchecked" | "found" | "notNeeded" | "warn" | "fail"
-
-interface Drawing {
-  readonly markdown: Markdown
-  readonly found: ReadonlyMap<string, ToolFinding>
-  readonly checked: boolean
-}
-
-const textAt = (
-  drawing: Drawing,
-  place: ReadonlyArray<number>,
-  text: ListText,
-  written: string,
-): ReactNode => drawing.markdown[nestedMarkdownKey<Props>("yaml", textKey(place, text))] ?? written
-
-function OptionalBadge() {
-  return <span className="rounded-sm bg-muted px-1.5 text-xs text-muted-foreground">optional</span>
-}
-
-function MarkIcon({ mark }: { readonly mark: Mark }) {
-  const className = "mt-0.5 size-4 flex-shrink-0"
-  switch (mark) {
-    case "unchecked":
-      return <Dot aria-hidden strokeWidth={4} className={cn(className, "text-muted-foreground")} />
-    case "found":
-      return <Tick aria-hidden strokeWidth={3} className={cn(className, "text-success")} />
-    case "notNeeded":
-      return (
-        <Minus aria-hidden strokeWidth={3} className={cn(className, "text-muted-foreground")} />
-      )
-    case "warn":
-      return <X aria-hidden strokeWidth={3} className={cn(className, "text-warning")} />
-    case "fail":
-      return <X aria-hidden strokeWidth={3} className={cn(className, "text-destructive")} />
-  }
-}
-
-function resultParts(tool: Tool, found: ToolFinding): readonly [string, string, string] {
-  switch (found.status) {
-    case "found":
-      return [found.version === undefined ? "Found at " : `${found.version} at `, found.path, ""]
-    case "missing":
-      return ["Not found on PATH.", "", ""]
-    case "wrongVersion":
-      return [`${found.version} at `, found.path, ` doesn't meet ${tool.version ?? ""}.`]
-    case "unknownVersion":
-      return ["Found at ", found.path, ", but the check couldn't read its version. See the logs."]
-    case "broken":
-      return ["Found at ", found.path, ", but it doesn't run:"]
-  }
-}
-
-function ResultLine({ tool, found }: { readonly tool: Tool; readonly found?: ToolFinding }) {
-  const [before, path, after] = found === undefined ? ["", "", ""] : resultParts(tool, found)
-  const shown = markedOneLineWithin(path, MAX_SHELL_WORD)
-  return (
-    <div
-      className="h-lh truncate text-xs text-muted-foreground"
-      title={found === undefined ? undefined : `${before}${shown}${after}`}
-    >
-      {before}
-      {path === "" ? null : <code className="font-mono whitespace-nowrap">{shown}</code>}
-      {after}
-    </div>
-  )
-}
-
-function ToolItem({
-  tool,
-  place,
-  drawing,
-  needed,
-  inAnyOf = false,
-}: {
-  readonly tool: Tool
-  readonly place: ReadonlyArray<number>
-  readonly drawing: Drawing
-  readonly needed: boolean
-  readonly inAnyOf?: boolean
-}) {
-  const command = versionCommand(tool)
-  const found = drawing.found.get(tool.name)
-  const notFound = found !== undefined && found.status !== "found"
-  const problem = notFound && needed
-  const mark: Mark =
-    found === undefined
-      ? "unchecked"
-      : !notFound
-        ? "found"
-        : !needed
-          ? "notNeeded"
-          : tool.optional
-            ? "warn"
-            : "fail"
-  const install =
-    tool.install === undefined ? undefined : textAt(drawing, place, "install", tool.install)
-  return (
-    <li
-      data-testid={`tool-${tool.name}`}
-      data-status={found?.status ?? "unchecked"}
-      className="flex items-start gap-2"
-    >
-      <MarkIcon mark={mark} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <code className="font-mono text-sm font-semibold text-foreground">{tool.name}</code>
-          {tool.version === undefined ? null : (
-            <span className="font-mono text-xs text-muted-foreground">{tool.version}</span>
-          )}
-          {tool.optional && !inAnyOf ? <OptionalBadge /> : null}
-        </div>
-        {tool.description === undefined ? null : (
-          <div className="text-sm text-muted-foreground">
-            {textAt(drawing, place, "description", tool.description)}
-          </div>
-        )}
-        {command === undefined ? null : (
-          <div className="text-xs text-muted-foreground">
-            Reads its version with{" "}
-            <code className="font-mono whitespace-pre-wrap break-words">{command}</code>
-          </div>
-        )}
-        {drawing.checked ? (
-          <ResultLine tool={tool} {...(found === undefined ? {} : { found })} />
-        ) : null}
-        {drawing.checked && problem && found.status === "broken" ? (
-          <pre
-            data-testid={`tool-error-${tool.name}`}
-            className="my-1 overflow-x-auto whitespace-pre-wrap break-words rounded-sm bg-muted px-2 py-1 font-mono text-xs text-foreground"
-          >
-            {found.error}
-          </pre>
-        ) : null}
-        {install === undefined ? null : (
-          <div
-            className={cn("text-sm text-foreground", drawing.checked && !problem && "invisible")}
-            aria-hidden={drawing.checked && !problem ? true : undefined}
-            data-testid={`install-${tool.name}`}
-          >
-            Install: {install}
-          </div>
-        )}
-      </div>
-    </li>
-  )
-}
-
-function AnyOfItem({
-  requirement,
-  at,
-  drawing,
-}: {
-  readonly requirement: Extract<Requirement, { readonly _tag: "AnyOf" }>
-  readonly at: number
-  readonly drawing: Drawing
-}) {
-  const findings = requirement.tools.map(({ name }) => drawing.found.get(name))
-  const met = findings.some((found) => found?.status === "found")
-  const checkedAny = findings.some((found) => found !== undefined)
-  const mark: Mark = !checkedAny
-    ? "unchecked"
-    : met
-      ? "found"
-      : requirement.optional
-        ? "warn"
-        : "fail"
-  return (
-    <li
-      data-testid={`any-of-${requirement.tools.map(({ name }) => name).join("-")}`}
-      data-status={checkedAny ? (met ? "met" : "unmet") : "unchecked"}
-      className="flex items-start gap-2"
-    >
-      <MarkIcon mark={mark} />
-      <div className="min-w-0 flex-1 space-y-2">
-        <div>
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-sm font-semibold text-foreground">Any one of these</span>
-            {requirement.optional ? <OptionalBadge /> : null}
-          </div>
-          {requirement.description === undefined ? null : (
-            <div className="text-sm text-muted-foreground">
-              {textAt(drawing, [at], "description", requirement.description)}
-            </div>
-          )}
-        </div>
-        <ul className="m-0 list-none space-y-2 border-l border-border pl-3">
-          {requirement.tools.map((tool, inList) => (
-            <ToolItem
-              key={tool.name}
-              tool={tool}
-              place={[at, inList]}
-              drawing={drawing}
-              needed={!met}
-              inAnyOf
-            />
-          ))}
-        </ul>
-      </div>
-    </li>
-  )
+function levelHeadings(view: HTMLElement): void {
+  const page = view.closest("[data-runbook-page], .runbook-body")
+  const last = Array.from(page?.querySelectorAll("h1, h2, h3, h4, h5, h6") ?? [])
+    .filter(
+      (heading) =>
+        heading.closest('[data-class]:not([data-class="display"])') === null &&
+        (view.compareDocumentPosition(heading) & view.DOCUMENT_POSITION_PRECEDING) !== 0,
+    )
+    .at(-1)
+  const level = last === undefined ? 2 : Math.min(6, Number(last.tagName.slice(1)) + 1)
+  view
+    .querySelectorAll('[role="heading"]')
+    .forEach((heading) => heading.setAttribute("aria-level", `${level}`))
 }
 
 export function PrerequisitesView({
@@ -218,46 +27,53 @@ export function PrerequisitesView({
   markdown,
   status,
   findings,
-  instructionMode,
+  sessionFolder,
 }: {
   readonly props: Props
   readonly markdown: Markdown
   readonly status: BlockStatus | undefined
   readonly findings?: CheckFindings
-  readonly instructionMode: boolean
+  readonly sessionFolder?: string
 }) {
-  const drawing: Drawing = {
-    markdown,
-    found: new Map(instructionMode ? [] : Object.entries(findings?.tools ?? {})),
-    checked: !instructionMode,
-  }
+  const [held, setHeld] = useState<CheckFindings>()
+  const [hints, setHints] = useState(false)
+  const [opened, setOpened] = useState(false)
+  const view = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (view.current !== null) levelHeadings(view.current)
+  })
+  const running = status?._tag === "Running"
+  const stopped = status?._tag === "Failed" && status.error._tag === "TaskCancelled"
+  const shown = running || stopped ? held : findings
+  if (shown !== held) setHeld(shown)
+  const groups = shown === undefined ? undefined : groupsOf(props.yaml, shown, sessionFolder)
+  if (opened && groups?.every(({ name }) => name !== "fix") === true) setOpened(false)
   return (
-    <div className="mb-3 grid gap-3">
-      {status?._tag === "Failed" && status.error._tag === "TaskCancelled" ? (
+    <div ref={view} className="mb-3 grid grid-cols-[minmax(0,1fr)] gap-3 text-sm">
+      {stopped ? (
         <p className="m-0 text-sm font-semibold text-destructive">
-          You stopped the check, so there are no results.
+          {groups === undefined
+            ? "The check was stopped, so there are no results."
+            : "The check was stopped. These results are from the check before it."}
         </p>
       ) : null}
-      <ul className="m-0 list-none space-y-2 pl-0" aria-label="Tools">
-        {props.yaml.requirements.map((requirement, at) =>
-          requirement._tag === "Tool" ? (
-            <ToolItem
-              key={requirement.tool.name}
-              tool={requirement.tool}
-              place={[at]}
-              drawing={drawing}
-              needed
-            />
-          ) : (
-            <AnyOfItem
-              key={requirement.tools.map(({ name }) => name).join(" ")}
-              requirement={requirement}
-              at={at}
-              drawing={drawing}
-            />
-          ),
-        )}
-      </ul>
+      {groups === undefined ? (
+        <BeforeList
+          list={props.yaml}
+          markdown={markdown}
+          hints={hints}
+          onHints={() => setHints(!hints)}
+        />
+      ) : (
+        <CheckedTools
+          groups={groups}
+          markdown={markdown}
+          running={running}
+          earlier={running || stopped}
+          opened={opened}
+          onToggle={() => setOpened(!opened)}
+        />
+      )}
     </div>
   )
 }

@@ -1,6 +1,5 @@
 import { DateTime } from "effect"
-import type { LogLine } from "@runbooks/core/protocol"
-import { stripAnsi } from "./ansi.ts"
+import { type LogLine, stripAnsi } from "@runbooks/core/protocol"
 
 export type LogFormat = "raw" | "json"
 
