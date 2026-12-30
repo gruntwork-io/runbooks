@@ -9302,6 +9302,33 @@ describe("changing a ready block's target", () => {
     )
   })
 
+  it("shows the sign-in methods when the values of the login before find someone else's", async () => {
+    let held = true
+    const script = changing({
+      select: () => {
+        held = false
+        return Effect.fail(signInFirst)
+      },
+      env: Effect.suspend(() =>
+        held ? Effect.succeed(cloudEnv("tok-SECRET")) : Effect.fail(signInFirst),
+      ),
+      detect: () => {
+        const principal = held ? who("111").principal : "bob@example.com"
+        held = true
+        return found({ ...who("111"), principal })
+      },
+    })
+    await withCloud(BLOCK, { cloud: script }, (rb) =>
+      Effect.gen(function* () {
+        yield* chooseReadOnly(rb)
+        expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+          _tag: "SignedOut",
+          lastError: { kind: "notSignedIn" },
+        })
+      }),
+    )
+  })
+
   const offline = Effect.fail(credentialError("network", "Offline."))
 
   it.each([

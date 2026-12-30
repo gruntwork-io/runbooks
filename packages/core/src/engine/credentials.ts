@@ -1107,6 +1107,7 @@ const inTurn = <A, R>(turns: Semaphore.Semaphore, call: Effect.Effect<A, Credent
 const checkLogin = (
   credential: Credential,
   opened: Opened,
+  from: ToReady,
   env: Effect.Effect<CredentialEnv, CredentialError>,
   again: () => Effect.Effect<Checked>,
 ) =>
@@ -1119,7 +1120,15 @@ const checkLogin = (
         Effect.as(false),
         Effect.catchIf(
           ({ kind }) => kind === "notSignedIn" || kind === "expired",
-          () => Effect.map(again(), ({ _tag }) => _tag === "Refused" || opened.astray),
+          () =>
+            Effect.map(
+              again(),
+              (found) =>
+                found._tag === "Refused" ||
+                opened.astray ||
+                (found._tag === "Found" &&
+                  found.ready.identity.principal !== from.identity.principal),
+            ),
         ),
       ),
     ).pipe(Effect.orElseSucceed(() => false))
@@ -3449,7 +3458,7 @@ export function makeCredentials(
               Effect.tapError(({ kind }) =>
                 from === undefined || credential.switched || kind !== "notSignedIn"
                   ? Effect.void
-                  : checkLogin(credential, opened, envFrom(credential, opened), () =>
+                  : checkLogin(credential, opened, from, envFrom(credential, opened), () =>
                       foundFrom(credential, opened, from),
                     ),
               ),
