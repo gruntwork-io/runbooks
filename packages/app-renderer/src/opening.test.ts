@@ -373,6 +373,16 @@ describe("a runbook that waits for trust", () => {
     expect(at()).toEqual({ _tag: "Stays", left: new Set() })
   })
 
+  it("stays with what was chosen after asking, before trust is read", () => {
+    const { live, store, at } = opening()
+    store.ask()
+    store.forget()
+    live.set(viewed(untrusting))
+    live.set(viewed({ blocks: ready }))
+    store.trusted(true)
+    expect(at()).toEqual({ _tag: "Stays", left: new Set() })
+  })
+
   it("waits for the states where trust is read before them", () => {
     const { live, store, at } = waiting()
     live.set(viewed({ blocks: viewsOf({ build: DONE, tag: UNTRUSTED, announce: UNTRUSTED }) }))

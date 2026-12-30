@@ -183,7 +183,10 @@ export function makeOpening({
       going = true
       read()
     },
-    forget: settle,
+    forget: () => {
+      askedLast = false
+      settle()
+    },
     ask: () => {
       moves()
       askedLast = true
