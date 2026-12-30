@@ -161,7 +161,7 @@ const waits: Leg<ReloadLook> = {
         { do: "focus", on: { role: "menuitem", name: "Reload", more: true } },
         { do: "key", keys: "Enter" },
       ],
-      changes: { loads: "2", notices: ["This runbook changed on disk (wait): Dismiss"] },
+      changes: { loads: "2", notices: ["This runbook changed on disk (The wait step): Dismiss"] },
     },
     {
       id: "step-ended",
@@ -197,7 +197,7 @@ const waits: Leg<ReloadLook> = {
       changes: {
         loads: "3",
         focus: "The end",
-        notices: ["This runbook changed on disk (wait): Dismiss"],
+        notices: ["This runbook changed on disk (The wait step): Dismiss"],
       },
     },
     {
@@ -240,7 +240,7 @@ const waits: Leg<ReloadLook> = {
       changes: {
         loads: "4",
         focus: "Rollback plan",
-        notices: ["This runbook changed on disk (wait): Dismiss"],
+        notices: ["This runbook changed on disk (The wait step): Dismiss"],
       },
     },
     {

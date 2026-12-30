@@ -60,7 +60,7 @@ test.describe("Linked defaults in the window", () => {
     const alias = linkedValue(page.locator("#runbook-block-account"), "Account Alias")
     await expect(alias).toHaveText("acme-create_account.account_id")
     const waiting = alias.getByRole("link", {
-      name: "create_account.account_id: Waiting for create_account to run.",
+      name: "create_account.account_id: Waiting for Create Account to be done.",
     })
     const createAccount = page.locator("#runbook-block-create_account")
     await page

@@ -208,7 +208,7 @@ test.describe("Chapter in the window", () => {
     await expect(page.locator(".runbook-page:not([hidden])")).toBeFocused()
     await frameOf(page, "deploy")
       .locator(".block-blockers")
-      .getByRole("link", { name: "prepare" })
+      .getByRole("link", { name: "Prepare a workspace", exact: true })
       .click()
     await expect(bar).toContainText("Chapter 1 of 3 · Set up")
     await expect(frameOf(page, "prepare")).toBeInViewport()
