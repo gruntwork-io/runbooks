@@ -38,10 +38,20 @@ function withoutCredentials(url: string): string {
 }
 
 /** git reads what is taken out, so what is left is kept only when it reads as the same host and path. */
-export function addressWithoutCredentials(url: string): string | undefined {
+function bareAddressWithoutCredentials(url: string): string | undefined {
   const left = withoutCredentials(url)
   const [read, written] = [parseGitRemoteUrl(left), parseGitRemoteUrl(url)]
   return read?.host === written?.host && read?.path === written?.path ? left : undefined
+}
+
+const GIT_PREFIXED = /^((?:git::\s*)+)([^]*)$/i
+
+export function addressWithoutCredentials(url: string): string | undefined {
+  const [, prefix, address] = GIT_PREFIXED.exec(url.replace(/[\t\n\r]/g, "").trim()) ?? []
+  if (address === undefined) return bareAddressWithoutCredentials(url)
+  const left = bareAddressWithoutCredentials(address)
+  if (left === undefined) return undefined
+  return left === address ? url : `${prefix}${left}`
 }
 
 export const stripUrlCredentials = (url: string): string =>

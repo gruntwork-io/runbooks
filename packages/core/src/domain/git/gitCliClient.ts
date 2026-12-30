@@ -1256,7 +1256,7 @@ function makeGitClient(deps: Deps): GitClientShape {
       Effect.gen(function* () {
         const sparse = yield* isSparseCheckout(deps, repoPath)
         const add = sparse ? ["add", "-A", "--sparse"] : ["add", "-A"]
-        const excludes = excludePaths.map((p) => `:(exclude)${p.replace(/\/+$/, "")}`)
+        const excludes = excludePaths.map((p) => `:(exclude,literal)${p.replace(/\/+$/, "")}`)
         const args = excludes.length === 0 ? add : [...add, "--", ".", ...excludes]
         yield* runGit(
           deps,

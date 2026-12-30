@@ -1053,6 +1053,18 @@ describe("GitCliClientLive.stageAll (real repo)", () => {
     expect(staged).not.toContain("sub")
   })
 
+  it("excludes a folder by its name as written, not as a pattern", async () => {
+    for (const file of ["[ab]/left-out.txt", "a", "b/kept.txt"]) {
+      fs.mkdirSync(path.dirname(path.join(repoPath, file)), { recursive: true })
+      fs.writeFileSync(path.join(repoPath, file), "x\n")
+    }
+
+    await runStageAll(repoPath, ["[ab]", "sub"])
+
+    const staged = gitOut(repoPath, "ls-files").trim().split("\n")
+    expect(staged).toEqual(["a", "b/kept.txt", "normal.txt"])
+  })
+
   it("without excludes, stages the embedded repo as a gitlink (control)", async () => {
     await runStageAll(repoPath, [])
 

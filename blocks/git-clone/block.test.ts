@@ -1540,6 +1540,24 @@ describe("a clone", () => {
     expect(ended).toMatchObject({ error: { message: expect.stringContaining(named) } })
   })
 
+  it.each([
+    `git::https://user:${TOKEN}@github.com/acme/infra.git`,
+    `git:: https://user:${TOKEN}@github.com/acme/infra.git`,
+  ])("never shows the password of a Git URL that starts with git::, as in %s", async (gitUrl) => {
+    const [ended, log] = await withSession('<GitClone id="c" title="Clone" />', (s) =>
+      Effect.gen(function* () {
+        yield* s.set("c", { gitUrl, localPath: "x" })
+        const end = yield* s.run("c")
+        return [end, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const
+      }),
+    )
+    expect(JSON.stringify([ended, log])).not.toContain(TOKEN)
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: { message: expect.stringContaining('github.com/acme/infra.git"') },
+    })
+  })
+
   it("never shows the token it sends where git's words echo it, in the log or the failure", async () => {
     const basic = btoa(`x-access-token:${TOKEN}`)
     const echo = `remote: refused ${TOKEN}, sent as Authorization: Basic ${basic}`
