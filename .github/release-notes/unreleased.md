@@ -375,6 +375,8 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - The line that says why a step didn't run, or why a sign-in block didn't take what you sent, stays when something you entered or pressed before it is answered after it. It could go at once, for instance while a value you had just entered was still rendering.
 - A runbook saved with a byte order mark at its start has its title and its `runbooks:` version read.
 - `get_document` lists an error once when a block has it twice at the same place, such as for a missing block named twice in one prop.
+- The line under a step that didn't run after a **Submit** names a form whose own values were refused, and no longer says that a form you reset wasn't submitted.
+- A run that waits for a sign-in still says so after you switch to another session and back.
 - A sign-in block's list, or a form's list with several choices, stays on the side on which it opened while you type. A right press outside a dialog no longer closes it.
 - **Ctrl+,** on Windows and Linux opens Preferences, the **Menu** on the theme in use, as **Cmd+,** does on macOS. [Docs](https://runbooks.gruntwork.io/intro/ui_tour/)
 - The list of certificates in **Custom CA Certificate** takes the focus with **Tab** and scrolls with the arrow keys, and a focused button stays in view when zooming or resizing the window makes its dialog smaller, unless you had scrolled away from it.

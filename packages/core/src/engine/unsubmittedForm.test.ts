@@ -28,7 +28,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { statusOf } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
-import { Caller, type EventPage, LIMITS, type RunResult, SubmitName } from "./protocol.ts"
+import { Caller, type EventPage, LIMITS, type RunResult } from "./protocol.ts"
 import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -1742,7 +1742,6 @@ const AGENTS = [
   `<Holds id="deploy" inputsId={["a", "near"]} ${SIGNED_IN} />`,
 ]
 const read = (name: string) => `Name=${name} Slow=${name.toUpperCase()} Region=eu`
-const SUBMIT = SubmitName.make("00000000-0000-4000-8000-000000000001")
 
 const WAITS = {
   "a sign-in's check": { check: true, render: false, submits: false, approval: false },
@@ -1837,7 +1836,7 @@ const pressed = (rb: Rb, renders: ReturnType<typeof heldRenders>, wait: Wait) =>
       yield* renders.hold("api")
       yield* forked(rb.engine.setValues({ ...rb.target("a"), values: { Name: "api" } }))
     }
-    if (wait.submits) yield* forked(rb.engine.runBlock({ ...rb.target("a"), submit: SUBMIT }))
+    if (wait.submits) yield* forked(rb.engine.runBlock(rb.target("a")))
     const request: Effect.Effect<RunResult | undefined, unknown, Caller> =
       approval !== undefined
         ? rb.engine.resolveApproval({
@@ -1845,10 +1844,7 @@ const pressed = (rb: Rb, renders: ReturnType<typeof heldRenders>, wait: Wait) =>
             approval: approval.approval,
             approve: true,
           })
-        : rb.engine.runBlock({
-            ...rb.target("deploy"),
-            ...(wait.submits ? { follows: [{ form: blockId("a"), submit: SUBMIT }] } : {}),
-          })
+        : rb.engine.runBlock(rb.target("deploy"))
     const running = yield* forked(request)
     const rendered = wait.render ? Effect.andThen(renders.release("api"), settle) : Effect.void
     return { running, rendered, checked, loaded: wait.render ? "api" : "web" }
@@ -1963,13 +1959,12 @@ describe("a run that waits, while a form nobody submitted is typed in", () => {
             (now) => Option.exists(now, ({ total }) => total > 0),
           )
           const next = Option.getOrThrow(drawn)
-          yield* forked(rb.engine.runBlock({ ...rb.target("a"), submit: SUBMIT }))
+          yield* forked(rb.engine.runBlock(rb.target("a")))
           const accepting = yield* forked(
             rb.engine.acceptNextFiles({
               ...rb.target("write"),
               nextFilesVersion: next.version,
               files: ["Account.txt"],
-              follows: [{ form: blockId("a"), submit: SUBMIT }],
             }),
           )
           expect(accepting.pollUnsafe()).toBeUndefined()

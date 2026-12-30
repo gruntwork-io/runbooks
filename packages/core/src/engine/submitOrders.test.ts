@@ -15,12 +15,10 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
-import { Caller, LIMITS, type RunResult, SubmitName } from "./protocol.ts"
+import { Caller, LIMITS, type RunResult } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
-const nameOf = (n: number) =>
-  SubmitName.make(`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`)
 
 const seededBy = (seed: number) => {
   let state = seed
@@ -317,10 +315,6 @@ const ordered = (seed: number, submitters: "person" | "both") => {
             last.set(each.form, each)
         return Array.from(last.values())
       }
-      const follows = (these: ReadonlyArray<Pressed>) =>
-        these.length === 0
-          ? {}
-          : { follows: these.map((each) => ({ form: blockId(each.form), submit: nameOf(each.n) })) }
       const submit = (block: FormId) =>
         Effect.gen(function* () {
           done.push(`submit ${block}`)
@@ -334,9 +328,7 @@ const ordered = (seed: number, submitters: "person" | "both") => {
             shown,
             excused: false,
             withdrawn: false,
-            fiber: yield* Effect.forkChild(
-              engine.runBlock({ ...at(block), submit: nameOf(n), ...follows(behind) }),
-            ),
+            fiber: yield* Effect.forkChild(engine.runBlock(at(block))),
           }
           open.push(pressed)
           all.push(pressed)
@@ -391,9 +383,7 @@ const ordered = (seed: number, submitters: "person" | "both") => {
         mid: shown.full !== undefined,
       }
       const upTo = ran.length
-      const late = random() < 0.4
-      const lastOf = new Map(all.map((each) => [each.form, each]))
-      const following = late ? Array.from(lastOf.values()) : openNow(undefined)
+      const following = openNow(undefined)
       const unsubmitted = FORMS.filter(
         (block) =>
           !submitted[block] &&
@@ -405,8 +395,8 @@ const ordered = (seed: number, submitters: "person" | "both") => {
       done.push(approving ? "approve" : "run")
       const pressedRun = yield* Effect.forkChild(
         approval === undefined
-          ? engine.runBlock({ ...at("gen"), ...follows(following) })
-          : engine.resolveApproval({ session, approval, approve: true, ...follows(following) }),
+          ? engine.runBlock(at("gen"))
+          : engine.resolveApproval({ session, approval, approve: true }),
       )
       yield* settle
       const waited = pressedRun.pollUnsafe() === undefined
