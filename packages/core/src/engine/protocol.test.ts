@@ -276,6 +276,7 @@ const Handlers = EngineProtocol.toLayer({
   InstallCli: unused,
   PickPath: unused,
   GetCustomCa: unused,
+  GetCliState: unused,
   GetLaunchNotice: unused,
 })
 

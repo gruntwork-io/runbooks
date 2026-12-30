@@ -19,9 +19,15 @@ const find = (selector: string) => globalThis.document.querySelector<HTMLElement
 const takes = (element: Element | null | undefined, ringed: boolean): boolean =>
   element instanceof HTMLElement && isDrawn(element) && lendFocus(element, ringed)
 
-/** The icon in the panel's place, else the chapter bar's Contents, the count, or the Menu. */
+/** The icon in the panel's place, else the Contents of Files or the chapter bar, the count, or the Menu. */
 function focusWayBack(ringed: boolean): void {
-  const ways = [find(ICON), buttonAt("bar"), buttonAt("header"), find(".header-menu")]
+  const ways = [
+    find(ICON),
+    buttonAt("files"),
+    buttonAt("bar"),
+    buttonAt("header"),
+    find(".header-menu"),
+  ]
   ways.find((each) => takes(each, ringed))
 }
 

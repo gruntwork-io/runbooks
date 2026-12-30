@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Effect, Exit, Schema, Scope } from "effect"
+import { Deferred, Effect, Exit, Schema, Scope } from "effect"
 import { AGENT_ACTIONS, AgentAction } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
@@ -48,9 +48,12 @@ afterEach(async () => {
   scope = undefined
 })
 
-async function shown(answer: (payload: unknown) => unknown = saved) {
+async function shown(
+  answer: (payload: unknown) => unknown = saved,
+  others: (tag: string) => unknown = () => undefined,
+) {
   const main = fakeMain(
-    (tag, payload) => (tag === "ChangeSettings" ? answer(payload) : undefined),
+    (tag, payload) => (tag === "ChangeSettings" ? answer(payload) : others(tag)),
     new Set(["WatchSettings", "WatchAgentListener"]),
   )
   const opened = Effect.runSync(Scope.make())
@@ -179,28 +182,281 @@ describe("the AI Agent Access dialog", () => {
     expect(dialog().querySelectorAll(".block-frame")).toHaveLength(0)
   })
 
-  it("says between the heading and the command that the command has to be installed, naming the palette's own entry", async () => {
-    const { main, control } = await shown()
-    await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
-    act(() => control.open())
-    await streamed(
-      main,
-      "WatchAgentListener",
-      quiet({ _tag: "Listening", url: URL, headersFile: HEADERS_FILE }),
-    )
-    const installs = systemCommands({} as Parameters<typeof systemCommands>[0]).find(
-      (command) => command._tag === "Action" && command.id === "installCli",
-    ) as Action
+  describe("on the runbooks command", () => {
+    const COMMAND = "claude mcp add runbooks -- runbooks mcp --app"
+    const INSTALL = "Install 'runbooks' Command in PATH"
+    const NEEDED =
+      "This needs the runbooks command, which is missing or from an earlier version of Runbooks."
 
-    const needs = within(dialog()).getByText("Connect Claude Code").nextElementSibling
-    expect(needs?.textContent).toBe(
-      `This needs the runbooks command. If you haven't installed it yet, or did so with an earlier version of Runbooks, first choose ${installs.label} in the command palette.`,
+    async function asked(state: () => unknown, install: () => unknown = () => null) {
+      const { main, control } = await shown(saved, (tag) => {
+        if (tag === "GetCliState") return state()
+        return tag === "InstallCli" ? install() : undefined
+      })
+      await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
+      act(() => control.open())
+      await streamed(
+        main,
+        "WatchAgentListener",
+        quiet({ _tag: "Listening", url: URL, headersFile: HEADERS_FILE }),
+      )
+      return { main, control }
+    }
+    const sent = (main: FakeMain, tag: string) => main.asked.filter((each) => each.tag === tag)
+    const under = () => within(dialog()).getByText("Connect Claude Code").nextElementSibling
+    const button = () => within(dialog()).queryByRole("button", { name: INSTALL })
+    const copyCommand = () =>
+      within(dialog()).getByRole("button", { name: "Copy Claude Code command" })
+    const focusWindow = () =>
+      act(async () => {
+        fireEvent.focus(window)
+        await Bun.sleep(10)
+      })
+    const press = async () => {
+      await userEvent.setup().click(button() as HTMLElement)
+      await act(() => Bun.sleep(100))
+    }
+    const palettes = () =>
+      (
+        systemCommands({} as Parameters<typeof systemCommands>[0]).find(
+          (command) => command._tag === "Action" && command.id === "installCli",
+        ) as Action
+      ).label
+
+    const expectTodaysSentence = () => {
+      expect(under()?.textContent).toBe(
+        `This needs the runbooks command. If you haven't installed it yet, or did so with an earlier version of Runbooks, first choose ${palettes()} in the command palette.`,
+      )
+      expect(under()?.querySelector("code")?.textContent).toBe("runbooks")
+      expect(under()?.querySelector("strong")?.textContent).toBe(palettes())
+      expect(under()?.nextElementSibling?.querySelector("code")?.textContent).toBe(COMMAND)
+      expect(button()).toBeNull()
+    }
+    const expectCommandAlone = () => {
+      expect(under()?.querySelector("code")?.textContent).toBe(COMMAND)
+      expect(dialog().textContent).not.toContain("This needs the")
+      expect(button()).toBeNull()
+    }
+
+    it("says nothing of an installed command", async () => {
+      const { main } = await asked(() => "installed")
+      expect(sent(main, "GetCliState")).toHaveLength(1)
+      expectCommandAlone()
+    })
+
+    it("says a missing or old command is needed, with the button that installs it", async () => {
+      await asked(() => "notInstalled")
+      expect(under()?.textContent).toBe(NEEDED)
+      expect(under()?.querySelector("code")?.textContent).toBe("runbooks")
+      expect(under()?.nextElementSibling).toBe(button())
+      expect(button()?.textContent).toBe(palettes())
+    })
+
+    it("says where to install the command when the app can't tell whether it is there", async () => {
+      await asked(() => "unknown")
+      expectTodaysSentence()
+    })
+
+    it("says where to install the command when asking fails", async () => {
+      await asked(() =>
+        fails({
+          _tag: "Forbidden",
+          command: "GetCliState",
+          origin: "person",
+          reason: "personOnly",
+        }),
+      )
+      expectTodaysSentence()
+    })
+
+    it("says nothing of the command before the first answer", async () => {
+      await asked(() => undefined)
+      expectCommandAlone()
+    })
+
+    it("installs once for two presses, then asks again and moves the focus from the gone button to the command's copy button", async () => {
+      let state = "notInstalled"
+      let finish: () => void = () => {}
+      const { main } = await asked(
+        () => state,
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(null)
+          }),
+      )
+      await press()
+      await press()
+      expect(sent(main, "InstallCli")).toHaveLength(1)
+      expect(button()?.getAttribute("aria-disabled")).toBe("true")
+      expect(button()?.querySelector(".animate-spin")).not.toBeNull()
+      expect(document.activeElement).toBe(button())
+
+      state = "installed"
+      await act(async () => {
+        finish()
+        await Bun.sleep(10)
+      })
+      await waitFor(() => expectCommandAlone())
+      expect(sent(main, "GetCliState")).toHaveLength(2)
+      expect(document.activeElement).toBe(copyCommand())
+    })
+
+    it("asks again after a cancelled install, leaving the button and the focus on it", async () => {
+      const { main } = await asked(() => "notInstalled")
+      await press()
+      expect(sent(main, "GetCliState")).toHaveLength(2)
+      expect(button()?.getAttribute("aria-disabled")).toBeNull()
+      expect(button()?.querySelector(".animate-spin")).toBeNull()
+      expect(document.activeElement).toBe(button())
+    })
+
+    it("says under the button why an install failed", async () => {
+      await asked(
+        () => "notInstalled",
+        () =>
+          fails({ _tag: "CliInstallError", message: "A different 'runbooks' command is there" }),
+      )
+      await press()
+      const reason = within(dialog()).getByRole("alert")
+      expect(reason.textContent).toBe("A different 'runbooks' command is there")
+      expect(button()?.nextElementSibling).toBe(reason)
+    })
+
+    const REASON = "A different 'runbooks' command is there"
+    const failure = () => fails({ _tag: "CliInstallError", message: REASON })
+    const heldInstall = () => {
+      const held = Deferred.makeUnsafe<unknown>()
+      return {
+        install: () => Effect.runPromise(Deferred.await(held)),
+        end: (answer: unknown) =>
+          act(async () => {
+            Effect.runSync(Deferred.succeed(held, answer))
+            await Bun.sleep(10)
+          }),
+      }
+    }
+    const closed = (control: ReturnType<typeof agentAccessOf>) => {
+      act(() => control.close())
+      expect(screen.queryByRole("dialog")).toBeNull()
+    }
+    const opened = (control: ReturnType<typeof agentAccessOf>) =>
+      act(async () => {
+        control.open()
+        await Bun.sleep(10)
+      })
+    const alert = () => within(dialog()).queryByRole("alert")
+
+    it("keeps an install under way through a closing and an opening, and asks again as it ends", async () => {
+      let state = "notInstalled"
+      const held = heldInstall()
+      const { main, control } = await asked(() => state, held.install)
+      await press()
+      closed(control)
+      await opened(control)
+      expect(sent(main, "GetCliState")).toHaveLength(2)
+      await focusWindow()
+      expect(button()?.getAttribute("aria-disabled")).toBe("true")
+      expect(button()?.querySelector(".animate-spin")).not.toBeNull()
+      await press()
+      act(() => control.install())
+      expect(sent(main, "InstallCli")).toHaveLength(1)
+
+      state = "installed"
+      await held.end(null)
+      await waitFor(() => expectCommandAlone())
+      expect(sent(main, "GetCliState")).toHaveLength(4)
+    })
+
+    it("says why an install failed while the dialog was closed, at the next opening", async () => {
+      const held = heldInstall()
+      const { main, control } = await asked(() => "notInstalled", held.install)
+      await press()
+      closed(control)
+      await held.end(failure())
+      expect(sent(main, "GetCliState")).toHaveLength(1)
+      await opened(control)
+      expect(alert()?.textContent).toBe(REASON)
+      expect(button()?.nextElementSibling).toBe(alert())
+      expect(button()?.getAttribute("aria-disabled")).toBeNull()
+    })
+
+    it("takes away an install's reason as a new install starts", async () => {
+      const held = heldInstall()
+      let installs = 0
+      await asked(
+        () => "notInstalled",
+        () => (++installs > 1 ? held.install() : failure()),
+      )
+      await press()
+      expect(alert()?.textContent).toBe(REASON)
+      await press()
+      expect(button()?.querySelector(".animate-spin")).not.toBeNull()
+      expect(alert()).toBeNull()
+    })
+
+    it.each(["installed", "unknown"])(
+      "forgets an install's reason once the command's state is %s",
+      async (answer) => {
+        let state = "notInstalled"
+        const { control } = await asked(() => state, failure)
+        await press()
+        expect(alert()?.textContent).toBe(REASON)
+        closed(control)
+        state = answer
+        await opened(control)
+        closed(control)
+        state = "notInstalled"
+        await opened(control)
+        expect(button()).not.toBeNull()
+        expect(alert()).toBeNull()
+      },
     )
-    expect(needs?.querySelector("code")?.textContent).toBe("runbooks")
-    expect(needs?.querySelector("strong")?.textContent).toBe(installs.label)
-    expect(needs?.nextElementSibling?.querySelector("code")?.textContent).toBe(
-      "claude mcp add runbooks -- runbooks mcp --app",
-    )
+
+    it("asks again when the window gets the focus, leaving the focus where it is", async () => {
+      let state = "notInstalled"
+      await asked(() => state)
+      act(() => enabled().focus())
+      state = "installed"
+      await focusWindow()
+      expectCommandAlone()
+      expect(document.activeElement).toBe(enabled())
+    })
+
+    it("drops an answer that comes after a newer one", async () => {
+      let answerFirst: () => void = () => {}
+      let asks = 0
+      const { main } = await asked(() =>
+        ++asks > 1
+          ? "installed"
+          : new Promise((resolve) => {
+              answerFirst = () => resolve("notInstalled")
+            }),
+      )
+      await focusWindow()
+      await act(async () => {
+        answerFirst()
+        await Bun.sleep(10)
+      })
+      expectCommandAlone()
+      expect(main.interrupted).toEqual(["GetCliState"])
+    })
+
+    it("asks nothing while access is off or the dialog is closed", async () => {
+      const { main, control } = await shown()
+      await streamed(main, "WatchSettings", settingsView({}))
+      await streamed(
+        main,
+        "WatchAgentListener",
+        quiet({ _tag: "Listening", url: URL, headersFile: HEADERS_FILE }),
+      )
+      act(() => control.open())
+      await focusWindow()
+      expect(sent(main, "GetCliState")).toEqual([])
+      act(() => control.close())
+      await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
+      await focusWindow()
+      expect(sent(main, "GetCliState")).toEqual([])
+    })
   })
 
   describe("its copy icons", () => {

@@ -2072,7 +2072,8 @@
   .files-copy {
     @apply inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
   }
-  .files-panel-header > .files-back {
+  .files-panel-header > .files-back,
+  .files-panel-header > .files-contents {
     @apply w-auto gap-1.5 px-2 text-sm whitespace-nowrap text-foreground;
   }
   .files-note {
@@ -2531,7 +2532,7 @@
       @apply flex-col;
     }
     .files-panel-header {
-      @apply justify-start gap-3;
+      @apply flex-wrap justify-start gap-x-3 gap-y-1;
     }
     .files-split[data-narrow="files"] > .runbook-column {
       @apply flex-none;

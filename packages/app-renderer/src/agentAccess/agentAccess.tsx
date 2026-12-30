@@ -1,4 +1,5 @@
-import { Bot, X } from "lucide-react"
+import { Effect } from "effect"
+import { Bot, Loader2, X } from "lucide-react"
 import {
   type ReactNode,
   type Ref,
@@ -6,13 +7,22 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react"
 import { createPortal } from "react-dom"
-import { type AgentAction, type AgentListenerView, shellQuote } from "@runbooks/core/protocol"
+import {
+  type AgentAction,
+  type AgentListenerView,
+  type CliState,
+  shellQuote,
+} from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
+import { StepButton } from "@runbooks/ui/step-button"
+import { catchUnlessInterrupted } from "../defect.ts"
+import { ignoreHeldKey } from "../heldKey.ts"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { CopyButton } from "../files/copy.tsx"
 import type { CommandSource } from "../palette/commands.ts"
@@ -240,13 +250,21 @@ function AgentAccessDialog({ view, control }: Shown) {
         {view.said === undefined ? null : (
           <p className="wrap-anywhere text-destructive">{view.said}</p>
         )}
-        {view.settings?.agentAccess === true ? <Reached listener={view.listener} /> : null}
+        {view.settings?.agentAccess === true ? (
+          <Reached listener={view.listener} control={control} />
+        ) : null}
       </div>
     </AppModal>
   )
 }
 
-function Reached({ listener }: { readonly listener: AgentListenerView | undefined }) {
+function Reached({
+  listener,
+  control,
+}: {
+  readonly listener: AgentListenerView | undefined
+  readonly control: AgentAccessControl
+}) {
   if (listener === undefined) return null
   switch (listener._tag) {
     case "NotListening":
@@ -258,7 +276,7 @@ function Reached({ listener }: { readonly listener: AgentListenerView | undefine
         </p>
       )
     case "Listening":
-      return <Connect url={listener.url} headersFile={listener.headersFile} />
+      return <Connect url={listener.url} headersFile={listener.headersFile} control={control} />
     default: {
       const unhandled: never = listener
       throw new Error(`The window has no view for ${JSON.stringify(unhandled)}.`)
@@ -270,20 +288,120 @@ function CopyBox({
   text,
   label,
   children,
+  ref,
 }: {
   readonly text: string
   readonly label: string
   readonly children: ReactNode
+  readonly ref?: Ref<HTMLDivElement>
 }) {
   return (
-    <div className="copy-box">
+    <div ref={ref} className="copy-box">
       {children}
       <CopyButton text={text} label={label} />
     </div>
   )
 }
 
-function Connect({ url, headersFile }: { readonly url: string; readonly headersFile: string }) {
+function useCliNeed(
+  control: AgentAccessControl,
+  button: RefObject<HTMLButtonElement | null>,
+  next: RefObject<HTMLDivElement | null>,
+) {
+  const [state, setState] = useState<CliState | undefined>(undefined)
+  const [round, setRound] = useState(0)
+  const cli = useSyncExternalStore(control.view.subscribe, () => control.view.get().cli)
+  useEffect(() => {
+    const fiber = Effect.runFork(
+      control.engine.GetCliState().pipe(
+        catchUnlessInterrupted(() => Effect.succeed<CliState>("unknown")),
+        Effect.flatMap((answer) =>
+          Effect.sync(() => {
+            if (answer !== "notInstalled") {
+              control.forgetInstallReason()
+              if (document.activeElement === button.current)
+                next.current?.querySelector("button")?.focus()
+            }
+            setState(answer)
+          }),
+        ),
+      ),
+    )
+    return () => fiber.interruptUnsafe()
+  }, [control, round, cli.ended, button, next])
+  useEffect(() => {
+    const again = () => setRound((last) => last + 1)
+    window.addEventListener("focus", again)
+    return () => window.removeEventListener("focus", again)
+  }, [])
+  const install = () => {
+    ignoreHeldKey()
+    control.install()
+  }
+  return { state, cli, install }
+}
+
+function CliNeed({
+  state,
+  cli: { installing, said },
+  install,
+  button,
+}: ReturnType<typeof useCliNeed> & { readonly button: Ref<HTMLButtonElement> }) {
+  switch (state) {
+    case undefined:
+    case "installed":
+      return null
+    case "notInstalled":
+      return (
+        <>
+          <p className="text-muted-foreground">
+            This needs the <code>runbooks</code> command, which is missing or from an earlier
+            version of Runbooks.
+          </p>
+          <StepButton
+            ref={button}
+            variant="outline"
+            size="sm"
+            unavailable={installing}
+            onPress={install}
+          >
+            {installing ? <Loader2 aria-hidden className="animate-spin" /> : null}
+            {INSTALL_CLI_LABEL}
+          </StepButton>
+          {said === undefined ? null : (
+            <p role="alert" className="wrap-anywhere text-destructive">
+              {said}
+            </p>
+          )}
+        </>
+      )
+    case "unknown":
+      return (
+        <p className="text-muted-foreground">
+          This needs the <code>runbooks</code> command. If you haven't installed it yet, or did so
+          with an earlier version of Runbooks, first choose <strong>{INSTALL_CLI_LABEL}</strong> in
+          the command palette.
+        </p>
+      )
+    default: {
+      const unhandled: never = state
+      throw new Error(`The window has no words for ${String(unhandled)}.`)
+    }
+  }
+}
+
+function Connect({
+  url,
+  headersFile,
+  control,
+}: {
+  readonly url: string
+  readonly headersFile: string
+  readonly control: AgentAccessControl
+}) {
+  const install = useRef<HTMLButtonElement>(null)
+  const command = useRef<HTMLDivElement>(null)
+  const need = useCliNeed(control, install, command)
   const helper = `cat ${shellQuote(headersFile)}`
   const mcpJson = JSON.stringify(
     { mcpServers: { runbooks: { type: "http", url, headersHelper: helper } } },
@@ -297,12 +415,8 @@ function Connect({ url, headersFile }: { readonly url: string; readonly headersF
       </p>
       <div className="space-y-1">
         <p className="font-medium">Connect Claude Code</p>
-        <p className="text-muted-foreground">
-          This needs the <code>runbooks</code> command. If you haven't installed it yet, or did so
-          with an earlier version of Runbooks, first choose <strong>{INSTALL_CLI_LABEL}</strong> in
-          the command palette.
-        </p>
-        <CopyBox text={STDIO_COMMAND} label="Copy Claude Code command">
+        <CliNeed {...need} button={install} />
+        <CopyBox ref={command} text={STDIO_COMMAND} label="Copy Claude Code command">
           <code className="block min-w-0 rounded bg-muted p-2 pr-9 text-xs break-all whitespace-pre-wrap select-text">
             {STDIO_COMMAND}
           </code>
