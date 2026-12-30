@@ -41,6 +41,7 @@ import { withCanRun } from "./test-utils/canRun.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { buttonsFor, ViewsContext } = await import("./frame.tsx")
+const { NO_STOP } = await import("./runTiming.ts")
 const { buttonVariants } = await import("@runbooks/ui/button")
 const { useShownFrames } = await import("./markdown.tsx")
 const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
@@ -65,6 +66,8 @@ const announced = async (): Promise<ReadonlyArray<ReadonlyArray<string | null>>>
   return regions.map((region) => Array.from(region.querySelectorAll("p"), (p) => p.textContent))
 }
 afterEach(cleanup)
+
+const rested = () => inReact(() => Effect.runPromise(Effect.sleep(REST_MILLIS)))
 
 type TreeNode = DocumentView["tree"]
 
@@ -1670,12 +1673,12 @@ describe("a block's frame, as the engine has the block", () => {
   }
   const values = (block: string) => ({ _tag: "WaitingFor", block, capability: "values" })
 
-  it("names the sign-in that a full form waits for, once, with its Cancel", () => {
+  it("names the sign-in that a full form waits for, once, with its Stop", () => {
     const full = formOf("config", [
       waitingField("account", "aws", "account_id"),
       waitingField("region", "aws", "region"),
     ])
-    const named = ["Waiting for:", "aws to run successfully Cancel aws"]
+    const named = ["Waiting for:", "aws to run successfully Stop aws"]
     expect(waitedIn([values("config")], full)).toEqual(named)
     expect(
       waitedIn([values("config"), { _tag: "WaitingFor", block: "aws", capability: "env" }], full),
@@ -1706,7 +1709,7 @@ describe("a block's frame, as the engine has the block", () => {
       "Region in size",
       "Fill them in to run this block.",
       "Waiting for:",
-      "aws to run successfully Cancel aws",
+      "aws to run successfully Stop aws",
     ])
   })
 
@@ -1866,7 +1869,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain(`${link} to reach the nowhere tenant`)
   })
 
-  it("offers Cancel for each block it waits for that the engine offers a cancel, cancels that block, and says the answer", async () => {
+  it("offers Stop for each block that one waits for and the engine offers a cancel, cancels that block, and says the answer", async () => {
     const user = userEvent.setup()
     const asked: string[] = []
     const views = followingViews(
@@ -1877,12 +1880,30 @@ describe("a block's frame, as the engine has the block", () => {
           { _tag: "Exclusive", block: "alone", runsAlone: "running" },
           { _tag: "WaitingFor", block: "build", capability: "run" },
           { _tag: "WaitingFor", block: "config", capability: "values" },
+          { _tag: "WaitingFor", block: "asking", capability: "run" },
+          { _tag: "WaitingFor", block: "approving", capability: "run" },
         ],
       }),
       view("producer", { _tag: "Running" }, { actions: ["cancel", "reset"] }),
       view("alone", { _tag: "Running" }, { actions: ["cancel", "reset"] }),
       view("build", { _tag: "Idle" }, { actions: ["run"] }),
       view("config", { _tag: "Idle" }, { class: "form", actions: ["run", "setValues"] }),
+      view(
+        "asking",
+        { _tag: "Idle" },
+        {
+          actions: ["run", "cancel"],
+          question: { ...FOLDER_QUESTION, subject: "/work/s/infra", origin: "person" },
+        },
+      ),
+      view(
+        "approving",
+        { _tag: "Idle" },
+        {
+          actions: ["run", "cancel"],
+          approval: { block: "approving", approval: "a-1", action: "run" },
+        },
+      ),
     )
     const blocks = [
       placed({ id: "consumer" }),
@@ -1890,6 +1911,8 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "alone" }),
       placed({ id: "build" }),
       placed({ id: "config", class: "form" }),
+      placed({ id: "asking" }),
+      placed({ id: "approving" }),
     ]
     render(
       <FollowingContext
@@ -1923,11 +1946,13 @@ describe("a block's frame, as the engine has the block", () => {
     )
     expect(waiting).toEqual([
       ["config", undefined],
-      ["producer", "Cancel producer"],
-      ["alone", "Cancel alone"],
+      ["producer", "Stop producer"],
+      ["alone", "Stop alone"],
       ["build", undefined],
+      ["asking", undefined],
+      ["approving", undefined],
     ])
-    await user.click(screen.getByRole("button", { name: "Cancel producer" }))
+    await user.click(screen.getByRole("button", { name: "Stop producer" }))
     expect(asked).toEqual(["CancelBlock producer"])
     expect(partIn(consumer, "block-said")?.textContent).toBe(
       "It wasn't running, so nothing was stopped.",
@@ -1996,26 +2021,20 @@ describe("a block's frame, as the engine has the block", () => {
     expect(screen.queryByTestId("block-said")?.textContent).toBe(refusal)
   })
 
-  it("offers no Cancel for a block it waits for in instruction mode, where it runs nothing", () => {
-    const shown = page(
-      inInstructionMode(
-        followingViews(
-          view(
-            "config",
-            {
-              _tag: "Blocked",
-              by: [{ _tag: "WaitingFor", block: "producer", capability: "run" }],
-            },
-            { class: "form" },
-          ),
-          view("producer", { _tag: "Running" }, { actions: ["cancel", "reset"] }),
-        ),
+  it("offers no Stop for a block it waits for in instruction mode, where it runs nothing", () => {
+    const waiting = followingViews(
+      view(
+        "config",
+        { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "producer", capability: "run" }] },
+        { class: "form" },
       ),
-      placed({ id: "config", class: "form" }),
-      placed({ id: "producer" }),
+      view("producer", { _tag: "Running" }, { actions: ["cancel", "reset"] }),
     )
+    const blocks = [placed({ id: "config", class: "form" }), placed({ id: "producer" })]
+    expect(page(waiting, ...blocks)).toContain("Stop producer")
+    const shown = page(inInstructionMode(waiting), ...blocks)
     expect(shown).toContain('<a href="#runbook-block-producer">producer</a> to run successfully')
-    expect(shown).not.toContain("Cancel producer")
+    expect(shown).not.toContain("Stop producer")
   })
 
   it("says a run failed for an expired login in the engine's words, and links to the block to sign in again at", () => {
@@ -2249,6 +2268,7 @@ describe("a block's frame, as the engine has the block", () => {
     inReact(() => live.set({ blocks: new Map([["setup", view("setup", { _tag: "Running" })]]) }))
     expect(shown()).toEqual({ folded: "false", button: undefined, described: true })
     inReact(() => live.set({ blocks: new Map([["setup", done]]) }))
+    await rested()
     expect(shown()).toEqual(folded)
   })
 
@@ -2633,7 +2653,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(states).toEqual(["Read", "None", "absent"])
   })
 
-  it("gives a display block's and a task's view the frame's blockers, each block a link to its frame, or its text when the page draws none, and Cancel for one the engine offers a cancel", () => {
+  it("gives a display block's and a task's view the frame's blockers, each block a link to its frame, or its text when the page draws none, and Stop for one the engine offers a cancel", () => {
     const { by } = waitingOn([
       { _tag: "EmptyInput", block: "config", input: "id" },
       { _tag: "WaitingFor", block: "build", capability: "run" },
@@ -2674,7 +2694,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(times("Waiting for:")).toBe(2)
     expect(times('<code>ID</code> in <a href="#runbook-block-config">config</a>')).toBe(2)
     expect(times('<a href="#runbook-block-build">build</a> to run successfully')).toBe(2)
-    expect(times(">Cancel build</button>")).toBe(2)
+    expect(times(">Stop build</button>")).toBe(2)
     expect(times("<code>gone</code> to run successfully")).toBe(2)
   })
 
@@ -2849,7 +2869,7 @@ const OUTLINE = { variant: "outline", size: "sm" } as const
 const STOP = {
   ...OUTLINE,
   className:
-    "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent",
+    "text-destructive hover:text-destructive hover:bg-destructive-muted transition-opacity motion-reduce:transition-none",
 }
 
 const RESETTABLE = { run: "Run", running: "Running", reset: "Reset" }
@@ -2874,7 +2894,7 @@ const rowOf = (markup: string) => {
 describe("a task's default view", () => {
   beforeEach(() => void installClipboard())
 
-  it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act", () => {
+  it("draws Run and a red Stop with a square for a task that runs a script, Stop only while it runs", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       rowOf(
         page(
@@ -2882,14 +2902,8 @@ describe("a task's default view", () => {
           placed({ id: "setup", effects: ["process"] }),
         ),
       ).map(({ label, off, icon }) => [label, off, icon])
-    expect(shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, [])).toEqual([
-      ["Run", true, ""],
-      ["Stop", true, "square"],
-    ])
-    expect(shown({ _tag: "Idle" }, ["run"])).toEqual([
-      ["Run", false, ""],
-      ["Stop", true, "square"],
-    ])
+    expect(shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, [])).toEqual([["Run", true, ""]])
+    expect(shown({ _tag: "Idle" }, ["run"])).toEqual([["Run", false, ""]])
     expect(shown({ _tag: "Running" }, ["cancel", "reset"])).toEqual([
       ["Run", true, ""],
       ["Stop", false, "square"],
@@ -2924,23 +2938,22 @@ describe("a task's default view", () => {
     const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 1" } }
     for (const ended of [passed, warned, failed]) {
       const row = shown(ended, ["run", "reset"])
-      expect(labelsOf(row)).toEqual(["Run", "Stop", "Reset"])
-      expect(row[2]?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
-      expect(row[2]?.off).toBe(false)
+      expect(labelsOf(row)).toEqual(["Run", "Reset"])
+      expect(row[1]?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
+      expect(row[1]?.off).toBe(false)
     }
     expect(labelsOf(shown(passed, ["reset"], { ...RESETTABLE, reset: "Start over" }))).toEqual([
       "Run",
-      "Stop",
       "Start over",
     ])
     expect(labelsOf(shown({ _tag: "Running" }, ["cancel", "reset"]))).toEqual(["Run", "Stop"])
-    expect(labelsOf(shown({ _tag: "Idle" }, ["run"]))).toEqual(["Run", "Stop"])
-    expect(labelsOf(shown(passed, ["run"]))).toEqual(["Run", "Stop"])
+    expect(labelsOf(shown({ _tag: "Idle" }, ["run"]))).toEqual(["Run"])
+    expect(labelsOf(shown(passed, ["run"]))).toEqual(["Run"])
     const plain = { run: "Run", running: "Running" }
     for (const ended of [passed, warned, failed])
       for (const labels of [plain, null])
         for (const actions of [["run", "reset"], ["reset"]])
-          expect(labelsOf(shown(ended, actions, labels))).toEqual(["Run", "Stop"])
+          expect(labelsOf(shown(ended, actions, labels))).toEqual(["Run"])
 
     const asked: string[] = []
     render(
@@ -2995,7 +3008,7 @@ describe("a task's default view", () => {
     expect(labelsOf(shown({ _tag: "Idle" }, ["run", "setValues"]))).toEqual(["Clone"])
     expect(labelsOf(shown({ _tag: "Running" }, ["cancel", "reset", "setValues"]))).toEqual([
       "Clone",
-      "Cancel",
+      "Stop",
     ])
     expect(labelsOf(shown(failed, ["run", "reset", "setValues"]))).toEqual(["Clone"])
     const plain = { run: "Clone", running: "Cloning" }
@@ -3045,7 +3058,7 @@ describe("a task's default view", () => {
     ])
   })
 
-  it("draws a filled run button for a task with a form of its own, and Cancel only while it runs", () => {
+  it("draws a filled run button for a task with a form of its own, and Stop only while it runs", () => {
     const clone = placed({ id: "clone", effects: ["process", "network"] })
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       rowOf(
@@ -3067,7 +3080,7 @@ describe("a task's default view", () => {
       shown({ _tag: "Running" }, ["cancel", "setValues"]).map(({ label, off }) => [label, off]),
     ).toEqual([
       ["Clone", true],
-      ["Cancel", false],
+      ["Stop", false],
     ])
   })
 
@@ -3628,19 +3641,23 @@ describe("a task's default view", () => {
   })
 
   it("asks the engine for each action as the view asks for it", () => {
-    expect(
+    const asked = (timing: Parameters<typeof buttonsFor>[3]) =>
       buttonsFor(
         {
           actions: ["run", "cancel", "reset", "setValues", "confirmValues", "credential"],
           status: { _tag: "Done", outcome: "success" },
           canRun: { _tag: "Ready" },
         },
-        { _tag: "script", runsProcess: true },
+        { _tag: "script" },
         { run: "Run", reset: "Reset" },
-      ).map(({ label, request, off }) => ({ label, request, off })),
-    ).toEqual([
+        timing,
+      ).map(({ label, request, off }) => ({ label, request, off }))
+    expect(asked({ stop: "shown", resets: false, fades: false })).toEqual([
       { label: "Run", request: { _tag: "RunBlock" }, off: false },
       { label: "Stop", request: { _tag: "CancelBlock" }, off: false },
+    ])
+    expect(asked(NO_STOP)).toEqual([
+      { label: "Run", request: { _tag: "RunBlock" }, off: false },
       { label: "Reset", request: { _tag: "ResetBlock" }, off: false },
     ])
   })
@@ -4305,7 +4322,7 @@ describe("a task's default view", () => {
     expect(form(undefined, PASS, { findings: FOUND })).toBe(true)
   })
 
-  it("keeps the form folded and the run button away through a run started from there, its view given the findings it folded for, and gives the form and the run back when a run ends with a warning or fails, or the block starts over", () => {
+  it("keeps the form folded and the run button away through a run started from there, its view given the findings it folded for, and gives the form and the run back when a run ends with a warning or fails, or the block starts over", async () => {
     const FOUND = { path: "/work/s1/infra" }
     const live = makeLiveStore()
     const show = (status: Record<string, unknown>, more: Record<string, unknown> = {}) =>
@@ -4347,7 +4364,7 @@ describe("a task's default view", () => {
     const drawn = () => ({
       form: globalThis.document.querySelector('[data-testid="field-region"]') !== null,
       run: screen.queryByRole("button", { name: "Clone" }) !== null,
-      cancel: screen.queryByRole("button", { name: "Cancel" }) !== null,
+      cancel: screen.queryByRole("button", { name: "Stop" }) !== null,
       given: given.at(-1),
     })
     expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: FOUND })
@@ -4355,19 +4372,23 @@ describe("a task's default view", () => {
     expect(drawn()).toEqual({ form: false, run: false, cancel: true, given: FOUND })
     const AGAIN = { path: "/work/s1/infra-2" }
     show({ _tag: "Done", outcome: "success" }, { findings: AGAIN })
+    await rested()
     expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: AGAIN })
     const WARNED = { path: "/work/s1/infra-3" }
     show({ _tag: "Running" })
     show({ _tag: "Done", outcome: "warning" }, { findings: WARNED })
+    await rested()
     expect(drawn()).toEqual({ form: true, run: true, cancel: false, given: WARNED })
     show({ _tag: "Done", outcome: "success" }, { findings: AGAIN })
     expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: AGAIN })
     show({ _tag: "Running" })
     show({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })
+    await rested()
     expect(drawn()).toEqual({ form: true, run: true, cancel: false, given: undefined })
     show({ _tag: "Running" })
     expect(drawn()).toEqual({ form: true, run: true, cancel: true, given: undefined })
     show({ _tag: "Done", outcome: "success" }, { findings: AGAIN })
+    await rested()
     expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: AGAIN })
     show({ _tag: "Idle" })
     expect(drawn()).toEqual({ form: true, run: true, cancel: false, given: undefined })

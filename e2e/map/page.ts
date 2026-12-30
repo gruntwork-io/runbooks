@@ -140,13 +140,14 @@ export function keepPageWords() {
     })
 
   const stepLine = (step: HTMLElement) => {
-    const { status } = step.dataset
-    const ended = status === "Done" || status === "Failed"
+    const { look, status } = step.dataset
+    const over = status === "Done" || status === "Failed"
+    const ended = over && look !== "running"
     const said = step.querySelector(".block-status")
     const word = hiddenIn(step, said) ? "" : text(said)
     const fields = step.querySelectorAll<HTMLInputElement>('[data-testid^="field-"] input')
     return [
-      [idOf(step), ended ? word : status].filter(Boolean).join(" "),
+      [idOf(step), ended ? word : over ? "Running" : status].filter(Boolean).join(" "),
       ...[...fields].map((field) => {
         const value = field.type === "password" && field.value !== "" ? "filled" : field.value
         return `${text(field.labels?.[0])} ${value}`

@@ -526,11 +526,19 @@ export const FEATURES = {
       tags: ["Command", "Check", "Finish"],
     },
     "cancel-run": {
-      is: "Stop a running script, clone or pull request, but not in instruction mode; what a script changed stays, and what it started may go on, on Windows above all",
-      ways: ["Stop button", "Cancel button", "Cancel button on a block that waits for it"],
+      is: "Stop a running script, template, clone or pull request with a button that shows only while it runs, but not in instruction mode; what a script changed stays, and what it started may go on, on Windows above all",
+      ways: ["Stop button", "Stop button on a block that waits for it"],
       docs: ["blocks/command/docs.mdx"],
       commands: ["CancelBlock"],
-      tags: ["Command", "Check", "Finish", "Prerequisites", "GitClone", "GitPullRequest"],
+      tags: [
+        "Command",
+        "Check",
+        "Finish",
+        "Prerequisites",
+        "Template",
+        "GitClone",
+        "GitPullRequest",
+      ],
       safety: true,
     },
     "reset-run": {

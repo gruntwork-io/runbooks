@@ -318,7 +318,7 @@ describe("a step's own form while its step runs", () => {
         await press("Run")
         await engine.show(checking(2))
         expect(locked()).toBe(true)
-        await press("Cancel")
+        await press("Stop")
         await engine.answer("CancelBlock", "cancelled")
         await engine.answer("RunBlock", refusedWith({ _tag: "Stopped", action: "cancel" }))
         await engine.show(at(3))
@@ -328,7 +328,7 @@ describe("a step's own form while its step runs", () => {
       "is stopped while it runs",
       async (engine) => {
         await startRunning(engine)
-        await press("Cancel")
+        await press("Stop")
         await engine.answer("CancelBlock", "cancelled")
         await engine.show(failed(3, { _tag: "TaskCancelled" }))
       },
@@ -468,6 +468,17 @@ describe("a step's own form while its step runs", () => {
     },
   )
 
+  it("keeps what is typed while the look of an ended run is held", async () => {
+    const engine = await page()
+    await startRunning(engine)
+    await engine.show(done(3))
+    await type(box(), "2")
+    await engine.show({ ...done(4), fields: [field("region", "eu-west-12"), ...FIELDS.slice(1)] })
+    expect(box().value).toBe("eu-west-12")
+    await wait(400)
+    expect(box().value).toBe("eu-west-12")
+  })
+
   it("turns gray 0.3 s after the press, and not later for the run turning up", async () => {
     const engine = await page()
     fireEvent.click(button("Run"))
@@ -499,6 +510,7 @@ describe("a step's own form while its step runs", () => {
     await startRunning(engine)
     await wait(300)
     await engine.show(at(3))
+    await wait(400)
     fireEvent.click(button("Run"))
     await wait(299)
     expect(gray()).toBe(false)
@@ -624,7 +636,7 @@ describe("a step's own form while its step runs", () => {
     await expectOpenAgain(engine)
   })
 
-  it("keeps Cancel and the log's copying working", async () => {
+  it("keeps Stop and the log's copying working", async () => {
     const copied = installClipboard()
     const engine = await page()
     await startRunning(engine)
@@ -640,9 +652,9 @@ describe("a step's own form while its step runs", () => {
     expect(locked()).toBe(true)
     await press("Copy logs")
     expect(copied).toEqual(["cloning"])
-    expect(button("Cancel").disabled).toBe(false)
-    expect(button("Cancel").getAttribute("aria-disabled")).toBeNull()
-    await press("Cancel")
+    expect(button("Stop").disabled).toBe(false)
+    expect(button("Stop").getAttribute("aria-disabled")).toBeNull()
+    await press("Stop")
     expect(engine.asked("CancelBlock")).toHaveLength(1)
   })
 
@@ -992,6 +1004,7 @@ describe("what somebody typed and the step didn't take", () => {
   ])("goes with a new press that starts the step: %s", async (_, start) => {
     const { engine } = await lost()
     await engine.show(done(300))
+    await wait(400)
     await start(engine)
     expect(screen.queryByTestId("block-refused")).toBeNull()
   })
@@ -1132,6 +1145,7 @@ describe("what somebody typed and the step didn't take", () => {
     await engine.show(done(3))
     await engine.show(openZone(3))
     expect(refusedLine()).toBe(`zone: ${NOT_SENT}`)
+    await wait(400)
     await press("Run")
     expect(screen.queryByTestId("block-refused")).toBeNull()
   })

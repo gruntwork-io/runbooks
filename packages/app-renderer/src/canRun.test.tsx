@@ -25,6 +25,7 @@ interface Drawn {
   readonly button: "on" | "off" | "off, in a hidden block" | "absent"
   readonly line: string | null
   readonly quiet?: true | undefined
+  readonly stop?: true | undefined
 }
 
 interface Row extends Drawn {
@@ -81,10 +82,17 @@ const EVERY_ANSWER: Record<SentToAForm, { readonly task: Row; readonly form: Row
       status: IDLE,
       button: "off",
       line: CHECKED_LINE,
+      stop: true,
     },
   },
   Running: {
-    task: { canRun: { _tag: "Running" }, status: { _tag: "Running" }, button: "off", line: null },
+    task: {
+      canRun: { _tag: "Running" },
+      status: { _tag: "Running" },
+      button: "off",
+      line: null,
+      stop: true,
+    },
   },
   AlreadyDone: {
     task: { canRun: { _tag: "AlreadyDone" }, status: DONE, button: "off", line: null },
@@ -109,6 +117,7 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
       status: IDLE,
       button: "on",
       line: AGENT_LINE,
+      stop: true,
     },
   ],
   [
@@ -119,6 +128,7 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
       status: BLOCKED,
       button: "off",
       line: `${WAITS_LINE}azure, which is being checked`,
+      stop: true,
     },
   ],
   [
@@ -171,6 +181,7 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
       status: DONE,
       button: "off",
       line: "Waiting for:migrate to finish: it runs aloneother to run successfullyazure, which is being checked",
+      stop: true,
     },
   ],
   [
@@ -208,6 +219,7 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
       },
       button: "absent",
       line: AGENT_LINE,
+      stop: true,
     },
   ],
   [
@@ -225,6 +237,20 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
       },
       button: "absent",
       line: AGENT_LINE,
+    },
+  ],
+  [
+    "Ready with an approval of a run",
+    "task",
+    {
+      canRun: { _tag: "Ready" },
+      status: IDLE,
+      more: {
+        actions: ["run", "cancel"],
+        approval: { block: "deploy", approval: "a-1", action: "run" },
+      },
+      button: "on",
+      line: null,
     },
   ],
 ]
@@ -286,6 +312,7 @@ const drawn = (): Drawn => {
             : "off",
     line: strip?.textContent ?? null,
     quiet: strip?.hasAttribute("data-quiet") || undefined,
+    stop: screen.queryByRole("button", { name: "Stop" }) !== null || undefined,
   }
 }
 
@@ -316,5 +343,10 @@ it.each(ROWS)("draws %s, for a %s", async (_, kind, row) => {
   await act(async () => {
     jest.advanceTimersByTime(CHECK_SHOWN_AFTER_MS)
   })
-  expect(drawn()).toEqual({ button: row.button, line: row.line, quiet: row.quiet })
+  expect(drawn()).toEqual({
+    button: row.button,
+    line: row.line,
+    quiet: row.quiet,
+    stop: row.stop,
+  })
 })

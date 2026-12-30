@@ -51,6 +51,7 @@ async function opened(
   const { page } = launched
   await runOf(page, "a").click()
   await expect(blockOf(page, "a")).toHaveAttribute("data-status", "Done")
+  await expect(blockOf(page, "a")).toHaveAttribute("data-look", "done")
   return {
     ...launched,
     ran: () => fs.readFileSync(log, "utf8").trim().split("\n").slice(1),
