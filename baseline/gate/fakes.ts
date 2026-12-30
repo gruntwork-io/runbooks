@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
-import { SyntaxKind } from "typescript/unstable/ast"
-import { createScanner } from "typescript/unstable/ast/scanner"
+import { SyntaxKind } from "typescript/ast"
+import { createScanner } from "typescript/ast/scanner"
 import { importGraph, readsAsCode } from "../../scripts/import-graph.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
@@ -263,7 +263,7 @@ const UNTERMINATED: ReadonlyMap<SyntaxKind, string> = new Map([
   [SyntaxKind.MultiLineCommentTrivia, "comment"],
 ])
 
-/** Workaround: TypeScript 7.0.2's scanner stalls at a `#` that starts no private name (https://github.com/microsoft/TypeScript/issues/64490). */
+/** Workaround: TypeScript 7.1.2's scanner stalls at a `#` that starts no private name (https://github.com/microsoft/TypeScript/issues/64490). */
 function read(source: string, file?: string): Code & { readonly faults: ReadonlyArray<string> } {
   const text = source.split("")
   const code = source.split("")
