@@ -608,10 +608,15 @@ const offersOAuth = (p: GitAuthProps): boolean => {
   )
 }
 
+/** A template may turn out any value, blank too, and a blank host is one left out. */
+const blankWhereTemplated = (p: GitAuthProps): GitAuthProps => ({
+  ...p,
+  ...(isTemplateString(p.host) ? { host: "" } : {}),
+  ...(isTemplateString(p.instanceUrl) ? { instanceUrl: "" } : {}),
+})
+
 const mayOfferOAuth = (p: GitAuthProps): boolean =>
-  offersOAuth(p) ||
-  (isTemplateString(writtenHost(p) ?? "") &&
-    providersOf(p).some((provider) => GIT_PROVIDER_FACTS[provider].signsInByOAuth))
+  offersOAuth(p) || offersOAuth(blankWhereTemplated(p))
 
 const scopesOf = (p: GitAuthProps): ReadonlyArray<string> =>
   (p.oauthScopes ?? []).flatMap((scope) => given(scope) ?? [])

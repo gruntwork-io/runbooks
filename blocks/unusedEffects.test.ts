@@ -56,8 +56,28 @@ const LOCKS: Readonly<Record<string, ReadonlyArray<string>>> = {
     'host="github.example.com"',
     'host="github.example.com" oauthClientId="fake-client"',
     'instanceUrl="https://gitlab.example.com"',
+    'host="{{ .inputs.host }}"',
+    'instanceUrl="{{ .inputs.url }}"',
+    'provider="github" hideProviderSelect host="{{ .inputs.host }}"',
+    'provider="gitlab" hideProviderSelect host="{{ .inputs.host }}"',
+    'provider="gitlab" hideProviderSelect instanceUrl="{{ .inputs.url }}"',
   ],
 }
+
+const GIVEN: Readonly<Record<string, string>> = {
+  host: "github.com",
+  instanceUrl: "https://gitlab.example.com",
+}
+
+const TEMPLATED = /(\w+)="\{\{[^}]*\}\}"/g
+
+const filledIn = (row: string): ReadonlyArray<string> =>
+  row.includes("{{")
+    ? [
+        row.replace(TEMPLATED, (_, prop: string) => `${prop}="${GIVEN[prop] ?? ""}"`),
+        row.replace(TEMPLATED, '$1=""'),
+      ]
+    : [row]
 
 const narrowing = Object.keys(registry).flatMap((tag) =>
   blocksOf(registry, tag).flatMap((block) =>
@@ -237,19 +257,37 @@ describe("what a block says it can't do with its props (unusedEffects)", () => {
             }),
           ),
     )
-    const nodes = parsedFrom(rows.map((row, at) => `${row} id="r${at}" />`).join("\n\n")).flatMap(
-      (node) => (node._tag === "Configured" && node.class === "credential" ? [node] : []),
+    const configured = new Map(
+      parsedFrom(
+        rows
+          .flatMap((row, at) => [
+            `${row} id="r${at}" />`,
+            ...filledIn(row).map((filled, fill) => `${filled} id="r${at}f${fill}" />`),
+          ])
+          .join("\n\n"),
+      ).flatMap((node) =>
+        node._tag === "Configured" && node.class === "credential"
+          ? [[String(node.id), node] as const]
+          : [],
+      ),
     )
-    const configured = new Set(nodes.map((node) => String(node.id)))
     expect(rows.filter((row, i) => !row.includes("methods") && !configured.has(`r${i}`))).toEqual(
       [],
     )
-    for (const node of nodes) {
-      const row = rows[Number(String(node.id).slice(1))]
-      const away = await Effect.runPromise(sendsAway(node).pipe(Effect.provide(providers)))
+    for (const [at, row] of rows.entries()) {
+      const node = configured.get(`r${at}`)
+      if (node === undefined) continue
+      const signedIn = filledIn(row).flatMap((_, fill) =>
+        Option.toArray(Option.fromUndefinedOr(configured.get(`r${at}f${fill}`))),
+      )
+      if (!row.includes("methods"))
+        expect([row, signedIn.length]).toEqual([row, filledIn(row).length])
+      const away = await Effect.runPromise(
+        Effect.forEach(signedIn, sendsAway).pipe(Effect.provide(providers)),
+      )
       expect([row, node.block.unusedEffects?.(node.props)]).toEqual([
         row,
-        away.length > 0 ? [] : ["browser"],
+        away.flat().length > 0 ? [] : ["browser"],
       ])
     }
   })
