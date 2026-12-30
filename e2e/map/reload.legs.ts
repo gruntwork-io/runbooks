@@ -450,7 +450,7 @@ const moved: Leg<ReloadLook> = {
   steps: [
     {
       id: "files-over",
-      why: "a reload with Files over the runbook comes back to where the runbook was",
+      why: "a reload keeps Files over the runbook, and the runbook where it was",
       do: [
         SMALL,
         AGREE,
@@ -458,6 +458,7 @@ const moved: Leg<ReloadLook> = {
         press("Show files"),
         { do: "focus", on: { role: "button", name: "Back to runbook" } },
         RELOAD,
+        press("Back to runbook"),
       ],
       changes: {
         asksForTrust: false,
@@ -465,7 +466,7 @@ const moved: Leg<ReloadLook> = {
         loads: "1",
         chapter: OPERATE,
         place: "Rollback plan",
-        focus: "Rollback plan",
+        focus: "Show files",
       },
     },
     {
@@ -490,7 +491,7 @@ const moved: Leg<ReloadLook> = {
       id: "undone",
       why: "the edit undone takes the notice away",
       do: [{ do: "key", keys: "Escape" }, SMALL, replaced("the first draft")],
-      changes: { notices: [], focus: OPERATE },
+      changes: { notices: [], focus: "Show files" },
     },
     {
       id: "moved-away",
