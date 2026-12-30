@@ -1409,7 +1409,6 @@
         "packages/core/src/remote-source.ts",
         "packages/platform-node/src/layers/GitHubHttpClient.ts",
         "packages/platform-node/src/layers/GitLabHttpClient.ts",
-        "packages/platform-node/src/layers/NodeFileSystem.ts",
         "packages/platform-node/src/layers/forgeHttp.ts",
         "packages/platform-node/src/layers/wasmLoad.ts",
         "packages/platform-node/src/mcp/agentViews.ts",

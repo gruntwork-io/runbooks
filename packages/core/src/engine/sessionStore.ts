@@ -299,6 +299,7 @@ export const SavedCredential = Schema.Struct({
     }),
   ),
   sourceSecrets: Schema.optionalKey(Schema.Array(Schema.String)),
+  pins: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
 export type SavedCredential = typeof SavedCredential.Type
 

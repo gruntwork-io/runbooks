@@ -30,10 +30,19 @@ import { canonicalizePath, isContainedInReal } from "../path-validation.ts"
 export const WALK_BUFFER = 256
 
 function mapReadError(err: unknown, filePath: string): FileNotFoundError | FileReadError {
-  if (err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") {
+  const code = Predicate.hasProperty(err, "code") ? err.code : undefined
+  if (code === "ENOENT" || code === "ENOTDIR") {
     return new FileNotFoundError({ path: filePath })
   }
   return new FileReadError({ path: filePath, cause: err })
+}
+
+/** On macOS, opening or closing one fs.watch can lose an event of another. */
+const liveWatches = new Set<() => void>()
+
+const tellOtherWatches = (own: () => void) => {
+  if (process.platform !== "darwin") return
+  for (const tell of liveWatches) if (tell !== own) tell()
 }
 
 /** Linux fails a watch past fs.inotify.max_user_watches with ENOSPC. */
@@ -454,6 +463,7 @@ const impl: FileSystemShape = {
           const reportedAs =
             options?.skipNames === undefined ? (at: string) => at : asNamed(paths, roots)
           const fail = (err: unknown) => Queue.failCauseUnsafe(queue, Cause.fail(watchErrorOf(err)))
+          const tell = () => void Queue.offerUnsafe(queue, { type: "ready", again: true })
           let watcher: ReturnType<typeof chokidarWatch> | null = null
           try {
             watcher = chokidarWatch(roots, {
@@ -472,21 +482,29 @@ const impl: FileSystemShape = {
             watcher.on("add", handler("add"))
             watcher.on("change", handler("change"))
             watcher.on("unlink", handler("unlink"))
-            watcher.on("ready", () => Queue.offerUnsafe(queue, { type: "ready" }))
+            watcher.on("ready", () => {
+              Queue.offerUnsafe(queue, { type: "ready" })
+              liveWatches.add(tell)
+              tellOtherWatches(tell)
+            })
             watcher.on("error", fail)
           } catch (err) {
             fail(err)
           }
-          return watcher
+          return { watcher, tell }
         }),
-        (watcher) =>
+        ({ watcher, tell }) =>
           Effect.tryPromise({
-            try: () => watcher?.close() ?? Promise.resolve(),
+            try: () => {
+              liveWatches.delete(tell)
+              return watcher?.close() ?? Promise.resolve()
+            },
             catch: errorMessage,
           }).pipe(
             Effect.catch((message) =>
               Effect.logWarning(`A file watcher did not close: ${message}`),
             ),
+            Effect.andThen(Effect.sync(() => tellOtherWatches(tell))),
           ),
       ),
     ),

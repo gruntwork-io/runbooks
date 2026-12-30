@@ -2732,7 +2732,9 @@ describe("`x-show-when` conditions that nobody can say yet", () => {
     const sources: FormSources = {
       ...NONE,
       inherits: true,
-      field: () => void asked++,
+      field: () => {
+        asked++
+      },
     }
     expect(linkedFieldsOf(form, sources).get("F23")).toMatchObject({
       _tag: "Waiting",

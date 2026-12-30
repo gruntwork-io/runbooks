@@ -710,6 +710,126 @@ describe("a step that reads a form's output whose field waits", () => {
     )
   })
 
+  const chained = (between: ReadonlyArray<object>, output: string) =>
+    [
+      '<Make id="make" />',
+      form("mid", ...between),
+      form("next", text("v", { default: `{{ .outputs.mid.${output} }}` })),
+      '<Read id="read" env={{ A: "{{ .outputs.next.v }}" }} />',
+    ].join("\n\n")
+
+  const listing = defineTask({
+    ...make,
+    outputs: () => ({ region: { sensitive: false }, other: { sensitive: false } }),
+    run: () =>
+      Stream.suspend(() =>
+        ++makes.runs > 1 && makes.secondHangs
+          ? Stream.never
+          : Stream.make(
+              { _tag: "Output" as const, key: "region", value: "us-east-1" },
+              { _tag: "Output" as const, key: "other", value: '["small"]' },
+            ),
+      ),
+  })
+
+  /** Runs `use` with both forms submitted, where the next run of `make` doesn't end. */
+  const onChain = <A, E>(
+    between: ReadonlyArray<object>,
+    output: string,
+    use: (s: Page) => Effect.Effect<A, E>,
+  ) => {
+    given.length = 0
+    makes.runs = 0
+    makes.secondHangs = true
+    return withPage(
+      chained(between, output),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("make")
+          yield* s.person.RunBlock(s.target("mid"))
+          yield* s.person.RunBlock(s.target("next"))
+          return yield* use(s)
+        }),
+      { registry: { ...registry, Make: listing, Read: read } },
+    )
+  }
+
+  const shownBy = { name: "B", type: "string", showWhen: { A: ["us-east-1"] } }
+  const byRegion = [text("A", { default: "{{ .outputs.make.region }}" })]
+
+  it.each([
+    {
+      field: "a field with a default, shown by a field that waits",
+      between: [...byRegion, { ...shownBy, default: "lit" }],
+      read: "B",
+      gets: "lit",
+    },
+    {
+      field: "a field with no default, shown by a field that waits",
+      between: [...byRegion, shownBy],
+      read: "B",
+      gets: "",
+    },
+  ])("waits, through a second form, for $field", async ({ between, read: name, gets }) => {
+    await onChain(between, name, (s) =>
+      Effect.gen(function* () {
+        expect(yield* statusAt(s)).toEqual(idle())
+        yield* s.person.RunBlock(s.target("make"))
+        expect(yield* statusAt(s)).toEqual(waitingFor("make"))
+        expect(yield* s.person.RunBlock(s.target("read"))).toMatchObject(refusedFor("make"))
+        expect(yield* s.view("next")).toMatchObject({
+          fields: [{ name: "v", unresolved: [expect.any(String)] }],
+        })
+        expect(given).toEqual([])
+        yield* s.person.CancelBlock(s.target("make"))
+        yield* s.person.WaitForBlock({ ...s.target("make"), timeoutMillis: 10_000 })
+        expect(yield* ran(s)).toBe(gets)
+      }),
+    )
+  })
+
+  it("doesn't wait for a hidden field whose default waits for a block that is off", async () => {
+    const between = [
+      text("Mode", { default: "{{ .outputs.make.region }}" }),
+      text("A", { default: "{{ .outputs.off.region }}", showWhen: { Mode: ["eu-west-1"] } }),
+      text("B", { default: "lit", showWhen: { A: ["a"] } }),
+    ]
+    const off = '<When of="make" key="region" is={["eu-west-1"]}>\n\n<Make id="off" />\n\n</When>'
+    given.length = 0
+    makes.runs = 0
+    makes.secondHangs = false
+    await withPage(
+      [chained(between, "B"), off].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("make")
+          yield* s.person.RunBlock(s.target("mid"))
+          yield* s.person.RunBlock(s.target("next"))
+          expect(yield* statusAt(s)).toEqual(idle())
+          expect(yield* ran(s)).toBe("lit")
+        }),
+      { registry: { ...registry, Make: listing, Read: read } },
+    )
+  })
+
+  it("gives a second form the choice of a field whose dropdown options wait", async () => {
+    const size = {
+      name: "Size",
+      type: "enum",
+      options: { _tag: "FromOutput", block: "make", output: "other" },
+      default: "small",
+    }
+    await onChain([size], "Size", (s) =>
+      Effect.gen(function* () {
+        yield* s.person.RunBlock(s.target("make"))
+        expect(yield* s.view("mid")).toMatchObject({
+          fields: [{ name: "Size", unresolved: [expect.any(String)] }],
+        })
+        expect(yield* ran(s)).toBe("small")
+      }),
+    )
+  })
+
   it("waits in a session opened again, where the sign-in isn't there yet", async () => {
     const database = memorySessionDatabase()
     await onPage((s) => typed(s, "{{ .outputs.cloud.account }}"), { database })

@@ -26,7 +26,7 @@ function fake(): Fake {
         pending.push(() => resolve(undefined))
       })
     },
-    { reset: () => void resets++ },
+    { reset: () => resets++ },
   )
   const state: Fake = {
     stage: {

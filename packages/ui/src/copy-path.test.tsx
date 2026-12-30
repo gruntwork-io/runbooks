@@ -178,7 +178,7 @@ describe("the kit's path copier", () => {
   it("runs the action it is given on a click instead of copying, and still offers the copies on a right-click", async () => {
     const written = installClipboard()
     let pressed = 0
-    draw({ onPress: () => void pressed++, label: "Open session directory" }, "/work/my deploy")
+    draw({ onPress: () => pressed++, label: "Open session directory" }, "/work/my deploy")
     const open = screen.getByRole("button", { name: "Open session directory" })
     await act(async () => void fireEvent.click(open))
     expect([pressed, written]).toEqual([1, []])

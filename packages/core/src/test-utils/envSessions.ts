@@ -52,6 +52,7 @@ const aheadBy = (clock: TestClock.TestClock, ahead: () => number): TestClock.Tes
   const millis = () => clock.currentTimeMillisUnsafe() + ahead()
   const nanos = () => clock.currentTimeNanosUnsafe() + BigInt(ahead()) * BigInt(1_000_000)
   return {
+    stateUnsafe: () => clock.stateUnsafe(),
     currentTimeMillisUnsafe: millis,
     currentTimeMillis: Effect.sync(millis),
     currentTimeNanosUnsafe: nanos,

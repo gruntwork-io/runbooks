@@ -6729,6 +6729,24 @@ describe("a level the sign-in form asks (its request's level's `look`)", () => {
       })
     })
 
+    it("names the host an agent picked before sign-in, by the name the form lists it by", async () => {
+      await withCloud(
+        FORM_BLOCK,
+        { git: formGit() },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("git", "SignedOut")
+            yield* asAgent(rb.act("git", { ...SIGN_IN, targets: { host: "gitlab.com" } }))
+            expect(asCredential(yield* rb.view("git")).approval).toHaveProperty("target", {
+              level: "host",
+              id: "gitlab.com",
+              name: "GitLab",
+            })
+          }),
+        { settings: testSettingsStore({ agentAccess: true }) },
+      )
+    })
+
     it("names the host an agent's SignIn in a switch moves the login to, by the name the form lists it by, for the person to approve", async () => {
       await withCloud(
         runbookOf(FORM_BLOCK, DEPLOY_GIT),
@@ -11602,6 +11620,23 @@ describe("an agent's credential action awaiting approval", () => {
     expect(approvals()).toEqual([])
   })
 
+  it.each([
+    ["host", { host: { id: "git.example.com", name: "git.example.com" } }, "git.example.com"],
+    ["principal, where it works on nothing yet", { account: null }, "octocat"],
+  ])("names a found login by its %s on an agent's Confirm", async (_name, targets, name) => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => found({ ...who("111"), principal: "octocat", targets }) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          awaiting(yield* asAgent(rb.act("cloud", { _tag: "Confirm" })))
+          expect(asCredential(yield* rb.view("cloud")).approval).toHaveProperty("target", { name })
+        }),
+      AGENTS,
+    )
+  })
+
   it("holds an agent's Confirm of a found login until the person approves it, and takes it then", async () => {
     let approval: ApprovalId | undefined
     await withCloud(
@@ -11614,7 +11649,12 @@ describe("an agent's credential action awaiting approval", () => {
           const view = asCredential(yield* rb.view("cloud"))
           expect([view.credential?._tag, view.approval, view.actions]).toEqual([
             "Found",
-            { approval, block: blockId("cloud"), action: "Confirm" },
+            {
+              approval,
+              block: blockId("cloud"),
+              action: "Confirm",
+              target: { name: "acct-111 (111), Admin" },
+            },
             ["credential"],
           ])
           yield* resolve(approval, true)

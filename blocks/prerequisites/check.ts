@@ -62,8 +62,13 @@ export function parseLookupOutput(lines: ReadonlyArray<string>): ReadonlyMap<str
 const revealed = (env: RunEnv): Record<string, string> =>
   Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)]))
 
-const codeOf = (error: { readonly _tag: string; readonly cause?: unknown }): string => {
-  const { cause } = error
+const codeOf = (error: {
+  readonly _tag: string
+  readonly cause?: unknown
+  readonly reason?: string
+}): string => {
+  const { cause, reason } = error
+  if (reason !== undefined) return reason
   return Predicate.isObjectOrArray(cause) && "code" in cause && typeof cause.code === "string"
     ? cause.code
     : error._tag

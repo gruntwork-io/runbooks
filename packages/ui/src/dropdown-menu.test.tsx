@@ -15,6 +15,8 @@ const {
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuRadioRow,
+  DropdownMenuRadioButton,
   DropdownMenuTrigger,
 } = await import("./dropdown-menu.tsx")
 const { openerLeft, openersOf } = await import("./openers.ts")
@@ -462,5 +464,73 @@ describe("the kit's menu under a still pointer", () => {
     expect([document.activeElement === raw, told]).toEqual([true, 1])
     pointerMove(structured, 1)
     expect([document.activeElement === structured, told]).toEqual([true, 2])
+  })
+})
+
+describe("the kit's menu as the pointer leaves a row", () => {
+  const rows = [
+    ["menuitem", "Plain", "plain"],
+    ["menuitemcheckbox", "Box", "box"],
+    ["menuitemradio", "Radio", "radio"],
+    ["menuitemradio", "Dark", "dark"],
+  ] as const
+  const leave = (name: string) =>
+    fireEvent.pointerLeave(screen.getByText(name), { pointerType: "mouse" })
+
+  async function opened(chosen: string[], left: string[] = []) {
+    const hear = (name: string) => () => left.push(name)
+    render(
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger>Download</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem onPointerLeave={hear("Plain")} onSelect={() => chosen.push("plain")}>
+            Plain
+          </DropdownMenuItem>
+          <DropdownMenuCheckboxItem
+            onPointerLeave={hear("Box")}
+            onCheckedChange={() => chosen.push("box")}
+          >
+            Box
+          </DropdownMenuCheckboxItem>
+          <DropdownMenuRadioGroup value="" onValueChange={(value) => chosen.push(value)}>
+            <DropdownMenuRadioItem value="radio" onPointerLeave={hear("Radio")}>
+              Radio
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          <DropdownMenuRadioRow value="" onValueChange={(value) => chosen.push(value)}>
+            <DropdownMenuRadioButton value="dark" onPointerLeave={hear("Dark")}>
+              Dark
+            </DropdownMenuRadioButton>
+          </DropdownMenuRadioRow>
+          <DropdownMenuItem disabled>Off</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    )
+    const user = userEvent.setup()
+    await user.click(trigger())
+    return user
+  }
+
+  it.each(rows)(
+    "leaves a %s named %s the focus as it leaves another, so Enter chooses it",
+    async (role, name, choice) => {
+      const chosen: string[] = []
+      const user = await opened(chosen)
+      const row = screen.getByRole(role, { name })
+      act(() => row.focus())
+      for (const other of [...rows.map(([, each]) => each), "Off"]) if (other !== name) leave(other)
+      expect(document.activeElement).toBe(row)
+      await user.keyboard("{Enter}")
+      expect(chosen).toEqual([choice])
+    },
+  )
+
+  it.each(rows)("takes the focus from the %s named %s that it leaves", async (role, name) => {
+    const left: string[] = []
+    await opened([], left)
+    act(() => screen.getByRole(role, { name }).focus())
+    leave(name)
+    expect(document.activeElement).toBe(screen.getByRole("menu"))
+    expect(left).toEqual([name])
   })
 })

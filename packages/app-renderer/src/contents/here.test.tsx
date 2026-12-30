@@ -210,7 +210,7 @@ describe("the row the reader is at", () => {
     onTestFinished(() => void Reflect.set(globalThis, "ResizeObserver", ResizeObserver))
     const pane = await open()
     let told = 0
-    const stop = hook.onMoved!(() => void told++)
+    const stop = hook.onMoved!(() => told++)
     const after = (move: () => void) => {
       told = 0
       move()

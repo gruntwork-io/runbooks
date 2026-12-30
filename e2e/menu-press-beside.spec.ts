@@ -159,6 +159,40 @@ for (const [name, button] of [
     await expect(menu(page)).toHaveCount(0)
   })
 
+test("a press beside a menu that ends elsewhere does nothing there, and leaves the window to the next press", async ({
+  launch,
+}, testInfo) => {
+  const { app, page, ran } = await opened(launch, testInfo)
+  const words = page.getByText("Some words between the steps.")
+  const run = runOf(page, "b")
+  for (const { ends, meanwhile } of [
+    { ends: "on Run", meanwhile: async () => {} },
+    { ends: "outside the window", meanwhile: async () => {} },
+    { ends: "on Run", meanwhile: () => sizeWindow(app, page, 1024, 900) },
+    { ends: "outside the window", meanwhile: () => page.keyboard.press("Escape") },
+  ]) {
+    const before = ran()
+    const at = await openBeside(page, headerMenu(page), words)
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    await expect(menu(page)).toHaveCount(0)
+    await meanwhile()
+    const end = ends === "on Run" ? await middleOf(run) : { x: -40, y: 300 }
+    await page.mouse.move(end.x, end.y, { steps: 5 })
+    await page.mouse.up()
+    await aWhile(page)
+    expect(ran(), ends).toEqual(before)
+    expect(await page.evaluate(() => getSelection()!.toString())).toBe("")
+
+    const next = await middleOf(run)
+    await page.mouse.move(next.x, next.y)
+    await expect(page.locator('[data-slot="dropdown-menu-cover"]')).toHaveCount(0)
+    await page.mouse.click(next.x, next.y)
+    await expect.poll(ran, "the next press").toEqual([...before, "b"])
+    await expect(blockOf(page, "b")).toHaveAttribute("data-status", "Done")
+  }
+})
+
 const contextMenus = async (app: ElectronApplication) => {
   await runInMain(
     app,

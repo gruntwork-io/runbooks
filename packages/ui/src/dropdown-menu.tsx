@@ -40,6 +40,14 @@ function holdBackRepeats(event: React.KeyboardEvent): void {
   if (!event.repeat && (event.key === "Enter" || event.key === " ")) ignoreHeldKey()
 }
 
+// Radix's menu takes the focus off whichever row has it as the pointer leaves a row, as it does when rows scroll under a resting pointer.
+const dropOnlyOwnFocus =
+  (own?: React.PointerEventHandler<HTMLDivElement>) =>
+  (event: React.PointerEvent<HTMLDivElement>) => {
+    own?.(event)
+    if (document.activeElement !== event.currentTarget) event.preventDefault()
+  }
+
 const TriggerContext = React.createContext<React.RefObject<HTMLButtonElement | null>>({
   current: null,
 })
@@ -228,6 +236,7 @@ function DropdownMenuItem({
   className,
   inset,
   variant = "default",
+  onPointerLeave,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
   inset?: boolean
@@ -238,6 +247,7 @@ function DropdownMenuItem({
       data-slot="dropdown-menu-item"
       data-inset={inset}
       data-variant={variant}
+      onPointerLeave={dropOnlyOwnFocus(onPointerLeave)}
       className={cn(
         "focus:bg-accent focus:text-accent-foreground data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 dark:data-[variant=destructive]:focus:bg-destructive/20 data-[variant=destructive]:focus:text-destructive data-[variant=destructive]:*:[svg]:!text-destructive [&_svg:not([class*='text-'])]:text-muted-foreground relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
@@ -250,11 +260,13 @@ function DropdownMenuItem({
 function DropdownMenuCheckboxItem({
   className,
   children,
+  onPointerLeave,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.CheckboxItem>) {
   return (
     <DropdownMenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
+      onPointerLeave={dropOnlyOwnFocus(onPointerLeave)}
       className={cn(
         "focus:bg-accent focus:text-accent-foreground relative flex cursor-default items-center gap-2 rounded-sm py-1.5 pr-2 pl-8 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
@@ -280,11 +292,13 @@ function DropdownMenuRadioGroup({
 function DropdownMenuRadioItem({
   className,
   children,
+  onPointerLeave,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
   return (
     <DropdownMenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
+      onPointerLeave={dropOnlyOwnFocus(onPointerLeave)}
       className={cn(
         "focus:bg-accent focus:text-accent-foreground relative flex cursor-default items-center gap-2 rounded-sm py-1.5 pr-2 pl-8 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
@@ -328,11 +342,13 @@ function DropdownMenuRadioRow({
 
 function DropdownMenuRadioButton({
   className,
+  onPointerLeave,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
   return (
     <DropdownMenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-button"
+      onPointerLeave={dropOnlyOwnFocus(onPointerLeave)}
       className={cn(
         "border-border focus:bg-accent focus:text-accent-foreground focus:ring-ring data-[state=checked]:bg-accent flex flex-1 scroll-my-1 cursor-default justify-center rounded-md border px-2 py-1 text-sm outline-hidden select-none focus:ring-2 data-[state=checked]:font-bold",
         className,

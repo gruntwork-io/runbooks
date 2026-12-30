@@ -434,7 +434,11 @@ describe("a dialog opened over what closes with it", () => {
     function Box() {
       const [shown, setShown] = useState(true)
       return shown ? (
-        <div ref={(box) => void (box && setOpeners(box, () => [button("Open")]))}>
+        <div
+          ref={(box) => {
+            if (box) setOpeners(box, () => [button("Open")])
+          }}
+        >
           <input aria-label="Inside" onBlur={() => setShown(false)} />
         </div>
       ) : null

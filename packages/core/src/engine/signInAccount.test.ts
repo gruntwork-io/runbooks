@@ -503,6 +503,41 @@ describe("the login a step gets while and after a sign-in block looks for its lo
     )
   })
 
+  const unreached = () => new CredentialError({ kind: "network", message: "No answer." })
+
+  it("signs out and gives a step no login when a look cannot be made while the provider is at another account", async () => {
+    const cloud = new OneLogin("222", "accessDenied")
+    await signedIn(cloud, (rb) =>
+      Effect.gen(function* () {
+        yield* checkAgainAndOpenTheAccountChoice(cloud, rb)
+        yield* act(rb, { _tag: "Cancel" })
+        yield* Deferred.succeed(cloud.finds[0], "111")
+        yield* Deferred.succeed(cloud.selectGate, undefined)
+        yield* settle
+        expect(yield* shown(rb)).toBe("Ready 222")
+        yield* Deferred.fail(cloud.finds[1], unreached())
+        expect(yield* startedIfItCan(rb, "next")).toEqual({
+          block: "SignedOut",
+          given: undefined,
+        })
+        expect(cloud.looks).toBe(2)
+      }),
+    )
+  })
+
+  it("keeps the login when a look cannot be made while the provider is at the account shown", async () => {
+    const cloud = new OneLogin("111", "taken")
+    await signedIn(cloud, (rb) =>
+      Effect.gen(function* () {
+        cloud.holds = undefined
+        yield* Deferred.fail(cloud.finds[0], unreached())
+        yield* rb.start("first")
+        expect(yield* ended(rb, "first")).toEqual(AT_111)
+        expect(cloud.looks).toBe(1)
+      }),
+    )
+  })
+
   it("sends no select when the person signs in again after a look signed the block out", async () => {
     const cloud = new OneLogin("111", "accessDenied")
     await signedIn(cloud, (rb) =>

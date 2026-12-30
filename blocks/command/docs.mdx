@@ -175,7 +175,7 @@ Scripts start in the session's directory, not in the runbook's folder. A block t
 
 Runbooks reads the script file once, when the runbook opens, and runs that text. If you edit the file while the runbook is open, the block keeps running the version it read.
 
-A script file runs from its place in a copy of the runbook's folder, so `$0` is `$RUNBOOK_SOURCE_FILES/scripts/deploy.sh` for `path="scripts/deploy.sh"`, and a file beside it is at `$(dirname "$0")`. See [Reading the runbook's files](#reading-the-runbooks-files).
+A script file runs from its place in a copy of the runbook's folder, so `$0` is `$RUNBOOK_SOURCE_FILES/scripts/deploy.sh` for `path="scripts/deploy.sh"`, and a file beside it is at `$(dirname "$0")`. A [PowerShell](/security/shell-execution-context/#powershell) file that doesn't end in `.ps1` runs from a copy beside it that does. See [Reading the runbook's files](#reading-the-runbooks-files).
 
 ### Exit codes
 

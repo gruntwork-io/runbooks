@@ -372,6 +372,14 @@ grep -rnE '\{\{-? *["`]' .
 
 Earlier versions also set `BOILERPLATE_BIN` for every script, to the Boilerplate program in the app. This version doesn't. A script that runs Boilerplate itself needs it on the user's `PATH`: name `boilerplate` in a [`<Prerequisites>`](/authoring/blocks/prerequisites/) block, and call it by name.
 
+## PowerShell scripts run with `pwsh`
+
+Runbooks runs [PowerShell](/security/shell-execution-context/#powershell) scripts with PowerShell 7 and refuses a runbook with a script for Windows PowerShell. To update:
+
+- Change a first line that names `powershell` to `#!/usr/bin/env pwsh`, and check that the script runs in PowerShell 7.
+- Take `-Command`, `-EncodedCommand` and their like out of a script's first line, and put the command in the script's body.
+- Don't rely on a profile or a prompt: scripts run with `-NoProfile -NonInteractive`.
+
 ## Credentials reach only the blocks that name them
 
 A script runs with your own environment, less the variables of the sign-in blocks in its runbook. It gets those only from the sign-in block it names in `envFrom`. In a runbook with no sign-in block, it runs with your whole environment, as in your terminal. An `*AuthId` prop names a sign-in block too.
@@ -411,7 +419,7 @@ source "$RUNBOOK_SOURCE_FILES/scripts/lib.sh"
 
 `runbooks validate` doesn't report a script that looks for them in the folder it starts in, as `source scripts/lib.sh` or `$PWD/scripts` does.
 
-A `path` script runs from its place in the copy, so its `$0` is `$RUNBOOK_SOURCE_FILES/` and the file's place in the runbook's folder, inside the copy and not the file in the folder. So a script finds the files beside it with `$(dirname "${BASH_SOURCE[0]}")`, where earlier versions ran it from a temporary file. The copy holds nothing from outside the runbook's folder: a script that reads another runbook's files needs a copy of them in this one. What it writes beside itself is gone when the run ends, though a crash or a kill of Runbooks can leave the copy in the system's temporary folder. A folder over 2,000 files and folders, 8 MiB or 16 folders deep, your home folder, and a file system root get no copy, and `$RUNBOOK_SOURCE_FILES` is unset. The copy leaves out links, files over 1 MiB, and some folders, such as `node_modules`. `runbooks validate` and the app warn of each left-out entry when a script file runs or an inline script names `$RUNBOOK_SOURCE_FILES`, and always of a folder that gets no copy. See [Reading the runbook's files](/authoring/blocks/command/#reading-the-runbooks-files).
+A `path` script runs from its place in the copy, so its `$0` is `$RUNBOOK_SOURCE_FILES/` and the file's place in the runbook's folder, inside the copy and not the file in the folder. The exception is a [PowerShell](/security/shell-execution-context/#powershell) file that doesn't end in `.ps1`: it runs from a copy beside it that does. So a script finds the files beside it with `$(dirname "${BASH_SOURCE[0]}")`, where earlier versions ran it from a temporary file. The copy holds nothing from outside the runbook's folder: a script that reads another runbook's files needs a copy of them in this one. What it writes beside itself is gone when the run ends, though a crash or a kill of Runbooks can leave the copy in the system's temporary folder. A folder over 2,000 files and folders, 8 MiB or 16 folders deep, your home folder, and a file system root get no copy, and `$RUNBOOK_SOURCE_FILES` is unset. The copy leaves out links, files over 1 MiB, and some folders, such as `node_modules`. `runbooks validate` and the app warn of each left-out entry when a script file runs or an inline script names `$RUNBOOK_SOURCE_FILES`, and always of a folder that gets no copy. See [Reading the runbook's files](/authoring/blocks/command/#reading-the-runbooks-files).
 
 ## Variables pass through `$RUNBOOK_ENV`
 

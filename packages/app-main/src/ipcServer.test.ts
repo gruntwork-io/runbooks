@@ -2348,7 +2348,7 @@ describe("Try again, once its dialog is closed", () => {
         Effect.suspend(() =>
           clones++ === 0
             ? written(dest)
-            : Effect.onInterrupt(Effect.never, () => Effect.sync(() => void stops++)),
+            : Effect.onInterrupt(Effect.never, () => Effect.sync(() => stops++)),
         ),
       ({ launches, asked, open, notice }) =>
         Effect.gen(function* () {
@@ -2414,7 +2414,7 @@ describe("Try again, once its dialog is closed", () => {
       first(),
       (dest) =>
         Effect.andThen(
-          Effect.sync(() => void clones++),
+          Effect.sync(() => clones++),
           Effect.andThen(Deferred.await(gate), written(dest)),
         ),
       ({ launches, asked, open, notice }) =>

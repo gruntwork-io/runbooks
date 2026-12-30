@@ -114,7 +114,7 @@ describe("expressionReader", () => {
       expect(whyUnread(expressionReader(), quoted)).toBeUndefined()
     })
 
-    it("leaves a chain unread that runs acorn out of stack, by the error's type, as it does a count past the limit", () => {
+    it("leaves a chain unread that runs acorn out of stack, as it does a count past the limit", () => {
       expect(whyUnread(expressionReader(), `${"a=>".repeat(20_000)}c`)).toBe("tooDeep")
       expect(whyUnread(expressionReader(), `${"a?b:".repeat(20_000)}c`)).toBe("tooDeep")
       expect(() => whyUnread(expressionReader(), "a=>(")).toThrow(SyntaxError)

@@ -710,6 +710,11 @@ describe("GitClone's props", () => {
         [".git", "it names .git, which git reads as a repository's own folder"],
         ["infra/.GIT", "it names .GIT, which git reads as a repository's own folder"],
         ["git~1", "it names git~1, which git reads as a repository's own folder"],
+        ["infra:live", "its part `infra:live` has a colon"],
+        ["repos/nul", "its part `nul` is the name of a device on Windows"],
+        ["repos\\COM1.old", "its part `COM1.old` is the name of a device on Windows"],
+        ["infra./live", "its part `infra.` ends in a dot"],
+        ["infra-live ", "its part `infra-live ` ends in a space"],
       ] as const) {
         const errors = refused(prop, value)
         expect(errors, `${prop}=${value}`).toHaveLength(1)
@@ -730,6 +735,20 @@ describe("GitClone's props", () => {
       ])
         expect(refused(prop, value), `${prop}=${value}`).toEqual([])
     }
+  })
+
+  it("clones into a folder a person types with a colon in its name", async () => {
+    const [working, outputs] = await withSession(
+      '<GitClone id="c" title="Clone" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("c", { gitUrl: REPO_URL, localPath: "infra:live" })
+          yield* s.run("c")
+          return [s.working, yield* s.outputs("c")] as const
+        }),
+      REMOTE,
+    )
+    expect(outputs).toMatchObject({ clone_path: { value: `${working}/infra:live` } })
   })
 
   it("refuses a prefilledRepoPath that leaves the repository", () => {
