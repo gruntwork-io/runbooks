@@ -1042,7 +1042,7 @@ describe("a list read once", () => {
     )
   })
 
-  it("is read again where the login found again, after it was lost, is someone else's", () => {
+  it("is not read again where the login found again, after it was lost, is someone else's: the block is signed out", () => {
     let lost = false
     return withPage(
       {
@@ -1057,15 +1057,15 @@ describe("a list read once", () => {
           return refusal("notSignedIn")
         }),
       },
-      ({ act, asks, calls, signIn }) =>
+      ({ act, asks, calls, signIn, until }) =>
         Effect.gen(function* () {
           yield* signIn
           yield* asks("Region")
           lost = true
           yield* act({ _tag: "CheckAgain" })
-          yield* settle
-          yield* asks("Region")
-          expect(listCalls(calls)).toHaveLength(2)
+          yield* until("SignedOut")
+          expect(yield* asks("Region")).toEqual(SIGN_IN)
+          expect(listCalls(calls)).toHaveLength(1)
         }),
     )
   })

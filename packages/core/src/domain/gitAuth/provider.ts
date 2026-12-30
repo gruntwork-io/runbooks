@@ -377,6 +377,12 @@ const valuesOf = (
   }
 }
 
+const principalOf = (user: Option.Option<string>, unnamed: string) =>
+  Option.match(user, {
+    onNone: () => ({ principal: unnamed, unnamed: true as const }),
+    onSome: (principal) => ({ principal }),
+  })
+
 export const makeGitProvider =
   (services: GitAuthServices): InProcessProvider =>
   (config: ProviderConfig) =>
@@ -483,7 +489,7 @@ export const makeGitProvider =
           onSome: (has) => asked.filter((scope) => !has.includes(scope)),
         })
         return {
-          principal: Option.getOrElse(check.user, () => candidate.unnamed),
+          ...principalOf(check.user, candidate.unnamed),
           kind: "user",
           method: candidate.method,
           targets: {

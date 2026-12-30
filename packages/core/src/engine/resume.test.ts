@@ -4611,12 +4611,20 @@ describe("resuming a credential", () => {
       }),
       withKeys,
     )
+    const host = { id: "github.com", name: "user:tok-SECRET" }
+    const namingTheKey = (): ScriptedProvider => ({
+      ...gitNamingItsKey(),
+      detect: () =>
+        Effect.succeed(
+          Option.some({ identity: { ...GIT_WHO, targets: { host } }, source: "keys" }),
+        ),
+    })
     const resumed = await start(
       on,
       Effect.flatMap(open, (rb) => rb.until("git", "Ready")),
-      withKeys,
+      { ...withKeys, providers: { git: namingTheKey } },
     )
-    expect(resumed).toMatchObject({ identity: { principal: "user:tok-SECRET" } })
+    expect(resumed).toMatchObject({ identity: { targets: { host: { name: "user:tok-SECRET" } } } })
   })
 
   it.each([
@@ -4978,6 +4986,11 @@ describe("resuming a credential", () => {
         " levels={{ account: { offersChange: true }, role: { offersChange: true } }}",
       ),
     )
+    const namingTheTenant: Identity = {
+      ...WHO,
+      principal: "user@held-tenant-SECRET",
+      targets: { account: WHO.targets.account!, role: { id: "ReadOnly", name: "ReadOnly" } },
+    }
     const providers = {
       cloud: signingInWith({
         signIn: () => Stream.make({ _tag: "SignedIn", identity: WHO } as const),
@@ -4986,15 +4999,7 @@ describe("resuming a credential", () => {
             { id: "Admin", name: "Admin" },
             { id: "ReadOnly", name: "ReadOnly" },
           ]),
-        select: () =>
-          Effect.succeed({
-            ...WHO,
-            principal: "user@held-tenant-SECRET",
-            targets: {
-              account: WHO.targets.account!,
-              role: { id: "ReadOnly", name: "ReadOnly" },
-            },
-          }),
+        select: () => Effect.succeed(namingTheTenant),
       }),
     }
     await start(
@@ -5017,7 +5022,13 @@ describe("resuming a credential", () => {
     const again = await start(
       on,
       Effect.flatMap(open, (rb) => rb.until("cloud", "Ready")),
-      { providers },
+      {
+        providers: {
+          cloud: signingInWith({
+            detect: () => Effect.succeed(Option.some({ identity: namingTheTenant, source: "env" })),
+          }),
+        },
+      },
     )
     expect(again).toMatchObject({ identity: { principal: "user@<redacted>" } })
     expect(inClear(on.database, "held-tenant-SECRET")).toBe(false)
@@ -5132,6 +5143,63 @@ describe("resuming a credential", () => {
     )
     expect(state).toMatchObject({ _tag: "Ready", source: "env", identity: WHO })
     expect(detectedIn(calls)).toEqual([["values"]])
+  })
+
+  it.each([
+    ["keeps the saved login of a block closed while Ready", false, 1, "values"],
+    ["keeps no saved login of a block closed during a sign-in to a target", true, 0, "env"],
+  ] as const)("%s", async (_case, signsInTo, saved, looks) => {
+    const reaching = (): ScriptedProvider => ({
+      ...inEnvironment(),
+      info: {
+        ...CLOUD_INFO,
+        levels: CLOUD_INFO.levels.map((level) =>
+          level.name === "role" ? { ...level, reach: true } : level,
+        ),
+      },
+      targets: () => Effect.succeed([{ id: "ReadOnly", name: "ReadOnly" }]),
+      select: () =>
+        Effect.fail(
+          new CredentialError({
+            kind: "interactionRequired",
+            message: "Sign in first.",
+            interaction: { level: "role", id: "ReadOnly", name: "ReadOnly" },
+          }),
+        ),
+      signInTo: () => Stream.concat(Stream.make({ _tag: "Waiting" } as const), Stream.never),
+    })
+    const on = machine('<CloudLogin id="cloud" />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("cloud", "Found")
+        yield* rb.act("cloud", { _tag: "Confirm" })
+        yield* rb.until("cloud", "Ready")
+        if (signsInTo) {
+          yield* rb.act("cloud", { _tag: "ChangeTarget", level: "role" })
+          yield* rb.until("cloud", "ChoosingTarget")
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+          yield* rb.until("cloud", "ChoosingTarget")
+          yield* rb.act("cloud", { _tag: "SignInTo", level: "role", id: "ReadOnly" })
+          yield* rb.until("cloud", "SigningInTo")
+        }
+        yield* rb.close
+      }),
+      { providers: { cloud: reaching } },
+    )
+    expect(on.database.events().filter(({ kind }) => kind === "credential")).toHaveLength(saved)
+
+    const calls: ProviderCall[] = []
+    await start(
+      on,
+      Effect.flatMap(open, (rb) =>
+        Effect.race(rb.until("cloud", "Ready"), rb.until("cloud", "Found")),
+      ),
+      { providers: { cloud: cloud(() => true) }, calls },
+    )
+    expect(detectedIn(calls)).toEqual([[looks]])
   })
 
   const UNCHECKED = [
@@ -5503,12 +5571,17 @@ describe("resuming a credential", () => {
     expect(detectedIn(calls)).toEqual([["values"], ["env"]])
   })
 
+  const SOMEBODY_ELSE = { ...WHO, principal: "arn:cloud::111:role/Other" }
+  const unreachable = Effect.fail(new CredentialError({ kind: "network", message: "Offline." }))
+
   it.each([
-    ["someone else's", { ...WHO, principal: "arn:cloud::111:role/Other" }, "SignedOut"],
-    ["the same person's", WHO, "Ready"],
+    ["someone else's", "can't be read", SOMEBODY_ELSE, unreachable, "SignedOut"],
+    ["someone else's", "can be read", SOMEBODY_ELSE, Effect.succeed(CLOUD_ENV), "SignedOut"],
+    ["the same person's", "can't be read", WHO, unreachable, "Ready"],
+    ["the same person's", "can be read", WHO, Effect.succeed(CLOUD_ENV), "Ready"],
   ] as const)(
-    "takes up a saved login it cannot check only when its values find the same person: %s",
-    async (_case, identity, ends) => {
+    "takes up a saved login only when its values find the same person: %s, where env %s",
+    async (_case, _env, identity, env, ends) => {
       const on = machine(PINNED)
       await start(on, signedIn, { providers: { cloud: inEnvironment } })
       const calls: ProviderCall[] = []
@@ -5521,7 +5594,7 @@ describe("resuming a credential", () => {
           providers: {
             cloud: (): ScriptedProvider => ({
               ...cloud((source) => source.kind === "values", identity)(),
-              env: Effect.fail(new CredentialError({ kind: "network", message: "Offline." })),
+              env,
             }),
           },
           calls,

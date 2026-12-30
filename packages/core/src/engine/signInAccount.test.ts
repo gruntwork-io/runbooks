@@ -392,39 +392,51 @@ describe("the login a step gets while and after a sign-in block looks for its lo
     {
       title:
         "signs out and gives a step no login when each select back is refused after the account choice is cancelled",
-      lookEnds: "after the cancel",
       secondFinds: "111",
       expected: { block: "SignedOut", given: undefined },
     },
     {
       title: "gives a step the login of the account shown when a second look gets back to it",
-      lookEnds: "after the cancel",
       secondFinds: "222",
       expected: { block: "Ready 222", given: "login-of-222" },
     },
-    {
-      title:
-        "signs out and gives a step no login when the select back is refused before the account choice is cancelled",
-      lookEnds: "before the cancel",
-      secondFinds: "111",
-      expected: { block: "SignedOut", given: undefined },
-    },
-  ] as const)("$title", async ({ lookEnds, secondFinds, expected }) => {
+  ] as const)("$title", async ({ secondFinds, expected }) => {
     const cloud = new OneLogin("222", "accessDenied")
     await signedIn(cloud, (rb) =>
       Effect.gen(function* () {
         yield* checkAgainAndOpenTheAccountChoice(cloud, rb)
-        const lookAnswers = Effect.gen(function* () {
-          yield* Deferred.succeed(cloud.finds[0], "111")
-          yield* Deferred.succeed(cloud.selectGate, undefined)
-          yield* settle
-        })
-        if (lookEnds === "before the cancel") yield* lookAnswers
         yield* act(rb, { _tag: "Cancel" })
         expect(yield* shown(rb)).toBe("Ready 222")
-        if (lookEnds === "after the cancel") yield* lookAnswers
+        yield* Deferred.succeed(cloud.finds[0], "111")
+        yield* Deferred.succeed(cloud.selectGate, undefined)
+        yield* settle
         yield* Deferred.succeed(cloud.finds[1], secondFinds)
         expect(yield* startedIfItCan(rb, "next")).toEqual(expected)
+      }),
+    )
+  })
+
+  it("goes back to the account choice, giving a step no login, when the select back is refused before the account choice is cancelled, and signs out on a second cancel", async () => {
+    const cloud = new OneLogin("222", "accessDenied")
+    await signedIn(cloud, (rb) =>
+      Effect.gen(function* () {
+        yield* checkAgainAndOpenTheAccountChoice(cloud, rb)
+        yield* Deferred.succeed(cloud.finds[0], "111")
+        yield* Deferred.succeed(cloud.selectGate, undefined)
+        yield* settle
+        yield* act(rb, { _tag: "Cancel" })
+        yield* Deferred.succeed(cloud.finds[1], "111")
+        yield* settle
+        expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
+          _tag: "ChoosingTarget",
+          note: "What you had chosen is gone from the sign-in: choose again.",
+        })
+        expect(yield* startedIfItCan(rb, "next")).toEqual({
+          block: "ChoosingTarget",
+          given: undefined,
+        })
+        yield* act(rb, { _tag: "Cancel" })
+        expect(yield* startedIfItCan(rb, "next")).toEqual({ block: "SignedOut", given: undefined })
       }),
     )
   })

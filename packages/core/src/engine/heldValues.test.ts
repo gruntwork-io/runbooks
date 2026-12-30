@@ -290,12 +290,13 @@ const noHeldValueIn = (text: string, values: ReadonlyArray<string> = [HELD]) =>
 
 describe("a credential block whose pin reads a sensitive input (AwsAuth's ssoAccountId, AzureAuth's tenantId)", () => {
   const runbook = `${formOf()}\n\n<CloudLogin id="cloud" account="${READS}" role="Admin" inputsId="config" />`
-  const following = (config: ProviderConfig): ScriptedProvider => {
+  const following = (config: ProviderConfig, principal?: string): ScriptedProvider => {
     let pinned = ""
     return cloud({
       detect: (_sources, { pins }) => {
         pinned = pins["account"] ?? ""
-        return found(who(pinned, "Admin"))
+        const identity = who(pinned, "Admin")
+        return found({ ...identity, principal: principal ?? identity.principal })
       },
       select: (targets) => Effect.succeed(who(pinned, targets["role"])),
     })(config)
@@ -334,7 +335,8 @@ describe("a credential block whose pin reads a sensitive input (AwsAuth's ssoAcc
   })
 
   it("starts over, with the new real value, when the input it reads changes", async () => {
-    await withCloud(runbook, script, (rb) =>
+    const keeping = { cloud: (config: ProviderConfig) => following(config, who(HELD).principal) }
+    await withCloud(runbook, keeping, (rb) =>
       Effect.gen(function* () {
         yield* rb.until("cloud", "Ready")
         yield* rb.set("config", { acct: "acct-NEXT-9876543210" })

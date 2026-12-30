@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Redacted } from "effect"
-import type { CredentialBlock } from "@runbooks/blocks-core/contract"
+import { Effect, Layer, Option, Redacted, Stream } from "effect"
+import { type CredentialBlock, CredentialError } from "@runbooks/blocks-core/contract"
 import { blocksOf } from "@runbooks/blocks-core/registry"
 import {
   type FakeLogin,
@@ -9,6 +9,7 @@ import {
   fakeName,
 } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
+import { CredentialProviders, type Identity } from "@runbooks/core/credential/provider"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import type { Caller } from "@runbooks/core/protocol"
 import { type EnvSession, withEnvSession } from "@runbooks/core/test-utils/envSessions"
@@ -93,6 +94,7 @@ const withRunbook = <A>(
   runbook: string,
   processEnvironment: Readonly<Record<string, string>>,
   use: (rb: EnvSession) => Effect.Effect<A, unknown, Caller>,
+  providers = providerLayer,
 ) =>
   withEnvSession(
     {
@@ -101,7 +103,7 @@ const withRunbook = <A>(
       processEnvironment,
       fileSystem: makeTestFileSystem({ [RUNBOOK]: runbook }),
       spawner: makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
-      providers: providerLayer,
+      providers,
       blocks: registry,
     },
     use,
@@ -119,6 +121,69 @@ const runEnvironment = (
   signIn: (rb: EnvSession) => Effect.Effect<void, unknown, Caller>,
 ) =>
   withRunbook(runbook, processEnvironment, (rb) => Effect.andThen(signIn(rb), envOfRun(rb, "run")))
+
+type Naming = (identity: Identity) => Identity
+
+const asGiven: Naming = (identity) => identity
+
+const named: Naming = ({ unnamed, ...identity }) =>
+  unnamed === true ? { ...identity, principal: "ada" } : identity
+
+const somebodyElse: Naming = (identity) => {
+  const known = named(identity)
+  return { ...known, principal: `other-${known.principal}` }
+}
+
+/** After `lose`, `env` answers that nobody is signed in until the login is looked for again. */
+const losable = (before: Naming, after: Naming) => {
+  let lost = false
+  let naming = before
+  const looks: Array<string> = []
+  const providers = Layer.effect(
+    CredentialProviders,
+    Effect.gen(function* () {
+      const opening = yield* CredentialProviders
+      return CredentialProviders.of({
+        open: (provider, config) =>
+          Effect.map(opening.open(provider, config), (opened) => ({
+            ...opened,
+            env: Effect.suspend(() =>
+              lost
+                ? Effect.fail(
+                    new CredentialError({ kind: "notSignedIn", message: "Sign in first." }),
+                  )
+                : opened.env,
+            ),
+            detect: (...[sources, constraints]: Parameters<typeof opened.detect>) =>
+              Effect.suspend(() => {
+                if (lost) {
+                  lost = false
+                  naming = after
+                  looks.push(...sources.map((source) => source.kind))
+                }
+                return Effect.map(
+                  opened.detect(sources, constraints),
+                  Option.map((found) => ({ ...found, identity: naming(found.identity) })),
+                )
+              }),
+            signIn: (...request: Parameters<typeof opened.signIn>) =>
+              Stream.map(opened.signIn(...request), (event) =>
+                event._tag === "SignedIn" ? { ...event, identity: naming(event.identity) } : event,
+              ),
+            select: (targets: Parameters<typeof opened.select>[0]) =>
+              Effect.map(opened.select(targets), (identity) => naming(identity)),
+          })),
+      })
+    }),
+  ).pipe(Layer.provide(providerLayer))
+  return {
+    providers,
+    looks,
+    lose: () => {
+      lost = true
+    },
+  }
+}
 
 describe("the person's own environment and the sign-in blocks", () => {
   it("has a credential block to hold to it", () => {
@@ -219,6 +284,52 @@ describe("the person's own environment and the sign-in blocks", () => {
       expect(seen.ownEnv).toEqual({ ...seen.alone, ...all("set") })
       expect(seen.ownEnvToo).toEqual({ ...seen.alone, ...all("set") })
     })
+
+    const runAfterLoss = (before: Naming, after: Naming) => {
+      const login = losable(before, after)
+      return withRunbook(
+        [
+          signInBlock,
+          '<Run id="first" command="first" envFrom={["login"]} />',
+          '<Run id="again" command="again" envFrom={["login"]} />',
+        ].join("\n\n"),
+        { ...BASE, ...prefixed },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* signIn(rb)
+            const first = yield* envOfRun(rb, "first")
+            login.lose()
+            const run = yield* rb.run("again")
+            const state = asCredential(yield* rb.view("login")).credential?._tag
+            const again = rb.inputOf("again") === undefined ? undefined : rb.envOf("again")
+            return { first, run, again, state, looks: login.looks }
+          }),
+        login.providers,
+      )
+    }
+
+    it(`${tag}: a run gets the login that is found again by its own values`, async () => {
+      const seen = await runAfterLoss(asGiven, asGiven)
+      expect(seen.looks).toEqual(["values"])
+      expect(seen.run).toEqual({ _tag: "Done", outcome: "success" })
+      expect(seen.again).toEqual(seen.first)
+      expect(seen.state).toBe("Ready")
+    })
+
+    const others = [
+      { found: "under another name", before: named, after: somebodyElse },
+      ...(block.provider === "git"
+        ? [{ found: "with no name, after one with a name", before: named, after: asGiven }]
+        : []),
+    ]
+    for (const { found, before, after } of others)
+      it(`${tag}: no run gets a login found again ${found}, and the block is signed out`, async () => {
+        const seen = await runAfterLoss(before, after)
+        expect(seen.looks).toEqual(["values"])
+        expect(seen.run).not.toEqual({ _tag: "Done", outcome: "success" })
+        expect(seen.again).toBeUndefined()
+        expect(seen.state).toBe("SignedOut")
+      })
 
     it(`${tag}: finds a login in the person's own variables, which a run on the same page that doesn't name it gets none of`, async () => {
       const login = script?.logins[0]
