@@ -36,6 +36,8 @@ import {
   gitRemoteOwnerRepo,
   gitRemoteWebHost,
   parseGitRemoteUrl,
+  hasUnencodedPassword,
+  UNENCODED_PASSWORD,
 } from "@runbooks/core/domain/git/remote-url"
 import {
   heldTokens,
@@ -761,6 +763,7 @@ const clone = (
   Stream.unwrap(
     Effect.gen(function* () {
       const url = textOf(input.values, FIELD.gitUrl)
+      if (hasUnencodedPassword(url)) return yield* failed(UNENCODED_PASSWORD)
       const shown = stripUrlCredentials(url)
       if (!isCloneUrl(url))
         return yield* failed(

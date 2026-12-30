@@ -9,6 +9,7 @@ import { BLOCK_ENV, BlockId, defineTask, TaskFailed } from "@runbooks/blocks-cor
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { UNENCODED_PASSWORD } from "@runbooks/core/domain/git/remote-url"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { MAX_SHELL_WORD } from "@runbooks/core/domain/exec/blockEnv"
 import { FORGE_TOKENS } from "@runbooks/core/domain/git/token-host"
@@ -1505,6 +1506,29 @@ describe("a clone", () => {
       })
       expect(spawns, JSON.stringify(values)).toBe(0)
     }
+  })
+
+  it.each([
+    `https://me:pa/${TOKEN}@github.com/acme/infra.git`,
+    `https://us/${TOKEN}:pw@github.com/acme/infra.git`,
+    `https://u:12/${TOKEN}@github.com/acme/infra.git`,
+    `https://u:p@${TOKEN}@github.com/acme/infra.git`,
+  ])("refuses %s before any git runs, saying to percent-encode the password", async (gitUrl) => {
+    const [ended, spawns] = await withSession(
+      '<GitClone id="c" title="Clone" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("c", { gitUrl, localPath: "x" })
+          return [yield* s.run("c"), s.spawns.length] as const
+        }),
+      REMOTE,
+    )
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: { _tag: "TaskFailed", message: UNENCODED_PASSWORD },
+    })
+    expect(JSON.stringify(ended)).not.toContain(TOKEN)
+    expect(spawns).toBe(0)
   })
 
   it.each([

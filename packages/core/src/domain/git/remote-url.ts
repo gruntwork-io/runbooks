@@ -57,6 +57,19 @@ const BRACKETED_HOST_PORT = new RegExp(`^(${NAME}):(\\d{1,5})$`)
 export const hidesHost = (user: string, path: string): boolean =>
   /%(?:2f|5b)/i.test(user) || /(?:@|%40)(?:\[|%5b)/i.test(path)
 
+const WEB_ADDRESS = /^https?:[/\\]+([^/?#]*)([^?#]*)/i
+
+const REF_IN_BROWSER_PATH = /\/-\/.*$|^(\/[^/]+\/[^/]+)\/(?:tree|blob)\/.*$/
+
+export const UNENCODED_PASSWORD =
+  "Runbooks doesn't take a web address with two @ before its path, or with an @ after other text in a part of its path. If the password holds an @ or a /, percent-encode it: %40 for @, %2F for /."
+
+export const hasUnencodedPassword = (raw: string): boolean => {
+  const address = raw.replace(/[\t\n\r]/g, "").trim()
+  const [, authority = "", path = ""] = WEB_ADDRESS.exec(address) ?? []
+  return /@.*@/.test(authority) || /[^/]@/.test(path.replace(REF_IN_BROWSER_PATH, "$1"))
+}
+
 const withPort = (hostname: string, port: string | undefined): string =>
   port ? `${hostname}:${port}` : hostname
 
@@ -145,7 +158,8 @@ function parseUrlForm(raw: string): GitRemoteUrl | undefined {
 }
 
 export function parseGitRemoteUrl(raw: string): GitRemoteUrl | undefined {
-  if (!raw || raw.startsWith("-") || UNSAFE_CHAR.test(raw)) return undefined
+  if (!raw || raw.startsWith("-") || UNSAFE_CHAR.test(raw) || hasUnencodedPassword(raw))
+    return undefined
   if (URL_SCHEME.test(raw)) return parseUrlForm(raw)
   if (REMOTE_HELPER.test(raw) || SHORT_WEB_ADDRESS.test(raw) || /^[a-z]:\//i.test(raw))
     return undefined
@@ -153,6 +167,7 @@ export function parseGitRemoteUrl(raw: string): GitRemoteUrl | undefined {
 }
 
 export function gitRemoteWebHost(raw: string): string | undefined {
+  if (hasUnencodedPassword(raw)) return undefined
   const remote = parseGitRemoteUrl(raw.replace(/^(https?:\/\/+[^/?#]+)[^]*$/i, "$1/"))
   if (!remote?.hostname) return undefined
   if (remote.scheme === "https" || remote.scheme === "http") return remote.host

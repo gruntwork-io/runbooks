@@ -4,7 +4,12 @@ import type { GitError, SpawnError } from "./errors/index.ts"
 import { RemoteSourceError } from "./errors/index.ts"
 import { isGitLabHost } from "./domain/git/gitlab-host.ts"
 import { isGitHubHost } from "./domain/git/github-host.ts"
-import { hidesHost, parseGitRemoteUrl } from "./domain/git/remote-url.ts"
+import {
+  hasUnencodedPassword,
+  hidesHost,
+  parseGitRemoteUrl,
+  UNENCODED_PASSWORD,
+} from "./domain/git/remote-url.ts"
 import type { ParsedRemoteSource } from "./types.ts"
 
 const SCHEME_PREFIX = /^(git::|https?:\/\/|ssh:\/\/)/i
@@ -32,6 +37,8 @@ const DOMAIN_LOGIN = /^((?:https?|ftp|wss?):[/\\]*[^:/\\?#@]+\\[^:/\\?#@]*:)[^/\
 
 const SCHEMELESS_USERINFO = /^(?:[^:/@]+:[^/]*@|[^:/@]+@(?![^/]*:))/
 
+const TO_LAST_AT = /^([a-z]+:[/\\]+)[^]*@/i
+
 const QUERY_PARAM = /([?&])([^?&#=]*)=([^&#]*)/g
 
 export function redactSourceCredentials(source: string): string {
@@ -45,17 +52,15 @@ export function redactSourceCredentials(source: string): string {
           scheme.toLowerCase() === "ssh" ? `${lead}${userinfo.split(":")[0]}@` : lead,
         )
         .replace(SCHEMELESS_USERINFO, "")
-  return (
-    prefix +
-    redacted
-      .replace(BROKEN_USERINFO, (_match, lead: string, user: string) =>
-        /^ssh:/i.test(lead) ? `${lead}${user}@` : lead,
-      )
-      .replace(DOMAIN_LOGIN, "$1[REDACTED]@")
-      .replace(QUERY_PARAM, (param, separator: string, name: string) =>
-        isSecretParam(name) ? `${separator}${name}=[REDACTED]` : param,
-      )
-  )
+  const shown = redacted
+    .replace(BROKEN_USERINFO, (_match, lead: string, user: string) =>
+      /^ssh:/i.test(lead) ? `${lead}${user}@` : lead,
+    )
+    .replace(DOMAIN_LOGIN, "$1[REDACTED]@")
+    .replace(QUERY_PARAM, (param, separator: string, name: string) =>
+      isSecretParam(name) ? `${separator}${name}=[REDACTED]` : param,
+    )
+  return prefix + (hasUnencodedPassword(shown) ? shown.replace(TO_LAST_AT, "$1") : shown)
 }
 
 const SECRET_PARAM =
@@ -104,6 +109,8 @@ export const parseRemoteSource = (
 
 function parse(input: string, opts: ParseRemoteSourceOptions): ParsedRemoteSource {
   if (!input) throw new InvalidSource("empty URL")
+  if (hasUnencodedPassword(input.replace(/^git::/i, "")))
+    throw new InvalidSource(UNENCODED_PASSWORD)
 
   if (/^git::/i.test(input)) return parseGitSource(input.slice("git::".length))
   if (/^ssh:\/\//i.test(input) || SCP_LIKE.test(input)) return parseGitSource(input)

@@ -81,6 +81,16 @@ describe("stripUrlCredentials", () => {
     expect(result).not.toContain(TOKEN)
   })
 
+  it.each([
+    [`https://us/${TOKEN}:pw@host/r`, "https://[REDACTED]/@host/r"],
+    [`https://u:12/${TOKEN}@host/r`, "https://[REDACTED]/@host/r"],
+    [`https://u:${TOKEN}@ss@host/r`, "https://[REDACTED]/@host/r"],
+    [` https://us/${TOKEN}@host/r?x=1`, "https://[REDACTED]/@host/r"],
+    [`ht\ttps://us/${TOKEN}@host/r`, "https://[REDACTED]/@host/r"],
+  ])("shows nothing before the last @ of an address it refuses: %s", (address, shown) => {
+    expect(stripUrlCredentials(address)).toBe(shown)
+  })
+
   it.each(["https", "ssh", "git", "hg"])(
     "keeps a %s address that the URL parser refuses one that every reader refuses",
     (scheme) => {

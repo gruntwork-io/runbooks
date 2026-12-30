@@ -6,6 +6,7 @@ import {
   redactSourceCredentials,
   resolveRef,
 } from "./remote-source.ts"
+import { UNENCODED_PASSWORD } from "./domain/git/remote-url.ts"
 import { GitError } from "./errors/index.ts"
 import type { OutputLine } from "./services/ProcessSpawner.ts"
 import { FileSystem } from "./services/FileSystem.ts"
@@ -217,6 +218,14 @@ describe("redactSourceCredentials", () => {
   })
 
   it.each([
+    [`https://us/${PASSWORD}:pw@host/r`, "https://host/r"],
+    [`git::https://u:12/${PASSWORD}@host/r.git//x`, "git::https://host/r.git//x"],
+    [`https://u:p@ss/${PASSWORD}@host/r`, "https://host/r"],
+  ])("shows nothing before the last @ of %s", (input, shown) => {
+    expect(redactSourceCredentials(input)).toBe(shown)
+  })
+
+  it.each([
     "token",
     "access_token",
     "private_token",
@@ -247,6 +256,26 @@ describe("redactSourceCredentials", () => {
 })
 
 describe("parseRemoteSource", () => {
+  it.each([
+    `https://us/${PASSWORD}:pw@github.com/o/r`,
+    `https://u:12/${PASSWORD}@github.com/o/r.git`,
+    `https://u:p@${PASSWORD}@github.com/o/r`,
+    `git::https://u:pa/${PASSWORD}@host/o/r.git//x`,
+  ])("says to percent-encode the password of %s, and shows none of it", (input) => {
+    const failure = Effect.runSync(Effect.flip(parseRemoteSource(input)))
+    expect(failure.message).toBe(UNENCODED_PASSWORD)
+    expect(failure.url).not.toContain(PASSWORD)
+  })
+
+  it.each([
+    ["https://github.com/o/r/tree/pkg@1.0.0/runbook", "pkg@1.0.0/runbook"],
+    ["https://github.com/o/r/blob/pkg@1.0.0/runbook.mdx", "pkg@1.0.0/runbook.mdx"],
+    ["https://gitlab.com/g/s/r/-/tree/pkg@1.0.0/runbook", "pkg@1.0.0/runbook"],
+    ["github.com/o/r/tree/pkg@1.0.0", "pkg@1.0.0"],
+  ])("opens %s, whose tag holds an @", (input, refAndPath) => {
+    expect(parse(input).refAndPath).toBe(refAndPath)
+  })
+
   describe("GitHub browser URLs", () => {
     it("tree URL: ref and path stay joined until resolveRef", () => {
       expect(parse("https://github.com/owner/repo/tree/main/path/to/dir")).toEqual({

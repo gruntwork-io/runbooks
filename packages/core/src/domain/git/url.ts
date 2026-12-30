@@ -1,5 +1,5 @@
 import { GIT_PROVIDER_FACTS, type GitProvider } from "./providers.ts"
-import { parseGitRemoteUrl } from "./remote-url.ts"
+import { hasUnencodedPassword, parseGitRemoteUrl } from "./remote-url.ts"
 
 const isHttpUrl = (parsed: URL): boolean =>
   parsed.protocol === "https:" || parsed.protocol === "http:"
@@ -10,16 +10,23 @@ export const gitCredentialUsername = (provider?: GitProvider): string =>
 /** What a URL parser refuses, such as an address whose password holds a `/`: all before the last `@` may be its user and password, and `[REDACTED]/@` in their place is refused too. */
 const UNREADABLE_ADDRESS = /^([a-z][a-z0-9+.-]*:[/\\]+)([^]*@)?([^?#]*)[^]*$/i
 
-function withoutCredentials(url: string): string {
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    return url.replace(
+const hideToLastAt = (url: string): string =>
+  url
+    .replace(/[\t\n\r]/g, "")
+    .trim()
+    .replace(
       UNREADABLE_ADDRESS,
       (_, scheme: string, user: string | undefined, rest: string) =>
         `${scheme}${user === undefined ? "" : "[REDACTED]/@"}${rest}`,
     )
+
+function withoutCredentials(url: string): string {
+  if (hasUnencodedPassword(url)) return hideToLastAt(url)
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return hideToLastAt(url)
   }
   const user = isHttpUrl(parsed) ? "" : parsed.username
   if (parsed.username === user && !parsed.password && !parsed.search && !parsed.hash) return url
