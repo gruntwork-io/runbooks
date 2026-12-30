@@ -33,6 +33,7 @@ import {
   isNoCheckout,
   isNoOrigin,
   isNoRepository,
+  isRemoteLine,
   lastLineOf,
   reasonLinesOf,
 } from "@runbooks/core/domain/git/failure"
@@ -179,7 +180,7 @@ const hidden = <E, R>(
     Stream.mapAccum(
       (): CutLine | undefined => undefined,
       (waiting, next) => {
-        const remote = next.source === "stderr" && next.line.startsWith("remote:")
+        const remote = next.source === "stderr" && isRemoteLine(next.line)
         const joins = remote && waiting !== undefined
         const said = joins ? { ...next, line: `${waiting.line}\n${next.line}` } : next
         const before = waiting === undefined || joins ? [] : shown(waiting)
