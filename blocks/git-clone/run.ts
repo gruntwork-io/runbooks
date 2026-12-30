@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Redacted, Ref, Result, Stream } from "effect"
+import { Clock, Effect, Option, Predicate, Queue, Redacted, Ref, Result, Stream } from "effect"
 import {
   type BlockId,
   type GitCredentialRef,
@@ -167,7 +167,9 @@ const whyGitSaid = (stderr: string): string =>
     .map((line) => quoted(line, undefined))
     .join("\n")
 
-/** A `remote:` line that ends in the start of a held token waits for the next, which may hold its rest. */
+const HELD_MILLIS = 1_000
+
+/** A `remote:` line that ends in the start of a held token waits a second for the next, which may hold its rest. */
 const hidden = <E, R>(
   output: Stream.Stream<CutLine, E, R>,
   secrets: ReadonlyArray<string>,
@@ -176,25 +178,43 @@ const hidden = <E, R>(
     redactSecrets(said.line, secrets)
       .split("\n")
       .map((line, at, all) => ({ ...said, line, cut: at === all.length - 1 ? said.cut : 0 }))
-  return output.pipe(
-    Stream.mapAccum(
-      (): CutLine | undefined => undefined,
-      (waiting, next) => {
-        const remote = next.source === "stderr" && isRemoteLine(next.line)
-        const joins = remote && waiting !== undefined
-        const said = joins ? { ...next, line: `${waiting.line}\n${next.line}` } : next
-        const before = waiting === undefined || joins ? [] : shown(waiting)
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      const printed = yield* Stream.toQueue(output, { capacity: 64 })
+      let waiting: { readonly said: CutLine; readonly until: number } | undefined
+      const held = () => (waiting === undefined ? [] : shown(waiting.said))
+      const step = Effect.gen(function* () {
+        const take = Queue.take(printed)
+        const next =
+          waiting === undefined
+            ? yield* Effect.asSome(take)
+            : yield* Effect.timeoutOption(take, waiting.until - (yield* Clock.currentTimeMillis))
+        if (Option.isNone(next)) {
+          const late = held()
+          waiting = undefined
+          return late
+        }
+        const remote = next.value.source === "stderr" && isRemoteLine(next.value.line)
+        const joined = remote ? waiting : undefined
+        const said =
+          joined === undefined
+            ? next.value
+            : { ...next.value, line: `${joined.said.line}\n${next.value.line}` }
+        const before = joined === undefined ? held() : []
         const waits =
           remote &&
-          next.cut === 0 &&
+          said.cut === 0 &&
           said.line.length < LIMITS.maxLogLineLength &&
           endsInPartOf(secrets, said.line)
-        return waits
-          ? ([said, before] as const)
-          : ([undefined, [...before, ...shown(said)]] as const)
-      },
-      { onHalt: (waiting) => (waiting === undefined ? [] : shown(waiting)) },
-    ),
+        const until = waiting?.until ?? (yield* Clock.currentTimeMillis) + HELD_MILLIS
+        waiting = waits ? { said, until } : undefined
+        return waits ? before : [...before, ...shown(said)]
+      })
+      return Stream.fromEffectRepeat(step).pipe(
+        Stream.flattenIterable,
+        Stream.concat(Stream.suspend(() => Stream.fromIterable(held()))),
+      )
+    }),
   )
 }
 
