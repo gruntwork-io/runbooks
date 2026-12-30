@@ -24,6 +24,9 @@ export const PanelStandsContext = createContext<PanelStands | undefined>(undefin
 export const buttonAt = (place: ContentsPlace): HTMLElement | null =>
   globalThis.document.querySelector<HTMLElement>(`[data-contents="${place}"]`)
 
+export const inFoot = (element: Element | null): boolean =>
+  element?.closest(".contents-foot") != null
+
 export const liesOverThePage = (): boolean =>
   globalThis.document.querySelector(".contents-panel[data-over]") !== null
 

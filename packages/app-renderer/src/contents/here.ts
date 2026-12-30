@@ -38,7 +38,6 @@ function elementFor(article: HTMLElement, row: ContentsRow): HTMLElement | null 
   return heading !== null && isDrawn(heading) ? heading : elementOf(document, row.index)
 }
 
-/** Only the rows of the chapter on screen and those outside the chapters can be on the page. */
 function marksOf(article: HTMLElement, rows: ReadonlyArray<ContentsRow>): ReadonlyArray<Mark> {
   let onScreen = true
   return rows.flatMap((row) => {
@@ -49,10 +48,6 @@ function marksOf(article: HTMLElement, rows: ReadonlyArray<ContentsRow>): Readon
   })
 }
 
-/**
- * The row the reader is at: that of the place they went to or worked in last, or, once they have
- * scrolled, the last one above a line a third of the way down.
- */
 export function hereOf(
   article: HTMLElement,
   rows: ReadonlyArray<ContentsRow>,
@@ -81,12 +76,12 @@ export function hereOf(
   return lastReached(marks, line)?.key ?? chapter
 }
 
-/** Gives what reads the row the reader is at. The reader's own scrolling forgets the last place. */
 export function useHere(
   article: RefObject<HTMLElement | null>,
   rows: ReadonlyArray<ContentsRow> | undefined,
 ): Pick<Contents, "here" | "onMoved"> {
   const place = useRef<Element>(undefined)
+  const lastRead = useRef<string>(undefined)
   const [moves] = useState(makeMoves)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   useEffect(() => {
@@ -99,6 +94,7 @@ export function useHere(
   }, [article])
   useUserScrolls(scroller, () => {
     place.current = undefined
+    lastRead.current = undefined
     moves.tell()
   })
   const worked = useEffectEvent((event: Event) => {
@@ -108,6 +104,7 @@ export function useHere(
       const index = Number(frame.dataset["blockIndex"])
       if (rows?.some((row) => row.kind === "step" && row.index === index) === true) {
         place.current = frame
+        lastRead.current = undefined
         moves.tell()
         return
       }
@@ -122,6 +119,7 @@ export function useHere(
     box.addEventListener("input", listen, true)
     const went = (to: Element | undefined) => {
       place.current = to
+      lastRead.current = undefined
       moves.tell()
     }
     const sizes = new ResizeObserver(moves.tell)
@@ -137,7 +135,10 @@ export function useHere(
   return {
     here: () => {
       const box = article.current
-      return box === null || rows === undefined ? undefined : hereOf(box, rows, place.current)
+      if (box === null || rows === undefined) return undefined
+      if (isDrawn(box)) return (lastRead.current = hereOf(box, rows, place.current))
+      const kept = rows.find(({ key }) => key === lastRead.current)?.key
+      return kept ?? hereOf(box, rows, place.current)
     },
     onMoved: moves.on,
   }

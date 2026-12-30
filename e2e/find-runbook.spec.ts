@@ -277,6 +277,34 @@ test.describe("Find over the whole runbook", () => {
     expect(await yOf(line)).toBeCloseTo(before, 0)
   })
 
+  test("goes to a match further down after a reload with Files over the runbook, and keeps the place from before for when nothing matches", async ({
+    launch,
+  }, testInfo) => {
+    await open(launch, testInfo)
+    await sizeWindow(app, page, 1152, 700)
+    await goToChapter("Prepare for production")
+    const heading = page.getByRole("heading", { name: "Rollback plan" })
+    await heading.evaluate((element) => element.scrollIntoView())
+    const headingAt = async () =>
+      (await heading.boundingBox())!.y - (await page.getByRole("main").boundingBox())!.y
+    const before = await headingAt()
+    await page.locator(".header-files").click()
+    const files = page.getByRole("complementary", { name: "Files" })
+    await expect(files).toBeVisible()
+    await page.reload()
+    await expect(files).toBeVisible()
+
+    await find("line 25 about the plan")
+    await expect(files).toBeHidden()
+    await expectAt("Line 25 about the plan")
+
+    await page.keyboard.type("z")
+    await expect(count()).toContainText("Not found in this runbook")
+    await expect(files).toBeVisible()
+    await page.getByRole("button", { name: "Back to runbook" }).click()
+    await expect.poll(headingAt).toBeCloseTo(before, 0)
+  })
+
   test("keeps the numbers and buttons whole and cuts a long title, at Files' widest and at 200%", async ({
     launch,
   }, testInfo) => {

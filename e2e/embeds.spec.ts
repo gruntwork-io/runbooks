@@ -11,6 +11,7 @@ import {
   type Launched,
   recordBrowserOpens,
   runbookHeading,
+  sizeWindow,
   test,
   trust,
 } from "./fixtures.ts"
@@ -603,6 +604,24 @@ test.describe("embedded pages", () => {
       const cdp = await page.context().newCDPSession(page)
       await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
       await loadSite(app, page, origin)
+      await sizeWindow(app, page, 1152, 720)
+      await page.getByRole("button", { name: "Show contents", exact: true }).click()
+      const overPage = page.locator(".contents-panel[data-over]")
+      await expect(overPage).toBeVisible()
+      // A press on the page goes to the guest alone, where Playwright's click also presses in the window.
+      await readFromMain(
+        app,
+        ({ webContents }, shown) => {
+          const guest = webContents
+            .getAllWebContents()
+            .find((each) => each.getType() === "webview" && each.getURL().startsWith(shown))!
+          const at = { x: 20, y: 20, button: "left", clickCount: 1 } as const
+          guest.sendInputEvent({ ...at, type: "mouseDown" })
+          guest.sendInputEvent({ ...at, type: "mouseUp" })
+        },
+        origin,
+      )
+      await expect(overPage).toHaveCount(0)
       const focus = () =>
         page.evaluate(() => ({
           focused: document.activeElement?.getAttribute("title"),

@@ -509,8 +509,8 @@ for (const { where, width, height, files } of [
     await count(page).click()
     await expect(over(page)).toBeVisible()
     await reload(app, page)
-    await expect(showIcon(page)).toBeVisible({ timeout: 30_000 })
-    await expect(panel(page)).toHaveCount(0)
+    await expect(over(page)).toBeVisible({ timeout: 30_000 })
+    await expect(rowFocused(page)).toHaveAttribute("aria-current", "page")
 
     // Nothing of it was kept as a choice, so there it is as soon as there is room.
     await count(page).click()

@@ -29,13 +29,11 @@ export function openAround(element: Element): void {
 }
 
 interface How {
-  /** Without scrolling there before the reader's eyes. */
   readonly atOnce?: boolean | undefined
   /** Says nothing to a screen reader, where something else names the place. */
   readonly quiet?: boolean | undefined
 }
 
-/** A place to land on, with what to fall back on while it isn't on the page. */
 export interface Destination extends Partial<Pick<Spot, "page" | "steps">>, How {
   readonly target: Target
   /** Announced ahead of where the page went. */
@@ -69,18 +67,13 @@ function toTop(): void {
   tellJumped(start)
 }
 
-/** Where a place that isn't on the page leaves the reader: its chapter's start, or the top. */
 function toStartOf(moves: PageMoves | undefined, page: number | undefined): void {
   const chapter = page === undefined ? -1 : (moves?.indices.indexOf(page) ?? -1)
   if (chapter === -1) return toTop()
   flushSync(() => moves?.goTo(chapter))
 }
 
-/**
- * Brings a place to the reader, from whatever covers or folds it, and gives it the focus. One that
- * isn't drawn gives the nearest step around it, then its chapter's start. Not from a render or an
- * effect: it draws the place's chapter with flushSync.
- */
+/** Not from a render or an effect: it draws the place's chapter with flushSync. */
 export function landOn(
   published: Pick<Published, "files" | "navigation">,
   { target, page, steps = [], ...how }: Destination,

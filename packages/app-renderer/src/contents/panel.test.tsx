@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import type { Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
@@ -19,6 +19,8 @@ const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { onMac } = await import("../palette/shortcut.ts")
 const { tellJumped } = await import("../jumps.ts")
+const { coverRunbook } = await import("../find/opening.ts")
+type User = ReturnType<typeof userEvent.setup>
 quickTimers()
 
 // Radix keeps a closing menu on the page until its animation ends, which jsdom never runs.
@@ -532,6 +534,49 @@ describe("Files and the panel", () => {
     expect(split().dataset.files).toBe("hidden")
     expect(panel()).not.toBeNull()
   })
+
+  const reload = async (given: Given = {}) => {
+    act(() => void window.dispatchEvent(new window.Event("pagehide")))
+    await leave()
+    return opened({ generated: FILES, ...given })
+  }
+
+  it("leaves a narrow window's Files or runbook, and the contents over it, across a reload", async () => {
+    width = 1100
+    const first = await opened({ generated: FILES })
+    await first.user.click(filesButton())
+
+    const second = await reload()
+    expect(split().dataset.narrow).toBe("files")
+    expect(panel()).toBeNull()
+    await second.user.click(count())
+
+    const third = await reload()
+    expect(split().dataset.narrow).toBe("files")
+    expect(isOver()).toBe(true)
+    expect(rows()).toContain(active())
+    await third.user.click(hide())
+    await third.user.click(screen.getByRole("button", { name: "Back to runbook" }))
+    await commandB()
+
+    await reload()
+    expect(split().dataset.narrow).toBe("runbook")
+    expect(isOver()).toBe(true)
+    expect(rows()).toContain(active())
+  })
+
+  it("opens nothing over the page, and saves nothing, where a reload finds room", async () => {
+    width = 1100
+    const unwanted = { settings: { contentsWithChapters: false } }
+    await opened({ generated: FILES, ...unwanted })
+    await commandB()
+    expect(isOver()).toBe(true)
+
+    width = 1700
+    const { changes } = await reload(unwanted)
+    expect(panel()).toBeNull()
+    expect(changes()).toEqual([])
+  })
 })
 
 describe("opening and closing it", () => {
@@ -998,6 +1043,46 @@ describe("over the page", () => {
     expect(active().id).toBe("runbook-block-first")
   })
 
+  it("closes as an embedded page takes the focus", async () => {
+    await roomless(ROOMLESS[0]!)
+    await commandB()
+    const page = globalThis.document.createElement("webview")
+    screen.getByRole("main").append(page)
+    // The embedded page raises no focusin here, and jsdom's focus() would.
+    Object.defineProperty(globalThis.document, "activeElement", {
+      configurable: true,
+      get: () => page,
+    })
+    try {
+      act(() => void fireEvent.blur(window))
+    } finally {
+      Reflect.deleteProperty(globalThis.document, "activeElement")
+    }
+    expect(panel()).toBeNull()
+    expect(active()).toBe(globalThis.document.body)
+  })
+
+  it.each([
+    { by: "the Files button", cover: (user: User) => user.click(filesButton()) },
+    { by: "Find", cover: async () => act(() => coverRunbook(true)) },
+  ])("marks the step gone to while $by has Files over the runbook", async ({ cover }) => {
+    Object.defineProperty(window.Element.prototype, "checkVisibility", {
+      configurable: true,
+      value(this: Element) {
+        return this.closest("main") === null || split().dataset.narrow !== "files"
+      },
+    })
+    onTestFinished(() => void Reflect.deleteProperty(window.Element.prototype, "checkVisibility"))
+    const { user } = await roomless(ROOMLESS[0]!)
+    act(() => tellJumped(globalThis.document.getElementById("runbook-block-first")!))
+    await cover(user)
+    expect(split().dataset.narrow).toBe("files")
+    await commandB()
+    await later()
+    expect(marked()).toBe(row("First step"))
+    expect(active()).toBe(row("First step"))
+  })
+
   it("stands beside the page once there is room and it is wanted, with the focus on its row", async () => {
     const { user, changes } = await roomless(ROOMLESS[1]!)
     await user.click(count())
@@ -1337,5 +1422,61 @@ describe("the AI agent notice", () => {
     expect(thePanel().contains(notice())).toBe(true)
     await user.click(hide())
     expect(notice().classList.contains("fixed")).toBe(true)
+  })
+
+  const notice = () => screen.getByTestId("agent-indicator")
+  async function withNotice() {
+    const { main } = await opened({ settings: { agentAccess: true } })
+    main.stream("WatchSettings", [
+      { settings: { ...SETTINGS, agentAccess: true }, file: "/s.json", problems: [] },
+    ])
+    await waitFor(() => expect(notice()).toBeDefined())
+  }
+  const onNotice = (name: string) => within(notice()).getByRole("button", { name })
+  const focusOn = (element: HTMLElement) => act(async () => element.focus())
+
+  it.each(["AI agent access is on", "Turn off AI agent access"])(
+    "keeps the focus on '%s' as the notice leaves the panel's foot and comes back",
+    async (name) => {
+      width = 1280
+      await withNotice()
+      await focusOn(onNotice(name))
+      await resize(1100)
+      expect(panel()).toBeNull()
+      expect(active()).toBe(onNotice(name))
+      await resize(1280)
+      expect(thePanel().contains(notice())).toBe(true)
+      expect(active()).toBe(onNotice(name))
+    },
+  )
+
+  it("takes no focus that is elsewhere as it moves", async () => {
+    width = 1280
+    await withNotice()
+    await focusOn(filesButton())
+    await resize(1100)
+    expect(active()).toBe(filesButton())
+    await resize(1280)
+    expect(active()).toBe(filesButton())
+  })
+
+  it("gives the focus to the panel's row where ⌘B opens the panel over the page", async () => {
+    width = 1100
+    await withNotice()
+    await focusOn(onNotice("Turn off AI agent access"))
+    await commandB()
+    expect(thePanel().contains(notice())).toBe(true)
+    expect(rows()).toContain(active())
+  })
+
+  it("leaves the focus on the way back where Escape closes the panel over the page", async () => {
+    width = 1100
+    await withNotice()
+    const user = userEvent.setup()
+    await user.click(count())
+    await focusOn(onNotice("Turn off AI agent access"))
+    await user.keyboard("{Escape}")
+    expect(panel()).toBeNull()
+    expect(active()).toBe(count())
   })
 })

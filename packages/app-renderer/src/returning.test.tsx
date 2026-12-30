@@ -23,6 +23,7 @@ const { makeOpening, SETTLED } = await import("./opening.ts")
 const { RunbookFileNotice } = await import("./fileNotice.tsx")
 const { Runbook } = await import("./runbook.tsx")
 const { onJumped, onSaid, tellFound, tellJumped, tellWaiting } = await import("./jumps.ts")
+const { coverRunbook } = await import("./find/opening.ts")
 const { find, findInPage } = await import("./find/commands.ts")
 const { landOnTrust } = await import("./step.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
@@ -1010,6 +1011,31 @@ describe("the runbook covered while a notice is on it", () => {
     change({ reloadHeld: undefined })
     uncover()
     expect([scrollTop, focused()]).toEqual([under(800), undefined])
+  })
+})
+
+describe("Find showing a runbook that was covered as the page loaded", () => {
+  const shownByFind = () => {
+    covered = true
+    open({ place: inChapter(step("second")) })
+    covered = false
+    act(() => coverRunbook(false))
+  }
+
+  it("is at the place from before by the time Find scrolls, and tells no jump", () => {
+    const jumped = jest.fn()
+    const unfollow = onJumped(jumped)
+    shownByFind()
+    expect([scrollTop, jumped.mock.calls.length]).toEqual([under(1200), 0])
+    unfollow()
+  })
+
+  it("stays on the match as the page changes size", () => {
+    shownByFind()
+    scroll(1700)
+    act(() => tellFound(inRunbook()))
+    act(() => resized.forEach((tell) => tell()))
+    expect(scrollTop).toBe(1700)
   })
 })
 

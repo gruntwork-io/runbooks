@@ -251,6 +251,39 @@ describe("the row the reader is at", () => {
     expect(read()).toBe("step-1")
   })
 
+  it("stays the row last read while the page is out of sight", async () => {
+    const pane = await open()
+    act(() => tellJumped(frame(1)))
+    expect(read()).toBe("step-1")
+    pane.hidden = true
+    expect(read()).toBe("step-1")
+  })
+
+  it.each([
+    { by: "a jump", move: () => act(() => tellJumped(frame(2))) },
+    {
+      by: "work in a step",
+      move: () => fireEvent.click(screen.getByRole("button", { name: "Run" })),
+    },
+    { by: "a scroll", move: () => scrollTo(screen.getByTestId("pane"), 700) },
+  ])("forgets the row last read on $by", async ({ move }) => {
+    const pane = await open()
+    act(() => tellJumped(frame(1)))
+    expect(read()).toBe("step-1")
+    move()
+    pane.hidden = true
+    expect(read()).toBe("chapter-0")
+  })
+
+  it("forgets the row last read once its step isn't listed", async () => {
+    const view = render(<Page rows={ROWS} />)
+    act(() => tellJumped(frame(1)))
+    expect(read()).toBe("step-1")
+    view.rerender(<Page rows={ROWS.filter(({ key }) => key !== "step-1")} />)
+    screen.getByTestId("pane").hidden = true
+    expect(read()).toBe("chapter-0")
+  })
+
   it("is the place gone to last, or the row above one that has none, until the reader scrolls", async () => {
     const pane = await open()
     for (const [place, row] of [

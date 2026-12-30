@@ -3,7 +3,7 @@ import { installDom } from "./testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { keepPlace, takePlace } = await import("./place.ts")
+const { keepFiles, keepPlace, takeFiles, takePlace } = await import("./place.ts")
 
 const KEY = "runbooks.place"
 const PLACE = {
@@ -82,5 +82,15 @@ describe("the place a page keeps for the one loaded after it", () => {
       () => ({ getItem: () => stored, removeItem: refused }),
       () => expect(takePlace("s-1")).toBeUndefined(),
     )
+  })
+})
+
+describe("what Files keeps for the page loaded after it", () => {
+  it("is read with or without what a narrow window showed", () => {
+    const without = { session: "s-1", open: true, opens: "made" } as const
+    for (const kept of [without, { ...without, narrow: "files", over: true } as const]) {
+      keepFiles(kept)
+      expect(takeFiles("s-1")).toEqual(kept)
+    }
   })
 })

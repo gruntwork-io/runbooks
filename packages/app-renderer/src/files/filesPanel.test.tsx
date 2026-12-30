@@ -3210,6 +3210,26 @@ describe("where a step's Changed files link opens", () => {
     expect(place()).toBe("generated")
   })
 
+  it("shows the empty view of generated files for a step that deleted the last one", async () => {
+    await shown({
+      generated: { folder: FOLDER, files: [] },
+      repositories: [INFRA],
+      changes,
+      runbook: link(`${FOLDER}/gone.txt`),
+    })
+    await startOn("repository")
+    expect(place()).toBe(inRepository("infra"))
+    await follow()
+    await settle()
+    expect(place()).toBe("")
+    screen.getByText(APPEAR)
+    const contexts = within(screen.getByRole("group", { name: "Files to show" }))
+    const generated = contexts.getByRole("button", { name: /^Generated files/ })
+    expect(generated.getAttribute("aria-pressed")).toBe("true")
+    await userEvent.click(contexts.getByRole("button", { name: "Repository" }))
+    expect(place()).toBe(inRepository("infra"))
+  })
+
   it("opens the generated files for a step with a file waiting there", async () => {
     const { live } = await shown({
       generated: GENERATED,
@@ -3467,6 +3487,58 @@ describe("where a step's Changed files link opens", () => {
     await lands(inRepository("infra2"))
   })
 
+  const GONE = "That repository is no longer there."
+  const unlisted = async () => {
+    const all = await openOn([INFRA, INFRA_2], `${INFRA_2.folder}/main.tf`)
+    all.given.repositories = [INFRA]
+    stepRan(all.live)
+    await settle()
+    return all
+  }
+
+  it("says a repository is gone, and opens it once it is listed again", async () => {
+    const { given, live } = await unlisted()
+    await follow()
+    await waitFor(() => screen.getByText(GONE, { selector: "p" }))
+    await waitFor(() =>
+      expect(screen.getAllByRole("status").map((each) => each.textContent)).toContain(GONE),
+    )
+    expect(place()).toBe("")
+    await userEvent.click(screen.getByRole("heading", { name: "Files" }))
+    screen.getByText(GONE, { selector: "p" })
+    await userEvent.click(screen.getByRole("button", { name: "Repository" }))
+    expect(screen.queryByText(GONE)).toBeNull()
+    expect(place()).toBe(inRepository("infra"))
+    await follow()
+    await waitFor(() => screen.getByText(GONE, { selector: "p" }))
+    given.repositories = [INFRA, INFRA_2]
+    ranApp(live)
+    await lands(inRepository("infra2"))
+    expect(screen.queryByText(GONE)).toBeNull()
+  })
+
+  it("shows the generated files when they are asked for over a repository that is gone", async () => {
+    await unlisted()
+    await follow()
+    await waitFor(() => screen.getByText(GONE, { selector: "p" }))
+    const tabs = within(screen.getByRole("group", { name: "Generated files" }))
+    await userEvent.click(tabs.getByRole("button", { name: "Generated files" }))
+    expect(screen.queryByText(GONE)).toBeNull()
+    expect(place()).toBe("generated")
+  })
+
+  it("waits for a repository that left the list and is back in the answer to the click", async () => {
+    const { given } = await unlisted()
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    expect(screen.queryByText(GONE)).toBeNull()
+    expect(place()).toBe(inRepository("infra"))
+    await next.answer([INFRA, INFRA_2])
+    await lands(inRepository("infra2"))
+    expect(screen.queryByText(GONE)).toBeNull()
+  })
+
   it("opens a repository inside another at the next click, once the list has it", async () => {
     const { given } = await openOn([INFRA], `${INNER.folder}/main.tf`)
     const next = held()
@@ -3521,6 +3593,85 @@ describe("where a step's Changed files link opens", () => {
     stepRan(live)
     await settle()
     expect(place()).toBe("generated")
+  })
+
+  const NONE = { folder: FOLDER, files: [] }
+  const repositoryShown = () => {
+    const panel = within(screen.getByRole("complementary", { name: "Files" }))
+    panel.getByRole("button", { name: "All files" })
+    expect(panel.queryByText(APPEAR)).toBeNull()
+  }
+
+  it.each([
+    ["open", async () => {}, async () => {}],
+    [
+      "hidden and shown again",
+      () => userEvent.click(hideIcon()),
+      () => userEvent.click(headerButton()),
+    ],
+  ])(
+    "shows a cloned repository when the generated files asked for are gone, the panel %s",
+    async (_, hide, show) => {
+      const given: Main = {
+        generated: GENERATED,
+        repositories: [],
+        changes: { folder: INFRA.folder, files: [], total: 0 },
+        runbook: link(`${FOLDER}/README.md`),
+      }
+      const { live } = await shown(given)
+      await follow()
+      await lands("generated")
+      given.generated = NONE
+      stepRan(live)
+      await waitFor(() => screen.getByText(APPEAR))
+      await hide()
+      given.repositories = [INFRA]
+      ranApp(live)
+      await settle()
+      await show()
+      await waitFor(repositoryShown)
+    },
+  )
+
+  it("shows a repository that is back after the generated files were asked for", async () => {
+    const given: Main = {
+      generated: NONE,
+      repositories: [INFRA],
+      changes,
+      runbook: link(`${INFRA.folder}/main.tf`),
+    }
+    const { live } = await shown(given)
+    await screen.findByTestId(/^diff-file-/)
+    given.repositories = []
+    stepRan(live)
+    await settle()
+    await follow()
+    await waitFor(() => screen.getByText(GONE, { selector: "p" }))
+    const tabs = within(screen.getByRole("group", { name: "Generated files" }))
+    await userEvent.click(tabs.getByRole("button", { name: "Generated files" }))
+    screen.getByText(APPEAR)
+    given.repositories = [INFRA]
+    ranApp(live)
+    await waitFor(repositoryShown)
+  })
+
+  it("stays on the generated files the person chose as a repository is cloned", async () => {
+    const { given, live } = await openOn([INFRA], `${INFRA.folder}/main.tf`)
+    await startOn("generated")
+    given.repositories = [INFRA, INFRA_2]
+    ranApp(live)
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it("stays on the repository shown as another is cloned with no generated files", async () => {
+    const given: Main = { generated: NONE, repositories: [INFRA], changes }
+    const { live } = await shown(given)
+    await screen.findByTestId(/^diff-file-/)
+    given.repositories = [INFRA, INFRA_2]
+    ranApp(live)
+    await settle()
+    expect(place()).toBe(inRepository("infra"))
   })
 
   const press = (name: string | RegExp) =>
