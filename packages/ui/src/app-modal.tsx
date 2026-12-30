@@ -28,7 +28,8 @@ function openerNow(): ReadonlyArray<Element> {
   return focused === null ? [] : openersOf(focused)
 }
 
-const keepFocusWhereItIs = (event: React.MouseEvent) => event.preventDefault()
+const isPlainLeftPress = (press: { readonly button: number; readonly ctrlKey: boolean }) =>
+  press.button === 0 && !press.ctrlKey
 
 function AppModal({
   open = true,
@@ -88,7 +89,10 @@ function AppModal({
           data-testid={backdrop}
           data-state={open ? "open" : "closed"}
           className="data-[state=closed]:animate-out data-[state=closed]:fade-out-0 fixed inset-0 z-50 bg-black/50 duration-200 data-[state=closed]:pointer-events-none"
-          {...(onTop ? { ...OVER_OTHERS, onMouseDown: keepFocusWhereItIs } : {})}
+          {...(onTop ? OVER_OTHERS : {})}
+          onMouseDown={(event) => {
+            if (onTop || !isPlainLeftPress(event)) event.preventDefault()
+          }}
         />
       </DialogPortal>
       <DialogContent
@@ -113,7 +117,7 @@ function AppModal({
         }}
         // Radix waits for the click of a press outside, and takes the next key's for one held back.
         onPointerDownOutside={(event) => {
-          if (wasHeldBack()) event.preventDefault()
+          if (wasHeldBack() || !isPlainLeftPress(event.detail.originalEvent)) event.preventDefault()
         }}
         onInteractOutside={(event) => {
           const pressed = event.target as Element | null

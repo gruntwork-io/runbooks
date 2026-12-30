@@ -154,6 +154,25 @@ describe("the window's dialog", () => {
     expect(dialog()).toBeNull()
   })
 
+  it.each([
+    ["a right press", { button: 2 }],
+    ["a middle press", { button: 1 }],
+    ["a press with Ctrl", { button: 0, ctrlKey: true }],
+  ])("stays open on %s beside it, with the focus in it", async (_, press) => {
+    const user = await opened()
+    await settle()
+    const backdrop = screen.getByTestId(BACKDROP)
+    fireEvent.pointerDown(backdrop, press)
+    expect(fireEvent.mouseDown(backdrop, { ...press, detail: 1 })).toBe(false)
+    fireEvent.pointerUp(backdrop, press)
+    fireEvent.mouseUp(backdrop, { ...press, detail: 1 })
+    fireEvent.click(button("First"), { detail: 0 })
+    await settle()
+    expect(dialog()?.contains(document.activeElement)).toBe(true)
+    await user.click(backdrop)
+    expect(dialog()).toBeNull()
+  })
+
   it("takes Tab from its last control to its first, and Shift+Tab back", async () => {
     const user = await opened()
     act(() => button("Last").focus())
