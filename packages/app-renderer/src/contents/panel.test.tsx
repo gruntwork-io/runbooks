@@ -1338,4 +1338,60 @@ describe("the AI agent notice", () => {
     await user.click(hide())
     expect(notice().classList.contains("fixed")).toBe(true)
   })
+
+  const notice = () => screen.getByTestId("agent-indicator")
+  async function withNotice() {
+    const { main } = await opened({ settings: { agentAccess: true } })
+    main.stream("WatchSettings", [
+      { settings: { ...SETTINGS, agentAccess: true }, file: "/s.json", problems: [] },
+    ])
+    await waitFor(() => expect(notice()).toBeDefined())
+  }
+  const onNotice = (name: string) => within(notice()).getByRole("button", { name })
+  const focusOn = (element: HTMLElement) => act(async () => element.focus())
+
+  it.each(["AI agent access is on", "Turn off AI agent access"])(
+    "keeps the focus on '%s' as the notice leaves the panel's foot and comes back",
+    async (name) => {
+      width = 1280
+      await withNotice()
+      await focusOn(onNotice(name))
+      await resize(1100)
+      expect(panel()).toBeNull()
+      expect(active()).toBe(onNotice(name))
+      await resize(1280)
+      expect(thePanel().contains(notice())).toBe(true)
+      expect(active()).toBe(onNotice(name))
+    },
+  )
+
+  it("takes no focus that is elsewhere as it moves", async () => {
+    width = 1280
+    await withNotice()
+    await focusOn(filesButton())
+    await resize(1100)
+    expect(active()).toBe(filesButton())
+    await resize(1280)
+    expect(active()).toBe(filesButton())
+  })
+
+  it("gives the focus to the panel's row where ⌘B opens the panel over the page", async () => {
+    width = 1100
+    await withNotice()
+    await focusOn(onNotice("Turn off AI agent access"))
+    await commandB()
+    expect(thePanel().contains(notice())).toBe(true)
+    expect(rows()).toContain(active())
+  })
+
+  it("leaves the focus on the way back where Escape closes the panel over the page", async () => {
+    width = 1100
+    await withNotice()
+    const user = userEvent.setup()
+    await user.click(count())
+    await focusOn(onNotice("Turn off AI agent access"))
+    await user.keyboard("{Escape}")
+    expect(panel()).toBeNull()
+    expect(active()).toBe(count())
+  })
 })

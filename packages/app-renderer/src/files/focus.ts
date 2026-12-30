@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react"
+import { inFoot } from "../contents/open.ts"
 import { isDrawn } from "../find/matches.ts"
 
 const takesFocus = (element: Element | null): boolean => {
@@ -52,6 +53,6 @@ export function useFocusAcross(wide: boolean): void {
     if (was.current === wide) return
     was.current = wide
     const last = had.current
-    if (last !== null && !(last.isConnected && isDrawn(last))) focusFilesButton()
+    if (last !== null && !(last.isConnected && isDrawn(last)) && !inFoot(last)) focusFilesButton()
   }, [wide])
 }

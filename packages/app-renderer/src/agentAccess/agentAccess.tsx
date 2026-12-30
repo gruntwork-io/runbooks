@@ -1,5 +1,13 @@
 import { Bot, X } from "lucide-react"
-import { type ReactNode, useEffect, useSyncExternalStore } from "react"
+import {
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react"
 import { createPortal } from "react-dom"
 import { type AgentAction, type AgentListenerView, shellQuote } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
@@ -30,6 +38,30 @@ const STDIO_COMMAND = "claude mcp add runbooks -- runbooks mcp --app"
 
 const NO_FOOT: Store<HTMLElement | null> = { get: () => null, subscribe: () => () => {} }
 
+/** The notice is drawn anew where it moves, so the button that had the focus takes it again. */
+function useFocusKept(
+  notice: RefObject<HTMLDivElement | null>,
+  foot: Store<HTMLElement | null>,
+  under: HTMLElement | null,
+): void {
+  const held = useRef(-1)
+  // A store's listener runs before React takes the notice, and the focus in it, from the page.
+  useEffect(
+    () =>
+      foot.subscribe(() => {
+        const buttons = [...(notice.current?.querySelectorAll("button") ?? [])]
+        const at = buttons.findIndex((each) => each === document.activeElement)
+        if (at !== -1) held.current = at
+      }),
+    [foot, notice],
+  )
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body)
+      notice.current?.querySelectorAll("button")[held.current]?.focus({ preventScroll: true })
+    held.current = -1
+  }, [under, notice])
+}
+
 export function AgentAccess({
   control,
   foot = NO_FOOT,
@@ -41,12 +73,14 @@ export function AgentAccess({
   useEffect(() => control.start(), [control])
   const view = useSyncExternalStore(control.view.subscribe, control.view.get)
   const under = useSyncExternalStore(foot.subscribe, foot.get)
+  const notice = useRef<HTMLDivElement>(null)
+  useFocusKept(notice, foot, under)
   return (
     <>
       {view.settings?.agentAccess !== true ? null : under === null ? (
-        <Indicator view={view} control={control} />
+        <Indicator ref={notice} view={view} control={control} />
       ) : (
-        createPortal(<Indicator view={view} control={control} docked />, under)
+        createPortal(<Indicator ref={notice} view={view} control={control} docked />, under)
       )}
       <AgentAccessDialog view={view} control={control} />
     </>
@@ -94,9 +128,15 @@ function indicatorLine({ agent, listener }: AgentAccessView): string {
     : "AI agent access is on"
 }
 
-function Indicator({ view, control, docked }: Shown & { readonly docked?: boolean }) {
+function Indicator({
+  view,
+  control,
+  docked,
+  ref,
+}: Shown & { readonly docked?: boolean; readonly ref: Ref<HTMLDivElement> }) {
   return (
     <div
+      ref={ref}
       role="status"
       data-testid="agent-indicator"
       {...FIND_IGNORE}
