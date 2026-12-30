@@ -117,6 +117,27 @@ describe("when Stop is in the row", () => {
     expect(row.stop()).toBe("shown")
   })
 
+  it("brings Stop into view at once for a run by itself, from none, the gap and once cleared", () => {
+    const byItself = task({ ...RUNNING, byItself: true })
+    const row = stopping({ view: idle })
+    row.show(byItself)
+    expect(row.stop()).toBe("shown")
+    wait(100)
+    row.show(done)
+    wait(299)
+    expect(row.stop()).toBe("ended")
+    wait(1)
+    expect(row.stop()).toBe("none")
+    row.show(byItself)
+    expect(row.stop()).toBe("shown")
+    wait(400)
+    row.show(done)
+    wait(1_000)
+    expect(row.now().resets).toBe(true)
+    row.show(byItself)
+    expect(row.stop()).toBe("shown")
+  })
+
   it("counts once over a sign-in's check and its run", () => {
     const row = stopping({ view: idle })
     row.show(checking)
@@ -361,11 +382,21 @@ describe("the running look", () => {
     expect(look.status()).toBe("Done")
   })
 
+  it("holds a run by itself for 400 ms, as a run by itself", () => {
+    const look = steadying(idle)
+    look.show(task({ ...RUNNING, byItself: true }))
+    wait(100)
+    look.show(done)
+    wait(299)
+    expect(look.view()).toMatchObject({ status: { _tag: "Running" }, byItself: true })
+    wait(1)
+    expect(look.view()).toBe(done)
+  })
+
   it.each([
     ["a question", running, asked, false],
     ["an approval", running, approval, false],
     ["instruction mode", running, done, true],
-    ["a run by itself", task({ ...RUNNING, actions: ["cancel", "setValues"] }), done, false],
     ["a form", viewOf("form", RUNNING), viewOf("form", DONE), false],
     ["a sign-in", viewOf("credential", RUNNING), viewOf("credential", DONE), false],
   ])("holds nothing for %s", (_, before, after, instructionMode) => {

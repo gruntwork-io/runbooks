@@ -80,7 +80,8 @@ const failed = (sequence: number, error: Raw) =>
 /** A run that started by itself leaves the form open, so the engine goes on offering setValues. */
 const byItself = (view: (sequence: number) => Raw) => (sequence: number) => {
   const each = view(sequence)
-  return { ...each, actions: [...(each["actions"] as ReadonlyArray<string>), "setValues"] }
+  const actions = [...(each["actions"] as ReadonlyArray<string>), "setValues"]
+  return view === running ? { ...each, actions, byItself: true } : { ...each, actions }
 }
 const checking = (sequence: number) =>
   at(sequence, { actions: ["cancel"], checkingSignIns: ["azure"] })

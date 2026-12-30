@@ -88,7 +88,6 @@ import {
   useFormLocked,
   useHidden,
   useInstructionMode,
-  useNextFiles,
   usePresses,
   useSessionFolder,
   useShown,
@@ -129,6 +128,8 @@ import {
   useStopTiming,
 } from "./runTiming.ts"
 import { useSlow } from "./useSlow.ts"
+import { useQuietRun } from "./quietRun.ts"
+import type { NextFilesShown } from "./nextFiles.ts"
 import { need } from "./waitingWords.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -311,7 +312,8 @@ export function BlockFrame({
   const following = useContext(FollowingContext)
   const locked = useFormLocked(block)
   const instructionMode = useInstructionMode()
-  const { view: steady, nextFiles } = useSteadyShown(view, shown, instructionMode)
+  const calm = useQuietRun(view, shown?.nextFiles, instructionMode)
+  const { view: steady, ...files } = useSteadyShown(calm.view, calm, instructionMode)
   const steadyStatus = statusOf(steady)
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
@@ -519,7 +521,7 @@ export function BlockFrame({
   const hasLine =
     block._tag === "Configured" && view !== undefined && !(nested || drawsState || instructionMode)
   const bare = block._tag === "Configured" && drawsItself(block.class)
-  const done = steadyStatus?._tag === "Done"
+  const done = steadyStatus?._tag === "Done" || ifClass(steady, "task")?.byItself === true
   const marks =
     instructionMode && block._tag === "Configured" && block.step && block.id !== undefined
   const marked = marks && markedIn(view, instructionMode)
@@ -544,7 +546,7 @@ export function BlockFrame({
     finished &&
     !opened &&
     !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
-  const timing = useStopTiming(view, !(folded || instructed || task?.question !== undefined))
+  const timing = useStopTiming(calm.view, !(folded || instructed || task?.question !== undefined))
   const stoppedSaid = said === STOPPED_LINE
   const saying = (
     <>
@@ -726,7 +728,7 @@ export function BlockFrame({
                   runbook={runbook}
                   session={session}
                   viewData={shown?.viewData}
-                  nextFiles={nextFiles}
+                  {...files}
                   resultLine={ownLine.resultLine}
                   timing={timing}
                 >
@@ -743,7 +745,7 @@ export function BlockFrame({
           message={messageOf(block, steadyStatus, runbook, session)}
           look={look}
           folded={folded}
-          nextFiles={nextFiles}
+          {...files}
           hidden={shown?.hidden === true}
           ownLine={ownLine}
           onPage={onPage}
@@ -754,10 +756,11 @@ export function BlockFrame({
         <Foot
           block={block}
           view={steady}
-          status={status}
+          status={statusOf(calm.view)}
           runbook={runbook}
           factsAbove={filesOf(shown?.nextRun)}
           look={look}
+          rendersFiles={files.nextFiles !== undefined}
         />
       )}
     </section>
@@ -1265,7 +1268,9 @@ function Foot({
   factsAbove,
   look,
   status,
+  rendersFiles,
 }: {
+  readonly rendersFiles: boolean
   readonly block: Configured
   readonly view: BlockView | undefined
   readonly status: BlockStatus | undefined
@@ -1296,7 +1301,7 @@ function Foot({
           page={task.log}
           status={status}
           runbook={runbook}
-          stayClosed={quiet}
+          stayClosed={quiet || rendersFiles}
         />
       ) : null}
       {task === undefined ? null : (
@@ -1386,6 +1391,7 @@ function Body({
   session,
   viewData,
   nextFiles,
+  read,
   resultLine,
   timing,
   children,
@@ -1410,6 +1416,7 @@ function Body({
   readonly session: string
   readonly viewData: ShownView["viewData"]
   readonly nextFiles: ShownView["nextFiles"]
+  readonly read: NextFilesShown | undefined
   readonly resultLine: ViewProps<Schema.Json>["resultLine"]
   readonly timing: StopTiming
   readonly children: ReactNode
@@ -1517,6 +1524,7 @@ function Body({
               tell={tell}
               run={runLabel(task, nextFiles)}
               nextFiles={nextFiles}
+              read={read}
               timing={timing}
             />
             {held}
@@ -1812,6 +1820,7 @@ function TaskView({
   tell,
   run,
   nextFiles,
+  read,
   timing,
 }: {
   readonly view: ViewOf<"task"> | undefined
@@ -1821,9 +1830,9 @@ function TaskView({
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
   readonly run: string
   readonly nextFiles: ShownView["nextFiles"]
+  readonly read: NextFilesShown | undefined
   readonly timing: StopTiming
 }) {
-  const read = useNextFiles(view?.block, nextFiles)
   const offer = updateOffer(nextFiles, read, hasEnded(view))
   const now =
     view === undefined || view.question !== undefined

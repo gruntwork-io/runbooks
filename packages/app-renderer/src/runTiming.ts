@@ -6,16 +6,22 @@ import {
   type CanRun,
   canRunOf,
   ifClass,
-  type ShownView,
+  type NextFilesState,
 } from "@runbooks/core/protocol"
 import { useHeldRun } from "./following.ts"
+import type { NextFilesShown } from "./nextFiles.ts"
 import { useSlow } from "./useSlow.ts"
 
 const STOP_COMES_AFTER_MILLIS = 500
-const SHOWS_AT_LEAST_MILLIS = 400
+export const SHOWS_AT_LEAST_MILLIS = 400
 const RESET_COMES_AFTER_MILLIS = 1_000
 
 type Task = Extract<BlockView, { readonly class: "task" }>
+
+export interface NextFilesDrawn {
+  readonly nextFiles: NextFilesState | undefined
+  readonly read: NextFilesShown | undefined
+}
 
 export function runUnderWay(canRun: CanRun | undefined): boolean {
   switch (canRun?._tag) {
@@ -55,12 +61,8 @@ interface HeldLook {
 }
 const NO_LOOK: HeldLook = { phase: "none", turn: 0, run: undefined }
 
-/** A run that started by itself leaves its form open, and isn't held. */
-const looksRunning = (task: Task | undefined): boolean =>
-  task?.status._tag === "Running" && !task.actions.includes("setValues")
-
 function lookAfter(held: HeldLook, task: Task | undefined, instructionMode: boolean): HeldLook {
-  if (looksRunning(task))
+  if (task?.status._tag === "Running")
     switch (held.phase) {
       case "young":
       case "old":
@@ -93,8 +95,9 @@ function lookInTime(held: HeldLook, turn: number): HeldLook {
   }
 }
 
-const OF_THE_RUN = [
+export const OF_THE_RUN = [
   "status",
+  "byItself",
   "canRun",
   "outputs",
   "fromEarlierRun",
@@ -106,9 +109,9 @@ const OF_THE_RUN = [
 
 export function useSteadyShown(
   view: BlockView | undefined,
-  shown: ShownView | undefined,
+  shown: Partial<NextFilesDrawn> | undefined,
   instructionMode: boolean,
-): { readonly view: BlockView | undefined; readonly nextFiles: ShownView["nextFiles"] } {
+): NextFilesDrawn & { readonly view: BlockView | undefined } {
   const [held, setHeld] = useState(NO_LOOK)
   const task = ifClass(view, "task")
   const now = lookAfter(held, task, instructionMode)
@@ -121,10 +124,11 @@ export function useSteadyShown(
     return () => clearTimeout(timer)
   }, [counts, turn])
   if (!counts || task === undefined || run === undefined)
-    return { view, nextFiles: shown?.nextFiles }
+    return { view, nextFiles: shown?.nextFiles, read: shown?.read }
   return {
     view: { ...Struct.omit(task, OF_THE_RUN), ...Struct.pick(run, OF_THE_RUN) },
     nextFiles: undefined,
+    read: undefined,
   }
 }
 
@@ -160,7 +164,12 @@ const CLOCK_OF: Readonly<Record<StopPhase, keyof typeof CLOCKS | undefined>> = {
   cleared: undefined,
 }
 
-function stopAfter(phase: StopPhase, underWay: boolean | undefined, rowDrawn: boolean): StopPhase {
+function stopAfter(
+  phase: StopPhase,
+  underWay: boolean | undefined,
+  rowDrawn: boolean,
+  byItself: boolean,
+): StopPhase {
   if (underWay === undefined || (underWay && !rowDrawn)) return "away"
   switch (phase) {
     case "away":
@@ -168,7 +177,7 @@ function stopAfter(phase: StopPhase, underWay: boolean | undefined, rowDrawn: bo
     case "none":
     case "gap":
     case "cleared":
-      return underWay ? "unseen" : phase
+      return underWay ? (byItself ? "young" : "unseen") : phase
     case "unseen":
       return underWay ? phase : "none"
     case "young":
@@ -205,7 +214,7 @@ export function useStopTiming(view: BlockView | undefined, rowDrawn: boolean): S
   const [held, setHeld] = useState<StopPhase>("away")
   const underWay =
     view === undefined ? undefined : heldBy !== undefined || runUnderWay(canRunOf(view))
-  const phase = stopAfter(held, underWay, rowDrawn)
+  const phase = stopAfter(held, underWay, rowDrawn, ifClass(view, "task")?.byItself === true)
   if (phase !== held) setHeld(phase)
   const clock = CLOCK_OF[phase]
   useEffect(() => {
