@@ -187,7 +187,7 @@ A run that ends with a warning, or fails, has no card: the form stays. An [AI ag
 
 ## Stopping a push
 
-**Stop** undoes nothing. Before the commit, changes may be staged. After it, and until the push begins, the commit is on the branch in your repository and not on `origin`. Once the push has begun, `origin` may have it, and then an open request has it too.
+**Stop** undoes nothing. Before the commit, changes may be staged, and a first run may have made the new branch and checked it out. After the commit, and until the push begins, the commit is on the branch in your repository and not on `origin`. Once the push has begun, `origin` may have it, and then an open request has it too. On GitHub the labels are added after the pull request is opened, so a **Stop** right at the end can leave them off, and running it again doesn't add them.
 
 **Create Pull Request** (**Create Merge Request** on GitLab) with the same **Branch Name** goes on from there: it commits and pushes what is missing, then takes the open request, or opens one when there is none. After a stopped **Git Push**, the branch is in **Branch Name** already. After a stopped first run that started with an empty **Branch Name**, enter the branch the log names in "Creating branch …".
 

@@ -37,6 +37,9 @@ export function usePush(locked: boolean, running: boolean, card: string | undefi
   const current = useRef<Check>(undefined)
   useLayoutEffect(() => {
     current.current = asking ? check : undefined
+    return () => {
+      current.current = undefined
+    }
   }, [asking, check])
   const checking = asking || phase === "sends"
   return {

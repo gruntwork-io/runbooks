@@ -222,7 +222,7 @@ export function GitPullRequestView({
           ) : null}
         </Opened>
         {besideForm || !pushOffered ? null : rowButton(gitPush)}
-        {besideForm || running || push.checking ? null : rowButton(another)}
+        {besideForm || running || (push.checking && pushOffered) ? null : rowButton(another)}
         {besideForm ? null : belowLine(summary)}
       </>
     )

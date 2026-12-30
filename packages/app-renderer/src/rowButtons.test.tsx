@@ -81,7 +81,7 @@ const stopped = (run: string) =>
     log: { run, offset: 0, total: 0, lines: [] },
   })
 
-const documentOf = (tag: string) =>
+const documentOf = (tag: string, autoCollapse = false) =>
   Schema.decodeUnknownSync(DocumentView)({
     hash: "sha256:" + "0".repeat(64),
     tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
@@ -95,6 +95,7 @@ const documentOf = (tag: string) =>
         class: "task",
         span: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } },
         step: true,
+        autoCollapse,
         effects: ["process"],
         folds: ["form"],
         props: { repository: "r" },
@@ -110,7 +111,12 @@ const wait = (millis: number) =>
     jest.advanceTimersByTime(millis)
   })
 
-const page = async (first: BlockView, tag = PUSHER, instructionMode = false) => {
+const page = async (
+  first: BlockView,
+  tag = PUSHER,
+  instructionMode = false,
+  autoCollapse = false,
+) => {
   const live = makeLiveStore()
   const presses = makeStore<ReadonlyMap<BlockView["block"], number>>(new Map())
   const asked: Array<(reply: Schema.Json) => void> = []
@@ -141,7 +147,7 @@ const page = async (first: BlockView, tag = PUSHER, instructionMode = false) => 
   })
   render(
     <FollowingContext value={following}>
-      <Markdown document={documentOf(tag)} runbook="/w/r.mdx" session="s-1" />
+      <Markdown document={documentOf(tag, autoCollapse)} runbook="/w/r.mdx" session="s-1" />
     </FollowingContext>,
     { wrapper: ({ children }) => <ViewsWithToy>{children}</ViewsWithToy> },
   )
@@ -181,8 +187,8 @@ const page = async (first: BlockView, tag = PUSHER, instructionMode = false) => 
         button.focus()
         fireEvent.click(button)
       }),
-    answer: (state: "open" | "merged") =>
-      act(async () => asked.at(-1)!({ _tag: "State", state, branchLocal: true })),
+    answer: (state: "open" | "merged", at = -1) =>
+      act(async () => asked.at(at)!({ _tag: "State", state, branchLocal: true })),
   }
 }
 
@@ -419,6 +425,54 @@ it.each([
   await drawn.answer("open")
   expect(drawn.sent).toEqual([])
   expect(line()).toBe(before)
+})
+
+/** A folding step's card with Git Push's check out, folded and opened again, so the card is new. */
+const redrawnDuringCheck = async () => {
+  const drawn = await page(done(), PUSHER, false, true)
+  await drawn.press("Open")
+  await drawn.answer("open")
+  await drawn.press("Git Push")
+  await drawn.press("Fold")
+  await drawn.press("Open")
+  return drawn
+}
+/** The check Git Push asked on the first card, after that card's own. */
+const FIRST_PUSH_CHECK = 1
+
+it("pushes nothing for the old card's check once the block is reset", async () => {
+  const drawn = await redrawnDuringCheck()
+  await drawn.press("or create another PR")
+  await drawn.show(idle)
+  await drawn.answer("open", FIRST_PUSH_CHECK)
+  expect(drawn.sent).toEqual(["ResetBlock"])
+})
+
+it("pushes once when the new card's Git Push ends before the old card's check", async () => {
+  const drawn = await redrawnDuringCheck()
+  await drawn.press("Git Push")
+  await drawn.answer("open")
+  await drawn.show(running("r2"))
+  await drawn.release()
+  await drawn.show(done({}, "r2"))
+  await drawn.answer("open", FIRST_PUSH_CHECK)
+  expect(drawn.sent).toEqual(["RunBlock"])
+})
+
+it("keeps the row, with the focus, when the card's check says merged before Git Push's", async () => {
+  const drawn = await page(done())
+  await drawn.press("Git Push")
+  await drawn.answer("merged", 0)
+  expect(drawn.row()).toEqual([])
+  expect(drawn.focusOnRow()).toBe(true)
+  await wait(999)
+  expect(drawn.row()).toEqual([])
+  await wait(1)
+  expect(drawn.row()).toEqual(["Create another PR"])
+  await drawn.answer("merged")
+  expect(drawn.row()).toEqual(["Create another PR"])
+  expect(drawn.focusOnRow()).toBe(true)
+  expect(drawn.sent).toEqual([])
 })
 
 it("brings Create another at once where Git Push never stood", async () => {
