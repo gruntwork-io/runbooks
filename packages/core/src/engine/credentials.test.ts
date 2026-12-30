@@ -10052,12 +10052,13 @@ describe("a run that names the block in envFrom", () => {
         })),
       ).pipe(Layer.provide(scripted))
       await withCloud(
-        runbookOf(pinned, DEPLOY),
+        runbookOf(pinned, DEPLOY, AFTER),
         {},
         (rb) =>
           Effect.gen(function* () {
             yield* rb.until("cloud", "Ready")
             yield* rb.start("deploy")
+            yield* rb.start("after")
             yield* Deferred.await(asked)
             yield* rb.act("cloud", { _tag: "SignOut" })
             yield* rb.until("cloud", "SignedOut")
@@ -10075,6 +10076,15 @@ describe("a run that names the block in envFrom", () => {
             yield* Deferred.succeed(answersLate, undefined)
             yield* settle
             expect(yield* shown).toEqual(goneOn)
+            expect(yield* rb.wait("after")).toMatchObject({
+              _tag: "Failed",
+              error: {
+                message:
+                  "cloud could not give the run its credentials: cloud is no longer signed in.",
+                credential: { block: "cloud", kind: "notSignedIn" },
+              },
+            })
+            expect(rb.inputOf("after")).toBeUndefined()
             expect(yield* rb.run("deploy")).toEqual(done)
             expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-SECRET" })
           }),
@@ -10748,6 +10758,7 @@ describe("a credential that expires", () => {
   it("makes a run that starts during a refresh wait for it", async () => {
     const asked = Deferred.makeUnsafe<void>()
     const answer = Deferred.makeUnsafe<void>()
+    const read = Deferred.makeUnsafe<void>()
     const given = (token: string, minutes: number): CredentialEnv => ({
       ...cloudEnv(token),
       expiresAt: Option.some(at(minutes)),
@@ -10761,7 +10772,7 @@ describe("a credential that expires", () => {
           env: Effect.suspend(() => {
             envs += 1
             if (envs === 1) return Effect.succeed(given("tok-SECRET", 60))
-            if (envs > 2) return Effect.succeed(given("tok-LATER", 120))
+            if (envs > 2) return Deferred.await(read).pipe(Effect.as(given("tok-LATER", 180)))
             return Deferred.succeed(asked, undefined).pipe(
               Effect.andThen(Deferred.await(answer)),
               Effect.as(given("tok-AGAIN", 120)),
@@ -10778,12 +10789,19 @@ describe("a credential that expires", () => {
           yield* settle
           expect(envs).toBe(2)
           yield* Deferred.succeed(answer, undefined)
+          yield* settle
+          expect(envs).toBe(3)
+          expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+            _tag: "Ready",
+            identity: { expiresAt: at(120) },
+          })
+          yield* Deferred.succeed(read, undefined)
           expect(yield* rb.wait("deploy")).toEqual(done)
           expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-LATER" })
           yield* TestClock.adjust(1)
           expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
             _tag: "Ready",
-            identity: { expiresAt: at(120) },
+            identity: { expiresAt: at(180) },
           })
         }),
       { testClock: true },

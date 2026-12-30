@@ -3609,15 +3609,17 @@ export function makeCredentials(
     opened.astray ? Effect.fail(noLongerReady(credential)) : bounded(opened.provider.env)
 
   const readEnv = (credential: Credential) =>
-    Effect.suspend(() =>
-      credential.state?._tag === "Ready" && !signingOut.has(credential.slot.id)
-        ? credential.reads.withPermit(readInTurn(credential))
-        : readInTurn(credential),
-    )
-
-  const readInTurn = (credential: Credential) =>
     Effect.suspend(() => {
-      const { state, opened, turn } = credential
+      const read = readInTurn(credential, credential.turn)
+      return credential.state?._tag === "Ready" && !signingOut.has(credential.slot.id)
+        ? credential.reads.withPermit(read)
+        : read
+    })
+
+  const readInTurn = (credential: Credential, turn: number) =>
+    Effect.suspend(() => {
+      const { state, opened } = credential
+      if (credential.turn !== turn) return Effect.fail(noLongerReady(credential))
       if (state?._tag === "Expired") return Effect.fail(expiringError(credential.slot.id))
       if (state?._tag !== "Ready" || Option.isNone(opened) || signingOut.has(credential.slot.id))
         return Effect.fail(noLongerReady(credential))

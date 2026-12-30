@@ -32,7 +32,7 @@ const identityAt = (account: string): Identity => ({
   principal: "user",
   kind: "user",
   method: "sso",
-  targets: targetsAt(account),
+  targets: { ...targetsAt(account), role: { id: "Admin", name: "Admin" } },
 })
 
 const envOf = (account: string, expiresAt: CredentialEnv["expiresAt"]): CredentialEnv => ({
@@ -55,6 +55,8 @@ const RUNBOOK = [
   '<Run id="next" command="next" envFrom={["cloud"]} />',
 ].join("\n\n")
 
+const PINNED_ROLE = RUNBOOK.replace('id="cloud"', 'id="cloud" role="Admin"')
+
 const TWO_BLOCKS = [
   RUNBOOK,
   '<CloudLogin id="other" />',
@@ -63,6 +65,14 @@ const TWO_BLOCKS = [
 
 const STOPPED = { _tag: "Failed", error: { _tag: "TaskCancelled" } } as const
 
+const NO_LONGER_SIGNED_IN = {
+  _tag: "Failed",
+  error: {
+    message: "cloud could not give the run its credentials: cloud is no longer signed in.",
+    credential: { block: "cloud", kind: "notSignedIn" },
+  },
+} as const
+
 type SelectAnswer = "taken" | "accessDenied" | "network"
 
 // One login for the whole provider, as a plugin keeps it.
@@ -70,9 +80,12 @@ class OneLogin {
   holds: string | undefined
   looks = 0
   selects = 0
-  readonly finds = [Deferred.makeUnsafe<string>(), Deferred.makeUnsafe<string>()] as const
+  readonly finds = [
+    Deferred.makeUnsafe<string, CredentialError>(),
+    Deferred.makeUnsafe<string, CredentialError>(),
+  ] as const
   readonly selectGate = Deferred.makeUnsafe<void>()
-  readonly startsAt: string
+  startsAt: string
   selectAnswer: SelectAnswer
   envs = 0
   holdNextEnv: Deferred.Deferred<void> | undefined
@@ -144,7 +157,7 @@ class OneLogin {
 const signedIn = (
   cloud: OneLogin,
   use: UseEnvSession<void>,
-  { runbook = RUNBOOK, testClock = false } = {},
+  { runbook = RUNBOOK, testClock = false, confirms = true } = {},
 ) =>
   withEnvSession(
     {
@@ -158,8 +171,10 @@ const signedIn = (
     },
     (rb) =>
       Effect.gen(function* () {
-        yield* rb.until("cloud", "Found")
-        yield* rb.act("cloud", { _tag: "Confirm" })
+        if (confirms) {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+        }
         yield* rb.until("cloud", "Ready")
         yield* use(rb)
       }),
@@ -573,6 +588,50 @@ describe("reads of a sign-in block's login take turns", () => {
       }),
     )
   })
+
+  it.each([
+    {
+      signsIn: "Check again finds another account",
+      action: { _tag: "CheckAgain" },
+      account: "222",
+    },
+    {
+      signsIn: "a sign-in by hand is at another account",
+      action: { _tag: "SignIn", method: "sso", fields: {} },
+      account: "333",
+    },
+  ] as const)(
+    "fails a step that waited for its turn while the person signed out and $signsIn",
+    async ({ action, account }) => {
+      const cloud = new OneLogin("111", "taken")
+      await signedIn(
+        cloud,
+        (rb) =>
+          Effect.gen(function* () {
+            cloud.holds = undefined
+            yield* rb.start("first")
+            yield* rb.start("second")
+            yield* settle
+            expect(cloud.looks).toBe(1)
+            yield* act(rb, { _tag: "SignOut" })
+            cloud.startsAt = "222"
+            yield* act(rb, action)
+            yield* Deferred.fail(
+              cloud.finds[0],
+              new CredentialError({ kind: "providerFailed", message: "The provider ended." }),
+            )
+            expect(yield* rb.wait("second")).toMatchObject(NO_LONGER_SIGNED_IN)
+            expect(rb.inputOf("second")).toBeUndefined()
+            yield* rb.start("next")
+            expect(yield* ended(rb, "next")).toEqual({
+              block: `Ready ${account}`,
+              given: `login-of-${account}`,
+            })
+          }),
+        { runbook: PINNED_ROLE, confirms: false },
+      )
+    },
+  )
 
   it("holds a refresh that falls due during a look until the look has ended", async () => {
     const cloud = new OneLogin("111", "taken")
