@@ -294,9 +294,7 @@ describe("Prerequisites' view", () => {
     expect(item(html, "tool-tofu")).toContain(
       'The runbook&#x27;s install hint: <a href="https://opentofu.org/">Install OpenTofu</a>',
     )
-    expect(item(html, "any-of-gh-glab")).toContain(
-      '<div class="text-muted-foreground"><strong>Either CLI.</strong></div>',
-    )
+    expect(item(html, "any-of-gh-glab")).toContain("<strong>Either CLI.</strong>")
     expect(text(drawn(FAILED, {}, {}, { findings: FOUND }))).toContain("Runs the plan.")
   })
 })

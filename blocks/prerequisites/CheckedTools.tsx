@@ -271,7 +271,7 @@ export function CheckedTools({
       aria-busy={running || undefined}
       className={cn(
         "grid grid-cols-[minmax(0,1fr)] gap-3",
-        earlier && "[&_*]:text-muted-foreground!",
+        earlier && "[&_*]:text-muted-foreground! [&_a]:underline",
       )}
     >
       {groups.map((group) => (

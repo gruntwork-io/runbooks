@@ -106,12 +106,12 @@ export function AnyOf({
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-semibold text-foreground">Any one of these</span>
           {optional ? <OptionalBadge /> : null}
+          {requirement.description === undefined ? null : (
+            <div className="min-w-0 text-muted-foreground">
+              {textAt(markdown, [at], "description", requirement.description)}
+            </div>
+          )}
         </div>
-        {requirement.description === undefined ? null : (
-          <div className="text-muted-foreground">
-            {textAt(markdown, [at], "description", requirement.description)}
-          </div>
-        )}
         <ul
           aria-label="Any one of these"
           className="m-0 mt-2 grid list-none gap-2 border-l border-border pl-3"
