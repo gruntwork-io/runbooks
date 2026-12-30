@@ -23,6 +23,8 @@ const blockId = Schema.decodeSync(BlockId)
 interface Walk {
   readonly of: string
   readonly lets: Lets
+  /** How many events from the start it goes, where the whole walk is left to `just sign-in-orders`. */
+  readonly events?: number
   readonly states: number
   readonly reaches: ReadonlyArray<CredentialStateTag>
 }
@@ -59,7 +61,7 @@ const WALKS: ReadonlyArray<Walk> = [
   {
     of: "a provider that refuses more",
     lets: { inOrder: "all", refusesMore: true, actions: 1 },
-    states: 350,
+    states: 3_000,
     reaches: [...ALWAYS, "ChoosingTarget", "Expired", "RequirementNotMet", "SigningInTo"],
   },
   {
@@ -68,14 +70,22 @@ const WALKS: ReadonlyArray<Walk> = [
     states: 150,
     reaches: [...ALWAYS, "Switching"],
   },
+  {
+    of: "a sign-in to an account that can be someone else's",
+    lets: { inOrder: "all", refusesMore: true, signsInOthers: true, runs: 1, actions: 1 },
+    events: 13,
+    states: 1_500,
+    reaches: [...ALWAYS, "ChoosingTarget", "Expired", "RequirementNotMet", "SigningInTo"],
+  },
 ]
 
 /** Each with a number of states it must pass. */
 const LARGE: ReadonlyArray<readonly [Lets, number]> = [
   [{ inOrder: "all", startsOver: true, runs: 2 }, 12_000],
   [{ inOrder: "all", startsOver: true, losesLogin: true, runs: 2 }, 34_000],
-  [{ losesLogin: true, runs: 1 }, 20_000],
-  [{ inOrder: "all but looks", losesLogin: true, actions: 3 }, 14_500],
+  [{ losesLogin: true, runs: 1 }, 16_500],
+  [{ inOrder: "all but looks", losesLogin: true, actions: 3 }, 14_000],
+  [{ inOrder: "all", refusesMore: true, signsInOthers: true, runs: 1, actions: 1 }, 30_000],
 ]
 
 /** What `just sign-in-orders` asks for: `all` the large walks, or one way a failure printed. */
@@ -93,9 +103,9 @@ const wayOf = (lets: Lets, path: ReadonlyArray<string>) => {
   return [...happened, `  just sign-in-orders '${Schema.encodeSync(Way)([lets, path])}'`].join("\n")
 }
 
-const expectClean = (lets: Lets, states: number) => {
+const expectClean = (lets: Lets, states: number, events?: number) => {
   // A fault can make the states endless, and the walk is one synchronous call that no time limit stops.
-  const walked = walk(lets, 3 * states)
+  const walked = walk(lets, 3 * states, events)
   const broken = Array.from(walked.broken, ([rule, path]) => `${rule}\n${wayOf(lets, path)}`)
   expect(broken.join("\n\n")).toBe("")
   const stopped = `stopped at ${walked.states.size} states, with more to visit`
@@ -107,8 +117,8 @@ const expectClean = (lets: Lets, states: number) => {
 describe("a sign-in in every order of what a person does and what the provider answers", () => {
   it.skipIf(BY_HAND !== undefined).each(WALKS)(
     "keeps its rules with $of",
-    ({ lets, states, reaches }) => {
-      const walked = expectClean(lets, states)
+    ({ lets, states, events, reaches }) => {
+      const walked = expectClean(lets, states, events)
       expect([...walked.tags].sort()).toEqual([...reaches].sort())
     },
     60_000,

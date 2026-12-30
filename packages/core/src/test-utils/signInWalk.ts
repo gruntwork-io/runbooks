@@ -283,6 +283,8 @@ export class SignIn {
     this.run = { ...login, at: this.own }
     if (this.tag !== "Ready" || shownAccount(this.state) !== login.account)
       this.brokenByRuns.add("a run gets the login of the account the block shows")
+    if (this.provider.whose(login.login) !== shownPerson(this.state))
+      this.brokenByRuns.add("a run gets the login of the person the block shows")
     if (this.provider.signedOut.has(login.login) || this.credentials.signingOut(0))
       this.brokenByRuns.add("a run gets no login that is signed out")
   }
@@ -392,6 +394,7 @@ export class SignIn {
       choosing?._tag === "Accept" ? accountOf(choosing.from?.identity) : undefined,
       accountOf(credential?.returnTo?.identity),
       this.loginBefore?.principal,
+      credential && Option.getOrUndefined(credential.opened)?.astray,
       shownPerson(state),
       this.provider.whose(own?.login ?? 0),
       this.provider.whose(held?.login ?? 0),
@@ -408,6 +411,7 @@ export class SignIn {
       this.credentials.comesBack(0),
       held?.account,
       held?.login === own?.login,
+      this.provider.became.has(held?.login ?? 0),
       this.provider.signedOut.has(held?.login ?? 0),
       Array.from(this.provider.opened.values())
         .filter(({ alive }) => alive)
@@ -434,6 +438,9 @@ export class SignIn {
     const alive = Array.from(this.provider.opened.values()).filter((at) => at.alive)
     const user = run === "asks" ? undefined : run
     const works = this.credential?.call !== undefined && !isOver(this.credential.call)
+    const signsOut = new Set(
+      this.provider.asked.filter(({ what }) => what === "signOut").map(({ at }) => at),
+    )
     const rules: Readonly<Record<string, boolean>> = {
       "no action dies": !this.acts.some(({ fiber }) => {
         const exit = fiber.pollUnsafe()
@@ -441,6 +448,11 @@ export class SignIn {
       }),
       "a block holds a login while it is Ready, and only then": ready === (held !== undefined),
       "a block holds the login of the account it shows": !ready || held?.account === shown,
+      "a block holds the login of the person it shows":
+        !ready || this.provider.whose(held?.login ?? 0) === shownPerson(state),
+      "no env, detect or select is asked beside a signOut": !this.provider.asked.some(
+        ({ at, what }) => signsOut.has(at) && /^(env|detect|select)\b/.test(what),
+      ),
       "the account stays while a run uses it":
         !user?.at?.alive || user.at.login !== user.login || user.at.account === user.account,
       "the session is free while a provider answers": !asked || !this.locked,
@@ -480,12 +492,12 @@ export interface Walked {
   readonly tags: ReadonlySet<CredentialStateTag>
   /** Each rule that didn't hold, with a shortest path to where it didn't. */
   readonly broken: ReadonlyMap<string, ReadonlyArray<string>>
-  /** Whether it ended with nothing left to visit. */
+  /** Whether it ended with nothing left to visit, as far as it was asked to go. */
   readonly ended: boolean
 }
 
 /** Visits each state a sign-in can reach, the nearest first, and goes on from each where the rules hold. */
-export function walk(lets: Lets, mostStates: number): Walked {
+export function walk(lets: Lets, mostStates: number, furthest = Number.POSITIVE_INFINITY): Walked {
   const states = new Set<string>()
   const tags = new Set<CredentialStateTag>()
   const broken = new Map<string, ReadonlyArray<string>>()
@@ -498,7 +510,7 @@ export function walk(lets: Lets, mostStates: number): Walked {
     return rules.length > 0 ? [] : [{ signIn, path }]
   }
   let nearest = visit(new SignIn(lets), [])
-  while (nearest.length > 0 && states.size < mostStates)
+  for (let far = 0; far < furthest && nearest.length > 0 && states.size < mostStates; far++)
     nearest = nearest.flatMap(({ signIn, path }) => {
       const events = [...signIn.events.keys()]
       return events.flatMap((event, index) => {
@@ -508,5 +520,5 @@ export function walk(lets: Lets, mostStates: number): Walked {
         return visit(next, [...path, event])
       })
     })
-  return { states, tags, broken, ended: nearest.length === 0 }
+  return { states, tags, broken, ended: nearest.length === 0 || states.size < mostStates }
 }
