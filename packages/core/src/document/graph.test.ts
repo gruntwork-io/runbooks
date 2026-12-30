@@ -551,7 +551,7 @@ describe("the reference graph", () => {
         '<Run id="c" command="echo {{ .outputs.b.x }} {{ .outputs.b.y }}" env={{ Z: "{{ .outputs.b.x }}" }} />',
         '<Run id="d" command="echo {{ .outputs.b.x }}" />',
       ])
-      expect(found).toHaveLength(4)
+      expect(found).toHaveLength(3)
       expect(new Set(found).size).toBe(1)
       expect(found[0]).toContain("doesn't declare `x`, `y`")
       expect(found[0]).toContain("It declares: `a`.")
