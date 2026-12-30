@@ -2,7 +2,7 @@
 title: <Prerequisites>
 ---
 
-The `<Prerequisites>` block lists the tools a runbook needs and checks that each one is installed: on PATH, at the version the runbook asks for, and able to run. It lists each tool with its install hint, and the command it runs to read the tool's version, so the user sees what the check runs before they trust the runbook.
+The `<Prerequisites>` block lists the tools a runbook needs and checks that each one is installed: on PATH, at the version the runbook asks for, and able to run. It lists each tool with the command that checks it, so the user sees what the check runs before they trust the runbook.
 
 Put it near the top of the runbook, before the blocks that use the tools.
 
@@ -26,7 +26,15 @@ tools:
 </Prerequisites>
 ````
 
-The block lists the tools. When the user clicks **Check the tools**, it looks for each one, and one line above the tools says how the check went: every tool installed, only optional ones missing (a warning), or a required one missing or out of date (a failure). A check that you stop says **Cancelled**, and below it that there are no results. It marks each tool with what it found, under the tool's name: the version it read and where the tool is, or what is wrong, and the install hint of each tool with a problem. A failed check marks its tools too. The log has a line for each tool as well. Once a check has ended, the button says **Check again**.
+Before a check, the block lists the tools in your order. Each has what it's for, the version it needs, and how it's checked. **Show install hints** shows how to get each one.
+
+When the user clicks **Check the tools**, the block looks for each tool, then sorts them:
+
+- **Fix these:** required tools that didn't pass, each with what is wrong.
+- **You can do without:** optional tools that didn't pass.
+- **Nothing to do:** all the others.
+
+One line above the tools says how the check went: every tool installed, only optional ones missing (a warning), or a required one missing or out of date (a failure). A check that you stop says **Cancelled**, and below it that it was stopped. Once a check has ended, the button says **Check again**.
 
 ## vs. Check
 
@@ -76,7 +84,7 @@ The block's content is a YAML code fence with a `tools:` list, and nothing else.
 | `version` | The versions the runbook works with, such as `">= 1.6"`. See [Version constraints](#version-constraints). Quote it: YAML reads an unquoted `1.10` as the number 1.1. |
 | `versionArgs` | The arguments that make the tool print its version, as a list such as `[version, --client]`, or a string that is split at spaces. Defaults to `--version` for a tool with a `version`. Give it to a tool without a `version` to publish the version it prints and to check that the tool runs. The arguments run as written: one that reads a value, such as `{{ .inputs.context }}`, is a configuration error, and so is one the block couldn't show in the command it runs and gives to paste: one with a control character, a character the window doesn't show, such as U+202E, or over 4,096 characters. The error names the argument. A line break is fine: a script given with `-c` keeps its lines, inside the command's quotes. A template that is the tool's own, such as `--format "{{ .Client.Version }}"` for `docker version`, is kept as written. |
 | `install` | How to install the tool. |
-| `optional` | `true` for a tool the runbook can do without. A missing or outdated optional tool makes the check warn. Default `false`. |
+| `optional` | `true` for a tool the runbook can do without. When only optional tools don't pass, the step is done, and the check's status is `warn`. Default `false`. |
 
 A tool's `description` and `install`, and an `anyOf` list's `description`, support inline markdown. A value they read, such as `{{ .inputs.mirror }}`, is filled in as text, so it can't add a link or formatting, and waiting for it doesn't hold the check back.
 
@@ -97,7 +105,7 @@ tools:
     description: Opens the pull request on GitHub, or the merge request on GitLab.
 ```
 
-The block shows the tools under **Any one of these**. The check meets the list when it finds one of them, at the right version if that tool has a `version`. The log says of the others that the tool it found is installed instead.
+Before a check, and when none of them is found, the block shows the tools under **Any one of these**. The check meets the list when it finds one of them, at the right version if that tool has a `version`. When one of them is found, the others are marked **Not needed**.
 
 Each tool under `anyOf` is a name or a map with the keys above, except `optional`. The `anyOf` entry itself has:
 
@@ -105,7 +113,7 @@ Each tool under `anyOf` is a name or a map with the keys above, except `optional
 |-----|-------------|
 | `anyOf` | Required. The tools, two or more. A list can't hold another `anyOf` list. |
 | `description` | What the runbook uses the tools for. |
-| `optional` | `true` when the runbook can do without all of them. A list none of whose tools is found then makes the check warn. Default `false`. |
+| `optional` | `true` when the runbook can do without all of them. When none of its tools is found, the step is still done, and the check's status is `warn`. Default `false`. |
 
 Each tool in the list publishes its own [outputs](#outputs), so a later block can tell which one is installed from the `<tool>_path` that isn't empty:
 
@@ -131,7 +139,7 @@ When the user clicks **Check the tools**, Runbooks:
 4. Reads the first version number in what each tool that ran printed, on stdout or stderr. A version number is two or more numbers joined by dots, such as `1.8.2`.
 5. Compares each version with the tool's constraint.
 
-The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/): a resumed session shows the last check's marks, a failed check's too, as it ended. While the check runs, **Stop** stops it.
+The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/): a resumed session shows the last check's marks, a failed check's too, as it ended. While the check runs, **Stop** stops it. While it checks again, the last results stay, greyed. A check that is stopped gives no results. If there was one before it, its results stay, and the block says that they are from that check.
 
 ### What it runs
 
@@ -139,11 +147,30 @@ The check runs no script of the runbook's. Bash looks the tools up with a script
 
 A tool's `versionArgs` can run more than a version check: `name: bash` with `versionArgs: [-c, "…"]` runs that script. The block shows it as `bash -c '…'`, each of the script's lines on a line of its own, so read the commands it shows before you trust a runbook.
 
+### Where the check looks
+
+The check runs in the [session's folder](/commands/sessions/), not in the runbook's folder, or in the repository's folder with [`repository`](#in-a-repository). This matters if you use a version manager such as mise or asdf. What to do depends on the path the block shows for the tool.
+
+**The path has a `shims` folder**, as with asdf. The version manager picks a version by the folder a command runs in, so a version you set only in the runbook's folder doesn't count. Set it in one of two places, then choose **Check again**:
+
+- **For this session only.** Copy the path of the session's folder, go there in a terminal, and set the version: `mise use helm@3.16.2`, or `asdf set helm 3.16.2`. A new session has a new folder, so you set it again there.
+- **As your default.** Use `mise use -g helm@3.16.2`, or `asdf set -u helm 3.16.2`. Other projects that set no version of their own get it too.
+
+With `repository`, set the version in the repository's folder in place of the session's: the button that copies its path is **Copy Repository Folder Path**.
+
+With asdf, install the version first. Before asdf 0.16, the commands are `asdf local` and `asdf global`.
+
+**The path has `/mise/installs/`**, as with `mise activate`. A version set in the folder the check runs in doesn't count. Set your default with `mise use -g helm@3.16.2`, then quit Runbooks and open it again. nvm and fnm also put one version's folder on PATH, so the same goes for them, with their own commands.
+
+Without `repository`, a step that works in a cloned repository uses the version that repository sets, if it sets one. It can differ from the one the check found.
+
+With mise's shims, running a tool can make mise install a missing version, also when the check runs it. If you write a mise file by hand, mise may refuse it until you run `mise trust` in that folder.
+
 ### The log
 
-The log stays closed while the check runs, as the tool list shows what it found, and so does **View Outputs**: open either from its bar. The block keeps its size from the check to its result.
+The log stays closed while the check runs, and so do the outputs: open either from its bar.
 
-The log has a line for each tool, tagged `[INFO]` when it's found, `[WARN]` when an optional one isn't, and `[ERROR]` when a required one isn't: where it found the tool and the version it read, or what went wrong. For a broken tool, and one whose version wasn't read, the log holds what it printed, up to 1,000 lines and 65,536 characters a tool. The last line sums the check up.
+The log has a line for each tool, tagged `[INFO]` when it's found, `[WARN]` when an optional one isn't, and `[ERROR]` when a required one isn't: where it found the tool and the version it read, or what went wrong. For a tool that doesn't run, and one whose version wasn't read, the log holds what it printed, up to 1,000 lines and 65,536 characters a tool. The last line sums the check up.
 
 Passwords and tokens that Runbooks knows by their shape show as `[REDACTED]` in the log, on the step and in `<tool>_error`. A secret of another shape does show.
 
@@ -165,17 +192,29 @@ Separate conditions with commas to require all of them, as in `">= 1.6, < 2.0"`.
 
 ### Status
 
-The block marks each tool with what the check found, and its line says the version and where the tool is, or what is wrong. Before the first check, each tool's mark is a grey dot. A broken tool's line shows what its version command printed. A tool's install hint shows only while it has a problem. An `anyOf` list's mark is its own: found when the check found one of its tools, whose others are marked not needed, with no problem and no install hint.
+Before the first check, each tool's mark is a grey dot. After a check, each tool has a mark and says what the check found: its version, if it was read, and where it is, or what is wrong and, for many faults, what to do about it. For a tool that doesn't run, the block shows up to 10 lines of what it printed. The install hint shows with every fault. After a failed check, **Nothing to do** is closed to one line of tool names, and opens when you click it.
 
 A tool is one of:
 
-- **Found**: on PATH, at a version that meets its constraint if it has one.
-- **Missing**: not on PATH.
-- **Wrong version**: on PATH, at a version that doesn't meet its constraint.
-- **Unknown version**: on PATH, and its version command succeeded, but it printed no version number to compare with its `version`. The step shows the first 10 lines it printed that aren't empty, and [the log](#the-log) holds more.
-- **Broken**: on PATH, but its version command exited with a non-zero code, didn't finish within 15 seconds, or couldn't run. The step shows the first 10 lines it printed that aren't empty, and [the log](#the-log) holds more.
+- **OK**: it ran, at a version that fits, if it has a `version`.
+- **Found, not run**: on PATH. It has no `version` or `versionArgs`, so the check doesn't run it. It counts as passed.
+- **Not needed**: another tool of its `anyOf` list was found.
+- **Not found**: not on PATH.
+- **Wrong version**: it ran, at a version that doesn't fit.
+- **Version unknown**: it ran, but printed no version number to compare. The step shows the first 10 lines it printed that aren't empty, and [the log](#the-log) holds more.
+- **Doesn't run**: its version command failed, took more than 15 seconds or couldn't start. The step shows the first 10 lines it printed that aren't empty, and [the log](#the-log) holds more.
 
-The block succeeds when every tool is found, counting an `anyOf` list as found when one of its tools is. It warns when only optional tools or lists aren't found. A required one that isn't found fails it, and the block's error names the tools to install or update.
+The check succeeds when every tool passes. An `anyOf` list passes when one of its tools does. When only optional tools or lists don't pass, the status is `warn`, and the step is done. When a required one doesn't pass, the check fails, and its error names the tools to install or update.
+
+### See what your readers will see
+
+Your own computer probably has every tool, so your check passes. To see what someone without them will see:
+
+- **The hints:** before you check, choose **Show install hints**.
+- **A missing tool:** change its `name` for a moment to one that doesn't exist, such as `helm-x`, reload the runbook and check.
+- **A version that is too old:** ask for one that doesn't exist yet, such as `version: ">= 99"`.
+
+Your hint shows for every fault, also when the tool is there but too old. Say how to update it too: ``Run `brew install helm`, or `brew upgrade helm` if you have it.``
 
 ## Tools a runbook installs
 
@@ -216,7 +255,7 @@ A check that succeeds or warns publishes outputs for later blocks:
 |--------|-------|
 | `<tool>_path` | Where the tool is, or empty when it isn't on PATH |
 | `<tool>_version` | The version the check read, or empty when it couldn't read one. Only for a tool with a `version` or `versionArgs`. |
-| `<tool>_error` | How the tool's version command failed, as the same text the step shows, or empty when it ran. Only for a tool with a `version` or `versionArgs`. |
+| `<tool>_error` | How the tool's version command failed, with up to 10 lines of what it printed, as the same text the step shows, or empty when it ran. Only for a tool with a `version` or `versionArgs`. |
 
 Each of a tool's outputs is published, empty when it doesn't apply, so a block that reads one runs whether the tool was found or not. To tell, test it in the script, as in `[ -n "$TOFU_VERSION" ]`.
 
@@ -244,7 +283,7 @@ The check runs commands, so it can't start while an `exclusive` block runs, and 
 
 ## In a repository
 
-`repository` names a block that gives a repository, such as a `<GitClone>`. The check then runs in that repository's folder, so a tool from a version manager is checked in the version that the repository sets, as a [`<Command>`](/authoring/blocks/command/) with the same `repository` gets it:
+`repository` names a block that gives a repository, such as a `<GitClone>`. The check then runs in that repository's folder, so a version manager's shim, such as mise's or asdf's, runs the version that the repository sets, as a [`<Command>`](/authoring/blocks/command/) with the same `repository` gets it:
 
 ````mdx
 <GitClone id="infra" title="Clone the infrastructure repository" />
@@ -262,7 +301,7 @@ tools:
 
 ## Instruction mode
 
-In [instruction mode](/intro/instruction-mode/), the block lists the tools with their version constraints and every install hint, each tool marked with a grey dot as no check has run, and shows commands that check them: the version command of each tool the block reads a version of, and `command -v <name>` for the others. An `anyOf` list's commands are on one line, joined with `||`, so the line succeeds when any of its tools is installed.
+In [instruction mode](/intro/instruction-mode/), the block is a plain list of the tools, each with its version constraint and its install hint, and shows commands that check them: the version command of each tool the block reads a version of, and `command -v <name>` for the others. An `anyOf` list's commands are on one line, joined with `||`, so the line succeeds when any of its tools is installed.
 
 ## Testing
 
@@ -293,3 +332,5 @@ tests:
 - Every mistake in the tool list is reported, each at its own line. Before, the block showed the first.
 - Each of a tool's outputs is published, empty when it doesn't apply: `<tool>_version` and `<tool>_error` for each tool with a `version` or `versionArgs`. Before, `<tool>_version` was published only for a tool found on PATH, and `<tool>_error` only for a broken tool, so a block that read one waited.
 - The button says **Check the tools** before the first check, in place of **Check**. After a check it says **Check again**, as before.
+- After a check, the tools are sorted into **Fix these**, **You can do without** and **Nothing to do**. Before, they stayed in your order.
+- `<tool>_error` holds up to 10 lines of what the tool printed. Before, it held three.
