@@ -147,7 +147,7 @@ export function FilesSplit({
   const saved = useSyncExternalStore(settings.subscribe, selectWidth, selectWidth)
   const [held, setHeld] = useState<Held | undefined>(undefined)
   const [stored, setPlace] = useState<FilesPlace>(() => kept ?? { open: undefined, opens: "held" })
-  const [narrow, setNarrow] = useState<"runbook" | "files">("runbook")
+  const [narrow, setNarrow] = useState<"runbook" | "files">(kept?.narrow ?? "runbook")
   const hasFiles = holdsFiles(read)
   const hasRepository = repositories._tag === "Read" && repositories.repositories.length > 0
   const width = shownWidth(saved, held)
@@ -195,7 +195,7 @@ export function FilesSplit({
     if (kept === undefined && has && wanted && !ROOMY.get()) first.set("opening")
   })
   useLayoutEffect(() => decide(), [])
-  const leaving = useEffectEvent(() => keepFiles({ session, ...place }))
+  const leaving = useEffectEvent(() => keepFiles({ session, ...place, narrow, over }))
   useEffect(() => {
     const leave = () => leaving()
     window.addEventListener("pagehide", leave)
@@ -214,6 +214,12 @@ export function FilesSplit({
     else commands?.chooseContents({ [kind]: open })
   }
   const panelFocus = usePanelFocus(commands, stands, drawPanel)
+  const reopen = useEffectEvent(() => {
+    const has = commands?.published.get().contents !== undefined
+    if (kept?.over === true && !fits && has) panelFocus.open("press")
+  })
+  // Not from the effect itself: opening draws with flushSync.
+  useLayoutEffect(() => queueMicrotask(() => reopen()), [])
   useFocusAcross(wide)
   useKeptAcross(
     split,

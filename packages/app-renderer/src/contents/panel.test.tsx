@@ -532,6 +532,49 @@ describe("Files and the panel", () => {
     expect(split().dataset.files).toBe("hidden")
     expect(panel()).not.toBeNull()
   })
+
+  const reload = async (given: Given = {}) => {
+    act(() => void window.dispatchEvent(new window.Event("pagehide")))
+    await leave()
+    return opened({ generated: FILES, ...given })
+  }
+
+  it("leaves a narrow window's Files or runbook, and the contents over it, across a reload", async () => {
+    width = 1100
+    const first = await opened({ generated: FILES })
+    await first.user.click(filesButton())
+
+    const second = await reload()
+    expect(split().dataset.narrow).toBe("files")
+    expect(panel()).toBeNull()
+    await second.user.click(count())
+
+    const third = await reload()
+    expect(split().dataset.narrow).toBe("files")
+    expect(isOver()).toBe(true)
+    expect(rows()).toContain(active())
+    await third.user.click(hide())
+    await third.user.click(screen.getByRole("button", { name: "Back to runbook" }))
+    await commandB()
+
+    await reload()
+    expect(split().dataset.narrow).toBe("runbook")
+    expect(isOver()).toBe(true)
+    expect(rows()).toContain(active())
+  })
+
+  it("opens nothing over the page, and saves nothing, where a reload finds room", async () => {
+    width = 1100
+    const unwanted = { settings: { contentsWithChapters: false } }
+    await opened({ generated: FILES, ...unwanted })
+    await commandB()
+    expect(isOver()).toBe(true)
+
+    width = 1700
+    const { changes } = await reload(unwanted)
+    expect(panel()).toBeNull()
+    expect(changes()).toEqual([])
+  })
 })
 
 describe("opening and closing it", () => {
