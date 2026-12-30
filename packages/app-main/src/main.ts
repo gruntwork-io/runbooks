@@ -206,6 +206,7 @@ app.on("open-file", (event, file) => {
   fileLaunches.openFile(file)
 })
 
+const launched = { ...process.env }
 // Before anything below reads process.env, which a desktop launch fills from the login shell.
 if (firstInstance)
   populateShellEnv({
@@ -218,6 +219,7 @@ const environment = splitEnvironment(process.platform, process.env)
 const livePath = makeLivePath({
   platform: process.platform,
   env: environment,
+  launched,
   log: (line) => console.warn(line),
 })
 
