@@ -6,7 +6,12 @@ import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
 import { runbookHash } from "../document/parse.ts"
 import { type FileWatchError, type FileWatchLimitError, isMissing } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
-import { type FileChangeEvent, FileSystem, type WatchEvent } from "../services/FileSystem.ts"
+import {
+  type FileChangeEvent,
+  type FileStat,
+  FileSystem,
+  type WatchEvent,
+} from "../services/FileSystem.ts"
 import type { EventEnvelope, UnknownSequence, UnknownSession, WatchMode } from "./protocol.ts"
 import type { ReloadFilesFrom, RunbookSeen } from "./session.ts"
 
@@ -180,11 +185,16 @@ export const watchSession = (
         if (reloads) return { _tag: "There" } as const
         const head = yield* Effect.option(fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES))
         unread = Option.isNone(head)
-        return Option.match(head, {
-          onNone: () => ({ _tag: "There" }) as const,
-          onSome: ({ text, truncated }) =>
-            ({ _tag: "Text", hash: runbookHash(text), cut: truncated }) as const,
+        if (Option.isNone(head)) return { _tag: "There" } as const
+        const { text, truncated } = head.value
+        const stat = truncated
+          ? yield* Effect.option(fs.stat(watched.runbook))
+          : Option.none<FileStat>()
+        const beyond = Option.match(stat, {
+          onNone: () => "",
+          onSome: ({ size, mtime }) => `\0${size}\0${mtime.getTime()}`,
         })
+        return { _tag: "Text", hash: runbookHash(`${text}${beyond}`), cut: truncated } as const
       })
 
     const lookAtRunbook = (wasMissing: boolean) =>

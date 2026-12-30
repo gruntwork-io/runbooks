@@ -153,6 +153,8 @@ interface Watching {
   dead?: number
   /** What a look at the runbook's path fails with, in place of what is there. */
   statFails?: FileReadError
+  /** When the file at the runbook's path was last changed, in place of the fake's now. */
+  mtime?: Date
   /** What each watch started from now on fails with. */
   failing?: FileWatchLimitError
   /** What a read of the runbook's text fails with. */
@@ -239,11 +241,14 @@ const withWatch = async <A, E>(
           ? inner.stat(file)
           : watching.statFails !== undefined
             ? Effect.fail(watching.statFails)
-            : Effect.tap(inner.stat(file), () => {
-                const then = watching.found ?? Effect.void
-                delete watching.found
-                return Effect.orDie(then)
-              }),
+            : inner.stat(file).pipe(
+                Effect.tap(() => {
+                  const then = watching.found ?? Effect.void
+                  delete watching.found
+                  return Effect.orDie(then)
+                }),
+                Effect.map((stat) => ({ ...stat, mtime: watching.mtime ?? stat.mtime })),
+              ),
       ),
     watch: (paths, options) => {
       const nth = watching.calls.push({
@@ -772,6 +777,27 @@ describe("a session's watcher", () => {
       }),
     )
     expect(result?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+  })
+
+  it("in `notice`, shows each further change past the first 256 KiB of a runbook, longer or later", async () => {
+    const { result } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        const rb = yield* opened("notice")
+        yield* tick(DEBOUNCE)
+        const savedAs = (tail: string, at: number) =>
+          Effect.gen(function* () {
+            watched.mtime = new Date(at)
+            yield* rb.write(RUNBOOK, `${"x".repeat(MAX_RUNBOOK_BYTES)}${tail}`)
+            yield* tick(DEBOUNCE)
+            return (yield* rb.session).runbookOnDisk
+          })
+        return [yield* savedAs("a", 1), yield* savedAs("ab", 1), yield* savedAs("cd", 2)] as const
+      }),
+    )
+    const [first, longer, later] = result
+    expect(first?._tag).toBe("Changed")
+    expect(longer).not.toEqual(first)
+    expect(later).not.toEqual(longer)
   })
 
   it("in `runbook`, reloads on a save of the runbook with each named file at the text the session holds, and shows it on disk", async () => {
@@ -2311,6 +2337,7 @@ describe("a session's watcher", () => {
     const AS_READ = "as read"
     const GONE = { _tag: "Gone", path: RUNBOOK } as const
     const changedTo = (text: string) => ({ _tag: "Changed", hash: runbookHash(text) }) as const
+    const CHANGED_PAST_THE_LIMIT = { _tag: "Changed", hash: expect.any(String) } as const
     type Followed = Effect.Success<ReturnType<typeof followed>>
 
     /** Opens the runbook, lets both first looks pass, and gives each value its events tell from then on. */
@@ -2662,11 +2689,7 @@ describe("a session's watcher", () => {
             yield* tick(DEBOUNCE)
           }),
         )
-        expect(said).toEqual([
-          changedTo(refused.slice(0, MAX_RUNBOOK_BYTES)),
-          AS_READ,
-          changedTo(EDITED),
-        ])
+        expect(said).toEqual([CHANGED_PAST_THE_LIMIT, AS_READ, changedTo(EDITED)])
         expect(held).toBeUndefined()
         expect(events.filter(({ _tag }) => _tag === "ReloadHeldChanged")).toHaveLength(2)
         expect(events.filter(({ _tag }) => _tag === "DocumentChanged")).toEqual([])
@@ -2870,7 +2893,7 @@ describe("a session's watcher", () => {
           }),
         { runbook: full },
       )
-      expect(said).toEqual([changedTo(full)])
+      expect(said).toEqual([CHANGED_PAST_THE_LIMIT])
     })
 
     it("says nothing of a file that can't be read, and looks again until it can be", async () => {
