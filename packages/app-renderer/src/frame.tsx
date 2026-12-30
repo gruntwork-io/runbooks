@@ -735,7 +735,6 @@ export function BlockFrame({
           message={messageOf(block, status, runbook, session)}
           look={look}
           folded={folded}
-          formFolded={formFolded}
           nextFiles={shown?.nextFiles}
           hidden={shown?.hidden === true}
           ownLine={ownLine}
