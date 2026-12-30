@@ -15,9 +15,6 @@ const waitingFor = (block: string, capability = "values") => ({
 })
 const blockedBy = (...by: ReadonlyArray<unknown>) => ({ _tag: "Blocked", by })
 
-const NOT_SUBMITTED = refused({ _tag: "NeedsInput", fields: ["Name"] })
-const SUBMITTED = { _tag: "Submitted" }
-
 interface Subject {
   readonly name: string
   readonly block: string
@@ -74,24 +71,19 @@ const SUBJECTS: ReadonlyArray<Subject> = [
 ]
 
 interface Behind {
-  /** What each followed Submit answered, in the order pressed. */
-  readonly submits: ReadonlyArray<readonly ["config" | "size", unknown]>
   /** What the request answered. */
   readonly answer: unknown
   /** The document on screen by then, where it is no longer the one the session opened. */
   readonly drawn?: DocumentView
 }
 
-const lineFor = async (subject: Subject, { submits, answer, drawn }: Behind) => {
+const lineFor = async (subject: Subject, { answer, drawn }: Behind) => {
   let line: string | undefined
   await Effect.runPromise(
     heldEngine((engine) =>
       Effect.gen(function* () {
-        for (const [form] of submits)
-          yield* engine.ask(engine.following.act(blockId(form), { _tag: "RunBlock" }))
         const saying = yield* subject.press(engine)
         yield* SETTLE
-        for (const [form, result] of submits) yield* engine.answer(`RunBlock ${form}`, result)
         if (drawn !== undefined) {
           const live = engine.following.live as ReturnType<typeof makeLiveStore>
           live.set({ ...live.get(), document: drawn })
@@ -105,82 +97,52 @@ const lineFor = async (subject: Subject, { submits, answer, drawn }: Behind) => 
   return line
 }
 
-const ONE: Behind["submits"] = [["config", NOT_SUBMITTED]]
-const TWO: Behind["submits"] = [
-  ["config", NOT_SUBMITTED],
-  ["size", NOT_SUBMITTED],
-]
-const ONE_UNSAID: Behind["submits"] = [["config", SUBMITTED]]
-const TWO_UNSAID: Behind["submits"] = [
-  ["config", SUBMITTED],
-  ["size", SUBMITTED],
-]
-
-describe("what the window says of a request behind a Submit that didn't go through", () => {
+describe("what the window says of a request the engine refused behind a Submit", () => {
   for (const subject of SUBJECTS) {
-    const blocked = (...forms: ReadonlyArray<string>) =>
-      refused(blockedBy(...forms.map((form) => waitingFor(form))))
-    it(`${subject.name}, one form that has a line of its own`, async () => {
-      expect(await lineFor(subject, { submits: ONE, answer: blocked("config") })).toBe(
+    const blocked = (forms: ReadonlyArray<string>, refusedForms?: ReadonlyArray<string>) =>
+      refused({
+        ...blockedBy(...forms.map((form) => waitingFor(form))),
+        ...(refusedForms && { refusedForms }),
+      })
+    it(`${subject.name}, one form whose Submit was refused`, async () => {
+      expect(await lineFor(subject, { answer: blocked(["config"], ["config"]) })).toBe(
         `${subject.start}: config wasn't submitted. The form says why. Submit it, then try again.`,
       )
     })
 
-    it(`${subject.name}, two forms that have lines of their own`, async () => {
-      expect(await lineFor(subject, { submits: TWO, answer: blocked("config", "size") })).toBe(
+    it(`${subject.name}, two forms whose Submits were refused`, async () => {
+      const both = ["config", "size"]
+      expect(await lineFor(subject, { answer: blocked(both, both) })).toBe(
         `${subject.start}: config, size weren't submitted. The forms say why. Submit them, then try again.`,
       )
     })
 
-    it(`${subject.name}, one form with no line`, async () => {
-      expect(await lineFor(subject, { submits: ONE_UNSAID, answer: blocked("config") })).toBe(
+    it(`${subject.name}, one form with no Submit refused`, async () => {
+      expect(await lineFor(subject, { answer: blocked(["config"]) })).toBe(
         `${subject.start}: it was waiting for values in config.`,
       )
     })
 
-    it(`${subject.name}, two forms with no line`, async () => {
-      expect(
-        await lineFor(subject, { submits: TWO_UNSAID, answer: blocked("config", "size") }),
-      ).toBe(`${subject.start}: it was waiting for values in config, and for 1 more step.`)
+    it(`${subject.name}, two forms with no Submit refused`, async () => {
+      expect(await lineFor(subject, { answer: blocked(["config", "size"]) })).toBe(
+        `${subject.start}: it was waiting for values in config, and for 1 more step.`,
+      )
     })
   }
 
-  it("names only the followed forms that have a line of their own, where some have", async () => {
-    expect(
-      await lineFor(RUN, {
-        submits: [
-          ["config", SUBMITTED],
-          ["size", NOT_SUBMITTED],
-        ],
-        answer: refused(blockedBy(waitingFor("config"), waitingFor("size"))),
-      }),
-    ).toBe("It didn't run: size wasn't submitted. The form says why. Submit it, then try again.")
-  })
-
-  for (const [what, by, line] of [
-    ["a form it didn't follow", [waitingFor("size")], "it was waiting for values in size."],
-    [
-      "something besides the followed form",
-      [waitingFor("config"), waitingFor("g", "run")],
-      "it was waiting for values in config, and for 1 more step.",
-    ],
-    [
-      "the followed form's run",
-      [waitingFor("config", "run")],
-      "it was waiting for config to run successfully.",
-    ],
-  ] as const)
-    it(`says what it waited for where the run is blocked by ${what}`, async () => {
-      expect(await lineFor(RUN, { submits: ONE, answer: refused(blockedBy(...by)) })).toBe(
-        `It didn't run: ${line}`,
-      )
+  it("names only the forms the engine gives as refused, where it waited for more", async () => {
+    const answer = refused({
+      ...blockedBy(waitingFor("config"), waitingFor("size")),
+      refusedForms: ["size"],
     })
+    expect(await lineFor(RUN, { answer })).toBe(
+      "It didn't run: size wasn't submitted. The form says why. Submit it, then try again.",
+    )
+  })
 
   for (const subject of SUBJECTS)
     it(`says of ${subject.name} refused ValueChanged that a value changed while it was waiting`, async () => {
-      expect(
-        await lineFor(subject, { submits: [], answer: refused({ _tag: "ValueChanged" }) }),
-      ).toBe(
+      expect(await lineFor(subject, { answer: refused({ _tag: "ValueChanged" }) })).toBe(
         `${subject.start}: a value it uses changed while it was waiting. Check the values, then try again.`,
       )
     })
@@ -305,7 +267,6 @@ describe("what the window says of a request refused as blocked", () => {
     it(`names what a run waited for: ${what}`, async () => {
       expect(
         await lineFor(RUN, {
-          submits: [],
           answer: refused(blockedBy(...by)),
           ...(drawn && { drawn }),
         }),
@@ -314,9 +275,9 @@ describe("what the window says of a request refused as blocked", () => {
 
   for (const subject of SUBJECTS)
     it(`starts the line of ${subject.name} its own way`, async () => {
-      expect(
-        await lineFor(subject, { submits: [], answer: refused(blockedBy(waitingFor("g", "run"))) }),
-      ).toBe(`${subject.start}: it was waiting for g to run successfully.`)
+      expect(await lineFor(subject, { answer: refused(blockedBy(waitingFor("g", "run"))) })).toBe(
+        `${subject.start}: it was waiting for g to run successfully.`,
+      )
     })
 
   it("names what kept files waited for", async () => {

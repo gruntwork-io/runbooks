@@ -488,7 +488,7 @@ const holdSignOut = async ({ following }: Awaited<ReturnType<typeof opened>>) =>
 
 const ENTERED = { errors: {}, rejected: {}, unreviewed: [] }
 
-describe("a step whose run the window holds behind a sign-in's action", () => {
+describe("a step whose run waits behind a sign-in's action", () => {
   const held = async (view = task()) => {
     const engine = await page(view, true)
     await holdSignOut(engine)
@@ -517,18 +517,68 @@ describe("a step whose run the window holds behind a sign-in's action", () => {
     expect(lines()).toEqual(["azure to run successfully"])
   })
 
-  it("takes the box away at a Stop, and never asks for the run", async () => {
+  it("keeps the box and the locked form after a Stop until the run itself is answered", async () => {
     const { following, answer, asked } = await held()
     await wait(300)
     await press("Stop")
-    expect(lines()).toEqual([])
+    expect(asked()).toEqual(["SetValues", "ActOnCredential", "RunBlock", "CancelBlock"])
+    expect(lines()).toEqual(["azure to run successfully"])
+    expect(said()).toEqual([])
+    expect(formLocked(following, { id: blockId("deploy") })).toBe(true)
+    await answer("RunBlock", stoppedBy("cancel"))
     expect(said()).toEqual([STOPPED])
     expect(formLocked(following, { id: blockId("deploy") })).toBe(false)
+    await answer("GetBlock", task())
+    expect(lines()).toEqual([])
     expect(button("Run").disabled).toBe(false)
-    await answer("CancelBlock", "notRunning")
+    await answer("CancelBlock", "cancelled")
     expect(said()).toEqual([STOPPED])
-    await answer("SetValues", ENTERED)
-    expect(asked()).toEqual(["SetValues", "CancelBlock", "ActOnCredential"])
+  })
+
+  it.each([
+    ["finds no such request", fails({ _tag: "UnknownApproval", approval: "a-1" })],
+    ["is taken", null],
+  ])("keeps the box when an approved Stop %s and the run is unanswered", async (_, value) => {
+    const approval = { block: "deploy", approval: "a-1", action: "cancel" }
+    const { answer } = await held(task({ approval }))
+    await wait(300)
+    await press("Approve")
+    await answer("ResolveApproval", value)
+    expect(lines()).toEqual(["azure to run successfully"])
+  })
+
+  it("keeps the box, with the failure's line, when a Stop fails", async () => {
+    const { answer } = await held()
+    await wait(300)
+    await press("Stop")
+    await answer(
+      "CancelBlock",
+      fails({
+        _tag: "UnknownBlock",
+        session: "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed",
+        block: "deploy",
+      }),
+    )
+    expect(said()).toHaveLength(1)
+    expect(lines()).toEqual(["azure to run successfully"])
+  })
+
+  it("keeps the box after a Reset until the run is answered, and says no line", async () => {
+    const done = {
+      status: { _tag: "Done", outcome: "success" },
+      labels: { run: "Run", running: "Running", reset: "Reset" },
+      actions: ["run", "reset"],
+    }
+    const { answer } = await held(task(done))
+    await wait(300)
+    await press("Reset")
+    await answer("ResetBlock", "reset")
+    expect(lines()).toEqual(["azure to run successfully"])
+    await answer("RunBlock", stoppedBy("reset"))
+    await answer("GetBlock", task(done))
+    await answer("GetBlock", task(done))
+    expect(lines()).toEqual([])
+    expect(said()).toEqual([])
   })
 
   it.each([
@@ -536,8 +586,8 @@ describe("a step whose run the window holds behind a sign-in's action", () => {
     ["being checked", CHECKING, ["azure, which is being checked"]],
   ])("never shows its box when the run is sent within 0.3 s and is %s", async (_, next, own) => {
     const { answer, show, asked } = await held()
-    await answer("SetValues", ENTERED)
     expect(asked()).toEqual(["SetValues", "ActOnCredential", "RunBlock"])
+    await answer("SetValues", ENTERED)
     await show(task(next))
     await wait(1_000)
     expect(lines()).toEqual([...own])
@@ -675,7 +725,7 @@ const FORM = Schema.decodeUnknownSync(BlockView)(
   }),
 )
 
-describe("what is typed while a sign-in's action is held", () => {
+describe("what is typed while a sign-in's action waits", () => {
   const typing = async () => {
     const engine = await opened(WITH_FORM(false), true)
     await engine.show(FORM)
@@ -703,28 +753,13 @@ describe("what is typed while a sign-in's action is held", () => {
   const sentValues = (engine: Awaited<ReturnType<typeof typing>>) =>
     engine.payloads().filter((_, at) => engine.asked()[at] === "SetValues")
 
-  it("stands in the field at once and all through the wait, and goes after the action", async () => {
+  it("stands in the field at once and all through the wait, and is sent at once", async () => {
     const engine = await typing()
     expect(engine.field().value).toBe("us-east")
-    await wait(5_000)
-    expect(engine.field().value).toBe("us-east")
-    expect(engine.asked()).toEqual(["SetValues"])
-    await engine.answer("SetValues", ENTERED)
     expect(engine.asked()).toEqual(["SetValues", "ActOnCredential", "SetValues"])
     expect(sentValues(engine)).toMatchObject(entered)
-    expect(engine.field().value).toBe("us-east")
-  })
-
-  it("is sent for its block when the runbook on screen changes during the wait", async () => {
-    const engine = await typing()
-    const frames = () => screen.getAllByRole("region", { name: "<Example> block" }).length
-    const before = frames()
-    await act(async () => engine.live.set({ ...engine.live.get(), document: WITH_FORM(true) }))
-    await turns()
-    expect(frames()).toBe(before + 1)
-    expect(engine.field().value).toBe("us-east")
+    await wait(5_000)
     await engine.answer("SetValues", ENTERED)
-    expect(sentValues(engine)).toMatchObject(entered)
     expect(engine.field().value).toBe("us-east")
   })
 })

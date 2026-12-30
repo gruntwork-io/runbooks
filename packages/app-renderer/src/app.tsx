@@ -9,6 +9,7 @@ import {
 } from "@runbooks/core/protocol"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { FollowingContext, followingOf, OpeningContext } from "./following.ts"
+import { keepPressed } from "./pressed.ts"
 import { makeOpening } from "./opening.ts"
 import { makeRunLogStore, RunLogContext } from "./logs/runLog.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
@@ -95,6 +96,7 @@ export function App({
     }),
   )
   const [findWords] = useState(() => makeStore(""))
+  const [pressedIn] = useState(() => keepPressed(engine))
   useEffect(() => {
     const fiber = Effect.runFork(
       Effect.flatMap(ask(engine), (next) =>
@@ -153,6 +155,7 @@ export function App({
               onOpened={onOpened}
               version={version}
               findWords={findWords}
+              pressedIn={pressedIn}
             />
           ) : (
             <>
@@ -171,6 +174,7 @@ export function App({
                   onOpened={onOpened}
                   version={version}
                   findWords={findWords}
+                  pressedIn={pressedIn}
                 />
               </main>
             </>
@@ -209,6 +213,7 @@ function Content({
   onOpened,
   version,
   findWords,
+  pressedIn,
 }: {
   readonly engine: EngineClient
   readonly shown: Shown
@@ -220,6 +225,7 @@ function Content({
   readonly onOpened: () => void
   readonly version: string
   readonly findWords: ReturnType<typeof makeStore<string>>
+  readonly pressedIn: ReturnType<typeof keepPressed>
 }) {
   switch (shown._tag) {
     case "Asking":
@@ -249,6 +255,7 @@ function Content({
           notice={notice}
           requests={requests}
           findWords={findWords}
+          pressedIn={pressedIn}
         />
       )
     case "Failed":
@@ -272,6 +279,7 @@ function Followed({
   notice,
   requests,
   findWords,
+  pressedIn,
 }: {
   readonly engine: EngineClient
   readonly session: SessionSummary
@@ -284,8 +292,11 @@ function Followed({
   readonly notice: ReactNode
   readonly requests: SessionRequests
   readonly findWords: ReturnType<typeof makeStore<string>>
+  readonly pressedIn: ReturnType<typeof keepPressed>
 }) {
-  const [following] = useState(() => followingOf(engine, session.session, { document, settings }))
+  const [following] = useState(() =>
+    followingOf(engine, session.session, { document, settings }, pressedIn(session.session)),
+  )
   const [runLogs] = useState(() => makeRunLogStore(engine, session.session, following.live))
   const [logs] = useState<SessionLogs>(() => ({ store: runLogs, live: following.live }))
   usePublished("logs", logs)

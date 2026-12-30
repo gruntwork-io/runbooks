@@ -1100,6 +1100,29 @@ describe("what somebody typed and the step didn't take", () => {
     expect(refusedLine()).toBe(`zone: ${NOT_SENT}`)
   })
 
+  it("stays cleared by a Run when an older entry is refused after it", async () => {
+    const answers: Array<(value: unknown) => void> = []
+    const values = () =>
+      new Promise((answer) => {
+        answers.push(answer)
+      })
+    await page({ values })
+    await type(box(), "x")
+    await type(box(), "y")
+    const refused = { ...TAKEN, rejected: { region: HELD_REASON }, sequence: 4 }
+    const answer = async (entry: number) => {
+      await act(async () => answers[entry]?.(refused))
+      await turns()
+    }
+    expect(answers).toHaveLength(2)
+    await answer(1)
+    expect(refusedLine()).toBe(LINE)
+    await press("Run")
+    expect(screen.queryByTestId("block-refused")).toBeNull()
+    await answer(0)
+    expect(screen.queryByTestId("block-refused")).toBeNull()
+  })
+
   it("stays at a form written in the step past its run, and goes with a press on the step", async () => {
     const engine = await embeddedIn({}, { browse: { kind: "folder" } })
     await press("Browse for Zone")

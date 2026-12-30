@@ -378,8 +378,6 @@ for (const kind of KINDS)
       ))
   })
 
-const SENT = ["by the window", "straight to the engine"] as const
-
 /** How a value typed into `size` shows in what each step's run did. */
 const TYPED: Readonly<Record<Kind, string>> = {
   clone: "a/medium.git",
@@ -390,59 +388,39 @@ const TYPED: Readonly<Record<Kind, string>> = {
 
 for (const kind of KINDS)
   describe(`Run pressed right behind an entry, for the ${kind} step`, () => {
-    for (const sent of SENT)
-      for (const between of ["nothing", "a Submit"] as const)
-        it(`starts with the value just typed, sent ${sent} with ${between} between, while the engine is busy`, () =>
-          inWindow(kind, true, ({ window, client, agent, session, generated }) =>
-            Effect.gen(function* () {
-              const busy = yield* Deferred.make<void>()
-              // The agent's access is read first without the session's lock, then under it.
-              settingsGate = { passing: 1, open: busy }
-              // It names no block, so it changes nothing once it goes on.
-              const other = yield* forked(
-                Effect.ignore(agent.RunBlock({ session, block: id("nothing") })),
-              )
-              // So the agent's command waits with the lock, and nothing sent now is answered.
-              expect(settingsGate).toBeUndefined()
-              const [size, gen, values] = [id("size"), id("gen"), { Size: "medium" }]
-              const send = <A, E, B, F>(
-                byWindow: Effect.Effect<A, E>,
-                straight: Effect.Effect<B, F>,
-              ): Effect.Effect<A | B, E | F> => (sent === "by the window" ? byWindow : straight)
-              const typing = yield* forked(
-                send(
-                  window.enter(size, values),
-                  client.SetValues({ session, block: size, values }),
-                ),
-              )
-              const submitting =
-                between === "nothing"
-                  ? undefined
-                  : yield* forked(
-                      send(
-                        window.act(size, { _tag: "RunBlock" }),
-                        client.RunBlock({ session, block: size }),
-                      ),
-                    )
-              const running = yield* forked(
-                send(
-                  window.act(gen, { _tag: "RunBlock" }),
-                  client.RunBlock({ session, block: gen }),
-                ),
-              )
-              expect([typing.pollUnsafe(), running.pollUnsafe()]).toEqual([undefined, undefined])
-              yield* release(busy)
-              yield* Fiber.join(other)
-              yield* Fiber.join(typing)
-              if (submitting !== undefined) yield* Fiber.join(submitting)
-              const answer: unknown = yield* Fiber.join(running)
-              yield* settle
-              expect(answer).toEqual(
-                sent === "by the window" ? undefined : expect.objectContaining({ _tag: "Started" }),
-              )
-              expect((yield* ranWith(generated)).join("\n")).toContain(TYPED[kind])
-            }),
-          ))
+    for (const [after, submitted] of [
+      ["it is typed", false],
+      ["a Submit", true],
+    ] as const)
+      it(`has the new value in a Run pressed right after ${after}, while the engine is still busy`, () =>
+        inWindow(kind, true, ({ window, agent, session, generated }) =>
+          Effect.gen(function* () {
+            const busy = yield* Deferred.make<void>()
+            // The agent's access is read first without the session's lock, then under it.
+            settingsGate = { passing: 1, open: busy }
+            // It names no block, so it changes nothing once it goes on.
+            const other = yield* forked(
+              Effect.ignore(agent.RunBlock({ session, block: id("nothing") })),
+            )
+            // So the agent's command waits with the lock, and nothing sent now is answered.
+            expect(settingsGate).toBeUndefined()
+            const [size, gen, values] = [id("size"), id("gen"), { Size: "medium" }]
+            const typing = yield* forked(window.enter(size, values))
+            const submitting = submitted
+              ? yield* forked(window.act(size, { _tag: "RunBlock" }))
+              : undefined
+            const running = yield* forked(window.act(gen, { _tag: "RunBlock" }))
+            expect([typing.pollUnsafe(), running.pollUnsafe()]).toEqual([undefined, undefined])
+            yield* release(busy)
+            yield* Fiber.join(other)
+            yield* Fiber.join(typing)
+            if (submitting !== undefined) yield* Fiber.join(submitting)
+            const answer: unknown = yield* Fiber.join(running)
+            yield* settle
+            expect(answer).toBeUndefined()
+            expect((yield* ranWith(generated)).join("\n")).toContain(TYPED[kind])
+          }),
+        ))
   })
 
 const CHANGES_OF_LOGIN = {
