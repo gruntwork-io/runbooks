@@ -396,6 +396,30 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
       userData: path.join(userDataDir, "runbooks"),
     })
   })
+
+  test("opens its window when XDG_CONFIG_HOME is relative, and keeps its user data under HOME", async ({
+    launch,
+  }, testInfo) => {
+    test.skip(process.platform !== "linux", "only Linux's environment can move the app data folder")
+    const home = testInfo.outputPath("home")
+    const cwd = testInfo.outputPath("cwd")
+    fs.mkdirSync(home, { recursive: true })
+    fs.mkdirSync(cwd, { recursive: true })
+    const { app } = await launch({
+      cwd,
+      defaultUserData: {
+        env: { HOME: home, XDG_CONFIG_HOME: "relative", TERM_PROGRAM: "runbooks-e2e" },
+      },
+    })
+    const userData = await readFromMain(
+      app,
+      ({ app: electronApp }) => electronApp.getPath("userData"),
+      undefined,
+    )
+    expect(userData).toBe(path.join(home, ".config", "runbooks"))
+    expect(fs.existsSync(userData)).toBe(true)
+    expect(fs.readdirSync(cwd)).toEqual([])
+  })
 })
 
 test("loads the dev server's page again when the page reloads itself, and opens nothing in the browser", async ({

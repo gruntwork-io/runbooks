@@ -32,7 +32,7 @@
   html.dark .markdown-body,
   .markdown-body[data-theme="dark"] {
     color-scheme: dark;
-    --focus-outlineColor: #1f6feb;
+    --focus-outlineColor: var(--ring);
     --fgColor-default: #f0f6fc;
     --fgColor-muted: #9198a1;
     --fgColor-accent: #4493f8;
@@ -86,7 +86,7 @@
   html:not(.dark) .markdown-body:not([data-theme="dark"]),
   .markdown-body[data-theme="light"] {
     color-scheme: light;
-    --focus-outlineColor: #0969da;
+    --focus-outlineColor: var(--ring);
     --fgColor-default: #1f2328;
     --fgColor-muted: #59636e;
     --fgColor-accent: #0969da;

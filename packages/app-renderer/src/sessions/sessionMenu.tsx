@@ -83,6 +83,16 @@ const hangsFrom = (button: HTMLElement | null): HTMLElement | null =>
     ? button
     : (button.closest("header")?.querySelector<HTMLElement>(".header-menu") ?? null)
 
+// The palette has no row to right-click, so it says where one is.
+const inMenu = (
+  button: HTMLElement | null,
+  row: "Copy Session Folder Path" | "Copy Runbook Path",
+) => {
+  const hidden = hangsFrom(button) !== button
+  const where = hidden ? "In a wider window, open the session menu" : "In the session menu"
+  return `${where}, right-click ${row} and choose Copy path.`
+}
+
 const stay = (event: Event) => event.preventDefault()
 
 /** A row that came later would move the rows under the pointer. */
@@ -201,9 +211,6 @@ export function SessionMenu({
       (reason) => fail(`Not copied: ${reason}`),
       toDo,
     )
-  // The palette has no row to right-click, so it says where one is.
-  const inMenu = (row: "Copy Session Folder Path" | "Copy Runbook Path") =>
-    `In the session menu, right-click ${row} and choose Copy path.`
   const act = useEffectEvent((action: SessionAction) => {
     setOffered(undefined)
     setSaid(undefined)
@@ -220,10 +227,11 @@ export function SessionMenu({
         )
         return
       case "copyFolder":
-        if (folder !== undefined) copyPath(folder, inMenu("Copy Session Folder Path"))
+        if (folder !== undefined)
+          copyPath(folder, inMenu(button.current, "Copy Session Folder Path"))
         return
       case "copyRunbook":
-        return copyPath(path, inMenu("Copy Runbook Path"))
+        return copyPath(path, inMenu(button.current, "Copy Runbook Path"))
       default: {
         const unhandled: never = action
         throw new Error(`The session menu has no way to do ${JSON.stringify(unhandled)}.`)

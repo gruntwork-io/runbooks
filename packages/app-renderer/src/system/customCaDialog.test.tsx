@@ -109,6 +109,16 @@ describe("the Custom CA Certificate dialog", () => {
     expect(screen.getByRole("button", { name: "Choose Another File…" })).toBeDefined()
   })
 
+  it("has its list of certificates, named for a screen reader, take the focus by Tab", async () => {
+    const user = userEvent.setup()
+    const { main } = opened([{ path: "/certs/corp.pem", certificates: [ROOT, LEAF] }])
+    main.stream("WatchSettings", [settings("/certs/corp.pem")])
+    await until(() => screen.queryByRole("button", { name: "Remove" }) !== null)
+    screen.getByRole("button", { name: "Remove" }).focus()
+    await user.tab({ shift: true })
+    expect(document.activeElement).toBe(screen.getByRole("list", { name: "Certificates" }))
+  })
+
   it("reads the custom CA again after each change to the settings", async () => {
     const { main } = opened([
       { certificates: [] },

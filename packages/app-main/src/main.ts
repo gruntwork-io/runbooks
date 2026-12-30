@@ -30,6 +30,7 @@ import {
   ChildProcessSpawnerLive,
   stopsEnded,
 } from "@runbooks/platform-node/layers/ChildProcessSpawner"
+import { appDataFolder } from "@runbooks/platform-node/layers/appDataFolder"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
@@ -120,7 +121,12 @@ const BOILERPLATE = appBoilerplate(
 )
 
 if (!app.commandLine.hasSwitch("user-data-dir")) {
-  app.setPath("userData", path.join(app.getPath("appData"), APP_USER_DATA))
+  // Electron gives a relative XDG_CONFIG_HOME back as it is, and setPath throws on a relative path.
+  const appData =
+    process.platform === "linux"
+      ? appDataFolder("linux", process.env, os.homedir())
+      : app.getPath("appData")
+  app.setPath("userData", path.join(appData, APP_USER_DATA))
 }
 
 const clones = clonesFolder(app.getPath("userData"))

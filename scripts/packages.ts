@@ -230,6 +230,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "layers/NodeWasmRuntime",
         "layers/ProcessEnvironment",
         "layers/WasmBoilerplate",
+        "layers/appDataFolder",
         "mcp/contract",
         "mcp/listener",
       ],

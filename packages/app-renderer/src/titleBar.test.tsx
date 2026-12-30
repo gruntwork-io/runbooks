@@ -916,6 +916,17 @@ describe("a path that can't be quoted for a shell, copied by a command", () => {
     expect(written).toEqual([])
   })
 
+  it("asks for a wider window where the session menu's button isn't drawn", async () => {
+    installClipboard()
+    const { requests } = await barOf(renaming(), {}, { path: `${HIDDEN}/runbook.mdx` })
+    sessionButton().style.display = "none"
+    act(() => requests.actOnSession("copyRunbook"))
+    await waitFor(() => expect(box()).not.toBe(""))
+    expect(box()).toEndWith(
+      "or the window doesn't show. In a wider window, open the session menu, right-click Copy Runbook Path and choose Copy path.",
+    )
+  })
+
   it.each(["Copy Runbook Path", "Copy Session Folder Path"])(
     "keeps the short words on the menu's own %s row",
     async (row) => {

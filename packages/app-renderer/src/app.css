@@ -447,7 +447,10 @@
     @apply mb-4 rounded-lg border border-border bg-muted px-4 py-3 text-sm text-foreground;
   }
   .instruction-mode {
-    @apply flex items-center justify-between gap-3;
+    @apply flex flex-wrap items-center justify-between gap-3;
+  }
+  .instruction-mode > span {
+    flex: 1 1 4.5rem;
   }
   .instruction-mode > button {
     @apply shrink-0;
@@ -2601,6 +2604,9 @@
     }
     .runbook-column-notice > .session-notice > button:not(.session-notice-dismiss) {
       @apply order-9 ml-7;
+    }
+    .runbook-column > .runbook-column-notice .session-notice-text {
+      max-height: calc(33vh - 4.5rem);
     }
   }
   @container column (width < 240px) {

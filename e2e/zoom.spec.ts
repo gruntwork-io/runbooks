@@ -241,6 +241,23 @@ test("has the Menu on the start screen at 144%, no zoom row at 100%, and three z
   await expectZoom(app, 0.5)
 })
 
+test("keeps the instruction banner's button whole at 500%", async ({ launch }) => {
+  const { app, page } = await launch({ args: [WALK] })
+  await expectCleanRunbook(page)
+  await sizeWindow(app, page, 1024, 600)
+  await menuOf(page).click()
+  await page.getByRole("menuitemcheckbox", { name: "Instruction mode" }).click()
+  await page.keyboard.press("Escape")
+  await view(app, "Zoom In", Math.ceil(MAX / 0.5))
+  await expectZoom(app, MAX)
+
+  const banner = page.locator(".instruction-mode")
+  await expect.poll(() => banner.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0)
+  const turnOff = banner.getByRole("button", { name: "Turn off Instruction mode" })
+  await turnOff.scrollIntoViewIfNeeded()
+  await expect(turnOff).toBeInViewport({ ratio: 1 })
+})
+
 const LEFT = { x: 40, y: 60, width: 1220, height: 700 }
 
 const savedPlace = (userDataDir: string) => () => {

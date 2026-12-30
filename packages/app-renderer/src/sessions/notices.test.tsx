@@ -215,10 +215,10 @@ describe("the notice of how the session opened", () => {
     )
   })
 
-  it("says last time isn't shown where it couldn't be saved, after the count", async () => {
+  it("says last time didn't come back where it couldn't be saved, after the count", async () => {
     await noticeOf({ opened: resumed({ unsaved: true }) })
     expect(paragraph()).toBe(
-      "Last used 3 hours ago. 0 of 4 steps done. Runbooks couldn't save what you did last time, so it isn't shown. The session's files are still here.",
+      "Last used 3 hours ago. 0 of 4 steps done. Runbooks couldn't save what you did last time, so it didn't come back. The session's files are still here.",
     )
   })
 

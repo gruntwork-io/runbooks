@@ -40,6 +40,16 @@ describe("the recent documents the app keeps", () => {
     expect(told).toBe(1)
   })
 
+  it("keeps a file that isn't a runbook out of the system's list, and still tells the listeners", () => {
+    const added: string[] = []
+    const { changes } = kept((runbook) => added.push(runbook))
+    let told = 0
+    changes.onChange(() => told++)
+    Effect.runSync(changes.service.opened("/x/todo.txt"))
+    expect(added).toEqual([])
+    expect(told).toBe(1)
+  })
+
   it("keeps a runbook in the clones folder, or in one under it, out of the system's list, and still tells the listeners", () => {
     const added: string[] = []
     const { changes } = kept((runbook) => added.push(runbook))
