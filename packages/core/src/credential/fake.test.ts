@@ -18,6 +18,7 @@ import {
 import { TestClock } from "effect/testing"
 import type { CredentialError } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
+import type { PluginRefusal } from "../plugin/memory.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import {
   credentialProviderContract,
@@ -30,6 +31,7 @@ import { makeRecordingSpawner } from "../test-utils/TestSpawner.ts"
 import {
   FAKE_SCRIPT,
   type FakeFault,
+  type FakeLogin,
   type FakeScript,
   fakeCredentialPlugin,
   fakeCredentialProviders,
@@ -934,6 +936,151 @@ describe("the fake credential plugin", () => {
       },
     )
     expect(kinds).toEqual(["unknown", "network"])
+  })
+})
+
+const listingScript = (login: Partial<FakeLogin>): FakeScript => ({
+  ...FAKE_SCRIPT,
+  logins: FAKE_SCRIPT.logins.map((each) => (each.token === TOKEN ? { ...each, ...login } : each)),
+  reach: { level: "account", refused: {} },
+  choices: { region: [{ value: "eu", label: "Europe" }] },
+})
+
+type Call = (method: string, params: unknown) => Effect.Effect<unknown, PluginRefusal>
+
+const signedInPlugin = <A, E>(script: FakeScript, use: (call: Call) => Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const files = testFileSystem({}, [STATE])
+    const plugin = yield* fakeCredentialPlugin(() => script)({}).pipe(
+      Effect.provideService(FileSystem, files),
+    )
+    const call: Call = (method, params) =>
+      plugin
+        .answer(method, params, () => Effect.void)
+        .pipe(Effect.provideService(FileSystem, files))
+    yield* call("configure", {
+      protocolVersion: "1",
+      caller: "test",
+      callTimeoutsMillis: {},
+      stateDir: STATE,
+    })
+    yield* call("signIn", signInParams(TOKEN))
+    return yield* use(call)
+  })
+
+const signInParams = (token: string) => ({
+  method: "token",
+  fields: { token },
+  pins: {},
+  requirements: [],
+})
+
+describe("the fake plugin's running list", () => {
+  const LISTING = listingScript({ listMillis: 1000 })
+  const choices = { choices: [{ value: "eu", label: "Europe" }] }
+
+  const during = (change: readonly [method: string, params: unknown]) =>
+    Effect.runPromise(
+      signedInPlugin(LISTING, (call) =>
+        Effect.gen(function* () {
+          const list = yield* Effect.forkChild(call("choices", { list: "region" }), {
+            startImmediately: true,
+          })
+          yield* Effect.exit(call(...change))
+          yield* TestClock.adjust(1000)
+          return yield* Effect.result(Fiber.join(list))
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+
+  it.each([
+    ["a sign-out", ["signOut", {}]],
+    ["a successful sign-in", ["signIn", signInParams(TOKEN)]],
+  ] as const)("is stopped by %s", async (_, change) => {
+    expect(await during(change)).toMatchObject(Result.fail({ kind: "cancelled" }))
+  })
+
+  it("gives its choices after a failed sign-in", async () => {
+    expect(await during(["signIn", signInParams("no-such-token")])).toEqual(Result.succeed(choices))
+  })
+
+  it("ends before a signInTo does", async () => {
+    const ended = await Effect.runPromise(
+      signedInPlugin(LISTING, (call) =>
+        Effect.gen(function* () {
+          const list = yield* Effect.forkChild(call("choices", { list: "region" }), {
+            startImmediately: true,
+          })
+          const to = yield* Effect.forkChild(
+            call("signInTo", { level: "account", id: "222222222222" }),
+            { startImmediately: true },
+          )
+          yield* TestClock.adjust(999)
+          const early = to.pollUnsafe()
+          yield* TestClock.adjust(1)
+          yield* Fiber.join(to)
+          return { early, listed: yield* Fiber.join(list) }
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+    expect(ended).toEqual({ early: undefined, listed: choices })
+  })
+})
+
+describe("the fake plugin's renewal of a login whose profile now names another", () => {
+  const AS = "fake-renewed-token"
+  const renewing = (targets: { account: string; role: string }): FakeScript => ({
+    ...FAKE_SCRIPT,
+    logins: [
+      {
+        token: TOKEN,
+        principal: "assumed/Admin/first",
+        kind: "user",
+        targets: { account: "111111111111", role: "Admin" },
+        lifetimeMillis: 2 * EXPIRY_WARNING_MILLIS,
+        refreshable: true,
+        renewsAs: AS,
+      },
+      { token: AS, principal: "assumed/Admin/second", kind: "user", targets },
+    ],
+  })
+  const ANOTHER_ROLE = { account: "111111111111", role: "ReadOnly" }
+
+  const renewed = (targets: { account: string; role: string }, pins: Constraints["pins"] = {}) =>
+    withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN }, { pins, requirements: [] })
+          yield* TestClock.adjust(1.5 * EXPIRY_WARNING_MILLIS)
+          const before = yield* revealedEnv(provider)
+          yield* TestClock.adjust(EXPIRY_WARNING_MILLIS)
+          return { before, after: yield* Effect.result(provider.env) }
+        }),
+      { script: renewing(targets) },
+    )
+
+  it("gives the old values until they expire, then answers expired, naming both", async () => {
+    const { before, after } = await renewed(ANOTHER_ROLE)
+    expect(before[0]?.value).toBe(TOKEN)
+    expect(after).toMatchObject(
+      Result.fail({
+        kind: "expired",
+        message: expect.stringContaining(
+          `profile "default" now signs in as role "ReadOnly" in account 111111111111, not as role "Admin" in account 111111111111: sign in again`,
+        ),
+      }),
+    )
+  })
+
+  it("answers pinMismatch then, when the new login misses a pin", async () => {
+    const { before, after } = await renewed(ANOTHER_ROLE, { role: "Admin" })
+    expect(before[0]?.value).toBe(TOKEN)
+    expect(after).toMatchObject(Result.fail({ kind: "pinMismatch" }))
+  })
+
+  it("renews a login that changed only its session name", async () => {
+    const { after } = await renewed({ account: "111111111111", role: "Admin" })
+    expect(Result.isSuccess(after)).toBe(true)
   })
 })
 

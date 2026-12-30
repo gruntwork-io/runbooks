@@ -200,6 +200,24 @@ describe("the Google fake's refusal of a gcloud configuration set up for another
     })
   })
 
+  it("marks it among the choices, but none when the block looks for no login, and refuses its sign-in either way", async () => {
+    const { session, configured } = await openFake(GOOGLE_FAKE)
+    const off = await session.call("configure", {
+      protocolVersion: "1",
+      caller: "test",
+      callTimeoutsMillis: {},
+      stateDir: "/state/fake",
+      detectionOff: true,
+    })
+    const mark = `"unavailable":"Set up for another account: `
+    expect(JSON.stringify(configured)).toContain(mark)
+    expect(JSON.stringify(off)).toContain(`"value":"production"`)
+    expect(JSON.stringify(off)).not.toContain(mark)
+    expect(await refused(session.signIn("gcloud", { configuration: "production" }))).toEqual(
+      notSignedIn(OTHER),
+    )
+  })
+
   it("compares only a user's login, and none that Google can't name", async () => {
     for (const adc of [{ kind: "serviceAccount" }, { kind: "tokeninfoFails" }] as const) {
       const { session } = await openFake(
