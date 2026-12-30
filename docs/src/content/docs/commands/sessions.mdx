@@ -79,7 +79,7 @@ The blocks come back as you left them, and so does the runbook's [progress](/aut
 
 | Block | What comes back | What is checked |
 |-------|-----------------|-----------------|
-| [\<Inputs\>](/authoring/blocks/inputs/) | The values you typed, and the values you [entered in place of a linked value's chips](/authoring/boilerplate/#defaults-that-use-other-variables). A form you had submitted is still submitted. | |
+| [\<Inputs\>](/authoring/blocks/inputs/) | The values you typed, and the values you [entered in place of a linked value's chips](/authoring/boilerplate/#defaults-that-use-other-variables). A form you had submitted is still submitted, and the values you last submitted are kept too while they differ from the form. | |
 | [\<Command\>](/authoring/blocks/command/) and [\<Check\>](/authoring/blocks/check/) | The last run: its status, logs and outputs, and the values you [entered in place of an output its `env` reads](/authoring/blocks/command/#entering-an-output-by-hand). A block that reads another block's output runs without that block running again. | |
 | [\<Finish\>](/authoring/blocks/finish/) | Whether you finished the runbook, with the last run of its final check if it has one, and the values you entered in place of an output its `env` reads. It doesn't celebrate again. | |
 | [\<Prerequisites\>](/authoring/blocks/prerequisites/) | The last check: what it found for each tool, its logs and its outputs. It doesn't check again. | |
@@ -173,7 +173,7 @@ The welcome screen lists the five sessions you used last under **Recent sessions
 
 Runbooks saves an entry in the session's history each time you act on a block:
 
-- You change a value in a form, submit the form, or generate its files. The entry has the form's values, and the names of the fields you never edited. Changes to one form that follow each other are one entry, so the history has the form as you left it and not every keystroke. The same goes for a \<DirPicker\> path and the fields of a \<GitPullRequest\> form.
+- You change a value in a form, submit the form, or generate its files. The entry has the form's values, the names of the fields you never edited, and, while they differ from the form, the values you last submitted. Changes to one form that follow each other are one entry, so the history has the form as you left it and not every keystroke. The same goes for a \<DirPicker\> path and the fields of a \<GitPullRequest\> form.
 - A \<Command\> or \<Check\> script, the final check of a \<Finish\> block, or the check of a \<Prerequisites\> block, starts, and it ends. The entry for the end has the status, the exit code, the outputs, the variables the script wrote to `$RUNBOOK_ENV`, the newest 500 lines of the log, up to 65,536 characters of text, the files the run wrote, changed or removed, as many as fit in 131,072 characters of JSON, and the [plan](/authoring/blocks/command/#showing-a-plan) it showed, cut to 262,144 characters of JSON from its last unit back. An entry over 1 MiB (1,048,576 characters of JSON) isn't saved, and the entry of its kind that it would have replaced is dropped: a block whose run that was resumes as new, and the blocks that read its outputs wait for it. Runbooks logs a warning.
 - You click **Finish** on a \<Finish\> block without a final check. The entry is a run that succeeded, with no log.
 - A \<Template\> or \<TemplateInline\> writes its files. The entry has a hash of what it wrote, not the files.
