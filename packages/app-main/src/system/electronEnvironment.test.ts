@@ -85,12 +85,13 @@ describe("the environment Electron's own children inherit", () => {
     const livePath = makeLivePath({
       platform: "linux",
       env: own,
+      launched: { ...own },
       log: () => {},
       read: () => Promise.resolve({ shell: "/bin/sh", path: "/opt/new:.:bin" }),
     })
     await Effect.runPromise(livePath.freshPath)
     expect(env.PATH).toBe("/usr/bin")
-    expect(own.PATH).toBe("/usr/bin:./tools:/opt/new:.:bin")
+    expect(own.PATH).toBe("/opt/new:.:bin:/usr/bin:./tools")
   })
 
   it("leaves the user's own with git, the plugins and every child started without an environment", async () => {

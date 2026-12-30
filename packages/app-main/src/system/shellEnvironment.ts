@@ -262,6 +262,23 @@ export function appendPathEntries(
   return { path: [path, ...added].filter((part) => part !== "").join(delimiter), added }
 }
 
+function joinLoginPath(
+  fromTerminal: boolean,
+  atStart: string,
+  current: string,
+  login: string,
+): string {
+  const [first, rest] = fromTerminal ? [current, login] : [login, atStart]
+  return appendPathEntries(first, rest.split(nodePath.delimiter), nodePath.delimiter).path
+}
+
+/** A profile that starts an SSH agent only where there is none would start one more at each read. */
+function withSshAgent(launched: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const shellEnv = { ...launched }
+  for (const key of ["SSH_AUTH_SOCK", "SSH_AGENT_PID"]) if (env[key]) shellEnv[key] = env[key]
+  return shellEnv
+}
+
 export interface LivePath {
   readonly refresh: () => void
   readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
@@ -272,11 +289,17 @@ export interface LivePath {
 export function makeLivePath({
   platform,
   env,
+  launched,
   log: write,
   read = readLoginShellPath,
-}: ShellHost & { readonly read?: typeof readLoginShellPath }): LivePath {
+}: ShellHost & {
+  readonly launched: NodeJS.ProcessEnv
+  readonly read?: typeof readLoginShellPath
+}): LivePath {
   const log = (line: string) => write(`shell-env: ${line}`)
-  let added = false
+  const fromTerminal = isTerminalLaunch(launched)
+  const atStart = env.PATH ?? ""
+  let changed = false
   const reads = Effect.runSync(SubscriptionRef.make<LoginPathState>({ _tag: "Read" }))
   let latest: LoginPathState = { _tag: "Read" }
   let failures = 0
@@ -293,17 +316,14 @@ export function makeLivePath({
   }
 
   const readOnce = (): Promise<Option.Option<PathNotRead>> =>
-    read({ platform, env }).then(
+    read({ platform, env: withSshAgent(launched, env) }).then(
       (login) => {
-        const appended = appendPathEntries(
-          env.PATH ?? "",
-          login.path.split(nodePath.delimiter),
-          nodePath.delimiter,
-        )
-        if (appended.added.length > 0) {
-          env.PATH = appended.path
-          added = true
-          log(`Added to PATH from ${login.shell}: ${appended.added.join(", ")}`)
+        const current = env.PATH ?? ""
+        const path = joinLoginPath(fromTerminal, atStart, current, login.path)
+        if (path !== current) {
+          env.PATH = path
+          changed = true
+          log(`PATH changed by a read from ${login.shell}: ${path}`)
         }
         say({ _tag: "Read" })
         return Option.none()
@@ -327,7 +347,7 @@ export function makeLivePath({
       if (platform !== "win32") ask()
     },
     freshPath: platform === "win32" ? Effect.succeedNone : Effect.suspend(ask),
-    runEnvironment: Effect.sync(() => (added ? { PATH: env.PATH } : {})),
+    runEnvironment: Effect.sync(() => (changed ? { PATH: env.PATH } : {})),
     reads: SubscriptionRef.changes(reads),
   }
 }
