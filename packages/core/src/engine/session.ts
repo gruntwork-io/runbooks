@@ -3971,7 +3971,7 @@ const openSession = Effect.fnUntraced(function* (
             concurrency: "unbounded",
             discard: true,
           })
-          yield* Scope.close(scope, Exit.void)
+          yield* Effect.andThen(FiberMap.clear(nextRenders), Scope.close(scope, Exit.void))
           yield* update((emit) => emit({ _tag: "SessionClosed" }))
           forgetCompiledLists()
           closeState = "closed"
