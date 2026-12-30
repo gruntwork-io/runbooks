@@ -44,6 +44,7 @@ import {
   WindowCommandsContext,
 } from "../palette/windowCommands.ts"
 import { type FilesKept, keepFiles } from "../place.ts"
+import { setOpeners } from "@runbooks/ui/openers"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { filesBadge } from "./badge.ts"
 import { focusFilesButton, makeOpener, useFocusAcross } from "./focus.ts"
@@ -100,6 +101,17 @@ const keptText = (count: number): string =>
 // While Files covers the runbook the contents mark the row read last, so it is read before.
 const readHere = (commands: WindowCommands | undefined) =>
   void commands?.published.get().contents?.here()
+
+/** Find draws the header's Contents anew, so what opened from it goes back to the heading. */
+function useHeadingAsOpener(headingRef: RefObject<HTMLHeadingElement | null>) {
+  const headerRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const heading = headingRef.current
+    if (headerRef.current !== null && heading !== null)
+      setOpeners(headerRef.current, () => [heading])
+  }, [headingRef])
+  return headerRef
+}
 
 function ContentsOverFiles() {
   return (
@@ -486,6 +498,7 @@ export function FilesPanel({
 }) {
   const [chosen, setChosen] = useState<Context | undefined>(undefined)
   const [tab, setTab] = useState<Tab>("all")
+  const headerRef = useHeadingAsOpener(headingRef)
   const layout = useTreeLayout()
   const generated = read._tag === "Read" ? read.generated.files.length : 0
   const changed = read._tag === "Read" && read.generated.files.some(({ review }) => review)
@@ -579,7 +592,7 @@ export function FilesPanel({
         }
         onChangeCapture={reveals.drop}
       >
-        <header className="files-panel-header">
+        <header ref={headerRef} className="files-panel-header">
           {wide ? null : (
             <button
               type="button"

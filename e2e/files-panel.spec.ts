@@ -598,6 +598,8 @@ test("in a narrow window, new files put a blue number on the Files button, which
   await expect(runbookPane(page)).toBeHidden()
   await says(page, "Hide files. 3 of 3 not reviewed")
   await page.keyboard.press("Shift+Tab")
+  await expect(filesPanel(page).getByRole("button", { name: "Contents" })).toBeFocused()
+  await page.keyboard.press("Shift+Tab")
   await expect(backButton(page)).toBeFocused()
   for (let i = 0; i < 4; i++) await page.keyboard.down("Enter")
   await page.keyboard.up("Enter")
