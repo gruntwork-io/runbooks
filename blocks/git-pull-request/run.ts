@@ -478,7 +478,7 @@ const pullRequest = (
           ]
         : length === 1
           ? ["1 file was", "it"]
-          : [`${length} files were`, "them"]
+          : [`${length.toLocaleString("en-US")} files were`, "them"]
       if (length > 0)
         return yield* failed(
           `${
