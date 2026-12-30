@@ -1071,7 +1071,7 @@ describe("what the compiler rejects", () => {
     expectTypeOf<{ readonly text: "runbooks" }>().toExtend<Declared>()
     expectTypeOf<{ readonly count: "runbooks" }>().not.toExtend<Declared>()
     // @ts-expect-error No prop is called texts, which a constant passed by name would hide.
-    void ({ text: "runbooks", texts: "runbooks" } as const satisfies Templates<Props>)
+    ;({ text: "runbooks", texts: "runbooks" }) as const satisfies Templates<Props>
     expectTypeOf<"templates">().not.toExtend<keyof FormBlock<Props>>()
   })
 

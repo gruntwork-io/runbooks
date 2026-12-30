@@ -24,7 +24,7 @@ import { installDom } from "@runbooks/ui/test-dom"
 const uninstall = installDom()
 afterAll(uninstall)
 let bursts = 0
-await mock.module("@runbooks/ui/celebrate", () => ({ celebrate: () => void bursts++ }))
+await mock.module("@runbooks/ui/celebrate", () => ({ celebrate: () => bursts++ }))
 const { App } = await import("@runbooks/app-renderer/app")
 const { makeWindowCommands } = await import("@runbooks/app-renderer/windowCommands")
 const { act, cleanup, render } = await import("@testing-library/react")

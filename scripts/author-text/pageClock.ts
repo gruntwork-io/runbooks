@@ -42,7 +42,7 @@ export function startPageClock(): PageClock {
       throw new Error(`${used} ${NOT_WAITED_FOR}`)
     })
   jest.useFakeTimers()
-  const changes = new MutationObserver(() => void changed++)
+  const changes = new MutationObserver(() => changed++)
   changes.observe(globalThis.document, EVERYTHING)
 
   const doneSoFar = () => `${asked} ${changed} ${jest.getTimerCount()}`

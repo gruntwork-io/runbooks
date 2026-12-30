@@ -1947,7 +1947,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
               }).pipe(
                 Effect.andThen(Effect.sleep("40 millis")),
                 Effect.andThen(provider.reach?.(level, ids) ?? Effect.never),
-                Effect.ensuring(Effect.sync(() => void asking--)),
+                Effect.ensuring(Effect.sync(() => asking--)),
               ),
           }),
     })

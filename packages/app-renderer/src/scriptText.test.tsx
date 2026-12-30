@@ -160,7 +160,7 @@ describe("a copy of a script's box", () => {
         before.setStart(first.node, first.offset)
         before.collapse(true)
         if (before.comparePoint(last.node, last.offset) < 0) [first, last] = [last, first]
-        const range = select([first.node, first.offset], [last.node, last.offset])
+        select([first.node, first.offset], [last.node, last.offset])
         const from = first.node instanceof Element ? first.node : first.node.parentElement!
         const low = first.scriptAt("start")
         const high = last.scriptAt("end")
@@ -172,7 +172,6 @@ describe("a copy of a script's box", () => {
           text: expected,
         })
         expect(copy.leftToBrowser).toBe(expected === undefined)
-        void range
         copied++
       }
       unmount()

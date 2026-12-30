@@ -148,7 +148,7 @@ describe("Close Runbook after a switch", () => {
         const main = yield* makeInProcessClient("person")
         yield* close(
           page,
-          closeRunbook(main, { reload: () => void reloads++, log: (line) => logged.push(line) }),
+          closeRunbook(main, { reload: () => reloads++, log: (line) => logged.push(line) }),
           () => reloads > 0,
         )
         const open = (yield* page.ListSessions()).map((s) => path.basename(path.dirname(s.path)))
