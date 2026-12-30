@@ -426,3 +426,47 @@ describe("a press the browser counts with the one before it", () => {
     expect(pressed).toEqual(["Next", "Next"])
   })
 })
+
+describe("a press after the window lost the focus", () => {
+  const drawn = async () => {
+    const { pressed, button } = pressedOf()
+    await draw(
+      <>
+        {button("Run")}
+        {button("Push")}
+        <webview title="Report" tabIndex={0} />
+      </>,
+    )
+    click(named("Run"), 1)
+    return pressed
+  }
+
+  it("counts as a first one, though the browser counts it with one the page never heard", async () => {
+    const pressed = await drawn()
+    fireEvent.blur(window)
+    click(named("Push"), 2)
+    click(named("Push"), 3)
+    click(named("Run"), 4)
+    expect(pressed).toEqual(["Run", "Push", "Push"])
+  })
+
+  it("isn't taken once a control has asked so", async () => {
+    const pressed = await drawn()
+    fireEvent.blur(window)
+    ignoreRepeatedClicks()
+    click(named("Push"), 2)
+    expect(pressed).toEqual(["Run"])
+  })
+
+  it("isn't taken once an embedded page has the focus, until one of count 1", async () => {
+    const pressed = await drawn()
+    fireEvent.blur(window)
+    screen.getByTitle("Report").focus()
+    fireEvent.blur(window)
+    click(named("Push"), 2)
+    expect(pressed).toEqual(["Run"])
+    click(named("Push"), 1)
+    click(named("Push"), 2)
+    expect(pressed).toEqual(["Run", "Push", "Push"])
+  })
+})

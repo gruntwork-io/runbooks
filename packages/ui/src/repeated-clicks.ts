@@ -10,7 +10,7 @@ interface Pressed {
   readonly there: WeakSet<Element>
 }
 
-let first: Pressed | undefined
+let first: Pressed | "unheard" | undefined
 let heldBack = false
 
 export const isRepeatedClick = ({ detail }: Pick<UIEvent, "detail">): boolean => detail > 1
@@ -46,6 +46,7 @@ const nameOf = (on: Element): string =>
 
 const isFirst = (on: Element): boolean =>
   first !== undefined &&
+  first !== "unheard" &&
   (on === first.on ||
     (!first.on.isConnected &&
       !first.there.has(on) &&
@@ -56,8 +57,9 @@ function hear(event: MouseEvent): void {
   const repeated = isRepeatedClick(event)
   if (event.type === "mousedown") {
     const on = controlAt(event.target)
-    heldBack = repeated && !isFirst(on)
-    if (!repeated) {
+    const anew = !repeated || first === "unheard"
+    heldBack = !anew && !isFirst(on)
+    if (anew) {
       const there = new WeakSet(document.querySelectorAll(CONTROLS))
       first = { on, name: nameOf(on), layer: layerOf(on), there }
     }
@@ -67,7 +69,13 @@ function hear(event: MouseEvent): void {
   event.stopImmediatePropagation()
 }
 
+// macOS gives the click that brings a window to the front to no page, yet counts the next with it.
+function loseFirst(): void {
+  first = document.activeElement?.matches("webview") === true ? undefined : "unheard"
+}
+
 export function followPresses(): void {
+  window.addEventListener("blur", loseFirst)
   for (const each of HEARD) window.addEventListener(each, hear, true)
 }
 
