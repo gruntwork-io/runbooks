@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react"
 import { ContentsIcon } from "./contents/contentsIcon.tsx"
+import { liesOverThePage } from "./contents/open.ts"
 import { scrollsByKey } from "./files/userScrolls.ts"
 import { FindBar } from "./find/findBar.tsx"
 import { onRunbookShown } from "./find/opening.ts"
@@ -14,16 +15,35 @@ import { useOpening } from "./following.ts"
 import { shiftHold } from "./keptHeight.ts"
 import { lendFocus } from "./lendFocus.ts"
 import { mediaStore } from "./mediaQuery.ts"
+import { OVER_THE_PAGE } from "./nextStep.tsx"
 import { resumeLanding } from "./scrolling.ts"
 import type { makeStore } from "./store.ts"
 
 const LOW = mediaStore("(height < 450px)", false)
 
-function focusForKeyScroll(page: HTMLElement) {
-  return (event: KeyboardEvent) => {
+/** Lends the page the focus for a key that scrolls, only until a press or a focus elsewhere. */
+function lendForKeyScroll(page: HTMLElement): () => void {
+  let touched = false
+  const touch = () => {
+    touched = true
+  }
+  const focused = ({ target }: Event) => {
+    if (target !== page) touch()
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
     const shortcut = event.ctrlKey || event.metaKey || event.altKey
-    if (shortcut || event.defaultPrevented || event.target !== page.ownerDocument.body) return
-    if (scrollsByKey(event)) lendFocus(page)
+    if (touched || shortcut || event.defaultPrevented) return
+    if (event.target !== page.ownerDocument.body || !scrollsByKey(event)) return
+    if (page.ownerDocument.querySelector(OVER_THE_PAGE) === null && !liesOverThePage())
+      lendFocus(page)
+  }
+  window.addEventListener("pointerdown", touch, true)
+  window.addEventListener("focusin", focused, true)
+  window.addEventListener("keydown", onKeyDown)
+  return () => {
+    window.removeEventListener("pointerdown", touch, true)
+    window.removeEventListener("focusin", focused, true)
+    window.removeEventListener("keydown", onKeyDown)
   }
 }
 
@@ -80,11 +100,7 @@ export function RunbookColumn({
   const lookAgain = useEffectEvent(look)
   useLayoutEffect(() => followResize())
   useEffect(() => onRunbookShown(() => followResize()), [])
-  useEffect(() => {
-    const onKeyDown = focusForKeyScroll(page.current!)
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [])
+  useEffect(() => lendForKeyScroll(page.current!), [])
   useLayoutEffect(() => {
     const main = page.current!
     // What is in the page can get taller with no scroll.

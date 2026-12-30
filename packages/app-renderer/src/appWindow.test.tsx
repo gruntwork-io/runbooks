@@ -12,6 +12,7 @@ const { act, cleanup, fireEvent, render, screen, waitFor, within } =
 const { userEvent } = await import("@testing-library/user-event")
 const { App } = await import("./app.tsx")
 const { agentAccessOf } = await import("./agentAccess/control.ts")
+const { AgentAccess } = await import("./agentAccess/agentAccess.tsx")
 const { pageSources } = await import("./pageSources.ts")
 const { makeWindowCommands } = await import("./palette/windowCommands.ts")
 const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
@@ -64,6 +65,67 @@ describe("the window as it starts", () => {
     expect(page()).toBe("")
     act(() => void jest.advanceTimersByTime(1))
     expect(page()).toBe("Opening…")
+  })
+})
+
+const unanswered = () => new Promise<never>(() => {})
+
+describe("a scroll key while a dialog over a runbook works", () => {
+  async function runbookShown(tag: string) {
+    const answers = answersOf(openable(SESSION, "brave-badger"))
+    const main = fakeMain(
+      (asked) => (asked === tag ? unanswered() : answers(asked)),
+      new Set([...STREAMS, "WatchAgentListener"]),
+    )
+    const commands = windowOn(main)
+    await screen.findByRole("heading", { name: "Haystack" })
+    return { main, commands, page: screen.getByRole("main") }
+  }
+
+  /** As a browser does for a control that is disabled while it has the focus; jsdom doesn't. */
+  const dropFocus = () => act(() => (document.activeElement as HTMLElement).blur())
+
+  async function pressScrollKeys(page: HTMLElement) {
+    for (const key of ["PageDown", " "]) {
+      fireEvent.keyDown(document.body, { key })
+      await act(() => Bun.sleep(20))
+      expect(document.activeElement).not.toBe(page)
+    }
+  }
+
+  it("leaves AI Agent Access open while it saves", async () => {
+    const { main, page } = await runbookShown("ChangeSettings")
+    const scope = Effect.runSync(Scope.make())
+    scopes.push(scope)
+    const engine = Effect.runSync(Scope.provide(makeEngineClient(main.bridge), scope))
+    const control = agentAccessOf(engine)
+    render(<AgentAccess control={control} />)
+    await waitFor(() => expect(main.asked.some((a) => a.tag === "WatchAgentListener")).toBe(true))
+    await act(async () => {
+      main.stream("WatchSettings", [SETTINGS_VIEW])
+      await Bun.sleep(10)
+    })
+    act(() => control.open())
+    const enabled = await screen.findByTestId<HTMLInputElement>("agent-access-enabled")
+    await userEvent.setup().click(enabled)
+    await waitFor(() => expect(enabled.disabled).toBe(true))
+    dropFocus()
+
+    await pressScrollKeys(page)
+    expect(screen.queryByRole("dialog", { name: "AI Agent Access" })).not.toBeNull()
+  })
+
+  it("leaves Open from URL downloading", async () => {
+    const { main, commands, page } = await runbookShown("OpenFromUrl")
+    act(() => commands.setOpenFromUrl(true))
+    const field = await screen.findByRole<HTMLInputElement>("textbox", { name: "Runbook URL" })
+    await userEvent.setup().type(field, "github.com/org/repo{Enter}")
+    await waitFor(() => expect(field.disabled).toBe(true))
+    dropFocus()
+
+    await pressScrollKeys(page)
+    expect(screen.queryByRole("dialog", { name: "Open from URL" })).not.toBeNull()
+    expect(main.interrupted).not.toContain("OpenFromUrl")
   })
 })
 
