@@ -74,7 +74,9 @@ test.describe("Prerequisites in the window", () => {
 
     await block.getByRole("button", CHECK).click()
     await expect(block).toHaveAttribute("data-status", "Failed")
-    await expect(status).toHaveText("Install or update the tools marked below, then check again.")
+    await expect(status).toHaveText(
+      "Fix these, then check again: runbooks-e2e-stand-in (wrong version). You can do without: runbooks-e2e-optional-tool.",
+    )
     await expect(group("Fix these")).toBeVisible()
     await expect(group("You can do without")).toBeVisible()
     await expect(group("Nothing to do")).toBeHidden()
@@ -101,7 +103,7 @@ test.describe("Prerequisites in the window", () => {
     await expect(block).toHaveAttribute("data-status", "Done")
     await expect(block).toHaveAttribute("data-outcome", "warning")
     await expect(status).toHaveText(
-      "The required tools are installed. Some optional ones are missing or out of date.",
+      "You can go on. Optional tools that didn't pass: runbooks-e2e-optional-tool (not found).",
     )
     await expect(view).not.toHaveAttribute("aria-busy")
     await expect(group("Fix these")).toBeHidden()

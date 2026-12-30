@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { BeforeList } from "./BeforeList.tsx"
 import { CheckedTools } from "./CheckedTools.tsx"
 import { groupsOf } from "./groups.ts"
+import { lineOf } from "./line.tsx"
 import type { CheckFindings } from "./results.ts"
 import { prerequisitesShape } from "./shape.ts"
 import type { Markdown, Props } from "./toolParts.tsx"
@@ -28,17 +29,20 @@ export function PrerequisitesView({
   status,
   findings,
   sessionFolder,
+  resultLine,
 }: {
   readonly props: Props
   readonly markdown: Markdown
   readonly status: BlockStatus | undefined
   readonly findings?: CheckFindings
   readonly sessionFolder?: string
+  readonly resultLine: (words: ReactNode) => ReactNode
 }) {
   const [held, setHeld] = useState<CheckFindings>()
   const [hints, setHints] = useState(false)
   const [opened, setOpened] = useState(false)
   const view = useRef<HTMLDivElement>(null)
+  const rows = useId()
   useLayoutEffect(() => {
     if (view.current !== null) levelHeadings(view.current)
   })
@@ -48,15 +52,9 @@ export function PrerequisitesView({
   if (shown !== held) setHeld(shown)
   const groups = shown === undefined ? undefined : groupsOf(props.yaml, shown, sessionFolder)
   if (opened && groups?.every(({ name }) => name !== "fix") === true) setOpened(false)
+  const line = lineOf({ props, markdown, status, groups, rows })
   return (
     <div ref={view} className="mb-3 grid grid-cols-[minmax(0,1fr)] gap-3 text-sm">
-      {stopped ? (
-        <p className="m-0 text-sm font-semibold text-muted-foreground">
-          {groups === undefined
-            ? "The check was stopped, so there are no results."
-            : "The check was stopped. These results are from the check before it."}
-        </p>
-      ) : null}
       {groups === undefined ? (
         <BeforeList
           list={props.yaml}
@@ -68,12 +66,14 @@ export function PrerequisitesView({
         <CheckedTools
           groups={groups}
           markdown={markdown}
+          rows={rows}
           running={running}
           earlier={running || stopped}
           opened={opened}
           onToggle={() => setOpened(!opened)}
         />
       )}
+      {line === undefined ? null : resultLine(line)}
     </div>
   )
 }

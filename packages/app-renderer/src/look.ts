@@ -1,6 +1,22 @@
+import {
+  AlertTriangle,
+  CheckCircle,
+  CircleMinus,
+  Loader2,
+  type LucideIcon,
+  XCircle,
+} from "lucide-react"
 import type { BlockStatus } from "@runbooks/core/protocol"
 
 export type Look = "notRun" | "running" | "done" | "warning" | "failed" | "stopped"
+
+export const SIGN_OF: Readonly<Record<Exclude<Look, "notRun">, LucideIcon>> = {
+  running: Loader2,
+  done: CheckCircle,
+  warning: AlertTriangle,
+  failed: XCircle,
+  stopped: CircleMinus,
+}
 
 export function lookOf(status: BlockStatus | undefined): Look {
   switch (status?._tag) {

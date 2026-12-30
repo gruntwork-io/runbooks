@@ -1154,7 +1154,7 @@ test("choosing a session open behind shows it, its script still running, by Open
   }
   const wait = blockOf(page, "wait")
   const stillRunning = async () => {
-    await expect(wait.locator(".block-status")).toHaveText("Running...")
+    await expect(wait.locator(".block-status")).toHaveText("Running…")
     await expect(wait.getByLabel("Log output", { exact: true })).toContainText("waiting")
   }
 

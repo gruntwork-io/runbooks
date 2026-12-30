@@ -819,7 +819,7 @@ function refused(
     case "AlreadyDone":
       return "It is done already: reset it to run it again."
     case "Misconfigured":
-      return "Its configuration has errors, so it doesn't run."
+      return "This step can't run: the runbook has a mistake in it."
     case "Hidden":
       return "It didn't run: it was hidden by then."
     case "NextRunChanged":

@@ -42,6 +42,8 @@ export function keepWhatIsHeard(): void {
     for (const region of document.querySelectorAll("[role=status], [aria-live=polite]")) {
       if (!region.checkVisibility({ visibilityProperty: true })) continue
       if (region.closest("[aria-hidden=true]") !== null) continue
+      // The walk reads a step's result in its steps: when it is heard depends on how fast its script ends.
+      if (region.matches(".block-status, :has(.block-status)")) continue
       const words = (region.textContent ?? "").replace(/\s+/gu, " ").trim()
       if (last.get(region) === words) continue
       last.set(region, words)

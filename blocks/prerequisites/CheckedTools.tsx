@@ -5,7 +5,18 @@ import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { cn } from "@runbooks/ui/cn"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import type { Entry, FaultyTool, Folder, GroupName, ToolGroup } from "./groups.ts"
-import { AnyOf, CODE, Hint, LINK, type Markdown, SignIcon, ToolHead } from "./toolParts.tsx"
+import { rowOf } from "./line.tsx"
+import {
+  AnyOf,
+  CODE,
+  Hint,
+  LINK,
+  type Markdown,
+  type Row,
+  ROW,
+  SignIcon,
+  ToolHead,
+} from "./toolParts.tsx"
 
 const HEADINGS: Record<GroupName, string> = {
   fix: "Fix these",
@@ -51,18 +62,16 @@ function FaultyItem({
   faulty,
   group,
   markdown,
+  row,
 }: {
   readonly faulty: FaultyTool
   readonly group: GroupName
   readonly markdown: Markdown
+  readonly row?: Row | undefined
 }) {
   const { tool, place, status, words, path, error, printed, more, advice } = faulty
   return (
-    <li
-      data-testid={`tool-${tool.name}`}
-      data-status={status}
-      className="m-0 flex items-start gap-2"
-    >
+    <li data-testid={`tool-${tool.name}`} data-status={status} {...row} className={ROW}>
       <SignIcon sign={group === "fix" ? "fix" : "without"} />
       <div className="min-w-0 flex-1">
         <ToolHead tool={tool} place={place} markdown={markdown} />
@@ -114,10 +123,12 @@ function EntryItem({
   entry,
   group,
   markdown,
+  rows,
 }: {
   readonly entry: Entry
   readonly group: GroupName
   readonly markdown: Markdown
+  readonly rows: string
 }) {
   switch (entry._tag) {
     case "Passed":
@@ -155,7 +166,14 @@ function EntryItem({
         </li>
       )
     case "Faulty":
-      return <FaultyItem faulty={entry} group={group} markdown={markdown} />
+      return (
+        <FaultyItem
+          faulty={entry}
+          group={group}
+          markdown={markdown}
+          row={group === "fix" ? rowOf(rows, entry) : undefined}
+        />
+      )
     case "AnyOf":
       return (
         <AnyOf
@@ -164,6 +182,7 @@ function EntryItem({
           markdown={markdown}
           sign={group === "fix" ? "fix" : "without"}
           status="unmet"
+          row={group === "fix" ? rowOf(rows, entry) : undefined}
         >
           {entry.tools.map((faulty) => (
             <FaultyItem key={faulty.tool.name} faulty={faulty} group={group} markdown={markdown} />
@@ -208,12 +227,14 @@ function NothingToDoButton({
 function Group({
   group: { name, entries },
   markdown,
+  rows,
   closes,
   opened,
   onToggle,
 }: {
   readonly group: ToolGroup
   readonly markdown: Markdown
+  readonly rows: string
   readonly closes: boolean
   readonly opened: boolean
   readonly onToggle: () => void
@@ -240,6 +261,7 @@ function Group({
               entry={entry}
               group={name}
               markdown={markdown}
+              rows={rows}
             />
           ))}
         </ul>
@@ -251,6 +273,7 @@ function Group({
 export function CheckedTools({
   groups,
   markdown,
+  rows,
   running,
   earlier,
   opened,
@@ -258,6 +281,7 @@ export function CheckedTools({
 }: {
   readonly groups: ReadonlyArray<ToolGroup>
   readonly markdown: Markdown
+  readonly rows: string
   readonly running: boolean
   readonly earlier: boolean
   readonly opened: boolean
@@ -279,6 +303,7 @@ export function CheckedTools({
           key={group.name}
           group={group}
           markdown={markdown}
+          rows={rows}
           closes={closes}
           opened={opened}
           onToggle={onToggle}

@@ -7,6 +7,7 @@ import {
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
 import { tagLogLine } from "@runbooks/core/domain/exec/logChannels"
+import { withFullStop } from "@runbooks/core/cut-text"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { type CutLine, linesCut, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
@@ -18,6 +19,7 @@ import {
   checkOutputs,
   checkTool,
   fittedResults,
+  NOT_CHECKED,
   type ProbeOutcome,
   summary,
   VERSION_LINES,
@@ -136,11 +138,21 @@ export const runBash = (
   )
 
 function lookupFailed(run: Exclude<ProbeOutcome, { readonly _tag: "Ran" }>): TaskFailed {
-  const why =
-    run._tag === "TimedOut"
-      ? `bash didn't finish within ${run.afterMillis / 1000} seconds.`
-      : `bash couldn't run: ${run._tag === "Refused" ? run.sentence : run.code}.`
-  return new TaskFailed({ message: `Runbooks could not look for the tools on PATH: ${why}` })
+  const none = "No tool was checked."
+  switch (run._tag) {
+    case "TimedOut":
+      return new TaskFailed({
+        message: `${NOT_CHECKED}: bash took more than ${run.afterMillis / 1000} seconds to look for them. ${none} Check again.`,
+      })
+    case "CouldNotRun":
+      return new TaskFailed({
+        message: `${NOT_CHECKED}, because it couldn't start bash (${run.code}). ${none}`,
+      })
+    case "Refused":
+      return new TaskFailed({
+        message: `${NOT_CHECKED}, because it couldn't start bash: ${withFullStop(run.sentence)} ${none}`,
+      })
+  }
 }
 
 type CheckInput = Pick<TaskInput, "cwd" | "env"> & { readonly repository?: RepositoryRef }

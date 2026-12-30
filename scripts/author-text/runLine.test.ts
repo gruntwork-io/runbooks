@@ -164,68 +164,74 @@ const STOPPED_WORDS = "The check was stopped, so there are no results."
 
 const STOPPED_AGAIN = "The check was stopped. These results are from the check before it."
 
+const statusOf = (id: string) => frameOf(id)?.querySelector('[data-testid="block-status"]')
+
+const liveOf = (id: string) =>
+  frameOf(id)?.querySelector('[data-testid="block-result"] [aria-live]')
+
 const INTRO = "The check looks for each tool on your PATH."
 
-const NO_LOOK = "Failed: Runbooks could not look for the tools on PATH: bash couldn't run: ENOENT."
+const NO_LOOK =
+  "Runbooks couldn't check the tools, because it couldn't start bash (ENOENT). No tool was checked."
 
 const CHECKS = [
   {
     of: "the frame's own words",
     attributes: "",
-    running: "Checking the tools...",
+    running: "Checking the tools…",
     success: "The tools this runbook needs are installed.",
-    warning: "The required tools are installed. Some optional ones are missing or out of date.",
-    failure: "Install or update the tools marked below, then check again.",
+    warning: "You can go on. Optional tools that didn't pass: extra (not found).",
+    failure: "Fix these, then check again: needed (not found). You can do without: extra.",
   },
   {
     of: "the author's messages, as markdown",
     attributes: OWN,
     running: "Looking for them",
     success: "All here",
-    warning: "Most here",
-    failure: "Install needed",
+    warning: "Most here Optional tools that didn't pass: extra (not found).",
+    failure: "Install needed To fix: needed (not found). You can do without: extra.",
   },
 ]
 
 describe("how a run went, in the window", () => {
   it.each(CHECKS)(
-    "says it in one line for a tool check, a stopped check's two aside, in $of",
+    "says it in one line for a tool check, a stopped check too, in $of",
     async ({ attributes, running, success, warning, failure }) => {
       const on = computer()
       await inTheWindow(tools("tools", attributes), on, (window) =>
         Effect.gen(function* () {
-          yield* shows("tools", ["\u00a0"])
-          const line = frameOf("tools")?.querySelector('[data-testid="block-status"]')
-          expect(line?.getAttribute("aria-live")).toBe("polite")
-          const run = (lines: ReadonlyArray<string>) =>
-            Effect.andThen(start(window, "tools"), shows("tools", lines))
+          yield* shows("tools", ["Not checked yet."])
+          const live = liveOf("tools")
+          expect(live?.getAttribute("aria-live")).toBe("polite")
+          expect(live?.textContent).toBe("")
+          const says = (words: string) =>
+            Effect.map(shows("tools", [words]), () => expect(live?.textContent).toBe(words))
+          const run = (words: string) => Effect.andThen(start(window, "tools"), says(words))
 
           on.lookup = "hangs"
-          yield* run([running])
-          expect(line?.querySelector("strong") !== null).toBe(attributes !== "")
+          yield* run(running)
+          expect(statusOf("tools")?.querySelector("strong") !== null).toBe(attributes !== "")
           yield* stop(window, "tools")
-          yield* shows("tools", ["Stopped. It may already have changed things.", STOPPED_WORDS])
+          yield* says(STOPPED_WORDS)
           expect(frameOf("tools")?.querySelectorAll("[aria-live]").length).toBe(1)
           on.lookup = "answers"
-          yield* run([failure])
+          yield* run(failure)
           on.lookup = "hangs"
-          yield* run([running])
+          yield* run(running)
           yield* stop(window, "tools")
-          yield* shows("tools", ["Stopped. It may already have changed things.", STOPPED_AGAIN])
+          yield* says(STOPPED_AGAIN)
           expect(frameOf("tools")?.textContent).toContain("Fix these")
           on.lookup = "answers"
           on.installed = ["needed"]
-          yield* run([warning])
+          yield* run(warning)
           on.installed = ["needed", "extra"]
-          yield* run([success])
+          yield* run(success)
           on.lookup = "cannotStart"
-          yield* run([NO_LOOK])
+          yield* run(NO_LOOK)
           expect(frameOf("tools")?.textContent).toContain(INTRO)
           expect(frameOf("tools")?.textContent).not.toContain("Fix these")
 
-          expect(frameOf("tools")?.querySelector('[data-testid="block-status"]') === line).toBe(
-            true,
-          )
+          expect(liveOf("tools") === live).toBe(true)
         }),
       )
     },
@@ -238,7 +244,7 @@ describe("how a run went, in the window", () => {
     const result = "The tools this runbook needs are installed."
     await inTheWindow(`${tools("first")}\n\n${tools("second")}`, on, (window) =>
       Effect.gen(function* () {
-        yield* shows("first", ["\u00a0"])
+        yield* shows("first", ["Not checked yet."])
         const regions = () =>
           Array.from(
             globalThis.document.querySelectorAll(
@@ -254,10 +260,11 @@ describe("how a run went, in the window", () => {
         yield* until(atStep)
         expect(atStep()).toBe(true)
 
-        const line = frameOf("first")!.querySelector('[data-testid="block-status"]')!
+        const live = liveOf("first")!
+        expect(live.textContent).toBe("")
         const others = () =>
           regions()
-            .filter((region) => region !== line)
+            .filter((region) => region !== live)
             .map((region) => region.textContent)
         const before = others()
         const heard: string[] = []
@@ -277,11 +284,12 @@ describe("how a run went, in the window", () => {
         yield* Effect.promise(() => act(() => Bun.sleep(300)))
         observer.disconnect()
 
-        expect(line.getAttribute("aria-live")).toBe("polite")
+        expect(live.getAttribute("aria-live")).toBe("polite")
+        expect(live.contains(statusOf("first")!)).toBe(true)
         expect(
           regions()
             .filter((region) => region.textContent?.includes(result))
-            .map((region) => region === line),
+            .map((region) => region === live),
         ).toEqual([true])
         expect(heard).toEqual([result])
         expect(others().filter((words) => words !== "")).toEqual(
@@ -310,7 +318,7 @@ describe("how a run went, in the window", () => {
     )
   }, 30_000)
 
-  it("opens a failed tool check saved without a verdict, and shows its message", async () => {
+  it("opens a failed tool check saved without a verdict, with the author's words and the tools to fix", async () => {
     const asSavedBefore: typeof registry = {
       ...registry,
       Prerequisites: {
@@ -324,7 +332,7 @@ describe("how a run went, in the window", () => {
     }
     const database = memorySessionDatabase()
     const source = tools("tools", 'failMessage="Install **needed**"')
-    const saved = "Failed: Tools to install or update: needed, extra (optional)."
+    const saved = "Install needed To fix: needed (not found). You can do without: extra."
     await inTheWindow(
       source,
       computer(),

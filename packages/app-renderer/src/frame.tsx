@@ -1,18 +1,14 @@
-import { Effect, Exit, Fiber, Predicate, type Schema } from "effect"
+import { Effect, Exit, Fiber, type Schema } from "effect"
 import {
   AlertTriangle,
   Check,
-  CheckCircle,
   ChevronDown,
   ChevronRight,
-  CircleMinus,
   Copy,
   Database,
   KeyRound,
-  Loader2,
   type LucideIcon,
   Square,
-  XCircle,
 } from "lucide-react"
 import {
   createContext,
@@ -105,7 +101,7 @@ import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
 import { LogView, type LogViewHandle } from "./logs/logView.tsx"
-import { type Look, lookOf } from "./look.ts"
+import { type Look, lookOf, SIGN_OF } from "./look.ts"
 import { MarkDoneButton } from "./markDoneButton.tsx"
 import { useRunLog, wholeLog } from "./logs/runLog.ts"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
@@ -117,6 +113,7 @@ import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
 import { ignoreHeldKey } from "./heldKey.ts"
+import { messageOf, ResultLine, useOwnLine } from "./resultLine.tsx"
 import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
 import { tellWaiting } from "./jumps.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
@@ -131,9 +128,7 @@ import { need } from "./waitingWords.ts"
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
 type Blocker = Extract<BlockStatus, { readonly _tag: "Blocked" }>["by"][number]
-type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
 type TaskLabels = NonNullable<ViewOf<"task">["labels"]>
-type TaskMessages = NonNullable<Extract<Configured, { readonly class: "task" }>["messages"]>
 type ShowCondition = NonNullable<Extract<Configured, { readonly class: "task" }>["showWhen"]>
 
 export const ViewsContext = createContext<JsonViews>(views)
@@ -314,6 +309,7 @@ export function BlockFrame({
   const hidden = useHidden(runbook)
   const { said, refused, say, refuse, forgetSaid, forgetRefused } = useAnswerLines()
   const presses = usePresses(block)
+  const ownLine = useOwnLine()
   const [pressesSeen, setPressesSeen] = useState(presses)
   if (pressesSeen !== presses) {
     setPressesSeen(presses)
@@ -514,6 +510,8 @@ export function BlockFrame({
     block._tag === "Configured" &&
     ifClass(block, "credential") !== undefined &&
     credentialOf(view) !== undefined
+  const hasLine =
+    block._tag === "Configured" && view !== undefined && !(nested || drawsState || instructionMode)
   const bare = block._tag === "Configured" && drawsItself(block.class)
   const done = status?._tag === "Done"
   const marks =
@@ -655,6 +653,7 @@ export function BlockFrame({
           ))}
           {block._tag === "Misconfigured" ? (
             <>
+              {block.step ? <Mistake /> : null}
               <ul className={BLOCK_ERRORS_CLASS} aria-label="Configuration errors">
                 {block.errors.map((error, index) => (
                   <li key={index}>
@@ -667,29 +666,10 @@ export function BlockFrame({
             </>
           ) : (
             <>
-              {status === undefined ||
-              instructed ||
-              nested ||
-              drawsState ||
-              (marks && done) ? null : (
-                <Status
-                  status={status}
-                  line={view === undefined ? [] : waitingLineOf(view)}
-                  blockersAtActions={showsBlockersAtActions(block.class)}
-                  holdsRoom={block._tag === "Configured" && holdsSize(block)}
-                  onPage={onPage}
-                  words={runWords(task)}
-                  message={messageOf(block, status, runbook, session)}
-                  cancel={cancel}
-                  kept={task?.keptOutputs === true}
-                />
+              {view === undefined || instructed || nested || drawsState ? null : (
+                <CannotRun view={view} onPage={onPage} cancel={cancel} />
               )}
-              {saying}
-              {instructed || task?.fromEarlierRun !== true ? null : (
-                <div className="block-earlier-run">
-                  <EarlierRunBadge />
-                </div>
-              )}
+              {hasLine ? null : saying}
               {instructed ? (
                 <InstructionBody
                   instruction={instructionOf(view)}
@@ -715,47 +695,62 @@ export function BlockFrame({
                   {children}
                 </InstructionBody>
               ) : (
-                <>
-                  <Body
-                    block={block}
-                    view={view}
-                    act={act}
-                    ask={ask}
-                    lookup={lookup}
-                    answer={answer}
-                    tell={tell}
-                    cancel={cancel}
-                    hidden={hidden}
-                    fields={fields}
-                    locked={locked}
-                    foldedFor={foldedFor}
-                    held={
-                      revealed._tag === "Held" && canRunOf(view)?._tag === "NeedsInput" ? (
-                        <ErrorCount fields={withForm?.fields ?? []} />
-                      ) : null
-                    }
-                    nextRun={nextRun}
-                    instructionMode={instructionMode}
-                    onPage={onPage}
-                    runbook={runbook}
-                    session={session}
-                    viewData={shown?.viewData}
-                    nextFiles={shown?.nextFiles}
-                  >
-                    {children}
-                  </Body>
-                  <Foot
-                    block={block}
-                    view={view}
-                    runbook={runbook}
-                    factsAbove={filesOf(shown?.nextRun)}
-                    look={look}
-                  />
-                </>
+                <Body
+                  block={block}
+                  view={view}
+                  act={act}
+                  ask={ask}
+                  lookup={lookup}
+                  answer={answer}
+                  tell={tell}
+                  cancel={cancel}
+                  hidden={hidden}
+                  fields={fields}
+                  locked={locked}
+                  foldedFor={foldedFor}
+                  held={
+                    revealed._tag === "Held" && canRunOf(view)?._tag === "NeedsInput" ? (
+                      <ErrorCount fields={withForm?.fields ?? []} />
+                    ) : null
+                  }
+                  nextRun={nextRun}
+                  instructionMode={instructionMode}
+                  onPage={onPage}
+                  runbook={runbook}
+                  session={session}
+                  viewData={shown?.viewData}
+                  nextFiles={shown?.nextFiles}
+                  resultLine={ownLine.resultLine}
+                >
+                  {children}
+                </Body>
               )}
             </>
           )}
         </>
+      )}
+      {hasLine ? (
+        <ResultLine
+          view={view}
+          message={messageOf(block, status, runbook, session)}
+          look={look}
+          folded={folded}
+          formFolded={formFolded}
+          nextFiles={shown?.nextFiles}
+          hidden={shown?.hidden === true}
+          ownLine={ownLine}
+          onPage={onPage}
+          reply={saying}
+        />
+      ) : null}
+      {folded || instructed || block._tag !== "Configured" ? null : (
+        <Foot
+          block={block}
+          view={view}
+          runbook={runbook}
+          factsAbove={filesOf(shown?.nextRun)}
+          look={look}
+        />
       )}
     </section>
   )
@@ -798,141 +793,35 @@ function iconOf(
       throw new Error(`The frame has no icon for the class ${String(unhandled)}.`)
     }
   }
-  switch (look) {
-    case "notRun":
-      return idle
-    case "running":
-      return Loader2
-    case "done":
-      return CheckCircle
-    case "warning":
-      return AlertTriangle
-    case "failed":
-      return XCircle
-    case "stopped":
-      return CircleMinus
-    default: {
-      const unhandled: never = look
-      throw new Error(`The frame has no icon for the look ${String(unhandled)}.`)
-    }
-  }
+  return look === "notRun" ? idle : SIGN_OF[look]
 }
 
-function doneWords(
-  status: Extract<BlockStatus, { readonly _tag: "Done" }>,
-  words: TaskLabels,
-): string {
-  if (status.outcome === "success") return words.done ?? "Done"
-  return status.exitCode === undefined
-    ? (words.warning ?? "Done, with warnings")
-    : `Done, with warnings: exit code ${status.exitCode} keeps the outputs, and the blocks after it can run.`
-}
-
-const failedByWhatItRan = (error: Failure): boolean =>
-  error._tag === "TaskFailed" && (error.exitCode !== undefined || error.verdict === true)
-
-function messagePropFor(messages: TaskMessages, status: BlockStatus): string | undefined {
-  switch (status._tag) {
-    case "Running":
-      return messages.running
-    case "Done":
-      return status.outcome === "success" ? messages.success : messages.warning
-    case "Failed":
-      return failedByWhatItRan(status.error) ? messages.failure : undefined
-    case "Idle":
-    case "Blocked":
-    case "NeedsInput":
-    case "Misconfigured":
-      return undefined
-    default: {
-      const unhandled: never = status
-      throw new Error(`The frame has no message for the status ${JSON.stringify(unhandled)}.`)
-    }
-  }
-}
-
-function messageOf(
-  block: Configured,
-  status: BlockStatus,
-  runbook: string,
-  session: string,
-): ReactNode | undefined {
-  const messages = ifClass(block, "task")?.messages
-  const prop = messages === undefined ? undefined : messagePropFor(messages, status)
-  const { props } = block
-  if (prop === undefined || !Predicate.isObjectOrArray(props)) return undefined
-  const text = new Map(Object.entries(props)).get(prop)
-  if (typeof text !== "string" || text.trim() === "") return undefined
-  const tree = block.markdown?.[prop]
-  return tree === undefined ? (
-    <ScriptText text={text} />
-  ) : (
-    <InlineMarkdown tree={tree} runbook={runbook} session={session} />
-  )
-}
-
-function Status({
-  status,
-  line,
-  blockersAtActions,
-  holdsRoom,
+function CannotRun({
+  view,
   onPage,
-  words,
-  message,
   cancel,
-  kept,
 }: {
-  readonly status: BlockStatus
-  readonly line: ReadonlyArray<Blocker>
-  readonly blockersAtActions: boolean
-  readonly holdsRoom: boolean
+  readonly view: BlockView
   readonly onPage: ReadonlySet<string>
-  readonly words: TaskLabels
-  readonly message: ReactNode | undefined
   readonly cancel: Cancel | undefined
-  readonly kept: boolean
 }) {
-  const live = holdsRoom ? ({ "aria-live": "polite" } as const) : {}
-  const held = holdsRoom ? (
-    <p className="block-status" data-testid="block-status" {...live}>
-      {"\u00a0"}
-    </p>
-  ) : null
-  switch (status._tag) {
+  const status = statusOf(view)
+  switch (status?._tag) {
     case "Idle":
     case "NeedsInput":
-    case "Blocked":
-      return blockersAtActions || line.length === 0 ? (
-        held
-      ) : (
+    case "Blocked": {
+      const line = waitingLineOf(view)
+      return showsBlockersAtActions(view.class) || line.length === 0 ? null : (
         <Blockers by={line} onPage={onPage} cancel={cancel} />
       )
-    case "Running":
-      return (
-        <p className="block-status" data-testid="block-status" {...live}>
-          {message ?? `${words.running}...`}
-        </p>
-      )
-    case "Done":
-      return (
-        <p className="block-status" data-testid="block-status" {...live}>
-          {message ?? doneWords(status, words)}
-        </p>
-      )
-    case "Failed":
-      return (
-        <p className="block-status" data-testid="block-status" {...live}>
-          {message ??
-            (failedByWhatItRan(status.error) ? words.failure : undefined) ??
-            failure(status.error, kept, onPage)}
-        </p>
-      )
+    }
     case "Misconfigured":
-      return (
-        <p className="block-status" data-testid="block-status">
-          Its configuration has errors, so it doesn't run.
-        </p>
-      )
+      return <Mistake />
+    case undefined:
+    case "Running":
+    case "Done":
+    case "Failed":
+      return null
     default: {
       const unhandled: never = status
       throw new Error(`The frame has no words for the status ${JSON.stringify(unhandled)}.`)
@@ -940,52 +829,11 @@ function Status({
   }
 }
 
-function failure(error: Failure, kept: boolean, onPage: ReadonlySet<string>): ReactNode {
-  switch (error._tag) {
-    case "TaskFailed":
-      return error.credential === undefined
-        ? failed(error.message)
-        : credentialFailure(error.message, error.credential, onPage)
-    case "PathOutsideRoot":
-    case "CredentialError":
-      return failed(error.message)
-    case "TaskCancelled":
-      return kept
-        ? "Stopped. It may already have changed things. Steps that read its outputs still get the earlier ones."
-        : "Stopped. It may already have changed things."
-    case "TaskTimedOut":
-      return `Timed out after ${Math.round(error.afterMillis / 1000)} seconds`
-    case "PropError":
-      return failed(error.message, error.prop)
-    case "TaskBlocked":
-      return `Failed: it was blocked by ${error.by.join(", ")}`
-    default: {
-      const unhandled: never = error
-      throw new Error(`The frame has no words for the failure ${JSON.stringify(unhandled)}.`)
-    }
-  }
-}
-
-function failed(message: string, prop?: string): ReactNode {
+function Mistake() {
   return (
-    <>
-      {prop === undefined ? "Failed: " : `Failed: \`${prop}\` `}
-      <ScriptText text={message} />
-    </>
-  )
-}
-
-function credentialFailure(
-  message: string,
-  credential: NonNullable<Extract<Failure, { readonly _tag: "TaskFailed" }>["credential"]>,
-  onPage: ReadonlySet<string>,
-): ReactNode {
-  return (
-    <>
-      {failed(message)}
-      {" It relies on "}
-      <BlockLink block={credential.block} onPage={onPage} />.
-    </>
+    <p className="block-status" data-testid="block-status">
+      This step can't run: the runbook has a mistake in it.
+    </p>
   )
 }
 
@@ -1560,6 +1408,7 @@ function Body({
   session,
   viewData,
   nextFiles,
+  resultLine,
   children,
 }: {
   readonly block: Configured
@@ -1582,6 +1431,7 @@ function Body({
   readonly session: string
   readonly viewData: ShownView["viewData"]
   readonly nextFiles: ShownView["nextFiles"]
+  readonly resultLine: ViewProps<Schema.Json>["resultLine"]
   readonly children: ReactNode
 }) {
   const drawn = useContext(ViewsContext)
@@ -1616,6 +1466,7 @@ function Body({
           lookup={lookup}
           slot={noSlot}
           sectionSlot={noSlot}
+          resultLine={noSlot}
           hidden={hidden}
           assetUrl={assetOf}
           blockers={blockersOf}
@@ -1643,6 +1494,7 @@ function Body({
         lookup={lookup}
         slot={slotOf}
         sectionSlot={sectionSlotOf}
+        resultLine={resultLine}
         hidden={hidden}
         assetUrl={assetOf}
         blockers={blockersOf}
@@ -2328,6 +2180,7 @@ function InstructedView({
       lookup={lookup}
       slot={noSlot}
       sectionSlot={noSlot}
+      resultLine={noSlot}
       hidden={hidden}
       assetUrl={(url) => assetUrl(url, session)}
       blockers={blockersOf}

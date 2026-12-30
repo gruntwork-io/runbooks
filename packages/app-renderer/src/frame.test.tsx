@@ -32,7 +32,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installClipboard, installDom } from "./testDom.ts"
-import { marksIn, partIn, saysItIsCut, unstyled } from "./test-utils/parts.ts"
+import { marksIn, partIn, partsIn, saysItIsCut, unstyled } from "./test-utils/parts.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
@@ -131,6 +131,30 @@ describe("a block's frame", () => {
       }),
     )
     expect(shown).toContain("Line 3: set `command`")
+    expect(shown).toContain(
+      '<p data-testid="block-status">This step can&#x27;t run: the runbook has a mistake in it.</p><ul aria-label="Configuration errors">',
+    )
+  })
+
+  it("says nothing of a mistake above the errors of a block that is no step", () => {
+    const shown = framed(
+      placed({
+        _tag: "Misconfigured",
+        id: "note",
+        class: "display",
+        step: false,
+        errors: [
+          {
+            _tag: "ConfigError",
+            code: "badProp",
+            message: "set `type`",
+            location: { file: RUNBOOK, span: SPAN },
+          },
+        ],
+      }),
+    )
+    expect(shown).toContain("Line 3: set `type`")
+    expect(shown).not.toContain('data-testid="block-status"')
   })
 
   it("says the nearest name a block's configuration error found, its invisible characters marked", () => {
@@ -776,6 +800,17 @@ const appliedBy = (selector: string): string => {
   return bodies.join("")
 }
 
+const typeSetOn = (element: Element): ReadonlyArray<string> => {
+  const found: Array<string> = []
+  postcss
+    .parse(readFileSync(new URL("./app.css", import.meta.url), "utf8"))
+    .walkRules(/\.block-status/, (rule) => {
+      if (/\b(text|font)-/.test(String(rule.nodes)) && element.matches(rule.selector))
+        found.push(rule.selector)
+    })
+  return found
+}
+
 const groundOf = (kind: string, look: string): string | undefined => {
   const box = globalThis.document.createElement("div")
   box.innerHTML = `<section data-class="${kind}" data-look="${look}"></section>`
@@ -959,12 +994,15 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it.each([
-    [{ _tag: "Running" }, "Running..."],
+    [{ _tag: "Running" }, "Running…"],
     [{ _tag: "Done", outcome: "success" }, "Done"],
-    [{ _tag: "Done", outcome: "warning" }, "Done, with warnings"],
+    [
+      { _tag: "Done", outcome: "warning" },
+      "Done. You can go on, but read the log first: it has a warning.",
+    ],
     [
       { _tag: "Done", outcome: "warning", exitCode: 2 },
-      "Done, with warnings: exit code 2 keeps the outputs, and the blocks after it can run.",
+      "Done. You can go on, but read the log first: the script gave a warning.",
     ],
     [
       {
@@ -1012,7 +1050,7 @@ describe("a block's frame, as the engine has the block", () => {
       },
       "Failed: The session expired.",
     ],
-    [{ _tag: "Misconfigured" }, "Its configuration has errors, so it doesn&#x27;t run."],
+    [{ _tag: "Misconfigured" }, "This step can&#x27;t run: the runbook has a mistake in it."],
   ])("shows the status %j as %s", (status, shown) => {
     expect(page(followingViews(view("setup", status)), placed({ id: "setup" }))).toContain(
       `<p data-testid="block-status">${shown}</p>`,
@@ -1028,19 +1066,16 @@ describe("a block's frame, as the engine has the block", () => {
           placed({ id: "setup" }),
         ),
       )?.[1]
-    expect([said("success"), said("warning")]).toEqual(["Up to date", "Done, with warnings"])
+    expect([said("success"), said("warning")]).toEqual([
+      "Up to date",
+      "Done. You can go on, but read the log first: it has a warning.",
+    ])
   })
 
-  it("says its block's own words after a warning and after a failure the run found, and keeps the frame's for a script's exit code and a run that broke", () => {
-    const labels = {
-      run: "Scan",
-      running: "Scanning",
-      warning: "Some are old.",
-      failure: "Fix what is marked.",
-    }
+  it("keeps the frame's words after a warning and a failure", () => {
     const said = (status: Record<string, unknown>) =>
       /<p data-testid="block-status">(.*?)<\/p>/.exec(
-        page(followingViews(view("setup", status, { labels })), placed({ id: "setup" })),
+        page(followingViews(view("setup", status)), placed({ id: "setup" })),
       )?.[1]
     const failed = (error: Record<string, unknown>) =>
       said({ _tag: "Failed", error: { _tag: "TaskFailed", message: "why", ...error } })
@@ -1051,21 +1086,87 @@ describe("a block's frame, as the engine has the block", () => {
       failed({ exitCode: 1 }),
       failed({}),
     ]).toEqual([
-      "Some are old.",
-      "Done, with warnings: exit code 2 keeps the outputs, and the blocks after it can run.",
-      "Fix what is marked.",
-      "Fix what is marked.",
+      "Done. You can go on, but read the log first: it has a warning.",
+      "Done. You can go on, but read the log first: the script gave a warning.",
+      "Failed: why",
+      "Failed: why",
       "Failed: why",
     ])
   })
 
   it.each([
     ['[data-look="running"]', "text-info"],
-    ['[data-look="done"]', "text-success"],
-    ['[data-look="warning"]', "text-warning"],
+    ['[data-look="done"]', "text-success-muted-foreground"],
+    ['[data-look="warning"]', "text-warning-foreground"],
     ['[data-look="failed"]', "text-destructive"],
-  ])("colours the status line of a block with %s as %s", (state, tone) => {
-    expect(appliedBy(`.block-frame${state} > .block-status`).trim()).toBe(`@apply ${tone};`)
+    ['[data-look="stopped"]', "font-medium"],
+  ])("draws the result line of a block with %s as %s", (state, tone) => {
+    expect(appliedBy(`.block-frame${state} > .block-result`).trim()).toBe(`@apply ${tone};`)
+  })
+
+  it("leaves the result line's words the line's own colour and weight, also in a step inside another, where a sign-in's words keep theirs", () => {
+    const signedIn = view(
+      "cloud",
+      { _tag: "Done", outcome: "success" },
+      { class: "credential", credential: { _tag: "Detecting" } },
+    )
+    const step = view("setup", { _tag: "Done", outcome: "success" })
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = renderToStaticMarkup(
+      <FollowingContext value={followingViews(signedIn, step)}>
+        <Markdown
+          document={{
+            tree: {
+              type: "root",
+              children: [
+                { type: "block", index: 0, children: [{ type: "block", index: 1, children: [] }] },
+              ],
+            },
+            blocks: [
+              placed({ id: "cloud", class: "credential" }),
+              { ...placed({ id: "setup" }), index: 1 },
+            ],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    expect(partsIn(box, "block-status").map((line) => typeSetOn(line).length)).toEqual([0, 2])
+  })
+
+  it("draws the sentence over a step's mistake red, also in a step inside another", () => {
+    const outer = view(
+      "cloud",
+      { _tag: "Done", outcome: "success" },
+      { class: "credential", credential: { _tag: "Detecting" } },
+    )
+    const step = view("setup", { _tag: "Misconfigured" })
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = renderToStaticMarkup(
+      <FollowingContext value={followingViews(outer, step)}>
+        <Markdown
+          document={{
+            tree: {
+              type: "root",
+              children: [
+                { type: "block", index: 0, children: [{ type: "block", index: 1, children: [] }] },
+              ],
+            },
+            blocks: [
+              placed({ id: "cloud", class: "credential" }),
+              { ...placed({ id: "setup" }), index: 1 },
+            ],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const sentence = partsIn(box, "block-status").find((line) =>
+      line.textContent.startsWith("This step can't run"),
+    )
+    expect(sentence && typeSetOn(sentence)).toEqual([".block-frame > .block-status"])
   })
 
   it("says a block stopped after a done run gives that run's outputs to the blocks that read it, and may have changed things", () => {
@@ -1158,7 +1259,7 @@ describe("a block's frame, as the engine has the block", () => {
         "Not deployed: see the log",
         undefined,
         undefined,
-        "Its configuration has errors, so it doesn&#x27;t run.",
+        "This step can&#x27;t run: the runbook has a mistake in it.",
       ])
     })
 
@@ -1189,7 +1290,7 @@ describe("a block's frame, as the engine has the block", () => {
       expect(statusOf(done, deploy({ props: { ...PROPS, successMessage: " " } }))).toBe("Done")
       expect(statusOf(done, deploy({ messages: { failure: "failMessage" } }))).toBe("Done")
       expect(statusOf(done, placed({ id: "deploy", props: PROPS }))).toBe("Done")
-      expect(statusOf({ _tag: "Running" }, deploy({ messages: {} }))).toBe("Running...")
+      expect(statusOf({ _tag: "Running" }, deploy({ messages: {} }))).toBe("Running…")
     })
 
     it("draws a message as markdown from its tree, filled as the engine sent it, and as written before", () => {
@@ -1449,7 +1550,7 @@ describe("a block's frame, as the engine has the block", () => {
     ["is done", { _tag: "Done", outcome: "success" }],
     ["has failed", { _tag: "Failed", error: { _tag: "TaskFailed", message: "why" } }],
     ["was cancelled", { _tag: "Failed", error: { _tag: "TaskCancelled" } }],
-  ])("says once, under its status, which form a step that %s waits for", (_, status) => {
+  ])("says once, above its result, which form a step that %s waits for", (_, status) => {
     const box = globalThis.document.createElement("div")
     box.innerHTML = page(
       followingViews(
@@ -1466,9 +1567,9 @@ describe("a block's frame, as the engine has the block", () => {
       "config has changes that aren't submitted. Submit it first, or change it back.",
     ])
     expect(waiting?.querySelector("a")?.getAttribute("href")).toBe("#runbook-block-config")
-    const following = globalThis.Node.DOCUMENT_POSITION_FOLLOWING
+    const preceding = globalThis.Node.DOCUMENT_POSITION_PRECEDING
     const said = partIn(step, "block-status")
-    expect((said?.compareDocumentPosition(lines[0]!) ?? 0) & following).toBe(following)
+    expect((said?.compareDocumentPosition(lines[0]!) ?? 0) & preceding).toBe(preceding)
   })
 
   it("says what a task waits for at its buttons, under its body", () => {
@@ -2999,7 +3100,7 @@ describe("a task's default view", () => {
     expect(ready).toContain(button("Probe", OUTLINE))
     expect(ready).not.toContain(">Run<")
     const running = shown({ _tag: "Running" }, ["cancel", "reset"])
-    expect(running).toContain('<p data-testid="block-status">Probing...</p>')
+    expect(running).toContain('<p data-testid="block-status">Probing…</p>')
     expect(running).not.toContain(">Running")
     expect(rowOf(running).map(({ label, off }) => [label, off])).toEqual([
       ["Probe", true],
@@ -3007,7 +3108,7 @@ describe("a task's default view", () => {
     ])
     expect(
       page(followingViews(view("setup", { _tag: "Running" })), placed({ id: "setup" })),
-    ).toContain('<p data-testid="block-status">Running...</p>')
+    ).toContain('<p data-testid="block-status">Running…</p>')
   })
 
   it("says a run once one has ended in its block's word for another, done or failed, and its run word before", () => {
@@ -3648,7 +3749,7 @@ describe("a task's default view", () => {
     expect(held.bar.length).toBeGreaterThan(0)
   })
 
-  it("holds the room of its status line, empty and live, while a block that folds its log has none to draw, and draws it as it was for a block that doesn't", () => {
+  it("draws no line and keeps no room for a step that hasn't run, one that folds its log too", () => {
     const drawn = (status: Record<string, unknown>, folds?: string[]) => {
       cleanup()
       render(
@@ -3664,14 +3765,8 @@ describe("a task's default view", () => {
         </FollowingContext>,
       )
       return Array.from(
-        globalThis.document.querySelectorAll<HTMLElement>('section > [data-testid="block-status"]'),
-        (line) =>
-          line.getAttribute("aria-live") === "polite" &&
-          line.getAttribute("aria-hidden") === null &&
-          line.getAttribute("style") === null &&
-          line.textContent === "\u00a0"
-            ? "held"
-            : line.textContent,
+        globalThis.document.querySelectorAll('[data-testid="block-status"]'),
+        (line) => line.textContent,
       )
     }
     const idle = { _tag: "Idle" }
@@ -3679,17 +3774,17 @@ describe("a task's default view", () => {
       _tag: "Blocked",
       by: [{ _tag: "WaitingFor", block: "build", capability: "run" }],
     }
-    expect(drawn(idle, ["log"])).toEqual(["held"])
-    expect(drawn(blocked, ["log"])).toEqual(["held"])
-    expect(drawn({ _tag: "NeedsInput", fields: ["region"] }, ["log"])).toEqual(["held"])
-    expect(drawn({ _tag: "Running" }, ["log"])).toEqual(["Running..."])
+    expect(drawn(idle, ["log"])).toEqual([])
+    expect(drawn(blocked, ["log"])).toEqual([])
+    expect(drawn({ _tag: "NeedsInput", fields: ["region"] }, ["log"])).toEqual([])
+    expect(drawn({ _tag: "Running" }, ["log"])).toEqual(["Running…"])
     expect(drawn({ _tag: "Done", outcome: "success" }, ["log"])).toEqual(["Done"])
     const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "Install jq." } }
     expect(drawn(failed, ["log"])).toEqual([expect.stringContaining("Install jq.")])
     expect(drawn(idle)).toEqual([])
     expect(drawn(idle, ["outputs"])).toEqual([])
     expect(drawn(blocked)).toEqual([])
-    expect(drawn({ _tag: "Running" })).toEqual(["Running..."])
+    expect(drawn({ _tag: "Running" })).toEqual(["Running…"])
   })
 
   it("opens a run's log when its first lines come, though the window never saw it running, and its prompt names the runbook", async () => {
@@ -4535,7 +4630,7 @@ describe("a task's default view", () => {
       expect(times(html, WORDS)).toBe(2)
       expect(times(html, `title="${TITLE}"`)).toBe(2)
       expect(html).toMatch(
-        /<p data-testid="block-status">Done<\/p><div><span title=[^>]*>.*?From an earlier run/,
+        /<p data-testid="block-status">Done<\/p><\/div><\/div><div><span title=[^>]*>.*?From an earlier run/,
       )
       expect(html).toMatch(/View Outputs \(1\) <span title="This was restored/)
     })
@@ -4620,7 +4715,13 @@ describe("a task's default view", () => {
     )
     expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
     expect(shown).toContain('<p data-testid="block-status">Done</p>')
-    const order = ['<div data-testid="toy">', ">Run<", ">Reset<", ">View Logs<"]
+    const order = [
+      '<div data-testid="toy">',
+      ">Run<",
+      ">Reset<",
+      '<p data-testid="block-status">',
+      ">View Logs<",
+    ]
     const at = order.map((part) => shown.indexOf(part))
     expect(at.every((place) => place >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
@@ -4892,6 +4993,11 @@ describe("the window asking the engine for a block", () => {
       { _tag: "Refused", reason: { _tag: "Hidden" } },
       { _tag: "RunBlock" },
       "It didn't run: it was hidden by then.",
+    ],
+    [
+      { _tag: "Refused", reason: { _tag: "Misconfigured" } },
+      { _tag: "RunBlock" },
+      "This step can't run: the runbook has a mistake in it.",
     ],
     [
       { _tag: "Refused", reason: { _tag: "NextRunChanged" } },
@@ -5560,7 +5666,7 @@ describe("a block's frame, following the engine", () => {
     expect(ready).toContain('data-status="Idle"')
     expect(ready).not.toContain('data-testid="block-status"')
     expect(ready).toContain(">Run</button>")
-    expect(running).toContain('<p data-testid="block-status">Running...</p>')
+    expect(running).toContain('<p data-testid="block-status">Running…</p>')
     expect(running).toContain("Stop</button>")
     expect(done).toContain('<p data-testid="block-status">Done</p>')
   })

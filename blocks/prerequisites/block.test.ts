@@ -452,7 +452,8 @@ tools:
       _tag: "Failed",
       error: {
         _tag: "TaskFailed",
-        message: "Runbooks could not look for the tools on PATH: bash couldn't run: ENOENT.",
+        message:
+          "Runbooks couldn't check the tools, because it couldn't start bash (ENOENT). No tool was checked.",
       },
     })
     expect(JSON.stringify(status)).not.toContain("secret")
@@ -468,7 +469,7 @@ tools:
       _tag: "Failed",
       error: {
         message:
-          "Runbooks could not look for the tools on PATH: bash couldn't run: the bash on PATH is WSL's.",
+          "Runbooks couldn't check the tools, because it couldn't start bash: the bash on PATH is WSL's. No tool was checked.",
       },
     })
   })
@@ -481,6 +482,7 @@ const drawnOf = (view: BlockView) => {
       props: { yaml: Schema.decodeUnknownSync(ToolListYaml)({ tools: ["tofu"] }) },
       markdown: {},
       status,
+      resultLine: (words) => createElement("p", { "data-testid": "result-line" }, words),
       ...(findings === undefined
         ? {}
         : { findings: Schema.decodeUnknownSync(CheckFindings)(findings) }),
@@ -488,7 +490,10 @@ const drawnOf = (view: BlockView) => {
   )
   return {
     status: Schema.encodeSync(BlockStatus)(status),
-    line: /<p [^>]*>(.*?)<\/p>/.exec(html)?.[1],
+    line: /<p data-testid="result-line">(.*?)<\/p>/s
+      .exec(html)?.[1]
+      ?.replace(/<[^>]+>/g, "")
+      .replaceAll("&#x27;", "'"),
     tool: /data-status="([a-zA-Z]+)"/.exec(html)?.[1],
   }
 }
@@ -518,10 +523,11 @@ describe("a resumed session", () => {
           _tag: "Failed",
           error: {
             _tag: "TaskFailed",
-            message: "Runbooks could not look for the tools on PATH: bash couldn't run: ENOENT.",
+            message:
+              "Runbooks couldn't check the tools, because it couldn't start bash (ENOENT). No tool was checked.",
           },
         },
-        line: undefined,
+        line: "Runbooks couldn't check the tools, because it couldn't start bash (ENOENT). No tool was checked.",
         tool: "unchecked",
       },
     ],
@@ -538,7 +544,7 @@ describe("a resumed session", () => {
             verdict: true,
           },
         },
-        line: undefined,
+        line: "Fix these, then check again: tofu (not found).",
         tool: "missing",
       },
     ],
@@ -583,9 +589,6 @@ describe("its words", () => {
       run: "Check the tools",
       running: "Checking the tools",
       again: "Check again",
-      done: "The tools this runbook needs are installed.",
-      warning: "The required tools are installed. Some optional ones are missing or out of date.",
-      failure: "Install or update the tools marked below, then check again.",
     })
     expect(running).toEqual({ _tag: "Running" })
   })
@@ -1277,7 +1280,8 @@ describe("what it keeps of what a tool printed", () => {
 
 describe("a check that names a repository", () => {
   const gone = "The repository's folder is no longer there."
-  const noBash = "Runbooks could not look for the tools on PATH: bash couldn't run: ENOENT."
+  const noBash =
+    "Runbooks couldn't check the tools, because it couldn't start bash (ENOENT). No tool was checked."
 
   it("waits for the block that gives it, runs in its folder, and says the folder in its findings", async () => {
     const [waiting, ended, view, spawns] = await withSession(
@@ -1412,7 +1416,7 @@ describe("its time limits", () => {
       Exit.fail(
         new TaskFailed({
           message:
-            "Runbooks could not look for the tools on PATH: bash didn't finish within 10 seconds.",
+            "Runbooks couldn't check the tools: bash took more than 10 seconds to look for them. No tool was checked. Check again.",
         }),
       ),
     )

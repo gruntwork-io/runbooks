@@ -43,8 +43,6 @@ export const TaskLabels = Schema.Struct({
   running: Schema.String,
   again: Schema.optionalKey(Schema.String),
   done: Schema.optionalKey(Schema.String),
-  warning: Schema.optionalKey(Schema.String),
-  failure: Schema.optionalKey(Schema.String),
   size: Schema.optionalKey(Schema.Literal("default")),
   reset: Schema.optionalKey(Schema.String),
 })
