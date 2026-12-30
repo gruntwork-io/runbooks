@@ -1647,6 +1647,7 @@ describe("engine protocol", () => {
     expectTypeOf<Keys<BlockView, "task">>().toEqualTypeOf<
       | Lifecycle
       | "heldInView"
+      | "byItself"
       | "approval"
       | "question"
       | "canRun"

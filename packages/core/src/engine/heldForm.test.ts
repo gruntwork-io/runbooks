@@ -508,6 +508,75 @@ describe("a run that Auto-accept starts by itself", () => {
       return gate
     })
 
+  const byItselfOf = (rb: Rb) =>
+    Effect.map(rb.view("gen"), (view) => "byItself" in view && view.byItself)
+
+  it("says it started by itself while it goes, and not once it has ended", () =>
+    run(
+      (rb) =>
+        Effect.gen(function* () {
+          const gate = yield* startedByItself(rb)
+          expect(yield* byItselfOf(rb)).toBe(true)
+          yield* Deferred.succeed(gate, undefined)
+          yield* settle
+          expect(statusOf(yield* rb.view("gen"))._tag).toBe("Done")
+          expect(yield* rb.view("gen")).not.toHaveProperty("byItself")
+        }),
+      { autoAccept: true },
+    ))
+
+  for (const as of ["person", "agent"] as const)
+    it(`is not what a Generate or an Update by the ${as} says`, () =>
+      run(
+        (rb) =>
+          Effect.gen(function* () {
+            if (as === "agent") yield* asAgent(rb.engine.confirmValues(rb.at("gen")))
+            for (const press of ["Generate", "Update"]) {
+              const gate = yield* rb.running("gen", as)
+              const view = yield* rb.view("gen")
+              expect([press, statusOf(view)._tag]).toEqual([press, "Running"])
+              expect(view).not.toHaveProperty("byItself")
+              yield* Deferred.succeed(gate, undefined)
+              yield* settle
+            }
+          }),
+        { autoAccept: true },
+      ))
+
+  it("is not what an Accept all says", () =>
+    run((rb) =>
+      Effect.gen(function* () {
+        yield* rb.engine.runBlock(rb.at("gen"))
+        yield* settle
+        yield* rb.engine.setValues({ ...rb.at("gen"), values: { region: "changed" } })
+        yield* settle
+        const { version } = yield* rb.engine.getNextFiles(rb.at("gen"))
+        world.ends = yield* Deferred.make<void, TaskFailed>()
+        yield* rb.engine.runBlock({ ...rb.at("gen"), nextFilesVersion: version })
+        yield* settle
+        expect(statusOf(yield* rb.view("gen"))._tag).toBe("Running")
+        expect(yield* rb.view("gen")).not.toHaveProperty("byItself")
+      }),
+    ))
+
+  it("leaves the session's count of steps and next step as they were", () =>
+    run(
+      (rb) =>
+        Effect.gen(function* () {
+          const progress = Effect.map(
+            rb.engine.listSavedSessions({ details: true }),
+            (list) => list.sessions[0]?.progress,
+          )
+          yield* rb.engine.runBlock(rb.at("gen"))
+          yield* settle
+          const before = yield* progress
+          expect(before?.done).toBeGreaterThan(0)
+          yield* startedByItself(rb)
+          expect(yield* progress).toEqual(before)
+        }),
+      { autoAccept: true },
+    ))
+
   it("leaves its form open", () =>
     run(
       (rb) =>

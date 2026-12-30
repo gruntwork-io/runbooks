@@ -15,6 +15,7 @@ type Shown = Pick<BlockSummary | BlockView, "class"> & {
   readonly status?: BlockStatus | undefined
   readonly markedDone?: boolean | undefined
   readonly checkingSavedLogin?: boolean | undefined
+  readonly byItself?: boolean | undefined
   readonly fields?: ReadonlyArray<FieldView> | undefined
 }
 
@@ -136,7 +137,7 @@ function formWaitsOnlyForCheck(form: Shown | undefined, views: Views): boolean {
 }
 
 function stepDone(block: DocumentBlock, view: Shown | undefined, instructionMode: boolean) {
-  if (markedIn(view, instructionMode)) return true
+  if (markedIn(view, instructionMode) || view?.byItself === true) return true
   const status = statusOf(view)
   if (status?._tag !== "Done") return false
   const finishes = block._tag === "Configured" && ifClass(block, "task")?.finishesSession === true
@@ -201,7 +202,7 @@ export function countSteps(
       state,
       failed:
         state !== "done" && status?._tag === "Failed" && status.error._tag !== "TaskCancelled",
-      running: !checks && status?._tag === "Running",
+      running: !checks && viewOf(block)?.byItself !== true && status?._tag === "Running",
       checking: checks,
     }
   }
