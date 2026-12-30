@@ -8,7 +8,7 @@ import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { RunbookReloads, serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import { approvalOf, type EngineClient, type SessionId, statusOf } from "@runbooks/core/protocol"
+import { approvalOf, type EngineClient, type SessionId } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { holds, oneOf } from "@runbooks/core/test-utils/holds"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -253,12 +253,8 @@ const play = (actions: ReadonlyArray<Action>, confirmAgentRuns: boolean) => {
     }
     const inTheEngine = Effect.gen(function* () {
       const view = yield* client.GetBlock({ session, block: GEN })
-      const waits = view.class === "task" && view.checkingSignIns !== undefined
-      return (
-        statusOf(view)?._tag === "Running" ||
-        presses.some((fiber) => fiber.pollUnsafe() === undefined) ||
-        (waits && !confirmAgentRuns)
-      )
+      const held = view.class === "task" && !view.actions.includes("setValues")
+      return held || presses.some((fiber) => fiber.pollUnsafe() === undefined)
     })
     yield* settle
     let lockedTimes = 0
@@ -322,7 +318,7 @@ const orders = Arbitrary.map(
 describe("a step's own form, over any order of what a person, an agent and a run do", () => {
   for (const confirmAgentRuns of [true, false])
     it(
-      `is locked exactly while its run is asked for or runs, agent runs ${confirmAgentRuns ? "waiting for approval" : "starting at once"}`,
+      `is locked exactly while its run is asked for or the engine takes no values, agent runs ${confirmAgentRuns ? "waiting for approval" : "starting at once"}`,
       () =>
         holds(
           orders,

@@ -9,6 +9,7 @@ import {
 } from "@runbooks/core/protocol"
 import { sectionsOf, shownSections } from "../palette/sections.ts"
 import { allRowsOf, type ContentsRow, contentsRowsOf } from "./rows.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 type TreeNode = DocumentView["tree"]
 
@@ -86,15 +87,17 @@ const documentOf = (made: ReadonlyArray<Made>, tree: ReadonlyArray<TreeNode>) =>
   })
 
 const viewOf = (block: string, status: unknown, more: Record<string, unknown> = {}) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block,
-    tag: "Example",
-    class: "task",
-    status,
-    actions: [],
-    outputs: {},
-    ...more,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block,
+      tag: "Example",
+      class: "task",
+      status,
+      actions: [],
+      outputs: {},
+      ...more,
+    }),
+  )
 
 interface Given {
   readonly views?: ReadonlyArray<ReturnType<typeof viewOf>>

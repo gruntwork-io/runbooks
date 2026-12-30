@@ -36,6 +36,7 @@ const summaryOf = (addresses: ReadonlyArray<string>) => ({
     {
       name: "u\u202e",
       planned: true,
+      outcome: "planned",
       counts: { ...NONE, add: addresses.length },
       resources: addresses.map((address) => ({ address, action: "create", attributes: [] })),
       outputs: [],

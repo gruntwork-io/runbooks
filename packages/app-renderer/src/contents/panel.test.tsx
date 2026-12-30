@@ -6,6 +6,7 @@ import { fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -137,14 +138,14 @@ const SHORT = {
   warnings: [],
 }
 
-const FIRST_VIEW = {
+const FIRST_VIEW = withCanRun({
   block: "first",
   tag: "Example",
   class: "task",
   status: { _tag: "Idle" },
   actions: [],
   outputs: {},
-}
+})
 
 const FOLDER = "/work/s-1/generated"
 const FILES = {

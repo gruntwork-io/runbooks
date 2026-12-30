@@ -119,7 +119,8 @@ export function DirPickerView({
   const id = useId()
   const folders = listingOf(viewData)
   const [pick, setPick] = useState<Pick>()
-  if (pick !== undefined && !waiting(pick, folders)) setPick(undefined)
+  // A held form may have refused the pick, and no listing would then come for it.
+  if (pick !== undefined && (locked || !waiting(pick, folders))) setPick(undefined)
   const { names, levels } = shownOf(folders, pick)
   const labelOf = (index: number) => markedOneLine(props.dirLabels?.[index] ?? `Level ${index + 1}`)
   const choose = (index: number, name: string) => {

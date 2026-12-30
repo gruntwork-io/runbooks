@@ -1,8 +1,10 @@
 /** A block's status is derived from its node, run, form, trust and waits, never set. */
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
-import { Array as Arr, Result } from "effect"
+import { Array as Arr, Option, Result } from "effect"
+import { type BlockId, ifClass } from "@runbooks/blocks-core/contract"
 import { statusOf as credentialStatus } from "../credentialMachine.ts"
 import { fieldErrors } from "../form.ts"
+import type { CanRun } from "../protocol.ts"
 import type { Slot } from "../session.ts"
 import type { ReadsHost } from "../sessionReads.ts"
 import type { BlockerReads } from "./blockers.ts"
@@ -18,17 +20,26 @@ interface StatusReadsHost
     Pick<ReadPass, "worldRead" | "deciding" | "inOnePass">,
     Pick<FormReads, "formNowAt" | "submitStateOf" | "formSourcesOf">,
     Pick<SignInReads, "credentialRequestOf">,
-    Pick<ConditionsRead, "runStatusOf">,
+    Pick<ConditionsRead, "runStatusOf" | "hiddenAt">,
     Pick<InputReads, "stillRendering" | "unsubmittedReadBy" | "unsubmittedHolding">,
     Pick<BlockerReads, "blockersOf"> {}
+
+type Unmet = Extract<BlockStatus, { readonly _tag: "Blocked" | "NeedsInput" }>
+
+export interface PendingRun {
+  readonly starting?: { readonly checking?: Arr.NonEmptyReadonlyArray<BlockId> }
+  readonly checking?: Arr.NonEmptyReadonlyArray<BlockId>
+}
 
 export interface StatusReads {
   readonly isDone: (index: number) => boolean
   readonly waitsOf: (slot: Slot, unsubmitted?: ReadonlyArray<Blocker>) => ReadonlyArray<Blocker>
-  readonly notReady: (
+  readonly notReady: (slot: Slot, by?: ReadonlyArray<Blocker>) => Unmet | undefined
+  readonly canRunAs: (
     slot: Slot,
-    by?: ReadonlyArray<Blocker>,
-  ) => Extract<BlockStatus, { readonly _tag: "Blocked" | "NeedsInput" }> | undefined
+    asked: PendingRun & { readonly by?: ReadonlyArray<Blocker> },
+  ) => CanRun
+  readonly keptDone: (slot: Slot, status: BlockStatus | undefined) => boolean
   readonly statusOf: (slot: Slot) => BlockStatus | undefined
   readonly lifecycleStatusOf: (slot: Slot) => BlockStatus
 }
@@ -36,7 +47,29 @@ export interface StatusReads {
 export const makeStatusReads = (host: StatusReadsHost): StatusReads => {
   const { tally, runbook, credentials, worldRead, deciding, inOnePass } = host
   const { formNowAt, submitStateOf, formSourcesOf, credentialRequestOf, runStatusOf } = host
-  const { stillRendering, unsubmittedReadBy, unsubmittedHolding, blockersOf } = host
+  const { stillRendering, unsubmittedReadBy, unsubmittedHolding, blockersOf, hiddenAt } = host
+
+  const keptDone = (slot: Slot, status: BlockStatus | undefined): boolean =>
+    status?._tag === "Done" &&
+    status.outcome === "success" &&
+    Option.exists(slot.runnable, ({ staysDone }) => staysDone)
+
+  const canRunAs: StatusReads["canRunAs"] = (slot, { by, starting, checking }) => {
+    if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
+    if (ifClass(slot.node, "task") !== undefined) {
+      const ran = runStatusOf(slot)
+      if (ran?._tag === "Running") return { _tag: "Running" }
+      if (starting !== undefined) {
+        const unmet = notReady(slot)
+        const held = unmet?._tag === "Blocked" ? { by: unmet.by } : {}
+        return { _tag: "Starting", ...starting, ...held }
+      }
+      if (hiddenAt(slot.index)) return { _tag: "Hidden" }
+      if (keptDone(slot, ran)) return { _tag: "AlreadyDone" }
+    }
+    const ready = checking === undefined ? {} : { checking }
+    return notReady(slot, by) ?? { _tag: "Ready", ...ready }
+  }
 
   const isDone = (index: number): boolean => {
     const slot = runbook().slotAt.get(index)
@@ -61,10 +94,17 @@ export const makeStatusReads = (host: StatusReadsHost): StatusReads => {
     ]
   }
 
-  const notReady = (
-    slot: Slot,
-    by: ReadonlyArray<Blocker> = waitsOf(slot),
-  ): Extract<BlockStatus, { readonly _tag: "Blocked" | "NeedsInput" }> | undefined => {
+  const notReady = (slot: Slot, by?: ReadonlyArray<Blocker>): Unmet | undefined =>
+    by === undefined
+      ? inOnePass(({ unmet }) => {
+          if (unmet.has(slot.index)) return unmet.get(slot.index)
+          const found = unmetBy(slot, waitsOf(slot))
+          unmet.set(slot.index, found)
+          return found
+        })
+      : unmetBy(slot, by)
+
+  const unmetBy = (slot: Slot, by: ReadonlyArray<Blocker>): Unmet | undefined => {
     if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
     const fields = needsInput(slot.index)
     return fields.length > 0 ? { _tag: "NeedsInput", fields } : undefined
@@ -136,5 +176,5 @@ export const makeStatusReads = (host: StatusReadsHost): StatusReads => {
     return stillRendering(slot) ?? { _tag: "Failed", error: request.failure }
   }
 
-  return { isDone, waitsOf, notReady, statusOf, lifecycleStatusOf }
+  return { isDone, waitsOf, notReady, canRunAs, keptDone, statusOf, lifecycleStatusOf }
 }

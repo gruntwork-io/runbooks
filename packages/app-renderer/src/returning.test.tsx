@@ -12,6 +12,7 @@ import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { partIn } from "./test-utils/parts.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -207,15 +208,17 @@ const trusted = trustOf({ trusted: true, hash: HASH })
 const untrusted = trustOf({ trusted: false, hash: HASH })
 
 const viewOf = (block: string, more: Record<string, unknown> = {}) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block,
-    tag: "Example",
-    class: "task",
-    status: { _tag: "Idle" },
-    actions: [],
-    outputs: {},
-    ...more,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block,
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: [],
+      outputs: {},
+      ...more,
+    }),
+  )
 
 type Change = { readonly [Part in keyof Live]?: Live[Part] | undefined }
 

@@ -28,6 +28,7 @@ import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type BlockView,
+  canRunOf,
   credentialOf,
   type DocumentBlock,
   type DocumentView,
@@ -49,7 +50,7 @@ import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { said as shortened } from "@runbooks/core/domain/boilerplate/said"
 import { cutText } from "@runbooks/core/cut-text"
-import { providerWords, whyUnreached } from "@runbooks/core/credential/lifecycle"
+import { providerWords } from "@runbooks/core/credential/lifecycle"
 import {
   markedInvisible,
   markedKeepingColour,
@@ -248,18 +249,12 @@ function waitingFor(blocker: Blocker): string {
   }
 }
 
-const waitingWords = (s: Session, blocker: Blocker) =>
-  Effect.gen(function* () {
-    if (blocker._tag !== "TargetUnreachable") return waitingFor(blocker)
-    const view = yield* s.client.GetBlock({ session: s.session, block: blocker.block })
-    const state = credentialOf(view)
-    const row =
-      state?._tag === "Ready" ? state.reach?.find(({ role }) => role === blocker.role) : undefined
-    const why = row === undefined ? undefined : whyUnreached(row.status)
-    const said = row?.message === undefined ? "" : `: ${shown(row.message)}`
-    const noun = ifClass(view, "credential")?.targetNoun?.one ?? "target"
-    return `${blocker.block} to reach the ${row?.label ?? blocker.role} ${noun}${why === undefined ? "" : `, ${why}`}${said}`
-  })
+function waitingWords(blocker: Blocker): string {
+  if (blocker._tag !== "TargetUnreachable") return waitingFor(blocker)
+  const { block, role, label, noun, why, message } = blocker
+  const said = message === undefined ? "" : `: ${shown(message)}`
+  return `${block} to reach the ${label ?? role} ${noun ?? "target"}${why === undefined ? "" : `, ${why}`}${said}`
+}
 
 function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
   const status = statusOf(view)
@@ -315,7 +310,24 @@ function endedWith(status: BlockStatus, view: BlockView, errors: ReadonlyArray<s
 }
 
 function readiness(view: BlockView, errors: ReadonlyArray<string>): Ended {
-  return view.actions.includes("run") ? { actual: "ready", view } : endedAs(view, errors)
+  const can = canRunOf(view)
+  switch (can?._tag) {
+    case "Ready":
+      return { actual: "ready", view }
+    case "NeedsInput":
+    case "Blocked":
+    case "Starting":
+    case "Running":
+    case "AlreadyDone":
+    case "Hidden":
+    case "Misconfigured":
+    case undefined:
+      return endedAs(view, errors)
+    default: {
+      const unhandled: never = can
+      throw new Error(`runbooks test has no result for canRun ${JSON.stringify(unhandled)}.`)
+    }
+  }
 }
 
 type InvalidInputs = ReadonlyMap<BlockId, ReadonlyArray<string>>
@@ -575,8 +587,7 @@ const runBlock = (
             return { actual: "config_error", message: errors[0], view }
           case "Blocked": {
             const ended = endedWith({ _tag: "Blocked", by: reason.by }, view, errors)
-            const waiting = yield* Effect.forEach(reason.by, (blocker) => waitingWords(s, blocker))
-            return { ...ended, message: `Waiting for ${waiting.join(", ")}` }
+            return { ...ended, message: `Waiting for ${reason.by.map(waitingWords).join(", ")}` }
           }
           case "NeedsInput":
             return { actual: "fail", message: `Needs input: ${namesOf(reason.fields)}`, view }

@@ -110,6 +110,17 @@ describe("a run's plan", () => {
     )
   })
 
+  it("says a unit planned when its outputs, its only changes, are too many to list", async () => {
+    await withSession('<Script id="p" label="p" plans={["live/app"]} planOutputs={500} />', (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("p")
+        expect(asTask(yield* rb.view("p")).plan?.summary.units).toMatchObject([
+          { outcome: "planned", outputs: [], omittedOutputs: 500 },
+        ])
+      }),
+    )
+  })
+
   it("goes with a reset", async () => {
     await withSession(planner("[0]"), (rb) =>
       Effect.gen(function* () {

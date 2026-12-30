@@ -1,11 +1,14 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Latch, Layer, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
+import { Effect, Latch, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { BlockId, CredentialError, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { countSteps } from "../stepCount.ts"
 import { asTask, statusOf } from "../test-utils/views.ts"
 import { memorySessionDatabase } from "../test-utils/TestSessionDatabase.ts"
-import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import {
+  type ScriptedProvider,
+  testCredentialProviders,
+} from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
@@ -136,9 +139,13 @@ const withPage = <A, E>(
   {
     database = memorySessionDatabase(),
     settings = {},
+    registry: blocks = registry,
+    providers = {},
   }: {
     database?: ReturnType<typeof memorySessionDatabase>
     settings?: Parameters<typeof testSettingsStore>[0]
+    registry?: Parameters<typeof serveEngine>[0]["registry"]
+    providers?: Parameters<typeof testCredentialProviders>[0]
   } = {},
 ): Promise<A> => {
   world.given = []
@@ -148,14 +155,14 @@ const withPage = <A, E>(
     Effect.scoped(Effect.flatMap(open, use)).pipe(
       Effect.provide(
         serveEngine({
-          registry,
+          registry: blocks,
           appVersion: "0.36.0",
           workingFolders: "/work",
           stateFolders: "/state",
           processEnvironment: {},
         }),
       ),
-      Effect.provide(testCredentialProviders({}, [])),
+      Effect.provide(testCredentialProviders(providers, [])),
       Effect.provide(testSettingsStore({ agentAccess: true, ...settings })),
       Effect.provide(testSessionStore({ database })),
       Effect.provide(makeTestGitClient()),
@@ -325,24 +332,26 @@ describe("a step whose own form holds a typed value that uses an output", () => 
     expect(seen).toMatchObject({ given: idle(), taken: blocked(waits()) })
   })
 
-  it("holds the next run, and changes nothing of the run it is typed during", async () => {
+  it("is refused during a run, and one typed after it holds the next run", async () => {
     const seen = await withPage(page([text("Bucket", { default: "plain" })]), (s) =>
       Effect.gen(function* () {
         const hold = yield* Latch.make()
         world.hold = hold
         yield* s.person.RunBlock(s.target("fill"))
-        yield* s.set({ Bucket: LINK })
+        const { rejected } = yield* s.set({ Bucket: LINK })
         const during = yield* s.status
         yield* hold.open
         const ended = yield* s.person.WaitForBlock({
           ...s.target("fill"),
           timeoutMillis: 10_000,
         })
+        yield* s.set({ Bucket: LINK })
         const again = yield* s.person.RunBlock(s.target("fill"))
-        return { during, after: statusOf(ended.block), again, given: world.given }
+        return { rejected, during, after: statusOf(ended.block), again, given: world.given }
       }),
     )
     expect(seen).toMatchObject({
+      rejected: { Bucket: expect.stringContaining("fill is running") },
       during: { _tag: "Running" },
       after: { _tag: "Done", outcome: "success" },
       again: { _tag: "Refused", reason: { _tag: "Blocked", by: [waits()] } },
@@ -442,5 +451,275 @@ describe("a step whose own form holds a typed value that uses an output", () => 
       { settings: { instructionMode: true } },
     )
     expect(seen).toMatchObject({ before: blocked(waits()), entered: idle() })
+  })
+})
+
+describe("a step that reads a form's output whose field waits", () => {
+  const read = defineTask({
+    name: "Read",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({}),
+    children: { kind: "none" },
+    references: {},
+    effects: ["process"],
+    outputs: () => ({}),
+    run: (_p, input) =>
+      Stream.suspend(() => {
+        given.push(input.env["A"] === undefined ? undefined : Redacted.value(input.env["A"]))
+        return Stream.empty
+      }),
+    instruction: () => [],
+  })
+
+  const given: Array<string | undefined> = []
+  const makes = { runs: 0, secondHangs: false }
+  const giving = defineTask({
+    ...make,
+    run: () =>
+      Stream.suspend(() =>
+        ++makes.runs > 1 && makes.secondHangs
+          ? Stream.never
+          : Stream.make({ _tag: "Output" as const, key: "region", value: "us-east-1" }),
+      ),
+  })
+
+  let detecting: Latch.Latch | undefined
+  const identity = (id: string) => ({
+    principal: "me",
+    kind: "user" as const,
+    method: "sso",
+    targets: { account: { id, name: id } },
+  })
+  const cloud = (): ScriptedProvider => {
+    let account = ""
+    const pinned = (id: string) =>
+      Effect.sync(() => {
+        account = id
+        return identity(id)
+      })
+    return {
+      info: {
+        methods: [{ name: "sso", label: "SSO", fields: [] }],
+        levels: [{ name: "account", label: "Account", chosen: "afterSignIn" }],
+        sources: [],
+        requirements: [],
+        names: ["account"],
+      },
+      detect: (_sources, constraints) =>
+        Effect.gen(function* () {
+          yield* detecting?.await ?? Effect.void
+          const id = yield* pinned(constraints.pins["account"] ?? "")
+          return Option.some({ identity: id, source: "env" })
+        }),
+      select: (targets) =>
+        Effect.andThen(
+          detecting?.await ?? Effect.void,
+          targets["account"] === account
+            ? Effect.succeed(identity(account))
+            : Effect.fail(
+                new CredentialError({ kind: "pinMismatch", message: "The block pins another." }),
+              ),
+        ),
+      env: Effect.sync(() => ({
+        values: [
+          {
+            name: "account",
+            value: Redacted.make(account),
+            sensitive: false,
+            to: ["output" as const],
+            file: false,
+          },
+        ],
+        expiresAt: Option.none(),
+      })),
+      signOut: Effect.void,
+    }
+  }
+
+  const form = (id: string, ...fields: ReadonlyArray<object>) =>
+    `<Form id="${id}">\n\n\`\`\`yaml\n${JSON.stringify(fields)}\n\`\`\`\n\n</Form>`
+
+  const pageWith = (formAt: "below" | "above") => {
+    const typedInto = form("form", text("path"), text("name"))
+    const signIn = '<CloudLogin id="cloud" inputsId="cfg" account="{{ .inputs.Account }}" />'
+    return [
+      form("cfg", text("Account", { default: "one" })),
+      ...(formAt === "above" ? [typedInto, signIn] : [signIn]),
+      '<Make id="make" />',
+      ...(formAt === "below" ? [typedInto] : []),
+      '<Read id="read" env={{ A: "{{ .outputs.form.path }}" }} />',
+      '<Read id="other" env={{ A: "{{ .outputs.form.name }}" }} />',
+    ].join("\n\n")
+  }
+
+  const onPage = <A, E>(
+    use: (s: Effect.Success<typeof open>) => Effect.Effect<A, E>,
+    {
+      database = memorySessionDatabase(),
+      held,
+      formAt = "below",
+    }: {
+      database?: ReturnType<typeof memorySessionDatabase>
+      held?: Latch.Latch
+      formAt?: "below" | "above"
+    } = {},
+  ) => {
+    given.length = 0
+    makes.runs = 0
+    makes.secondHangs = false
+    detecting = held
+    return withPage(pageWith(formAt), use, {
+      database,
+      registry: { ...registry, Make: giving, Read: read },
+      providers: { cloud },
+    })
+  }
+
+  type Page = Effect.Success<typeof open>
+
+  const signedIn = (s: Page) =>
+    s.person.WaitForBlock({ ...s.target("cloud"), timeoutMillis: 10_000 })
+
+  const typed = (s: Page, path: string, as = s.person) =>
+    Effect.andThen(
+      as.SetValues({ ...s.target("form"), values: { path, name: "web" } }),
+      as.RunBlock(s.target("form")),
+    )
+
+  const statusAt = (s: Page, block = "read") => Effect.map(s.view(block), statusOf)
+
+  const waitingFor = (block: string) => ({
+    _tag: "Blocked" as const,
+    by: [
+      { _tag: "WaitingFor" as const, block: blockId(block), capability: "run" as const },
+    ] as const,
+  })
+
+  const refusedFor = (block: string) => ({ _tag: "Refused", reason: waitingFor(block) })
+
+  const ran = (s: Page, block = "read") =>
+    Effect.andThen(s.run(block), () => Effect.sync(() => given.at(-1)))
+
+  it.each([
+    {
+      giver: "make",
+      value: "{{ .outputs.make.region }}",
+      give: (s: Page) => s.run("make"),
+      expected: "us-east-1",
+    },
+    {
+      giver: "cloud",
+      value: "{{ .outputs.cloud.account }}",
+      give: (s: Page) => Effect.andThen(detecting!.open, signedIn(s)),
+      expected: "one",
+    },
+  ])(
+    "waits for $giver to give the output, for a person and an agent, and runs with it once it is there",
+    async ({ giver, value, give, expected }) => {
+      await onPage(
+        (s) =>
+          Effect.gen(function* () {
+            yield* typed(s, value)
+            expect(yield* statusAt(s)).toEqual(waitingFor(giver))
+            expect(yield* s.person.RunBlock(s.target("read"))).toMatchObject(refusedFor(giver))
+            expect(yield* s.agent.RunBlock(s.target("read"))).toMatchObject(refusedFor(giver))
+            expect(given).toEqual([])
+            yield* give(s)
+            expect(yield* ran(s)).toBe(expected)
+          }),
+        { held: Latch.makeUnsafe() },
+      )
+    },
+  )
+
+  it.each(["below", "above"] as const)(
+    "waits for a sign-in again while it starts over, with the form %s it",
+    async (formAt) => {
+      await onPage(
+        (s) =>
+          Effect.gen(function* () {
+            yield* signedIn(s)
+            yield* typed(s, "{{ .outputs.cloud.account }}")
+            expect(yield* statusAt(s)).toEqual(idle())
+            detecting = Latch.makeUnsafe()
+            yield* s.person.SetValues({ ...s.target("cfg"), values: { Account: "two" } })
+            yield* s.person.RunBlock(s.target("cfg"))
+            expect(yield* statusAt(s)).toEqual(waitingFor("cloud"))
+            expect(yield* s.person.RunBlock(s.target("read"))).toMatchObject(refusedFor("cloud"))
+            yield* detecting.open
+            yield* signedIn(s)
+            expect(yield* ran(s)).toBe("two")
+          }),
+        { formAt },
+      )
+    },
+  )
+
+  it("runs when it reads only another output of the form", async () => {
+    await onPage((s) =>
+      Effect.gen(function* () {
+        yield* typed(s, "{{ .outputs.make.region }}")
+        expect([yield* statusAt(s), yield* statusAt(s, "other")]).toEqual([
+          waitingFor("make"),
+          idle(),
+        ])
+        expect(yield* ran(s, "other")).toBe("web")
+      }),
+    )
+  })
+
+  it("is freed by a value a person types in place of the output", async () => {
+    await onPage((s) =>
+      Effect.gen(function* () {
+        yield* typed(s, "{{ .outputs.make.region }}")
+        expect(yield* statusAt(s)).toEqual(waitingFor("make"))
+        yield* s.person.EnterOutputs({
+          ...s.target("read"),
+          outputs: [{ block: blockId("form"), key: "path", value: "by-hand" }],
+        })
+        expect(yield* ran(s)).toBe("by-hand")
+      }),
+    )
+  })
+
+  it("still runs with an output kept after a run of its block is cancelled", async () => {
+    await onPage((s) =>
+      Effect.gen(function* () {
+        makes.secondHangs = true
+        yield* s.run("make")
+        yield* typed(s, "{{ .outputs.make.region }}")
+        yield* s.person.RunBlock(s.target("make"))
+        expect(yield* statusAt(s)).toEqual(waitingFor("make"))
+        yield* s.person.CancelBlock(s.target("make"))
+        yield* s.person.WaitForBlock({ ...s.target("make"), timeoutMillis: 10_000 })
+        expect(yield* ran(s)).toBe("us-east-1")
+      }),
+    )
+  })
+
+  it("is refused to an agent that typed the value itself", async () => {
+    await onPage((s) =>
+      Effect.gen(function* () {
+        expect(yield* typed(s, "{{ .outputs.make.region }}", s.agent)).toEqual({
+          _tag: "Submitted",
+        })
+        expect(yield* s.agent.RunBlock(s.target("read"))).toMatchObject(refusedFor("make"))
+        expect(given).toEqual([])
+      }),
+    )
+  })
+
+  it("waits in a session opened again, where the sign-in isn't there yet", async () => {
+    const database = memorySessionDatabase()
+    await onPage((s) => typed(s, "{{ .outputs.cloud.account }}"), { database })
+    await onPage(
+      (s) =>
+        Effect.gen(function* () {
+          expect(yield* statusAt(s)).toEqual(waitingFor("cloud"))
+          expect(yield* s.person.RunBlock(s.target("read"))).toMatchObject(refusedFor("cloud"))
+        }),
+      { database, held: Latch.makeUnsafe() },
+    )
   })
 })

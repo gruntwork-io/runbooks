@@ -1,7 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { Arbitrary } from "effect"
 import { between, holds, oneOf } from "../../test-utils/holds.ts"
-import { fitPlan, summarizePlanDir, type PlanSummary, type PlanUnit } from "./summary.ts"
+import {
+  fitPlan,
+  hasChanges,
+  summarizePlanDir,
+  type PlanSummary,
+  type PlanUnit,
+} from "./summary.ts"
 
 const sizeOf = (summary: PlanSummary): number => JSON.stringify(summary).length
 
@@ -114,6 +120,8 @@ describe("fitPlan", () => {
         }),
         ({ resources, attributes, value, outputs }): Omit<PlanUnit, "name"> => ({
           planned: true,
+          outcome:
+            hasChanges({ ...full.totals, add: resources }) || outputs > 0 ? "planned" : "noChanges",
           counts: { ...full.totals, add: resources },
           resources: Array.from({ length: resources }, (_, i) => ({
             address: `r${i}`,
@@ -192,6 +200,7 @@ describe("fitPlan", () => {
       {
         name: "(all units)",
         planned: false,
+        outcome: "unreadable",
         error: "The plans are too large for Runbooks to summarize.",
         counts: { add: 0, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
         resources: [],

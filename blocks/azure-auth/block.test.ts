@@ -61,6 +61,18 @@ const props = (p: object) => Schema.decodeUnknownSync(azureAuth.props)({ ...TITL
 
 const TENANT = "00000000-0000-0000-0000-00000000000a"
 
+const signInNeeded = (block: string, role: string) => ({
+  _tag: "TargetUnreachable" as const,
+  block: blockId(block),
+  role,
+  noun: "tenant",
+  why: "which needs a sign-in",
+})
+const signInRefused = (block: string, role: string) => ({
+  ...signInNeeded(block, role),
+  message: "The sign-in has no token for the tenant: sign in to it.",
+})
+
 describe("AzureAuth's request", () => {
   it("looks in the environment, then the az login, and opens Azure CLI, with no props but its title", () => {
     expect(request(props({}))).toEqual({
@@ -1520,7 +1532,16 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.own).toEqual({ _tag: "Idle" })
     expect(seen.refused).toEqual({
       _tag: "Blocked",
-      by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "billing" }],
+      by: [
+        {
+          _tag: "TargetUnreachable",
+          block: blockId("azure"),
+          role: "billing",
+          label: "Billing",
+          noun: "tenant",
+          why: "which needs MFA",
+        },
+      ],
     })
     expect(seen.ready).toEqual({ _tag: "Idle" })
   })
@@ -1551,12 +1572,12 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       _tag: "Refused",
       reason: {
         _tag: "Blocked",
-        by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "landing zone" }],
+        by: [signInRefused("azure", "landing zone")],
       },
     })
     expect(seen.view.status).toEqual({
       _tag: "Blocked",
-      by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "landing zone" }],
+      by: [signInNeeded("azure", "landing zone")],
     })
     expect(seen.view.outputs).toEqual({})
     expect(seen.after.slice(seen.before)).toEqual([{ level: "tenant", ids: [CONTOSO] }])
@@ -1594,10 +1615,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       _tag: "Refused",
       reason: {
         _tag: "Blocked",
-        by: [
-          { _tag: "TargetUnreachable", block: blockId("azure"), role: "billing" },
-          { _tag: "TargetUnreachable", block: blockId("second"), role: "landing zone" },
-        ],
+        by: [signInRefused("azure", "billing"), signInRefused("second", "landing zone")],
       },
     })
   })
@@ -1637,7 +1655,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     )
     expect(seen.view.status).toEqual({
       _tag: "Blocked",
-      by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "landing zone" }],
+      by: [signInNeeded("azure", "landing zone")],
     })
     expect(seen.view.outputs).toEqual({})
     expect(seen.view.approval).toBeUndefined()
@@ -1782,7 +1800,16 @@ describe("AzureAuth's tenant rows, against the fake", () => {
           _tag: "Refused",
           reason: {
             _tag: "Blocked",
-            by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "billing" }],
+            by: [
+              {
+                _tag: "TargetUnreachable",
+                block: blockId("azure"),
+                role: "billing",
+                noun: "tenant",
+                why: "whose ID can't be used",
+                message: seen.row?.message ?? "",
+              },
+            ],
           },
         })
         expect(seen.asked.every((id) => id === CONTOSO)).toBe(true)
@@ -1868,7 +1895,16 @@ describe("AzureAuth's tenant rows, against the fake", () => {
         _tag: "Refused",
         reason: {
           _tag: "Blocked",
-          by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "landing zone" }],
+          by: [
+            {
+              _tag: "TargetUnreachable",
+              block: blockId("azure"),
+              role: "landing zone",
+              noun: "tenant",
+              why: "whose ID can't be used",
+              message: seen.row?.message ?? "",
+            },
+          ],
         },
       })
       expect(seen.asked).toEqual([])
@@ -2340,7 +2376,15 @@ describe("a role that is not optional, whose id comes to nothing", () => {
     expect(seen.row?.message).toContain("optional")
     expect(seen.status).toEqual({
       _tag: "Blocked",
-      by: [{ _tag: "TargetUnreachable", block: blockId("azure"), role: "billing" }],
+      by: [
+        {
+          _tag: "TargetUnreachable",
+          block: blockId("azure"),
+          role: "billing",
+          noun: "tenant",
+          why: "whose ID can't be used",
+        },
+      ],
     })
   })
 })

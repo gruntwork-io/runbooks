@@ -334,6 +334,28 @@ describe("a block's view data", () => {
     )
   })
 
+  it("says it waits for the block that gives the output, when a form's field it reads through waits for one", async () => {
+    await withViewData(
+      [
+        '<Run id="make" command="go" outputs={["dir"]} />',
+        form("src", ["- name: path", "  type: string", '  default: "{{ .outputs.make.dir }}"']),
+        snippet("", "{{ .outputs.src.path }}"),
+      ].join("\n\n"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.submit("src")
+          yield* settle
+          expect(yield* rb.viewData(2)).toEqual({
+            _tag: "Waiting",
+            by: [{ _tag: "WaitingFor", block: blockId("make"), capability: "run" }],
+          })
+          expect(calls).toEqual([])
+        }),
+    )
+  })
+
   it("gives an output it reads as data, a sensitive one `<redacted>`, and only the outputs it reads", async () => {
     await withViewData(
       [

@@ -12,6 +12,7 @@ import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 import { secondClickArrives } from "../test-utils/secondClick.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -83,14 +84,14 @@ const viewWith = (running: boolean) => ({
   path: DEPLOY,
   trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
   blocks: [
-    {
+    withCanRun({
       block: "deploy",
       tag: "Example",
       class: "task",
       status: { _tag: running ? "Running" : "Idle" },
       actions: [],
       outputs: {},
-    },
+    }),
   ],
   shown: [],
   warnings: [],

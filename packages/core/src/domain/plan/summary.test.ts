@@ -1113,6 +1113,7 @@ describe("a plan nested too deeply for Runbooks to read", () => {
     expect(summarizePlan("deep", nestedTo(101))).toEqual({
       name: "deep",
       planned: false,
+      outcome: "unreadable",
       error: "The plan file nests deeper than 100 levels, more than Runbooks reads.",
       counts: { add: 0, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
       resources: [],

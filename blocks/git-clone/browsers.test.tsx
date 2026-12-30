@@ -453,17 +453,33 @@ describe("the GitHub browser", () => {
     await user.click(await browserButton("Browse GitHub repositories"))
     await pickIn(user, /Select organization/, /^acme$/)
     await pickIn(user, /Select repository/, /infra/)
-    redraw({ locked: true })
+    const taken = { urlValue: "https://github.com/acme/infra" }
+    redraw({ ...taken, locked: true })
     await reply(ofRefs("acme/infra"), fromAccount(GITHUB))
     expect(sentValues(sent)).not.toContainEqual({ ref: "main" })
     const count = sent.length
-    redraw({})
+    redraw(taken)
     expect(sentValues(sent).slice(count)).toEqual([{ ref: "main" }])
     await pickIn(user, /^Ref/, /^release$/)
     const picked = sent.length
-    redraw({ locked: true })
-    redraw({})
+    redraw({ ...taken, locked: true })
+    redraw(taken)
     expect(sent).toHaveLength(picked)
+  })
+
+  it("drops an owed default branch when the form's Git URL isn't the picked repository", async () => {
+    const user = userEvent.setup()
+    const { redraw, reply, sent } = draw(GITHUB, { holds: (request) => request._tag === "Refs" })
+    const refused = { urlValue: "https://github.com/acme/app" }
+    redraw(refused)
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /Select repository/, /infra/)
+    redraw({ ...refused, locked: true })
+    await reply(ofRefs("acme/infra"), fromAccount(GITHUB))
+    const count = sent.length
+    redraw(refused)
+    expect(sent.slice(count)).toEqual([])
   })
 
   it("draws no browser in instruction mode, which asks for no trust and so lists nothing", () => {

@@ -7,6 +7,7 @@ import { makeSettingsStore } from "./settings.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -61,18 +62,25 @@ const viewOf = (
   actions: ReadonlyArray<string>,
   rest: Record<string, unknown> = {},
 ) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block: "config",
-    tag: "Example",
-    class: "form",
-    status,
-    actions,
-    outputs: {},
-    fields: [regionField()],
-    ...rest,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block: "config",
+      tag: "Example",
+      class: "form",
+      status,
+      actions,
+      outputs: {},
+      fields: [regionField()],
+      ...rest,
+    }),
+  )
 
-function page(view: BlockView, instructionMode = false, said?: string, more: Partial<Live> = {}) {
+function page(
+  view: BlockView,
+  instructionMode = false,
+  refused: Record<string, string> = {},
+  more: Partial<Live> = {},
+) {
   const asked: ViewRequest[] = []
   const suggested: Array<unknown> = []
   let logged = view.sequence ?? -1
@@ -86,7 +94,7 @@ function page(view: BlockView, instructionMode = false, said?: string, more: Par
       Effect.sync(() => {
         asked.push({ _tag: "SetValues", values })
         logged += 1
-        return { said, sequence: logged }
+        return { said: undefined, refused, sequence: logged }
       }),
     suggest: (block, ask) =>
       Effect.sync(() => {
@@ -145,9 +153,11 @@ describe("a form block's frame", () => {
 
   it("says what the engine answered the values typed with", async () => {
     const user = userEvent.setup()
-    page(viewOf({ _tag: "Idle" }, ["run", "setValues"]), false, "region: It is read-only.")
+    page(viewOf({ _tag: "Idle" }, ["run", "setValues"]), false, {
+      region: "region: It is read-only.",
+    })
     await user.type(screen.getByRole("textbox", { name: "Region*" }), "e")
-    expect(screen.getByTestId("block-said").textContent).toBe("region: It is read-only.")
+    expect(screen.getByTestId("block-refused").textContent).toBe("region: It is read-only.")
   })
 
   it.each(["form", "task"])(

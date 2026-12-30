@@ -1,5 +1,4 @@
 import type { BlockId, Roots } from "@runbooks/blocks-core/contract"
-import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { DateTime, Effect, Scope, Semaphore } from "effect"
 import type { ConfiguredNode } from "../document/document.ts"
 import type { Credentials } from "./credentials.ts"
@@ -52,9 +51,11 @@ export interface RequestsHost
       | "reviewFor"
       | "blockersOf"
       | "usersRunning"
+      | "asRefused"
       | "waitsOf"
       | "notReady"
       | "statusOf"
+      | "canRunAs"
       | "repositoryFor"
       | "readsFor"
       | "readsOf"
@@ -108,7 +109,6 @@ export interface RequestsHost
     read: (missing: ReadonlySet<string>) => A,
   ) => A
   readonly propsKeyOf: (node: ConfiguredNode) => string
-  readonly keptDone: (slot: Slot, status: BlockStatus | undefined) => boolean
   readonly submitForm: (index: number, last: Form, by: Origin | undefined) => void
   readonly reset: (slot: Slot) => Effect.Effect<void>
 }
@@ -116,7 +116,7 @@ export interface RequestsHost
 export interface SessionRequests
   extends
     Pick<OpenRequests, "requestOf" | "approvalOf" | "askingOf">,
-    Pick<Waits, "liveWaits" | "letThroughWaits" | "checkingSignIns">,
+    Pick<Waits, "liveWaits" | "letThroughWaits" | "checkingSignIns" | "pendingRunOf">,
     Pick<Asked, "overtakeWaits">,
     Pick<
       RequestChanges,

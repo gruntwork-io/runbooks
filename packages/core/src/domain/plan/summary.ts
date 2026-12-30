@@ -1,4 +1,4 @@
-import { Predicate, Schema } from "effect"
+import { Predicate, Schema, Struct } from "effect"
 import { cutText } from "../../cut-text.ts"
 import { nestsTooDeeply, TOO_DEEP } from "./jsonLimits.ts"
 
@@ -61,9 +61,24 @@ export type UnitResult = typeof UnitResult.Type
 
 export const PlanOutputChange = Schema.Struct({ name: Schema.String, action: PlanAction })
 
+export const UnitOutcome = Schema.Literals([
+  "planned",
+  "plannedOnRetry",
+  "noChanges",
+  "failed",
+  "errorIgnored",
+  "erroredPartway",
+  "stoppedEarly",
+  "excluded",
+  "unreadable",
+  "noPlan",
+])
+export type UnitOutcome = typeof UnitOutcome.Type
+
 export const PlanUnit = Schema.Struct({
   name: Schema.String,
   planned: Schema.Boolean,
+  outcome: UnitOutcome,
   errored: Schema.optionalKey(Schema.Literal(true)),
   error: Schema.optionalKey(Schema.String),
   counts: PlanCounts,
@@ -84,6 +99,12 @@ export const PlanSummary = Schema.Struct({
   unread: Schema.optionalKey(Schema.Literal(true)),
 })
 export type PlanSummary = typeof PlanSummary.Type
+
+const SavedUnit = PlanUnit.mapFields(Struct.omit(["outcome"]))
+type SavedUnit = typeof SavedUnit.Type
+
+export const SavedPlan = Schema.Struct({ ...PlanSummary.fields, units: Schema.Array(SavedUnit) })
+export type SavedPlan = typeof SavedPlan.Type
 
 const MAX_RESOURCES = 500
 const MAX_ATTRIBUTES = 100
@@ -120,7 +141,28 @@ const addCounts = (a: PlanCounts, b: PlanCounts): Counting => ({
   move: a.move + b.move,
 })
 
-const unplannedUnit = (name: string): PlanUnit => ({
+function outcomeOf(unit: SavedUnit): UnitOutcome {
+  if (unit.reason === "error ignored") return "errorIgnored"
+  if (unit.result === "failed") return "failed"
+  if (unit.errored) return "erroredPartway"
+  if (unit.error) return "unreadable"
+  if (unit.result === "early exit") return "stoppedEarly"
+  if (unit.result === "excluded") return "excluded"
+  if (!unit.planned) return "noPlan"
+  if (!hasChanges(unit.counts) && unit.outputs.length + (unit.omittedOutputs ?? 0) === 0) {
+    return "noChanges"
+  }
+  return unit.reason === "retry succeeded" ? "plannedOnRetry" : "planned"
+}
+
+const decided = (unit: SavedUnit): PlanUnit => ({ ...unit, outcome: outcomeOf(unit) })
+
+export const decidedPlan = (saved: SavedPlan): PlanSummary => ({
+  ...saved,
+  units: saved.units.map(decided),
+})
+
+const unplannedUnit = (name: string): SavedUnit => ({
   name,
   planned: false,
   counts: emptyCounts(),
@@ -128,7 +170,8 @@ const unplannedUnit = (name: string): PlanUnit => ({
   outputs: [],
 })
 
-const unreadUnit = (name: string, error: string): PlanUnit => ({ ...unplannedUnit(name), error })
+const unreadUnit = (name: string, error: string): PlanUnit =>
+  decided({ ...unplannedUnit(name), error })
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
@@ -560,7 +603,7 @@ export function summarizePlan(name: string, plan: { readonly [key: string]: unkn
     .filter((o): o is { name: string; action: PlanAction } => o.action !== null)
     .sort((a, b) => a.name.localeCompare(b.name))
 
-  return {
+  return decided({
     name,
     planned: true,
     ...(plan["errored"] === true ? { errored: true } : {}),
@@ -569,7 +612,7 @@ export function summarizePlan(name: string, plan: { readonly [key: string]: unkn
     ...(all.length > MAX_RESOURCES ? { omittedResources: all.length - MAX_RESOURCES } : {}),
     outputs: outputs.slice(0, MAX_OUTPUTS),
     ...(outputs.length > MAX_OUTPUTS ? { omittedOutputs: outputs.length - MAX_OUTPUTS } : {}),
-  }
+  })
 }
 
 export interface ReportEntry {
@@ -651,12 +694,15 @@ export function summarizeFile(file: PlanDirFile): FileSummary {
   return entries === null ? { _tag: "Neither" } : { _tag: "Report", entries }
 }
 
-interface Sized {
-  readonly unit: PlanUnit
+interface Sized<U extends SavedUnit> {
+  readonly unit: U
   readonly size: number
 }
 
-const sized = (unit: PlanUnit): Sized => ({ unit, size: JSON.stringify(unit).length })
+const sized = <U extends SavedUnit>(unit: U): Sized<U> => ({
+  unit,
+  size: JSON.stringify(unit).length,
+})
 
 export interface FileMerge {
   readonly add: (part: FileSummary) => void
@@ -675,10 +721,10 @@ const fromReport = (entry: ReportEntry): FromReport => ({
   ...(entry.cause ? { cause: entry.cause } : {}),
 })
 
-const REPORT_UNIT_CHARS = JSON.stringify({ ...unplannedUnit(""), result: "failed" }).length
+const REPORT_UNIT_CHARS = JSON.stringify(decided({ ...unplannedUnit(""), result: "failed" })).length
 
 export function mergingFileSummaries(heldChars: number): FileMerge {
-  const held: Sized[] = []
+  const held: Sized<PlanUnit>[] = []
   const heldNames = new Set<string>()
   let size = 0
   let hasDetail = false
@@ -706,7 +752,7 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
     return -1
   }
 
-  const remove = (index: number): Sized | undefined => {
+  const remove = (index: number): Sized<PlanUnit> | undefined => {
     const [entry] = held.splice(index, 1)
     if (entry !== undefined) {
       size -= entry.size
@@ -749,7 +795,7 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
     if (earlier >= 0) remove(earlier)
     omittedPlans.delete(unit.name)
     counts.set(unit.name, unit.counts)
-    hold({ ...unit, ...given })
+    hold(decided({ ...unit, ...given }))
   }
 
   const addEntry = (entry: ReportEntry): void => {
@@ -758,8 +804,7 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
       const at = indexOf(name)
       const earlier = held[at]
       if (earlier === undefined) return
-      const given = { ...earlier.unit, ...fromReport(entry) }
-      const next = sized(given)
+      const next = sized(decided({ ...earlier.unit, ...fromReport(entry) }))
       size += next.size - earlier.size
       held[at] = next
       if (size > heldChars) shrink()
@@ -776,7 +821,7 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
       omittedReports++
       return
     }
-    hold({ ...unplannedUnit(name), ...fromReport(entry) })
+    hold(decided({ ...unplannedUnit(name), ...fromReport(entry) }))
   }
 
   return {
@@ -805,7 +850,7 @@ export function mergeFileSummaries(parts: Iterable<FileSummary>): PlanSummary | 
 export const summarizePlanDir = (files: readonly PlanDirFile[]): PlanSummary | null =>
   mergeFileSummaries(files.map(summarizeFile))
 
-function withoutAttributes(unit: PlanUnit): PlanUnit {
+function withoutAttributes<U extends SavedUnit>(unit: U): U {
   if (!unit.resources.some((r) => r.attributes.length > 0)) return unit
   return {
     ...unit,
@@ -821,7 +866,7 @@ function withoutAttributes(unit: PlanUnit): PlanUnit {
   }
 }
 
-function withoutResources(unit: PlanUnit): PlanUnit {
+function withoutResources<U extends SavedUnit>(unit: U): U {
   if (unit.resources.length === 0 && unit.outputs.length === 0) return unit
   const resources = (unit.omittedResources ?? 0) + unit.resources.length
   const outputs = (unit.omittedOutputs ?? 0) + unit.outputs.length
@@ -834,8 +879,8 @@ function withoutResources(unit: PlanUnit): PlanUnit {
   }
 }
 
-function cutDetail(units: Sized[], size: number, maxChars: number): number {
-  for (const cut of [withoutAttributes, withoutResources]) {
+function cutDetail<U extends SavedUnit>(units: Sized<U>[], size: number, maxChars: number): number {
+  for (const cut of [withoutAttributes<U>, withoutResources<U>]) {
     for (let i = units.length - 1; i >= 0 && size > maxChars; i--) {
       const entry = units[i]
       if (entry === undefined) continue
@@ -849,14 +894,28 @@ function cutDetail(units: Sized[], size: number, maxChars: number): number {
   return size
 }
 
-const unfitted = (summary: PlanSummary): PlanSummary => ({
+const unfitted = (summary: SavedPlan): PlanSummary => ({
   units: [unreadUnit("(all units)", "The plans are too large for Runbooks to summarize.")],
   totals: summary.totals,
   omittedUnits: summary.units.length + (summary.omittedUnits ?? 0),
   ...(summary.unread === true ? { unread: true as const } : {}),
 })
 
-export function fitPlan(summary: PlanSummary, maxChars: number): PlanSummary {
+export const fitPlan = (summary: PlanSummary, maxChars: number): PlanSummary =>
+  fittedOrUnfitted(summary, maxChars)
+
+export const fitSavedPlan = (summary: PlanSummary, maxChars: number): SavedPlan =>
+  fittedOrUnfitted<SavedUnit>(
+    { ...summary, units: summary.units.map(Struct.omit(["outcome"])) },
+    maxChars,
+  )
+
+type PlanOf<U extends SavedUnit> = Omit<PlanSummary, "units"> & { readonly units: readonly U[] }
+
+function fittedOrUnfitted<U extends SavedUnit>(
+  summary: PlanOf<U>,
+  maxChars: number,
+): PlanOf<U> | PlanSummary {
   try {
     return fitted(summary, maxChars)
   } catch (error) {
@@ -866,8 +925,8 @@ export function fitPlan(summary: PlanSummary, maxChars: number): PlanSummary {
   }
 }
 
-function fitted(summary: PlanSummary, maxChars: number): PlanSummary {
-  const units = summary.units.map(sized)
+function fitted<U extends SavedUnit>(summary: PlanOf<U>, maxChars: number): PlanOf<U> {
+  const units = summary.units.map((unit) => sized(unit))
   const rest = JSON.stringify({ ...summary, units: [] }).length
   let size = units.reduce((sum, entry) => sum + entry.size, rest) + Math.max(units.length - 1, 0)
   if (size <= maxChars) return summary

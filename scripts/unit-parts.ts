@@ -21,7 +21,7 @@ export const fileTimes = (report: string): ReadonlyMap<string, number> =>
 
 const partList = (parts: ReadonlyMap<string, unknown>) => [...parts.keys()].sort().join(", ")
 
-export const partProblems = (
+const partProblems = (
   parts: ReadonlyMap<string, ReadonlyArray<string>>,
   listed: ReadonlySet<string>,
 ): ReadonlyArray<string> => {

@@ -39,6 +39,7 @@ const resource = (action: PlanResourceChange["action"], n: number): PlanResource
 const unit = (name: string): PlanUnit => ({
   name,
   planned: true,
+  outcome: "planned",
   counts: { ...ZERO, add: 2, change: 1, replace: 1, destroy: 1 },
   resources: [
     resource("create", 0),

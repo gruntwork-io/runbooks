@@ -18,9 +18,15 @@ interface ReadSoFar {
 
 interface Pass {
   readonly statuses: Map<number, BlockStatus>
+  readonly unmet: Map<
+    number,
+    Extract<BlockStatus, { readonly _tag: "Blocked" | "NeedsInput" }> | undefined
+  >
   readonly holds: Map<number, ReadonlyArray<Hold>>
   readonly outputs: Map<number, FormOutputs | undefined>
   readonly published: Map<number, ReadonlyMap<string, Held<string>> | undefined>
+  readonly askedOf: Set<number>
+  readsMoved: boolean
   running: ReadonlyArray<Run> | undefined
 }
 
@@ -33,7 +39,7 @@ export interface ReadPass {
   readonly inOnePass: <A>(work: (pass: Pass) => A) => A
   readonly readingAs: <A>(as: World, work: () => A, forms?: ReadonlyMap<number, BlockForm>) => A
   readonly inOneRead: <A>(index: number, work: (soFar: ReadSoFar) => A) => A
-  readonly outputsMoved: () => void
+  readonly outputsMoved: (at: number) => void
 }
 
 export const makePass = ({ records }: Pick<ReadsHost, "records">): ReadPass => {
@@ -55,9 +61,12 @@ export const makePass = ({ records }: Pick<ReadsHost, "records">): ReadPass => {
     if (currentPass !== undefined) return work(currentPass)
     const pass: Pass = {
       statuses: new Map(),
+      unmet: new Map(),
       holds: new Map(),
       outputs: new Map(),
       published: new Map(),
+      askedOf: new Set(),
+      readsMoved: false,
       running: undefined,
     }
     currentPass = pass
@@ -100,8 +109,8 @@ export const makePass = ({ records }: Pick<ReadsHost, "records">): ReadPass => {
     }
   }
 
-  const outputsMoved = () => {
-    currentPass?.outputs.clear()
+  const outputsMoved = (at: number) => {
+    if (currentPass?.askedOf.has(at)) currentPass.readsMoved = true
   }
 
   return {

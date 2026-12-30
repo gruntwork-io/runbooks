@@ -5,6 +5,7 @@ import { makeLiveStore } from "./live.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -41,16 +42,18 @@ const viewOf = (
     | undefined,
   rest: Record<string, unknown> = {},
 ) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block: "deploy",
-    tag: "Example",
-    class: "task",
-    status: { _tag: "Idle" },
-    actions: asked === undefined ? ["run"] : ["run", "cancel"],
-    outputs: {},
-    ...(asked === undefined ? {} : { approval: { block: "deploy", ...asked } }),
-    ...rest,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block: "deploy",
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: asked === undefined ? ["run"] : ["run", "cancel"],
+      outputs: {},
+      ...(asked === undefined ? {} : { approval: { block: "deploy", ...asked } }),
+      ...rest,
+    }),
+  )
 
 const RUN = { approval: "a-1", action: "run" }
 

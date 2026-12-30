@@ -15,6 +15,7 @@ import { EVENTS_AHEAD, follow, type Live } from "./live.ts"
 import { makeSettingsStore, type SettingsStore } from "./settings.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
 quickTimers()
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
@@ -49,15 +50,16 @@ const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
 
 type Engine = Record<string, Record<string, unknown>>
 
-const task = (block: string, fields: Record<string, unknown> = {}) => ({
-  block,
-  tag: "Example",
-  class: "task",
-  status: { _tag: "Idle" },
-  actions: ["run"],
-  outputs: {},
-  ...fields,
-})
+const task = (block: string, fields: Record<string, unknown> = {}) =>
+  withCanRun({
+    block,
+    tag: "Example",
+    class: "task",
+    status: { _tag: "Idle" },
+    actions: ["run"],
+    outputs: {},
+    ...fields,
+  })
 
 const VIEW_SEQUENCE = 4
 
@@ -68,12 +70,13 @@ const sessionView = (engine: Engine, fields: Record<string, unknown> = {}) => ({
   sequence: VIEW_SEQUENCE,
   trust: { trusted: true, hash: HASH },
   blocks: [
-    ...Object.values(engine).map(({ block, tag, class: kind, status, actions }) => ({
+    ...Object.values(engine).map(({ block, tag, class: kind, status, actions, canRun }) => ({
       block,
       tag,
       class: kind,
       status,
       actions,
+      ...(canRun === undefined ? {} : { canRun }),
     })),
     { block: "note", tag: "Note", class: "display", actions: [] },
   ],
@@ -646,44 +649,6 @@ describe("the window following a session", () => {
         ])
         expect<unknown>(shownIn(yield* next)).toEqual([{ index: 1, title: "Hi Lin" }])
       }),
-    )
-  })
-
-  it("remembers by its id each block that has shown its next files, through its runs and when a runbook's edit moves it", async () => {
-    const rendered = { nextFiles: { _tag: "Rendered", version: "0".repeat(32) } }
-    let document = documentOf(HASH, "Deploy", ["old", "vpc", "plain"])
-    let session: Record<string, unknown> = { shown: [{ index: 0, ...rendered }, { index: 2 }] }
-    const main = fakeMain((tag, payload) =>
-      tag === "GetDocument" ? document : answering({}, session)(tag, payload),
-    )
-    const shows = (shown: Record<string, unknown>) => event({ _tag: "ShownChanged", shown })
-    const generated = ({ generated: ids }: Live) => (ids === undefined ? undefined : [...ids])
-    await following(main, (next) =>
-      Effect.gen(function* () {
-        expect(generated(yield* next)).toEqual(["old"])
-        main.stream("Events", [
-          shows({ index: 1, nextFiles: { _tag: "Rendering" } }),
-          shows({ index: 1 }),
-          shows({ index: 2, title: "Plain" }),
-        ])
-        expect(generated(yield* next)).toEqual(["old", "vpc"])
-        document = documentOf(RELOADED, "Deploy", ["plain", "late", "vpc"])
-        session = { sequence: 20, shown: [{ index: 1, ...rendered }] }
-        nextEventIs(20)
-        main.stream("Events", [shows({ index: 0 })])
-        expect(generated(yield* next)).toEqual(["old", "vpc", "late"])
-      }),
-    )
-  })
-
-  it("says of no block that it has generated while none has shown its next files", async () => {
-    const main = fakeMain((tag, payload) =>
-      tag === "GetDocument"
-        ? documentOf(HASH, "Deploy", ["greet"])
-        : answering({ greet: task("greet") }, { shown: [{ index: 0, title: "Hi" }] })(tag, payload),
-    )
-    await following(main, (next) =>
-      Effect.map(next, (live) => expect(live.generated).toBeUndefined()),
     )
   })
 

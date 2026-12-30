@@ -15,6 +15,7 @@ import { ScriptFacts } from "./sourceView.tsx"
 import { tooLongToEnter } from "./following.ts"
 import { type Chip, ValueChip } from "./templateValue.tsx"
 
+type Blocker = Extract<BlockStatus, { readonly _tag: "Blocked" }>["by"][number]
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type Script = NextRun["scripts"][number]
 type Variable = NextRun["env"][number]
@@ -27,20 +28,20 @@ type OnOutput = (output: Pick<Output, "block" | "key">, value: string | null) =>
 export function NextRunView({
   block,
   nextRun,
-  status,
+  blockers,
   onPage,
   onOutput,
 }: {
   readonly block: Configured
   readonly nextRun: NextRun
-  readonly status: BlockStatus | undefined
+  readonly blockers: ReadonlyArray<Blocker>
   readonly onPage: ReadonlySet<string>
   readonly onOutput: OnOutput | undefined
 }) {
   return (
     <div className="next-run" data-next-run={nextRun.version}>
       {nextRun.env.length === 0 ? null : (
-        <Environment env={nextRun.env} status={status} onPage={onPage} onOutput={onOutput} />
+        <Environment env={nextRun.env} blockers={blockers} onPage={onPage} onOutput={onOutput} />
       )}
       {nextRun.scripts.map((script) => (
         <ScriptView
@@ -62,12 +63,12 @@ export const filesOf = (nextRun: NextRun | undefined): ReadonlySet<string> =>
 
 function Environment({
   env,
-  status,
+  blockers,
   onPage,
   onOutput,
 }: {
   readonly env: NextRun["env"]
-  readonly status: BlockStatus | undefined
+  readonly blockers: ReadonlyArray<Blocker>
   readonly onPage: ReadonlySet<string>
   readonly onOutput: OnOutput | undefined
 }) {
@@ -90,7 +91,7 @@ function Environment({
                   <ReferenceView
                     key={index}
                     reference={part}
-                    status={status}
+                    blockers={blockers}
                     onPage={onPage}
                     onOutput={onOutput}
                     runGetsIt={variable.tooLarge === undefined}
@@ -161,13 +162,13 @@ function outputChip(source: Output, state: Reference["state"]): Chip {
 
 function ReferenceView({
   reference: { source, state },
-  status,
+  blockers,
   onPage,
   onOutput,
   runGetsIt,
 }: {
   readonly reference: Reference
-  readonly status: BlockStatus | undefined
+  readonly blockers: ReadonlyArray<Blocker>
   readonly onPage: ReadonlySet<string>
   readonly onOutput: OnOutput | undefined
   readonly runGetsIt: boolean
@@ -190,7 +191,7 @@ function ReferenceView({
           onEnter={(value) => onOutput?.(source, value)}
           onReset={() => onOutput?.(source, null)}
         />
-        {words(outputSays(source, state, status, onPage, runGetsIt))}
+        {words(outputSays(source, state, blockers, onPage, runGetsIt))}
       </>
     )
   const label = labelOf(source)
@@ -208,7 +209,9 @@ function ReferenceView({
           )}
         </span>
       </span>
-      {words(state._tag === "Entered" ? undefined : says(source, state, status, onPage, runGetsIt))}
+      {words(
+        state._tag === "Entered" ? undefined : says(source, state, blockers, onPage, runGetsIt),
+      )}
     </>
   )
 }
@@ -216,11 +219,11 @@ function ReferenceView({
 function outputSays(
   source: Output,
   state: Reference["state"],
-  status: BlockStatus | undefined,
+  blockers: ReadonlyArray<Blocker>,
   onPage: ReadonlySet<string>,
   runGetsIt: boolean,
 ): ReactNode {
-  if (state._tag !== "Entered") return says(source, state, status, onPage, runGetsIt)
+  if (state._tag !== "Entered") return says(source, state, blockers, onPage, runGetsIt)
   const { value } = state
   return (
     <>
@@ -237,7 +240,7 @@ function outputSays(
 function says(
   source: Reference["source"],
   state: Exclude<Reference["state"], { readonly _tag: "Entered" }>,
-  status: BlockStatus | undefined,
+  blockers: ReadonlyArray<Blocker>,
   onPage: ReadonlySet<string>,
   runGetsIt: boolean,
 ): ReactNode {
@@ -247,7 +250,7 @@ function says(
     case "Hidden":
       return "hidden: it is sensitive"
     case "Waiting":
-      return <WaitsFor source={source} status={status} onPage={onPage} />
+      return <WaitsFor source={source} blockers={blockers} onPage={onPage} />
     case "Missing":
       return "missing: a run fails"
     case "Skipped":
@@ -266,11 +269,11 @@ const skipped = (runGetsIt: boolean): string =>
 
 function WaitsFor({
   source,
-  status,
+  blockers,
   onPage,
 }: {
   readonly source: Reference["source"]
-  readonly status: BlockStatus | undefined
+  readonly blockers: ReadonlyArray<Blocker>
   readonly onPage: ReadonlySet<string>
 }) {
   if (source._tag === "Output")
@@ -280,12 +283,9 @@ function WaitsFor({
       </>
     )
   const [field] = source.path
-  const [form] =
-    status?._tag === "Blocked"
-      ? status.by.flatMap((blocker) =>
-          blocker._tag === "EmptyInput" && blocker.input === field ? [blocker.block] : [],
-        )
-      : []
+  const [form] = blockers.flatMap((blocker) =>
+    blocker._tag === "EmptyInput" && blocker.input === field ? [blocker.block] : [],
+  )
   return form === undefined ? (
     "waits for a value"
   ) : (

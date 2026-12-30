@@ -18,6 +18,7 @@ import { partIn } from "../test-utils/parts.ts"
 import { secondClickArrives } from "../test-utils/secondClick.ts"
 import { installDom } from "../testDom.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -73,15 +74,17 @@ const STEPS: ReadonlyArray<Step> = [
 ]
 
 const viewOf = (block: string, more: Record<string, unknown> = {}) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block,
-    tag: "Example",
-    class: "task",
-    status: { _tag: "Done", outcome: "success" },
-    actions: [],
-    outputs: {},
-    ...more,
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block,
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Done", outcome: "success" },
+      actions: [],
+      outputs: {},
+      ...more,
+    }),
+  )
 
 const viewsOf = (...views: ReadonlyArray<BlockView>) =>
   new Map(views.map((view) => [view.block as string, view]))

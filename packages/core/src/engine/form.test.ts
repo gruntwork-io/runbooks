@@ -26,7 +26,7 @@ import {
   unreviewedOf,
 } from "./form.ts"
 import { hold, reveal } from "./held.ts"
-import { linkedValue } from "./linked.ts"
+import { linkedValue, type OutputGiven } from "./linked.ts"
 import { FieldView, LIMITS } from "./protocol.ts"
 
 const toyRender: FormSources["render"] = (template, variables) => {
@@ -42,9 +42,14 @@ const toyRender: FormSources["render"] = (template, variables) => {
     : { _tag: "Failed", error: `template: value:1: can't render ${template.length} characters` }
 }
 
+const notRun = (block: string, output: string): OutputGiven => ({
+  _tag: "Waiting",
+  outputs: new Map([[Schema.decodeSync(BlockId)(block), output]]),
+})
+
 const NONE: FormSources = {
   field: () => undefined,
-  output: () => "notRun",
+  output: notRun,
   render: toyRender,
   inherits: false,
 }
@@ -861,7 +866,7 @@ const sourcesOf = (
       ? { _tag: "Ready", value: hold(secret.includes(name), fields[name]!) }
       : undefined,
   output: (block, key) => {
-    if (!Object.hasOwn(outputs, block)) return "notRun"
+    if (!Object.hasOwn(outputs, block)) return notRun(block, key)
     const given = outputs[block]!
     return Object.hasOwn(given, key)
       ? hold(secret.includes(`${block}.${key}`), given[key]!)
@@ -1135,7 +1140,7 @@ describe("a linked default", () => {
         reads++
         return { _tag: "Ready", value: big }
       },
-      output: () => "notRun",
+      output: notRun,
       render: toyRender,
     })
     const tooLong = `The default would come to more than ${LIMITS.maxValuesChars} characters, the most a form's values may hold.`
@@ -1821,7 +1826,7 @@ describe("a field's template in parts", () => {
       ...NONE,
       output: (block, key) => {
         const value = ran.get(`${block}.${key}`)
-        return value === undefined ? "notRun" : hold(false, value)
+        return value === undefined ? notRun(block, key) : hold(false, value)
       },
     }
     const state = (): unknown => {

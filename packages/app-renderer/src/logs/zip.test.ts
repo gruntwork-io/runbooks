@@ -8,6 +8,7 @@ import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
 import { makeRunLogStore } from "./runLog.ts"
 import { blocksWithLogs, downloadLogs, logsZip, logsZipName } from "./zip.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -20,22 +21,24 @@ type Runs = Record<string, ReadonlyArray<string> | { readonly failure: unknown }
 const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
 
 const viewOf = (id: string, texts: ReadonlyArray<string>, offset = 0, limit = texts.length) =>
-  Schema.decodeUnknownSync(BlockView)({
-    block: id,
-    tag: "Example",
-    class: "task",
-    status: { _tag: "Done", outcome: "success" },
-    actions: ["run"],
-    outputs: {},
-    log: {
-      run: `run-${id}`,
-      offset,
-      total: texts.length,
-      lines: texts
-        .slice(offset, offset + limit)
-        .map((text) => ({ stream: "stdout", text, at: LOGGED_AT })),
-    },
-  })
+  Schema.decodeUnknownSync(BlockView)(
+    withCanRun({
+      block: id,
+      tag: "Example",
+      class: "task",
+      status: { _tag: "Done", outcome: "success" },
+      actions: ["run"],
+      outputs: {},
+      log: {
+        run: `run-${id}`,
+        offset,
+        total: texts.length,
+        lines: texts
+          .slice(offset, offset + limit)
+          .map((text) => ({ stream: "stdout", text, at: LOGGED_AT })),
+      },
+    }),
+  )
 
 const withRuns = <A>(
   runs: Runs,

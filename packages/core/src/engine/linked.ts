@@ -60,9 +60,11 @@ export type ValueRender =
   | { readonly _tag: "Failed"; readonly error: string }
   | { readonly _tag: "OutOfTime"; readonly error: string }
 
-export type OutputGiven = Held<string> | "notRun" | "rendering" | undefined
-
 export type Waiting = Extract<Linked<never>, { readonly _tag: "Waiting" }>
+
+export type OutputGiven = Held<string> | Waiting | "rendering" | undefined
+
+export const isWaiting = Predicate.isTagged("Waiting")
 
 export const comparableLinked = (linked: Linked<Held<FieldValue>> | undefined) => {
   switch (linked?._tag) {
@@ -424,7 +426,7 @@ function readsSecret(part: Extract<NumberedPiece, { _tag: "Part" }>, reads: Read
     outputs.some(({ block, key }) => {
       if (declared?.({ _tag: "Output", block, key }) === true) return true
       const given = reads.output(block, key)
-      return given === "notRun" || given === "rendering" || (given !== undefined && given.sensitive)
+      return isWaiting(given) || given === "rendering" || (given !== undefined && given.sensitive)
     })
   )
 }
@@ -534,8 +536,8 @@ function partComesTo(
       if (given.get(block)?.has(key)) continue
       const output = reads.output(block, key)
       if (output === "rendering") return { _tag: "Rendering" }
-      if (output === "notRun") {
-        waits.push({ _tag: "Waiting", outputs: new Map([[block, key]]) })
+      if (isWaiting(output)) {
+        waits.push(output)
         continue
       }
       if (output === undefined) {
@@ -554,7 +556,7 @@ function partComesTo(
         input: (path) => reads.field(path).value,
         output: (block, key) => {
           const output = reads.output(block, key)
-          return output === undefined || output === "notRun" || output === "rendering"
+          return output === undefined || output === "rendering" || isWaiting(output)
             ? undefined
             : reveal(output)
         },
@@ -600,8 +602,7 @@ function readReference(
   if (reference._tag === "Output") {
     const given = reads.output(reference.block, reference.key)
     if (given === "rendering") return { _tag: "Rendering" }
-    if (given === "notRun")
-      return { _tag: "Waiting", outputs: new Map([[reference.block, reference.key]]) }
+    if (isWaiting(given)) return given
     if (given === undefined) return notGiven(reference.block, reference.key)
     const text = reveal(given)
     return { _tag: "Read", sensitive: given.sensitive, root: text, text }
@@ -835,7 +836,7 @@ export function linkedOptions(
   const block = toBlockId(source.block)
   const given = output(block, source.output)
   if (given === "rendering") return { _tag: "Rendering" }
-  if (given === "notRun") return { _tag: "Waiting", outputs: new Map([[block, source.output]]) }
+  if (isWaiting(given)) return given
   if (given === undefined)
     return {
       _tag: "Failed",

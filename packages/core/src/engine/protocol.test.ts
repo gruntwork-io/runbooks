@@ -649,7 +649,15 @@ describe("engine protocol", () => {
       /at \["event"\]\["lines"\]\[0\]\["text"\]/,
     )
     const view = Schema.decodeUnknownSync(BlockView)
-    const base = { block: greet, tag: "Run", class: "task", status: idle, actions: [], outputs: {} }
+    const base = {
+      block: greet,
+      tag: "Run",
+      class: "task",
+      status: idle,
+      canRun: { _tag: "Ready" },
+      actions: [],
+      outputs: {},
+    }
     const page = (text: string) => ({
       run,
       offset: 0,
@@ -686,6 +694,7 @@ describe("engine protocol", () => {
       tag: "Run",
       class: "task",
       status: idle,
+      canRun: { _tag: "Ready" },
       actions: [],
       outputs: {},
       instruction: [
@@ -717,7 +726,15 @@ describe("engine protocol", () => {
 
   it("lists the files a block's run touched by absolute path, up to a limit it says it reached", () => {
     const view = Schema.decodeUnknownSync(BlockView)
-    const base = { block: greet, tag: "Run", class: "task", status: idle, actions: [], outputs: {} }
+    const base = {
+      block: greet,
+      tag: "Run",
+      class: "task",
+      status: idle,
+      canRun: { _tag: "Ready" },
+      actions: [],
+      outputs: {},
+    }
     const files: ReadonlyArray<FileChange> = [
       { path: "/work/generated/main.tf", change: "created" },
       { path: "C:\\work\\generated\\old.tf", change: "deleted" },
@@ -742,6 +759,7 @@ describe("engine protocol", () => {
       tag: "Run",
       class: "task",
       status: idle,
+      canRun: { _tag: "Ready" },
       actions: [],
       outputs: {},
     }
@@ -767,6 +785,7 @@ describe("engine protocol", () => {
       tag: "Run",
       class: "task",
       status: idle,
+      canRun: { _tag: "Ready" },
       actions: [],
       outputs: {},
     }
@@ -809,6 +828,7 @@ describe("engine protocol", () => {
       tag: "Run",
       class: "task",
       status: idle,
+      canRun: { _tag: "Ready" },
       actions: [],
       outputs: {},
     }
@@ -960,9 +980,12 @@ describe("engine protocol", () => {
     expect(() =>
       Schema.decodeUnknownSync(view)({ ...base, viewData: { _tag: "Waiting", by: [] } }),
     ).toThrow(/at \["viewData"\]/)
-    for (const kind of ["display", "task"])
+    for (const [kind, needed] of [
+      ["display", {}],
+      ["task", { canRun: { _tag: "Ready" } }],
+    ] as const)
       expect(
-        Schema.decodeUnknownSync(view)({ ...base, class: kind, viewData: read({}) }),
+        Schema.decodeUnknownSync(view)({ ...base, ...needed, class: kind, viewData: read({}) }),
       ).toMatchObject({ class: kind, viewData: read({}) })
     expect(() =>
       Schema.decodeUnknownSync(view, STRICT)({ ...base, class: "credential", viewData: read({}) }),
@@ -989,6 +1012,7 @@ describe("engine protocol", () => {
       tag: "Run",
       class: "task",
       status: idle,
+      canRun: { _tag: "Ready" },
       actions: [],
       outputs: {},
       filesOnDisk: { hash: `sha256:${"a".repeat(64)}`, files },
@@ -1600,10 +1624,10 @@ describe("engine protocol", () => {
     type Head = "block" | "tag" | "class" | "title" | "actions" | "hidden" | "markedDone"
     expectTypeOf<Keys<BlockSummary, "display">>().toEqualTypeOf<Head>()
     expectTypeOf<Keys<BlockSummary, "form">>().toEqualTypeOf<
-      Head | "status" | "approval" | "runNeedsInput"
+      Head | "status" | "approval" | "canRun" | "runNeedsInput"
     >()
     expectTypeOf<Keys<BlockSummary, "task">>().toEqualTypeOf<
-      Head | "status" | "approval" | "question" | "runNeedsInput"
+      Head | "status" | "approval" | "question" | "canRun" | "runNeedsInput"
     >()
     expectTypeOf<Keys<BlockSummary, "credential">>().toEqualTypeOf<Head | "status" | "approval">()
     type TaskSummary = Extract<BlockSummary, { readonly class: "task" }>
@@ -1618,13 +1642,14 @@ describe("engine protocol", () => {
     type Lifecycle = Read | "status" | "outputs"
     expectTypeOf<Keys<BlockView, "display">>().toEqualTypeOf<Read | "viewData">()
     expectTypeOf<Keys<BlockView, "form">>().toEqualTypeOf<
-      Lifecycle | "approval" | "fields" | "sections" | "viewData" | "runNeedsInput"
+      Lifecycle | "approval" | "fields" | "sections" | "viewData" | "canRun" | "runNeedsInput"
     >()
     expectTypeOf<Keys<BlockView, "task">>().toEqualTypeOf<
       | Lifecycle
       | "heldInView"
       | "approval"
       | "question"
+      | "canRun"
       | "runNeedsInput"
       | "instruction"
       | "labels"
@@ -1658,7 +1683,7 @@ describe("engine protocol", () => {
     const minimal = {
       display: { ...head, class: "display" },
       form: { ...head, class: "form", status: idle, outputs: {} },
-      task: { ...head, class: "task", status: idle, outputs: {} },
+      task: { ...head, class: "task", status: idle, canRun: { _tag: "Ready" }, outputs: {} },
       credential: { ...head, class: "credential", status: idle, outputs: {} },
     }
     for (const view of Object.values(minimal)) {
@@ -1788,6 +1813,7 @@ describe("engine protocol", () => {
       tag: "Probe",
       class: "task",
       status: idle,
+      canRun: { _tag: "Ready" },
       actions: [],
       outputs: {},
       labels: {
@@ -1806,8 +1832,9 @@ describe("engine protocol", () => {
     expect(taskView(Schema.decodeUnknownSync(json)({ ...probe, labels: twoWords })).labels).toEqual(
       twoWords,
     )
+    const { canRun: _canRun, ...unrun } = probe
     for (const kind of ["form", "credential"])
-      expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...probe, class: kind })).toThrow(
+      expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...unrun, class: kind })).toThrow(
         /Expected no excess property\n  at \["labels"\]/,
       )
     expect(() =>

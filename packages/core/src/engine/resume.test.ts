@@ -65,7 +65,7 @@ import {
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
-import { planOf } from "../test-utils/envSessions.ts"
+import { outputsOnlyPlan, planOf } from "../test-utils/envSessions.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -350,7 +350,12 @@ const REGISTRY = {
           for (const unit of p.args ?? []) {
             const at = `${Redacted.value(dir)}/${unit}`
             yield* fs.mkdir(at, { recursive: true })
-            yield* fs.writeFile(`${at}/tfplan.json`, planOf(unit, p.command === "big" ? 500 : 1))
+            yield* fs.writeFile(
+              `${at}/tfplan.json`,
+              p.command === "outputs"
+                ? outputsOnlyPlan(500)
+                : planOf(unit, p.command === "big" ? 500 : 1),
+            )
           }
           if (p.command === "fails")
             return yield* new TaskFailed({ message: "The script exited 1." })
@@ -2163,6 +2168,59 @@ describe("a resumed run's plan", () => {
     expect(summary?.units[0]).toEqual(live?.units[0])
     expect(summary?.units[1]?.resources.flatMap((r) => r.attributes)).toEqual([])
     expect(summary?.units[1]?.resources[0]?.omittedAttributes).toBe(1)
+  })
+
+  it("keeps a unit planned whose outputs, its only changes, are too many to list", async () => {
+    const on = machine('<Plans id="p" command="outputs" args={["live/app"]} />')
+    const unit = { outcome: "planned", outputs: [], omittedOutputs: 500 } as const
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("p")
+        expect((yield* rb.task("p")).plan?.summary.units).toMatchObject([unit])
+      }),
+    )
+    const resumed = await start(on, Effect.flatten(Effect.map(open, (rb) => rb.task("p"))))
+    expect(resumed.plan?.summary.units).toMatchObject([unit])
+  })
+
+  it("gives each unit of a plan saved without outcomes its outcome", async () => {
+    const BETA_2_PLAN = `{"units":[{"name":"live/app","planned":true,"counts":{"add":0,"change":0,"destroy":1,"replace":0,"import":0,"forget":0,"move":0},"resources":[{"address":"terraform_data.old","action":"delete","attributes":[]}],"outputs":[],"result":"succeeded"},{"name":"live/broken","planned":false,"error":"The file isn't valid JSON.","counts":{"add":0,"change":0,"destroy":0,"replace":0,"import":0,"forget":0,"move":0},"resources":[],"outputs":[]},{"name":"live/db","planned":true,"counts":{"add":0,"change":0,"destroy":0,"replace":0,"import":0,"forget":0,"move":0},"resources":[],"outputs":[]},{"name":"live/failed","planned":false,"counts":{"add":0,"change":0,"destroy":0,"replace":0,"import":0,"forget":0,"move":0},"resources":[],"outputs":[],"result":"failed","reason":"run error"},{"name":"live/ignored","planned":true,"counts":{"add":0,"change":0,"destroy":1,"replace":0,"import":0,"forget":0,"move":0},"resources":[{"address":"terraform_data.old","action":"delete","attributes":[]}],"outputs":[],"result":"succeeded","reason":"error ignored","cause":"flaky"},{"name":"live/later","planned":false,"counts":{"add":0,"change":0,"destroy":0,"replace":0,"import":0,"forget":0,"move":0},"resources":[],"outputs":[],"result":"early exit","reason":"ancestor error","cause":"live/failed"},{"name":"live/off","planned":false,"counts":{"add":0,"change":0,"destroy":0,"replace":0,"import":0,"forget":0,"move":0},"resources":[],"outputs":[],"result":"excluded","reason":"exclude block"},{"name":"live/partway","planned":true,"errored":true,"counts":{"add":0,"change":0,"destroy":0,"replace":0,"import":0,"forget":0,"move":0},"resources":[],"outputs":[]},{"name":"live/quiet","planned":false,"counts":{"add":0,"change":0,"destroy":0,"replace":0,"import":0,"forget":0,"move":0},"resources":[],"outputs":[],"result":"succeeded"},{"name":"live/retried","planned":true,"counts":{"add":0,"change":0,"destroy":1,"replace":0,"import":0,"forget":0,"move":0},"resources":[{"address":"terraform_data.old","action":"delete","attributes":[]}],"outputs":[],"result":"succeeded","reason":"retry succeeded"},{"name":"live/zone","planned":true,"counts":{"add":0,"change":0,"destroy":0,"replace":0,"import":0,"forget":0,"move":0},"resources":[],"outputs":[],"omittedOutputs":40}],"totals":{"add":0,"change":0,"destroy":3,"replace":0,"import":0,"forget":0,"move":0}}`
+    const on = machine('<Plans id="p" command="small" args={["live/app"]} />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("p")
+      }),
+    )
+    const saved = on.database.events().find((row) => row.block === "p" && row.kind === "run")
+    if (saved === undefined) throw new Error("The run was not saved.")
+    const payload = JSON.parse(Option.getOrThrow(testPlaintext(saved.payload))) as object
+    expect(payload).toHaveProperty("plan.units")
+    expect(JSON.stringify(payload)).not.toContain('"outcome":"planned"')
+    on.database.put({
+      ...saved,
+      payload: testCiphertext(JSON.stringify({ ...payload, plan: JSON.parse(BETA_2_PLAN) })),
+    })
+    const task = await start(on, Effect.flatten(Effect.map(open, (rb) => rb.task("p"))))
+    expect(task.plan?.summary.units.map((u) => [u.name, u.outcome])).toEqual([
+      ["live/app", "planned"],
+      ["live/broken", "unreadable"],
+      ["live/db", "noChanges"],
+      ["live/failed", "failed"],
+      ["live/ignored", "errorIgnored"],
+      ["live/later", "stoppedEarly"],
+      ["live/off", "excluded"],
+      ["live/partway", "erroredPartway"],
+      ["live/quiet", "noPlan"],
+      ["live/retried", "plannedOnRetry"],
+      ["live/zone", "planned"],
+    ])
+    expect(task.plan?.summary.units.at(-1)).toMatchObject({ outputs: [], omittedOutputs: 40 })
   })
 
   it("is left out, and the run brought back, when this Runbooks can't read it", async () => {

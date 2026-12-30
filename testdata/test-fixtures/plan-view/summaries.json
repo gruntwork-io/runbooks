@@ -98,7 +98,8 @@
               "name": "identity_id",
               "action": "update"
             }
-          ]
+          ],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -161,7 +162,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -241,7 +243,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -308,7 +311,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -380,7 +384,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -462,7 +467,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -535,7 +541,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -1297,7 +1304,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -2058,7 +2066,8 @@
               "omittedAttributes": 4
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -2820,7 +2829,8 @@
               "omittedAttributes": 2
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -2889,7 +2899,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -2961,7 +2972,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -3723,7 +3735,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -3849,6 +3862,7 @@
           },
           "resources": [],
           "outputs": [],
+          "outcome": "noChanges",
           "result": "succeeded"
         },
         {
@@ -3888,6 +3902,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "planned",
           "result": "succeeded"
         },
         {
@@ -3906,7 +3921,8 @@
           "outputs": [],
           "result": "early exit",
           "reason": "ancestor error",
-          "cause": "subscriptions/qa"
+          "cause": "subscriptions/qa",
+          "outcome": "stoppedEarly"
         },
         {
           "name": "subscriptions/prod",
@@ -3922,6 +3938,7 @@
           },
           "resources": [],
           "outputs": [],
+          "outcome": "noChanges",
           "result": "succeeded"
         },
         {
@@ -3940,7 +3957,8 @@
           "outputs": [],
           "result": "failed",
           "reason": "run error",
-          "cause": "Failed to execute \"tofu plan -input=false -out=tfplan\" in ./.terragrunt-cache/Qx3k/modules/identity\nError: building account: could not acquire access token: HTTP status 401\nexit status 1"
+          "cause": "Failed to execute \"tofu plan -input=false -out=tfplan\" in ./.terragrunt-cache/Qx3k/modules/identity\nError: building account: could not acquire access token: HTTP status 401\nexit status 1",
+          "outcome": "failed"
         },
         {
           "name": "subscriptions/sandbox",
@@ -3957,7 +3975,8 @@
           "resources": [],
           "outputs": [],
           "result": "excluded",
-          "reason": "exclude block"
+          "reason": "exclude block",
+          "outcome": "excluded"
         },
         {
           "name": "subscriptions/staging",
@@ -4046,6 +4065,7 @@
               "action": "update"
             }
           ],
+          "outcome": "planned",
           "result": "succeeded"
         }
       ],
@@ -4134,7 +4154,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -4187,7 +4208,8 @@
               "name": "endpoint",
               "action": "create"
             }
-          ]
+          ],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -4248,7 +4270,8 @@
               "name": "endpoint",
               "action": "create"
             }
-          ]
+          ],
+          "outcome": "planned"
         },
         {
           "name": "subscriptions/prod",
@@ -4263,7 +4286,8 @@
             "move": 0
           },
           "resources": [],
-          "outputs": []
+          "outputs": [],
+          "outcome": "noChanges"
         }
       ],
       "totals": {
@@ -4303,7 +4327,8 @@
             "move": 0
           },
           "resources": [],
-          "outputs": []
+          "outputs": [],
+          "outcome": "noChanges"
         }
       ],
       "totals": {
@@ -4364,7 +4389,8 @@
               "name": "endpoint",
               "action": "create"
             }
-          ]
+          ],
+          "outcome": "planned"
         },
         {
           "name": "subscriptions/dev",
@@ -4402,7 +4428,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -4497,6 +4524,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "planned",
           "result": "succeeded"
         },
         {
@@ -4536,6 +4564,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "failed",
           "result": "failed",
           "reason": "run error",
           "cause": "Failed to execute \"tofu plan -input=false -out=tfplan\" in ./.terragrunt-cache/Qx3k/modules/identity\nError: building account: could not acquire access token: HTTP status 401\nexit status 1"
@@ -5527,7 +5556,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         },
         {
           "name": "live/small",
@@ -5554,7 +5584,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -5625,7 +5656,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         },
         {
           "name": "solo",
@@ -5713,7 +5745,8 @@
               "name": "identity_id",
               "action": "update"
             }
-          ]
+          ],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -5787,7 +5820,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         },
         {
           "name": "subscriptions/dev",
@@ -5825,7 +5859,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -5901,7 +5936,8 @@
               "name": "removed",
               "action": "delete"
             }
-          ]
+          ],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -5971,7 +6007,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "erroredPartway"
         }
       ],
       "totals": {
@@ -14551,7 +14588,8 @@
             }
           ],
           "omittedResources": 3,
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -14646,6 +14684,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "planned",
           "result": "succeeded"
         },
         {
@@ -14735,6 +14774,7 @@
               "action": "update"
             }
           ],
+          "outcome": "failed",
           "result": "failed",
           "reason": "run error",
           "cause": "Failed to execute \"tofu plan -input=false -out=tfplan\" in ./.terragrunt-cache/Qx3k/modules/identity\nError: building account: could not acquire access token: HTTP status 401\nexit status 1"
@@ -14839,6 +14879,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "failed",
           "result": "failed",
           "reason": "run error",
           "cause": "Error: boom"
@@ -14880,6 +14921,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "planned",
           "result": "succeeded"
         }
       ],
@@ -14965,7 +15007,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -15036,7 +15079,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -15123,6 +15167,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "planned",
           "result": "succeeded"
         },
         {
@@ -15141,7 +15186,8 @@
           "outputs": [],
           "result": "succeeded",
           "reason": "error ignored",
-          "cause": "ignore_all"
+          "cause": "ignore_all",
+          "outcome": "errorIgnored"
         }
       ],
       "totals": {
@@ -15236,6 +15282,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "planned",
           "result": "succeeded"
         },
         {
@@ -15325,6 +15372,7 @@
               "action": "update"
             }
           ],
+          "outcome": "errorIgnored",
           "result": "succeeded",
           "reason": "error ignored",
           "cause": "ignore_all"
@@ -15421,6 +15469,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "planned",
           "result": "succeeded"
         },
         {
@@ -15460,6 +15509,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "errorIgnored",
           "result": "succeeded",
           "reason": "error ignored"
         }
@@ -15539,6 +15589,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "planned",
           "result": "succeeded"
         }
       ],
@@ -15625,6 +15676,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "planned",
           "result": "succeeded"
         },
         {
@@ -15642,7 +15694,8 @@
           "resources": [],
           "outputs": [],
           "result": "succeeded",
-          "reason": "error ignored"
+          "reason": "error ignored",
+          "outcome": "errorIgnored"
         }
       ],
       "totals": {
@@ -15740,6 +15793,7 @@
               "action": "create"
             }
           ],
+          "outcome": "planned",
           "result": "succeeded"
         },
         {
@@ -15779,6 +15833,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "planned",
           "result": "succeeded"
         },
         {
@@ -15795,6 +15850,7 @@
           },
           "resources": [],
           "outputs": [],
+          "outcome": "noChanges",
           "result": "succeeded"
         }
       ],
@@ -15848,7 +15904,8 @@
           },
           "resources": [],
           "outputs": [],
-          "error": "The file isn't valid JSON."
+          "error": "The file isn't valid JSON.",
+          "outcome": "unreadable"
         },
         {
           "name": "live/huge",
@@ -15864,7 +15921,8 @@
           },
           "resources": [],
           "outputs": [],
-          "error": "The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads."
+          "error": "The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
+          "outcome": "unreadable"
         },
         {
           "name": "subscriptions/dev",
@@ -15902,7 +15960,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -15980,7 +16039,8 @@
               ]
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "erroredPartway"
         },
         {
           "name": "subscriptions/dev",
@@ -16018,7 +16078,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -16069,7 +16130,8 @@
             "move": 0
           },
           "resources": [],
-          "outputs": []
+          "outputs": [],
+          "outcome": "erroredPartway"
         },
         {
           "name": "subscriptions/dev",
@@ -16107,7 +16169,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -27195,7 +27258,8 @@
             }
           ],
           "omittedResources": 3,
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         },
         {
           "name": "subscriptions/dev",
@@ -27233,7 +27297,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -27327,6 +27392,7 @@
             }
           ],
           "outputs": [],
+          "outcome": "plannedOnRetry",
           "result": "succeeded",
           "reason": "retry succeeded"
         },
@@ -27417,6 +27483,7 @@
               "action": "update"
             }
           ],
+          "outcome": "planned",
           "result": "succeeded"
         }
       ],
@@ -27584,7 +27651,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -27763,7 +27831,8 @@
               "unchangedAttributes": 1
             }
           ],
-          "outputs": []
+          "outputs": [],
+          "outcome": "planned"
         }
       ],
       "totals": {
@@ -27844,7 +27913,8 @@
               "name": "private_subnet_ids_for_each_availability_zone",
               "action": "update"
             }
-          ]
+          ],
+          "outcome": "planned"
         }
       ],
       "totals": {

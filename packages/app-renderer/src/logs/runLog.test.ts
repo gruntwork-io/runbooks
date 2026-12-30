@@ -5,6 +5,7 @@ import { makeEngineClient } from "../engine.ts"
 import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeRunLogStore, type RunLogShown, type RunLogStore, wholeLog } from "./runLog.ts"
+import { withCanRun } from "../test-utils/canRun.ts"
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const SETUP = Schema.decodeSync(BlockId)("setup")
@@ -27,7 +28,7 @@ const lines = (from: number, to: number, text = (n: number) => `line ${n}`) =>
 
 const viewOf = (run: Run | undefined, offset: number, limit: number) => {
   const from = run === undefined ? 0 : Math.max(offset, run.start)
-  return {
+  return withCanRun({
     block: "setup",
     tag: "Example",
     class: "task",
@@ -44,7 +45,7 @@ const viewOf = (run: Run | undefined, offset: number, limit: number) => {
           .map((text) => ({ stream: "stdout", text, at: LOGGED_AT })),
       },
     }),
-  }
+  })
 }
 
 const mainFor = (engine: Engine) =>
@@ -57,7 +58,9 @@ const mainFor = (engine: Engine) =>
 
 const liveView = (run: Run | undefined) =>
   Schema.decodeUnknownSync(BlockView)(
-    viewOf(run, (run?.texts.length ?? 0) - LIMITS.defaultLogLimit, LIMITS.defaultLogLimit),
+    withCanRun(
+      viewOf(run, (run?.texts.length ?? 0) - LIMITS.defaultLogLimit, LIMITS.defaultLogLimit),
+    ),
   )
 
 interface Reading {
