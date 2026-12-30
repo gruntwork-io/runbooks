@@ -297,6 +297,14 @@ describe("Prerequisites' view", () => {
     expect(item(html, "any-of-gh-glab")).toContain("<strong>Either CLI.</strong>")
     expect(text(drawn(FAILED, {}, {}, { findings: FOUND }))).toContain("Runs the plan.")
   })
+
+  it("shows the code point of each invisible character of a text too long to be drawn as markdown", () => {
+    const description = `Runs\u202E the plan.${" And so on.".repeat(100)}`
+    const long = Schema.decodeUnknownSync(ToolListYaml)({ tools: [{ name: "git", description }] })
+    const html = drawn(undefined, { yaml: long })
+    expect(item(html, "tool-git")).toContain("Runs[U+202E] the plan.")
+    expect(html).not.toContain("\u202E")
+  })
 })
 
 const PASSING = Schema.decodeUnknownSync(Findings)({

@@ -105,7 +105,7 @@ tools:
     description: Opens the pull request on GitHub, or the merge request on GitLab.
 ```
 
-Before a check, and when none of them is found, the block shows the tools under **Any one of these**. The check meets the list when it finds one of them, at the right version if that tool has a `version`. When one of them is found, the others are marked **Not needed**.
+Before a check, and when none of them is found, the block shows the tools under **Any one of these**. The check meets the list when it finds one of them, at the right version if that tool has a `version`. When one of them passes, the others that don't are marked **Not needed**.
 
 Each tool under `anyOf` is a name or a map with the keys above, except `optional`. The `anyOf` entry itself has:
 
@@ -139,7 +139,7 @@ When the user clicks **Check the tools**, Runbooks:
 4. Reads the first version number in what each tool that ran printed, on stdout or stderr. A version number is two or more numbers joined by dots, such as `1.8.2`.
 5. Compares each version with the tool's constraint.
 
-The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/): a resumed session shows the last check's marks, a failed check's too, as it ended. While the check runs, **Stop** stops it. While it checks again, the last results stay, greyed. A check that is stopped gives no results. If there was one before it, its results stay, and the block says that they are from that check.
+The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/): a resumed session shows the last check's marks, a failed check's too, as it ended. While the check runs, **Stop** stops it. While it checks again, the last results stay, greyed. A check that is stopped gives no results. If there was one before it, its results stay, and a line above them says that they are from that check.
 
 ### What it runs
 
@@ -162,7 +162,7 @@ With asdf, install the version first. Before asdf 0.16, the commands are `asdf l
 
 **The path has `/mise/installs/`**, as with `mise activate`. A version set in the folder the check runs in doesn't count. Set your default with `mise use -g helm@3.16.2`, then quit Runbooks and open it again. nvm and fnm also put one version's folder on PATH, so the same goes for them, with their own commands.
 
-Without `repository`, a step that works in a cloned repository uses the version that repository sets, if it sets one. It can differ from the one the check found.
+With shims and without `repository`, a step that works in a cloned repository uses the version that repository sets, if it sets one. It can differ from the one the check found.
 
 With mise's shims, running a tool can make mise install a missing version, also when the check runs it. If you write a mise file by hand, mise may refuse it until you run `mise trust` in that folder.
 
@@ -198,7 +198,7 @@ A tool is one of:
 
 - **OK**: it ran, at a version that fits, if it has a `version`.
 - **Found, not run**: on PATH. It has no `version` or `versionArgs`, so the check doesn't run it. It counts as passed.
-- **Not needed**: another tool of its `anyOf` list was found.
+- **Not needed**: it didn't pass, and another tool of its `anyOf` list did.
 - **Not found**: not on PATH.
 - **Wrong version**: it ran, at a version that doesn't fit.
 - **Version unknown**: it ran, but printed no version number to compare. The step shows the first 10 lines it printed that aren't empty, and [the log](#the-log) holds more.

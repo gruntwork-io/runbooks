@@ -56,7 +56,7 @@ const AUTHORIZATION_PATTERN = new RegExp(
   "gi",
 )
 const TOKEN_PARAMETER_PATTERN = new RegExp(
-  String.raw`((?:(?<![A-Za-z0-9])|(?<=${ESC}\[[0-9;]*m))token=)[^\s&#"',;${ESC}]+`,
+  String.raw`((?:(?<![A-Za-z0-9])|(?<=${ESC}\[[0-9;:]*m))token=)[^\s&#"',;${ESC}]+`,
   "gi",
 )
 const SHAPE_PATTERNS = [/gh[pousr]_[A-Za-z0-9_]{20,}/g, /github_pat_\w{20,}/g, /glpat-[\w-]{15,}/g]

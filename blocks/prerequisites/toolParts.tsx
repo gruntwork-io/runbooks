@@ -1,6 +1,7 @@
 import { Check as Tick, Dot, Minus, X } from "lucide-react"
 import type { ReactNode } from "react"
 import { type NestedMarkdownKey, nestedMarkdownKey } from "@runbooks/blocks-core/contract"
+import { markedInvisible } from "@runbooks/core/document/invisible"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import { prerequisitesShape } from "./shape.ts"
@@ -17,7 +18,8 @@ export const textAt = (
   place: ReadonlyArray<number>,
   text: ListText,
   written: string,
-): ReactNode => markdown[nestedMarkdownKey<Props>("yaml", textKey(place, text))] ?? written
+): ReactNode =>
+  markdown[nestedMarkdownKey<Props>("yaml", textKey(place, text))] ?? markedInvisible(written)
 
 type Sign = "unchecked" | "passed" | "notNeeded" | "without" | "fix"
 

@@ -284,6 +284,7 @@ describe("redactSecrets: a value wrapped over remote: lines", () => {
 
 const COLOURED: ReadonlyArray<readonly [string, string]> = [
   ["\x1b[1mtoken=fakeopaque0042", "\x1b[1mtoken=[REDACTED]"],
+  ["\x1b[38:5:1mtoken=fakeopaque0042", "\x1b[38:5:1mtoken=[REDACTED]"],
   ["\x1b[0;31mtoken=fakeopaque0042\x1b[0m", "\x1b[0;31mtoken=[REDACTED]\x1b[0m"],
   ["GET /api?token=fakeopaque0042\x1b[0m done", "GET /api?token=[REDACTED]\x1b[0m done"],
   [
