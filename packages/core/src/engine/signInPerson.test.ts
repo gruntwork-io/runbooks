@@ -6,6 +6,7 @@ import { memoryPluginProcess, type PluginHandler } from "../plugin/memory.ts"
 import type { FileSystem } from "../services/FileSystem.ts"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
 import { settle } from "../test-utils/settle.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../test-utils/TestSpawner.ts"
 import { asCredential } from "../test-utils/views.ts"
@@ -57,11 +58,28 @@ const scriptOf = (manner: Manner, levels: number, bobReaches: Array<string>): Fa
   reach: { level: "account", refused: { [AT_222]: "needsMfa" }, ...manner },
 })
 
-type Method = "env" | "detect" | "signInTo"
+type Method = "env" | "detect" | "select" | "signInTo" | "signOut"
 type Answer = ReturnType<PluginHandler<FileSystem>["answer"]>
 type Hook = (answer: Answer) => Answer
 
 const failing = (kind: string) => Effect.fail({ kind, message: "The fake refused." })
+
+const Looked = Schema.Struct({
+  identity: Schema.Struct({ targets: Schema.Struct({ account: Schema.Unknown }) }),
+})
+
+const onAnotherAccount: Hook = (answer) =>
+  Effect.map(answer, (look) =>
+    Schema.is(Looked)(look)
+      ? {
+          ...look,
+          identity: {
+            ...look.identity,
+            targets: { ...look.identity.targets, account: { id: AT_222, name: "Staging" } },
+          },
+        }
+      : look,
+  )
 
 const plugin = (script: FakeScript) => {
   const log: Array<string> = []
@@ -80,7 +98,11 @@ const plugin = (script: FakeScript) => {
                 selected.push(params.targets.account)
               const answer = fake.answer(method, params, notify)
               const hook =
-                method === "env" || method === "detect" || method === "signInTo"
+                method === "env" ||
+                method === "detect" ||
+                method === "select" ||
+                method === "signInTo" ||
+                method === "signOut"
                   ? hooks[method]
                   : undefined
               if (hook === undefined) return answer
@@ -103,20 +125,40 @@ const plugin = (script: FakeScript) => {
 
 type Plugin = ReturnType<typeof plugin>
 
-const readyAsAda = ({ providers }: Plugin, use: UseEnvSession<void>) =>
+const PINNED_REACH = {
+  ...TOY_REGISTRY.CloudLogin,
+  name: "ReachLogin",
+  reach: {
+    prop: "scopes",
+    level: "account",
+    noun: { one: "tenant", many: "tenants" },
+    env: "TENANT_",
+    roles: () => [{ role: "Audit", id: AT_222 }],
+  },
+}
+
+const PINNED_RUNBOOK = RUNBOOK.replace(
+  '<CloudLogin id="cloud" />',
+  `<ReachLogin id="cloud" account="${AT_111}" />`,
+)
+
+const readyAsAda = ({ providers }: Plugin, use: UseEnvSession<void>, runbook = RUNBOOK) =>
   withEnvSession(
     {
       file: "/rb/runbook.mdx",
       workingFolders: "/work",
       processEnvironment: { CLOUD_TOKEN: ADA.token },
-      fileSystem: makeTestFileSystem({ "/rb/runbook.mdx": RUNBOOK }),
+      fileSystem: makeTestFileSystem({ "/rb/runbook.mdx": runbook }),
+      blocks: { ReachLogin: PINNED_REACH },
       spawner: makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
       providers,
     },
     (rb) =>
       Effect.gen(function* () {
-        yield* rb.until("cloud", "Found")
-        yield* rb.act("cloud", { _tag: "Confirm" })
+        if (runbook === RUNBOOK) {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+        }
         yield* rb.until("cloud", "Ready")
         yield* use(rb)
       }),
@@ -203,6 +245,7 @@ describe("a sign-in block after a sign-in to a target, where somebody else may h
           yield* cancel(rb)
           yield* rb.until("cloud", "SignedOut")
           expect(cloud.asked(from)).toEqual([...calls])
+          expect(cloud.log.slice(from)).toContain("signOut 0")
           expect(yield* after(rb)).toEqual(SIGNED_OUT)
         }),
       )
@@ -258,10 +301,60 @@ describe("a sign-in block after a sign-in to a target, where somebody else may h
         yield* cancel(rb)
         yield* rb.until("cloud", "SignedOut")
         expect(cloud.asked(from)).toEqual(["env", "detect"])
+        expect(cloud.log.slice(from)).toContain("signOut 0")
         expect(yield* after(rb)).toEqual(SIGNED_OUT)
       }),
     )
   })
+
+  it("says why it signed out where the provider's sign-out fails too", async () => {
+    const cloud = plugin(scriptOf(UNTOLD, 2, [AT_111, AT_222]))
+    await readyAsAda(cloud, (rb) =>
+      Effect.gen(function* () {
+        yield* signInTo222(rb)
+        cloud.hooks.signOut = () => failing("network")
+        const from = cloud.log.length
+        yield* cancel(rb)
+        yield* rb.until("cloud", "SignedOut")
+        expect(cloud.log.slice(from)).toContain("signOut 0")
+        expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
+          lastError: { message: "Someone else has signed in here. Sign in again." },
+        })
+        expect(yield* after(rb)).toEqual(SIGNED_OUT)
+      }),
+    )
+  })
+
+  it.each([
+    ["the look fails", { detect: () => failing("network") }],
+    [
+      "the selection after a look on another account fails",
+      { detect: onAnotherAccount, select: () => failing("network") },
+    ],
+  ])(
+    "signs out with the provider's reason where %s and every level is pinned",
+    async (_, hooks) => {
+      const cloud = plugin(scriptOf(SAME_PERSON, 1, [AT_111]))
+      await readyAsAda(
+        cloud,
+        (rb) =>
+          Effect.gen(function* () {
+            yield* settle
+            Object.assign(cloud.hooks, hooks)
+            const from = cloud.log.length
+            expect(yield* rb.act("cloud", { _tag: "SignInTo", role: "Audit" })).toEqual({
+              _tag: "Accepted",
+            })
+            yield* rb.until("cloud", "SignedOut")
+            expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
+              lastError: { kind: "network", message: "The fake refused." },
+            })
+            expect(cloud.log.slice(from)).toContain("signOut 0")
+          }),
+        PINNED_RUNBOOK,
+      )
+    },
+  )
 
   it("ends a look for the login at a Sign out, and signs out by a fresh process", async () => {
     const cloud = plugin(scriptOf(SAME_PERSON, 1, [AT_111]))

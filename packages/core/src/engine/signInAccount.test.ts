@@ -439,6 +439,48 @@ describe("the login a step gets while and after a sign-in block looks for its lo
           selects: 0,
           block: "SignedOut",
         })
+        expect(cloud.ends).toContain("signOut")
+      }),
+    )
+  })
+
+  it("signs out and gives a step no login when the look for an account it left can't be made", async () => {
+    const cloud = new OneLogin("222", "accessDenied")
+    await signedIn(cloud, (rb) =>
+      Effect.gen(function* () {
+        yield* checkAgainAndOpenTheAccountChoice(cloud, rb)
+        yield* act(rb, { _tag: "Cancel" })
+        yield* Deferred.succeed(cloud.finds[0], "111")
+        yield* Deferred.succeed(cloud.selectGate, undefined)
+        yield* settle
+        yield* Deferred.fail(
+          cloud.finds[1],
+          new CredentialError({ kind: "network", message: "Offline." }),
+        )
+        expect(yield* startedIfItCan(rb, "next")).toEqual({ block: "SignedOut", given: undefined })
+        expect(cloud.ends).toContain("signOut")
+      }),
+    )
+  })
+
+  it("takes a Sign out while it signs somebody else's login out", async () => {
+    const cloud = new OneLogin("111", "taken")
+    const gate = Deferred.makeUnsafe<void>()
+    await signedIn(cloud, (rb) =>
+      Effect.gen(function* () {
+        cloud.signOutGate = gate
+        cloud.holds = undefined
+        cloud.principal = "other"
+        yield* rb.start("first")
+        yield* settle
+        yield* Deferred.succeed(cloud.finds[0], "111")
+        yield* settle
+        expect(cloud.ends).toContain("signOut")
+        const left = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+        yield* settle
+        yield* Deferred.succeed(gate, undefined)
+        expect(yield* Fiber.join(left)).toEqual({ _tag: "Accepted" })
+        expect(yield* shown(rb)).toBe("SignedOut")
       }),
     )
   })

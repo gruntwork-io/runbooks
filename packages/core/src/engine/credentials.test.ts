@@ -10460,12 +10460,15 @@ describe("a run that names the block in envFrom", () => {
       expect(spawns).toEqual([])
     })
 
+    const UNREAD = Effect.fail(credentialError("network", "Offline."))
+
     it.each([
-      ["can't be read", Effect.fail(credentialError("network", "Offline."))],
-      ["can be read", Effect.succeed(cloudEnv("tok-AGAIN"))],
-    ])(
-      "signs the block out when the values find someone else's login and its env %s",
-      async (_case, afterwards) => {
+      ["notSignedIn", "can't be read", UNREAD],
+      ["notSignedIn", "can be read", Effect.succeed(cloudEnv("tok-AGAIN"))],
+      ["expired", "can be read", Effect.succeed(cloudEnv("tok-AGAIN"))],
+    ] as const)(
+      "signs the login out and the block, saying why, when the values find someone else's login after %s and its env %s",
+      async (lost, _case, afterwards) => {
         let envCalls = 0
         await withCloud(
           runbookOf(pinned, DEPLOY),
@@ -10479,7 +10482,7 @@ describe("a run that names the block in envFrom", () => {
                 envCalls += 1
                 if (envCalls === 1) return Effect.succeed(cloudEnv("tok-SECRET"))
                 if (envCalls > 2) return afterwards
-                return Effect.fail(credentialError("notSignedIn", "Sign in first."))
+                return Effect.fail(credentialError(lost, "Sign in first."))
               }),
             }),
           },
@@ -10489,11 +10492,15 @@ describe("a run that names the block in envFrom", () => {
               yield* rb.start("deploy")
               expect(yield* rb.wait("deploy")).toMatchObject({
                 _tag: "Failed",
-                error: { credential: { block: "cloud", kind: "notSignedIn" } },
+                error: { credential: { block: "cloud", kind: lost } },
               })
               expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
-                lastError: { kind: "notSignedIn" },
+                lastError: {
+                  kind: "notSignedIn",
+                  message: "Someone else has signed in here. Sign in again.",
+                },
               })
+              expect(callsOf("cloud").filter((method) => method === "signOut")).toHaveLength(1)
             }),
         )
         expect(spawns).toEqual([])

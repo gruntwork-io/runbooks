@@ -5655,6 +5655,9 @@ describe("resuming a credential", () => {
       )
       expect(state._tag).toBe(ends)
       expect(detectedIn(calls)).toEqual(ends === "Ready" ? [["values"]] : [["values"], ["env"]])
+      expect(
+        calls.map(({ method }) => method).filter((m) => m === "detect" || m === "signOut"),
+      ).toEqual(ends === "Ready" ? ["detect"] : ["detect", "signOut", "detect"])
     },
   )
 

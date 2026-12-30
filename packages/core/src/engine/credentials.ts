@@ -192,8 +192,8 @@ type ToReady = Ready & { readonly env: CredentialEnv }
 type Checked =
   | { readonly _tag: "Found"; readonly ready: ToReady }
   | { readonly _tag: "Another"; readonly error: CredentialError }
-  | { readonly _tag: "Refused" }
-  | { readonly _tag: "Unchecked" }
+  | { readonly _tag: "Refused"; readonly error?: CredentialError }
+  | { readonly _tag: "Unchecked"; readonly error: CredentialError }
 
 interface Opened {
   readonly provider: CredentialProvider
@@ -1151,6 +1151,36 @@ const noLongerReady = (credential: Credential) =>
   new CredentialError({
     kind: "notSignedIn",
     message: `${credential.slot.id} is no longer signed in.`,
+  })
+
+/** Signs out of the provider where its folder may hold somebody else's login. */
+const leaves = (opened: Opened) =>
+  opened.astray
+    ? Effect.exit(bounded(opened.provider.signOut)).pipe(
+        Effect.map((left) => {
+          opened.astray = Exit.isFailure(left)
+        }),
+      )
+    : Effect.void
+
+const leavesSignedOut = (credential: Credential, turn: number, next: Move) =>
+  next._tag === "SignedOut" && credential.turn === turn && Option.isSome(credential.opened)
+    ? leaves(credential.opened.value)
+    : Effect.void
+
+/** Gives the mark as the look left it, which signing out takes down. */
+const leavesLost = (
+  credential: Credential,
+  opened: Opened,
+  turn: number,
+  checked: Checked | undefined,
+  lost: CredentialError,
+) =>
+  Effect.suspend(() => {
+    const { astray } = opened
+    const signsOut =
+      checked?._tag === "Another" || (checked?._tag !== "Found" && lost.kind !== "expired")
+    return Effect.as(signsOut && credential.turn === turn ? leaves(opened) : Effect.void, astray)
   })
 
 /** A sign-out ends a read it finds in `reading`, and whoever asked for it isn't interrupted. */
@@ -2182,6 +2212,7 @@ export function makeCredentials(
             ? Effect.interrupt
             : Effect.sync(() => afterError(credential, errorOf(cause))),
         ),
+        Effect.tap((next) => leavesSignedOut(credential, turn, next)),
         Effect.flatMap((next) => record(credential, turn, next)),
         Effect.onExit((exit) =>
           Effect.sync(() => {
@@ -2576,7 +2607,7 @@ export function makeCredentials(
               ),
               Effect.catchIf(
                 () => opened.astray,
-                () => Effect.succeed<Checked>({ _tag: "Refused" }),
+                (error) => Effect.succeed<Checked>({ _tag: "Refused", error }),
               ),
             )
           },
@@ -2587,6 +2618,7 @@ export function makeCredentials(
           ? another(error)
           : Effect.succeed<Checked>({
               _tag: leavesLoginUnchecked(error.kind) ? "Unchecked" : "Refused",
+              error,
             }),
       ),
     )
@@ -2622,6 +2654,7 @@ export function makeCredentials(
         give(opened, saved.sourceSecrets ?? [])
         const checked = yield* foundAgain(credential, opened, values, saved)
         if (checked._tag === "Found") return Option.some(checked.ready)
+        if (checked._tag === "Another") yield* leaves(opened)
         if (checked._tag !== "Unchecked") return Option.none()
         return uncheckedLogin(saved, requestOf(credential), yield* Clock.currentTimeMillis)
       }),
@@ -2646,6 +2679,8 @@ export function makeCredentials(
         last === undefined
           ? undefined
           : yield* foundAgain(credential, opened, valuesOf(last), ready)
+      const astray = yield* leavesLost(credential, opened, turn, checked, lost)
+      const another = checked?._tag === "Another" ? checked.error : undefined
       const outcome = yield* host.update((emit): Option.Option<CredentialEnv> | "gone" => {
         const current = credential.state
         if (credential.turn !== turn || current?._tag !== "Ready") return "gone"
@@ -2655,13 +2690,13 @@ export function makeCredentials(
           credential.lists = new Map()
           return Option.some(checked.ready.env)
         }
-        if (checked?._tag === "Unchecked" && lost.kind !== "expired" && !opened.astray)
+        if (checked?._tag === "Unchecked" && lost.kind !== "expired" && !astray)
           return Option.fromUndefinedOr(last)
         move(
           credential,
-          lost.kind === "expired"
+          another === undefined && lost.kind === "expired"
             ? { _tag: "Expired", identity: current.identity }
-            : signedOut(credential, opened, lost),
+            : signedOut(credential, opened, another ?? lost),
           emit,
         )
         return Option.none()
@@ -2898,7 +2933,7 @@ export function makeCredentials(
       const { pins } = revealRequest(requestOf(credential))
       // With no level left to ask, `accept` selects the pins for whoever is signed in.
       if (astray && nextLevel(opened.info.levels, "afterSignIn", none, pins) === undefined)
-        return signedOut(credential, opened, noLongerReady(credential))
+        return signedOut(credential, opened, found.error ?? noLongerReady(credential))
       const asked = yield* accept(
         credential,
         opened,

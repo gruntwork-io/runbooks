@@ -3955,15 +3955,18 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
                 ? view.credential.reach?.[1]?.status === "needsMfa"
                 : false,
             )
+            const from = s.calls().length
             yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
             const after = yield* once(s, "azure", "SignedOut")
-            return { after, run: yield* ran(s, "probe") }
+            const asked = s.calls().slice(from)
+            return { after, asked, run: yield* ran(s, "probe") }
           }),
         {},
         undefined,
         elses,
       )
       expect(seen.after.credential).toMatchObject({ lastError: { message } })
+      expect(seen.asked.map((call) => call.method)).toContain("signOut")
       expect(seen.run.outputs).toEqual({})
     },
   )
