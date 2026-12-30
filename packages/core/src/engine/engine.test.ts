@@ -3448,6 +3448,34 @@ describe("Engine values", () => {
     )
   })
 
+  it("shows a task that gives values as Idle, Running, then Done when it is nested in a task", async () => {
+    const gate = makeGate()
+    const runbook = [
+      '<Run id="deploy" command="ok">',
+      withFields(
+        '<Valued id="nested" command="gated">',
+        ["- name: region", "  type: string", "  default: eu-west-1"],
+        "</Valued>",
+      ),
+      "</Run>",
+    ].join("\n")
+    await withEngine(
+      runbook,
+      { ok, gated: gated(gate) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect(yield* rb.status("nested")).toEqual({ _tag: "Idle" })
+        yield* rb.run("nested")
+        yield* Deferred.await(gate.taken)
+        expect((yield* rb.status("nested"))?._tag).toBe("Running")
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.wait("nested")
+        expect(yield* rb.status("nested")).toEqual({ _tag: "Done", outcome: "success" })
+      }),
+    )
+  })
+
   it("gives a task the values of the forms it reads, in order, then its own", async () => {
     const { script, seen } = recorder()
     const runbook = [

@@ -144,7 +144,10 @@ export const makeStatusReads = (host: StatusReadsHost): StatusReads => {
 
   const formOrTaskStatusOf = (slot: Slot): BlockStatus => {
     if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
-    if (submitStateOf(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
+    if (
+      ifClass(slot.node, "form") !== undefined &&
+      (submitStateOf(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
+    )
       return notReady(slot) ?? { _tag: "Done", outcome: "success" }
     return runStatusOf(slot) ?? notReady(slot) ?? { _tag: "Idle" }
   }
