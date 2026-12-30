@@ -131,9 +131,6 @@ async function drawnPage(rest: typeof REST) {
     if (active.classList.contains("trust-after")) return "where the notice was"
     const step = stepOf(active)
     if (active.matches("section[id]")) return `step ${step}`
-    // The look leaves out the focus on the Run of a step that is done.
-    const own = active.closest<HTMLElement>("section[id]")?.dataset["status"]
-    if (text(active) === "Run" && own === "Done") return "nothing"
     const name =
       active.getAttribute("aria-label") ??
       (active instanceof HTMLInputElement
@@ -191,7 +188,9 @@ async function drawnPage(rest: typeof REST) {
         const waits = one(".block-blockers", step)?.textContent?.includes("until you trust")
         const run = all("button", step).find((each) => /^Run( again)?$/u.test(text(each)))
         const button =
-          run === undefined ? "" : `, ${text(run)} ${run.matches(":disabled") ? "off" : "on"}`
+          run === undefined
+            ? ""
+            : `, ${text(run)} ${run.matches(':disabled, [aria-disabled="true"]') ? "off" : "on"}`
         const status = `${stepOf(step)} ${step.dataset["status"]}`
         return `${status}${waits === true ? ", waits for trust" : ""}${button}`
       }),

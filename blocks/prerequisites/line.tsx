@@ -3,7 +3,7 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { markedInvisible } from "@runbooks/core/protocol"
 import type { FaultyTool, ToolGroup, UnmetList } from "./groups.ts"
 import { NOT_CHECKED } from "./results.ts"
-import type { Markdown, Props, Row } from "./toolParts.tsx"
+import { type Markdown, type Props, type Row, rowId } from "./toolParts.tsx"
 
 type Unmet = FaultyTool | UnmetList
 type MessageProp = "successMessage" | "warnMessage" | "failMessage" | "runningMessage"
@@ -24,8 +24,7 @@ function nameOf(unmet: Unmet): string {
 const faultOf = (unmet: Unmet): string =>
   unmet._tag === "Faulty" ? ` (${FAULTS[unmet.status]})` : ""
 
-export const rowOf = (rows: string, unmet: Unmet): Row => ({
-  id: `${rows}-${unmet._tag === "Faulty" ? unmet.place.join("-") : unmet.at}`,
+export const rowOf = (unmet: Unmet): Row => ({
   tabIndex: -1,
   "aria-label": `${nameOf(unmet)}${faultOf(unmet)}`,
 })
@@ -52,7 +51,7 @@ function goTo(event: MouseEvent<HTMLAnchorElement>, id: string): void {
 
 function LinkedNames({ fix, rows }: { readonly fix: ReadonlyArray<Unmet>; readonly rows: string }) {
   return fix.map((unmet, at) => {
-    const { id } = rowOf(rows, unmet)
+    const id = rowId(rows, unmet._tag === "Faulty" ? unmet.place : [unmet.at])
     return (
       <Fragment key={id}>
         {at === 0 ? null : ", "}

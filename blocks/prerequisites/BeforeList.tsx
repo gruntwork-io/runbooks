@@ -1,23 +1,30 @@
 import { cn } from "@runbooks/ui/cn"
-import { AnyOf, CODE, Hint, LINK, type Markdown, SignIcon, ToolHead } from "./toolParts.tsx"
+import { AnyOf, CODE, Hint, LINK, type Markdown, rowId, SignIcon, ToolHead } from "./toolParts.tsx"
 import { allTools, type Tool, type ToolList, versionCommand } from "./toolList.ts"
 
 function ToolItem({
   tool,
   place,
+  rows,
   markdown,
   hints,
   optional,
 }: {
   readonly tool: Tool
   readonly place: ReadonlyArray<number>
+  readonly rows: string
   readonly markdown: Markdown
   readonly hints: boolean
   readonly optional: boolean
 }) {
   const command = versionCommand(tool)
   return (
-    <li data-testid={`tool-${tool.name}`} data-status="unchecked" className="m-0 flex gap-2">
+    <li
+      id={rowId(rows, place)}
+      data-testid={`tool-${tool.name}`}
+      data-status="unchecked"
+      className="m-0 flex gap-2"
+    >
       <SignIcon sign="unchecked" />
       <div className="min-w-0 flex-1">
         <ToolHead tool={tool} place={place} markdown={markdown} optional={optional} />
@@ -40,11 +47,13 @@ function ToolItem({
 
 export function BeforeList({
   list,
+  rows,
   markdown,
   hints,
   onHints,
 }: {
   readonly list: ToolList
+  readonly rows: string
   readonly markdown: Markdown
   readonly hints: boolean
   readonly onHints: () => void
@@ -68,6 +77,7 @@ export function BeforeList({
               key={requirement.tool.name}
               tool={requirement.tool}
               place={[at]}
+              rows={rows}
               markdown={markdown}
               hints={hints}
               optional={requirement.tool.optional}
@@ -77,6 +87,7 @@ export function BeforeList({
               key={requirement.tools.map(({ name }) => name).join(" ")}
               requirement={requirement}
               at={at}
+              rows={rows}
               markdown={markdown}
               sign="unchecked"
               status="unchecked"
@@ -87,6 +98,7 @@ export function BeforeList({
                   key={tool.name}
                   tool={tool}
                   place={[at, inList]}
+                  rows={rows}
                   markdown={markdown}
                   hints={hints}
                   optional={false}

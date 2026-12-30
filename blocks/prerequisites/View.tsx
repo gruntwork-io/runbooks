@@ -58,6 +58,7 @@ export function PrerequisitesView({
       {groups === undefined ? (
         <BeforeList
           list={props.yaml}
+          rows={rows}
           markdown={markdown}
           hints={hints}
           onHints={() => setHints(!hints)}

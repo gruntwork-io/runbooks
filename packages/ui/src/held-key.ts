@@ -17,18 +17,23 @@ export function sendKey(target: EventTarget, key: string): void {
 }
 
 // No keyup ends this: Shift can come up before Enter, and another window can take a release.
-function swallow(event: KeyboardEvent): void {
-  if (event.repeat) {
-    event.preventDefault()
-    event.stopImmediatePropagation()
-  } else if (!MODIFIERS.has(event.key) && !sentByCode.has(event))
-    window.removeEventListener("keydown", swallow, true)
+function swallowing(keys?: ReadonlySet<string>) {
+  return function swallow(event: KeyboardEvent): void {
+    if (event.repeat) {
+      if (keys?.has(event.key) === false) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    } else if (!MODIFIERS.has(event.key) && !sentByCode.has(event))
+      window.removeEventListener("keydown", swallow, true)
+  }
 }
+
+const everyKey = swallowing()
 
 /**
  * Holds back only the repeats of a key that is down. A keydown handler that moves the focus also
  * calls `preventDefault()`, or the same press can act on what gets the focus.
  */
-export function ignoreHeldKey(): void {
-  window.addEventListener("keydown", swallow, true)
+export function ignoreHeldKey(keys?: ReadonlySet<string>): void {
+  window.addEventListener("keydown", keys === undefined ? everyKey : swallowing(keys), true)
 }

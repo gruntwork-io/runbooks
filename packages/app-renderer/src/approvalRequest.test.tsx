@@ -6,10 +6,11 @@ import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { stateOf } from "./test-utils/parts.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
@@ -106,6 +107,17 @@ function page(
 }
 
 const request = () => screen.queryByRole("region", { name: "An agent's request" })
+const answerButton = (name: "Approve" | "Deny") =>
+  screen.getByRole<HTMLButtonElement>("button", { name })
+
+/** As a browser does: each keydown nobody prevents clicks what has the focus. */
+const enter = (repeat: boolean) => {
+  const on = document.activeElement ?? document.body
+  if (fireEvent.keyDown(on, { key: "Enter", repeat })) fireEvent.click(on)
+}
+const holdEnter = () => {
+  for (let turn = 0; turn < 8; turn++) enter(turn > 0)
+}
 
 describe("an agent's request in its block's frame", () => {
   it("shows a run an agent asked for, with Approve and Deny, which answer it as the person, until the engine no longer holds it, and says why an approved run didn't start", async () => {
@@ -116,8 +128,8 @@ describe("an agent's request in its block's frame", () => {
     expect(secondClickArrives()).toBe(false)
     expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: true }])
     expect(screen.getAllByText("It didn't run.")).not.toEqual([])
-    expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true)
-    expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", true)
+    expect(stateOf(answerButton("Approve"))).toBe("off")
+    expect(stateOf(answerButton("Deny"))).toBe("off")
     act(() => live.set({ blocks: new Map([["deploy", viewOf(undefined)]]) }))
     expect(screen.queryByLabelText("An agent's request")).toBeNull()
     act(() => live.set({ blocks: new Map([["deploy", viewOf({ ...RUN, approval: "a-2" })]]) }))
@@ -297,15 +309,15 @@ describe("an agent's request in its block's frame", () => {
       { block: placed("credential"), answer: () => Deferred.await(answering) },
     )
     await user.click(screen.getByRole("button", { name: "Approve" }))
-    expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true)
-    expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", true)
+    expect(stateOf(answerButton("Approve"))).toBe("off")
+    expect(stateOf(answerButton("Deny"))).toBe("off")
     await user.click(screen.getByRole("button", { name: "Deny" }))
     expect(answered.map(({ approve }) => approve)).toEqual([true])
     await act(() => Effect.runPromise(Deferred.succeed(answering, "Runbooks stopped responding.")))
     expect(screen.getByTestId("block-approval-said").textContent).toBe(
       "Runbooks stopped responding.",
     )
-    expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", false)
+    expect(stateOf(answerButton("Approve"))).toBe("on")
     act(() =>
       live.set({
         blocks: new Map([
@@ -315,6 +327,16 @@ describe("an agent's request in its block's frame", () => {
     )
     expect(request()?.textContent).toContain("An AI agent asks to sign out of this login.")
     expect(screen.queryByText("Runbooks stopped responding.")).toBeNull()
+  })
+
+  it("answers once while Enter is held, though a refusal opens the request again", () => {
+    const { answered } = page(viewOf(RUN), { answer: () => Effect.succeed("No.") })
+    const approve = answerButton("Approve")
+    act(() => approve.focus())
+    holdEnter()
+    expect(answered).toHaveLength(1)
+    expect(stateOf(approve)).toBe("on")
+    expect(document.activeElement).toBe(approve)
   })
 
   it("shows on a block folded once done, which nothing else answers it in", () => {

@@ -250,7 +250,7 @@ const agrees: Leg<TrustLook> = {
       do: [{ do: "click", on: button("Run", "last") }],
       changes: {
         ran: ["last"],
-        focus: "nothing",
+        focus: "step last: Run",
         place: "past Rollback plan",
         steps: ["last Done, Run on"],
       },

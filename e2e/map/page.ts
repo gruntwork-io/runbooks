@@ -15,7 +15,6 @@ export function keepPageWords() {
   const one = (selector: string, within: ParentNode = document) => all(selector, within)[0]
   const text = (element: Element | null | undefined) =>
     (element?.textContent ?? "").replace(/\s+/gu, " ").trim()
-  const RUN = /^(Run( again)?|Finish)$/u
   const hiddenIn = (step: Element, part: Element | null) => isSeen(step) && !isSeen(part)
   const idOf = (step: Element) => step.id.replace("runbook-block-", "")
   const barBottom = (pane: Element) =>
@@ -78,8 +77,6 @@ export function keepPageWords() {
   const focusOf = () => {
     const active = document.activeElement
     if (active === null || active === document.body) return "nothing"
-    const status = active.closest<HTMLElement>(FRAME)?.dataset["status"]
-    if (RUN.test(text(active)) && status === "Done") return "nothing"
     const pane = active.closest(".app-main")
     if (pane === null) return nameOf(active)
     const box = active.getBoundingClientRect()

@@ -9,7 +9,6 @@ import {
   ReloadFilesResult,
   Settings,
 } from "@runbooks/core/protocol"
-import { cn } from "@runbooks/ui/cn"
 import { type Following, FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore, type Reloading } from "./reload.ts"
@@ -24,7 +23,7 @@ import { withCanRun } from "./test-utils/canRun.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
-const { buttonVariants } = await import("@runbooks/ui/button")
+const { StepButton } = await import("@runbooks/ui/step-button")
 const { cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
@@ -268,19 +267,14 @@ describe("a block's Script changed notice", () => {
   })
 })
 
-const reload = (disabled: boolean) =>
+const reload = (off: boolean) =>
   renderToStaticMarkup(
-    <button
-      data-slot="button"
-      className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-      type="button"
-      disabled={disabled}
-    >
+    <StepButton variant="outline" size="sm" unavailable={off} onPress={() => {}}>
       Reload script
-    </button>,
+    </StepButton>,
   )
 const BUTTON = "[Reload script]"
-const OFF = "[Reload script, disabled]"
+const OFF = "[Reload script, unavailable]"
 
 const actionsOf = (markup: string) => {
   const drawn = markup.replace(reload(false), BUTTON).replace(reload(true), OFF)

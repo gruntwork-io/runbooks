@@ -530,7 +530,7 @@ When two `envFrom` sources set the same variable, the later one's value wins, an
 
 #### Run order
 
-Command and Check blocks can run at the same time. A block's Run button is disabled while the block has to wait for another one:
+Command and Check blocks can run at the same time. A block's Run button can't be used while the block has to wait for another one:
 
 - **It uses another block's outputs.** A block that references `{{ .outputs.build.tag }}` can't run until `build` is done, and can't run while `build` is running again. If that run is stopped, the block can run with the outputs `build` gave before.
 - **It names another block in `dependsOn` or `envFrom`.** The block can't run until every block it names is done: for a Command, its script exited 0 or 2. If one of them runs again and fails or is stopped, the block waits again. Use `dependsOn` when a script needs something an earlier script did that isn't an output or a variable, such as a resource it created.
@@ -672,7 +672,7 @@ cp "$REPO_FILES/config.yaml" "$GENERATED_FILES/"
 
 ## Before a run
 
-The block's **Run** button is always there, greyed out while the block waits or runs. **Stop** shows to the right of it only while the block runs. A run that ends in a moment never shows it, though the keyboard and a screen reader reach it from the start. A block that names a tenant in its `envFrom` has the sign-in checked before each run: **Stop** shows then too and ends the run before it starts, and a check that takes a while shows under **Waiting for:**. When the check is for an AI agent's run, which then only asks you, **Run** stays on, and a line above the buttons says that the agent asks to run the block and which sign-ins are checked first. Once a run is done or has failed, **Reset** beside **Run** starts the block over: its result and outputs go, and the blocks that read them wait for it again. It isn't there while the block runs. After a run that showed **Stop**, it comes a moment after **Stop** has gone, so a late press on **Stop** can't reset the block.
+The block's **Run** button is always there, greyed out while the block waits or runs. It keeps the keyboard focus through a run, and a press on it while it is greyed out does nothing. **Stop** shows to the right of it only while the block runs. A run that ends in a moment never shows it, though the keyboard and a screen reader reach it from the start. A block that names a tenant in its `envFrom` has the sign-in checked before each run: **Stop** shows then too and ends the run before it starts, and a check that takes a while shows under **Waiting for:**. When the check is for an AI agent's run, which then only asks you, **Run** stays on, and a line above the buttons says that the agent asks to run the block and which sign-ins are checked first. Once a run is done or has failed, **Reset** beside **Run** starts the block over: its result and outputs go, and the blocks that read them wait for it again. It isn't there while the block runs. After a run that showed **Stop**, it comes a moment after **Stop** has gone, so a late press on **Stop** can't reset the block.
 
 Above the buttons, the block shows what a run started now would run:
 

@@ -1,16 +1,20 @@
-import { afterAll, afterEach, describe, expect, it, jest } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { readFileSync } from "node:fs"
 import { Effect, Schema } from "effect"
 import { useState, useSyncExternalStore } from "react"
 import {
   BlockId,
-  type BlockView,
+  BlockView,
+  DocumentBlock,
   FieldView,
   LIMITS,
   MAX_MARKS,
   ValueLine,
 } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
+import { makeLiveStore } from "./live.ts"
+import { withCanRun } from "./test-utils/canRun.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import type { PathBrowse, Picked } from "./pickPath.ts"
 import type { Previewed } from "./previewMarkdown.ts"
 import { partIn, saysItIsCut } from "./test-utils/parts.ts"
@@ -33,8 +37,20 @@ const {
 } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FormView } = await import("./formView.tsx")
+const { followStepFocus } = await import("./stepFocus.ts")
+const { FollowingContext } = await import("./following.ts")
+const { RunbookMarkdown } = await import("./runbookMarkdown.tsx")
 quickTimers()
 afterEach(cleanup)
+
+/** As a browser does: each keydown nobody prevents clicks what has the focus. */
+const pressEnter = (repeat: boolean) => {
+  const on = document.activeElement ?? document.body
+  if (fireEvent.keyDown(on, { key: "Enter", repeat })) fireEvent.click(on)
+}
+const holdEnter = () => {
+  for (let turn = 0; turn < 8; turn++) pressEnter(turn > 0)
+}
 
 type TreeNode = FieldView["description"]
 type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
@@ -174,7 +190,8 @@ function lateEngine(
       })
       return close
     },
-    page: (asked = false) => render(<Page asked={asked} />),
+    page: (asked = false, container?: HTMLElement) =>
+      render(<Page asked={asked} />, container === undefined ? undefined : { container }),
     lock: (locked: boolean) =>
       act(() => {
         view = { ...view, locked }
@@ -203,6 +220,58 @@ function lateEngine(
 const box = (name: string) => screen.getByRole("textbox", { name }) as HTMLInputElement
 
 describe("FormView", () => {
+  it("shows a field's error when a Submit that can't be used is pressed from the field", async () => {
+    const user = userEvent.setup()
+    const block = { id: "config", tag: "Example", class: "form" as const }
+    const view = Schema.decodeUnknownSync(BlockView)(
+      withCanRun({
+        ...block,
+        block: "config",
+        status: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] },
+        actions: ["run", "setValues"],
+        outputs: {},
+        fields: [field("Region", "string", { error: "Region is required" })],
+      }),
+    )
+    const live = makeLiveStore()
+    live.set({ blocks: new Map([["config", view]]) })
+    const span = { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } }
+    render(
+      <FollowingContext value={fakeFollowing({ live })}>
+        <RunbookMarkdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [
+              Schema.decodeUnknownSync(DocumentBlock)({
+                ...block,
+                _tag: "Configured",
+                index: 0,
+                block: "Example",
+                span,
+                step: true,
+                effects: [],
+              }),
+            ],
+          }}
+          runbook="/work/runbook.mdx"
+          session="00000000-0000-7000-8000-000000000001"
+        />
+      </FollowingContext>,
+    )
+    await user.click(box("Region"))
+    const held = screen.getByRole("button", { name: "Submit" })
+    expect(held.getAttribute("aria-disabled")).toBe("true")
+    expect(screen.queryByTestId("form-error")).toBeNull()
+    // jsdom has no :active, which a browser gives a button while the mouse holds it down.
+    const matches = held.matches.bind(held)
+    Object.defineProperty(held, "matches", {
+      value: (selector: string) => selector === ":active" || matches(selector),
+    })
+    await user.pointer({ keys: "[MouseLeft>]", target: held })
+    expect(document.activeElement).toBe(held)
+    expect(screen.getByTestId("form-error").textContent).toBe("Region is required")
+  })
+
   it("draws a field's label, whether it is required, its description and its error", () => {
     lateEngine([
       field("GitHubOrgName", "string", {
@@ -443,18 +512,20 @@ describe("FormView", () => {
     expect(engine.browsed).toEqual([{ kind: "file" }, { kind: "file" }, { kind: "file" }])
   })
 
-  it("draws a field's Browse… disabled while the dialog shows, so a second click opens no second dialog, and enabled again once it closes", async () => {
+  it("draws a field's Browse… off while the dialog shows, so a second click opens no second dialog, and on again once it closes", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([field("keyFile", "string", { browse: { kind: "file" } })])
     engine.page()
     const browse = screen.getByRole("button", { name: "Browse for Key File" }) as HTMLButtonElement
     const closeDialog = engine.holdsDialog()
     await user.click(browse)
-    expect(browse.disabled).toBe(true)
+    expect([browse.disabled, browse.getAttribute("aria-disabled")]).toEqual([false, "true"])
     await user.click(browse)
     expect(engine.browsed).toEqual([{ kind: "file" }])
     await act(async () => closeDialog())
-    await waitFor(() => expect(browse.disabled).toBe(false))
+    await waitFor(() =>
+      expect([browse.disabled, browse.getAttribute("aria-disabled")]).toEqual([false, null]),
+    )
   })
 
   it("draws no Browse… for a secret field, whatever it takes: a path picked would enter as text, and the box hides its text", () => {
@@ -1542,6 +1613,14 @@ describe("FormView's lists and maps", () => {
     expect(entries("AllowedIPs")).toEqual(["b", "c"])
   })
 
+  it("removes one entry while Enter is held on its ×", () => {
+    const engine = lateEngine([field("AllowedIPs", "list", { value: shown(["a", "b", "c"]) })])
+    engine.page()
+    screen.getByRole("button", { name: "Remove a" }).focus()
+    holdEnter()
+    expect(entries("AllowedIPs")).toEqual(["b", "c"])
+  })
+
   it("opens the options from the keyboard, and chooses one with the arrow keys and Enter", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
@@ -2568,6 +2647,58 @@ describe("FormView's templates as chips", () => {
     await engine.show([bucket(typedIn("web"))], 2)
     await user.click(fieldReset()!)
     expect(engine.sent.at(-1)).toEqual({ BucketName: BUCKET })
+  })
+
+  describe("in a step that hands the focus on", () => {
+    let unfollow = () => {}
+    beforeEach(() => {
+      // jsdom has no checkVisibility: this answers as Chromium does for `hidden`.
+      Element.prototype.checkVisibility = function (this: Element) {
+        return this.closest("[hidden]") === null
+      }
+      unfollow = followStepFocus(document)
+    })
+    afterEach(() => {
+      unfollow()
+      Reflect.deleteProperty(Element.prototype, "checkVisibility")
+    })
+
+    const step = () => {
+      const section = document.body.appendChild(document.createElement("section"))
+      section.dataset["blockIndex"] = "0"
+      section.dataset["class"] = "form"
+      return section
+    }
+    const after = ["Region", "Owner", "Team"].map((name) => field(name, "string"))
+    const pressOn = async (name: string) => {
+      screen.getByRole("button", { name }).focus()
+      await act(() => userEvent.setup().keyboard("{Enter}"))
+    }
+    const inBucket = () => screen.getByTestId("field-Bucket").contains(document.activeElement)
+    const drawn = (state: unknown) =>
+      linked("Bucket", "string", BUCKET, {
+        parts: lines({ value: [project(state), text("-state")] }),
+      })
+
+    it("leaves the focus in the field on Enter on a chip's Reset", async () => {
+      const engine = lateEngine([drawn(typedIn("web")), ...after])
+      engine.page(false, step())
+      await pressOn("Reset Project Name")
+      await engine.answer()
+      await engine.show([drawn(ready("acme")), ...after], 1)
+      expect(chips("Bucket")).toEqual([["linked", "acme"]])
+      expect(inBucket()).toBe(true)
+    })
+
+    it("leaves the focus in the field on Enter on its Reset to the default, after text of one's own", async () => {
+      const engine = lateEngine([drawn(ready("acme")), ...after])
+      engine.page(false, step())
+      await pressOn("Clear linked value")
+      await userEvent.setup().keyboard("mine")
+      await pressOn("Reset Bucket to its default")
+      expect(chips("Bucket")).toEqual([["linked", "acme"]])
+      expect(inBucket()).toBe(true)
+    })
   })
 
   it("keeps what is typed over a part on the Escape or the Enter of an unfinished composition", async () => {

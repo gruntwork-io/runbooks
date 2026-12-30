@@ -110,6 +110,7 @@ export const opens: Leg<SessionsLook> = {
         files: [...FILES, "session 1/"],
         heard: ["Before step 2 of 5"],
         ran: ["build", "create", "tag"],
+        focus: "Run in step build",
       },
     },
     {
@@ -137,6 +138,7 @@ export const opens: Leg<SessionsLook> = {
         steps: steps("off", BARRED, "Done", "Blocked", "Done", "Blocked"),
         waits: asking(["build", "announce", "finish"]),
         heard: [`Resumed session name 1. ${lastUsed("2 of 5 steps done.")}`],
+        focus: "nothing",
       },
     },
     {
@@ -162,7 +164,7 @@ export const opens: Leg<SessionsLook> = {
         count: "3 of 5 steps done",
         notice: ABOVE(lastUsed("3 of 5 steps done. Next: Announce it.")),
         place: "step build, where it stood",
-        focus: "nothing",
+        focus: "Run in step build",
         steps: THREE,
         heard: [],
         ran: ["build", "build, as changed", "create", "tag"],
@@ -179,6 +181,7 @@ export const opens: Leg<SessionsLook> = {
         place: "the top",
         steps: FOUR,
         heard: ["Before step 4 of 5"],
+        focus: "Finish in step finish",
       },
     },
     {
@@ -197,6 +200,7 @@ export const opens: Leg<SessionsLook> = {
         waits: asking([...IDS, "finish"]),
         heard: [`New session name 2. ${NEW}`],
         openRecent: ["2", "1"],
+        focus: "nothing",
       },
     },
     {
@@ -211,6 +215,7 @@ export const opens: Leg<SessionsLook> = {
         files: [...FILES, "session 1/", "session 2/"],
         heard: ["Runbook trusted"],
         ran: ["build", "build, as changed", "create", "create", "tag"],
+        focus: "Run in step create",
       },
     },
     {

@@ -343,6 +343,7 @@ function Pieces({
 }
 
 export function TemplateValue({
+  id,
   labelId,
   field,
   lines,
@@ -351,6 +352,7 @@ export function TemplateValue({
   onPart,
   locked = false,
 }: {
+  readonly id: string
   readonly labelId: string
   readonly field: FieldView
   readonly onPage: ReadonlySet<string>
@@ -375,6 +377,7 @@ export function TemplateValue({
   const written = field.value?._tag === "Shown" ? field.value.value : field.default
   return (
     <div
+      id={id}
       role="group"
       aria-labelledby={labelId}
       title={

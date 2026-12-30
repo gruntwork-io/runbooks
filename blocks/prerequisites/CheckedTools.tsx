@@ -14,6 +14,7 @@ import {
   type Markdown,
   type Row,
   ROW,
+  rowId,
   SignIcon,
   ToolHead,
 } from "./toolParts.tsx"
@@ -62,16 +63,24 @@ function FaultyItem({
   faulty,
   group,
   markdown,
+  rows,
   row,
 }: {
   readonly faulty: FaultyTool
   readonly group: GroupName
   readonly markdown: Markdown
+  readonly rows: string
   readonly row?: Row | undefined
 }) {
   const { tool, place, status, words, path, error, printed, more, advice } = faulty
   return (
-    <li data-testid={`tool-${tool.name}`} data-status={status} {...row} className={ROW}>
+    <li
+      id={rowId(rows, place)}
+      data-testid={`tool-${tool.name}`}
+      data-status={status}
+      {...row}
+      className={ROW}
+    >
       <SignIcon sign={group === "fix" ? "fix" : "without"} />
       <div className="min-w-0 flex-1">
         <ToolHead tool={tool} place={place} markdown={markdown} />
@@ -134,6 +143,7 @@ function EntryItem({
     case "Passed":
       return (
         <li
+          id={rowId(rows, entry.place)}
           data-testid={`tool-${entry.tool.name}`}
           data-status="found"
           className="m-0 flex items-start gap-2"
@@ -152,6 +162,7 @@ function EntryItem({
     case "NotNeeded":
       return (
         <li
+          id={rowId(rows, entry.place)}
           data-testid={`tool-${entry.tool.name}`}
           data-status="notNeeded"
           className="m-0 flex items-start gap-2"
@@ -171,7 +182,8 @@ function EntryItem({
           faulty={entry}
           group={group}
           markdown={markdown}
-          row={group === "fix" ? rowOf(rows, entry) : undefined}
+          rows={rows}
+          row={group === "fix" ? rowOf(entry) : undefined}
         />
       )
     case "AnyOf":
@@ -179,13 +191,20 @@ function EntryItem({
         <AnyOf
           requirement={entry.requirement}
           at={entry.at}
+          rows={rows}
           markdown={markdown}
           sign={group === "fix" ? "fix" : "without"}
           status="unmet"
-          row={group === "fix" ? rowOf(rows, entry) : undefined}
+          row={group === "fix" ? rowOf(entry) : undefined}
         >
           {entry.tools.map((faulty) => (
-            <FaultyItem key={faulty.tool.name} faulty={faulty} group={group} markdown={markdown} />
+            <FaultyItem
+              key={faulty.tool.name}
+              faulty={faulty}
+              group={group}
+              markdown={markdown}
+              rows={rows}
+            />
           ))}
         </AnyOf>
       )

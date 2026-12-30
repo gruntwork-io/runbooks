@@ -45,11 +45,13 @@ import { ChoicesContent } from "./choicesPopover.tsx"
 import { EarlierRunHint } from "./earlierRun.tsx"
 import { OptionsWaiting } from "./optionsWaiting.tsx"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
+import { ignoreHeldKey } from "./heldKey.ts"
 import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
 import type { Previewed } from "./previewMarkdown.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { operableAt } from "./stepFocus.ts"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
 import { SuggestInput, type Suggesting } from "./suggestInput.tsx"
 import { useSlow } from "./useSlow.ts"
@@ -514,6 +516,12 @@ function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
   }
 }
 
+/** Not one that can't be used: nothing comes of that press, so the field's error has to show. */
+const isPressedToAct = (button: Element): boolean =>
+  button.matches(":active") &&
+  button.closest(BLOCK_ACTIONS) !== null &&
+  button.getAttribute("aria-disabled") !== "true"
+
 function FormField({
   field: written,
   value,
@@ -554,7 +562,7 @@ function FormField({
   const leave = (event: FocusEvent<HTMLDivElement>) => {
     const to = event.relatedTarget
     if (to instanceof Node && event.currentTarget.contains(to)) return
-    if (to instanceof Element && to.matches(":active") && to.closest(BLOCK_ACTIONS) !== null) return
+    if (to instanceof Element && isPressedToAct(to)) return
     onLeave()
   }
   const label = (
@@ -605,6 +613,7 @@ function FormField({
   )
   const browse = field.type === "string" && !field.sensitive ? field.browse : undefined
   const browseFor = (asked: PathBrowse) => {
+    ignoreHeldKey()
     setNotPicked(undefined)
     setPicking(true)
     Effect.runFork(
@@ -641,10 +650,10 @@ function FormField({
           size="sm"
           variant="outline"
           aria-label={`Browse for ${named}`}
-          aria-disabled={locked || undefined}
-          className={OFF_OUTLINE}
-          disabled={isReadOnly(field) || picking}
-          onClick={() => (locked ? undefined : browseFor(browse))}
+          aria-disabled={locked || picking || undefined}
+          className={picking ? `${OFF_OUTLINE} text-muted-foreground` : OFF_OUTLINE}
+          disabled={isReadOnly(field)}
+          onClick={() => (locked || picking ? undefined : browseFor(browse))}
         >
           <FolderOpen aria-hidden="true" className="mr-1 size-4" />
           Browse…
@@ -773,16 +782,6 @@ function withoutError<F extends FieldView>(field: F): F {
   return rest as F
 }
 
-const OPERABLE = "input, select, textarea, button"
-
-function focusControl(id: string): void {
-  const control = globalThis.document.getElementById(id)
-  const target = control?.matches(OPERABLE)
-    ? control
-    : control?.querySelector<HTMLElement>(OPERABLE)
-  target?.focus()
-}
-
 const drawsChips = (field: FieldView, value: FieldValue | undefined, typing: boolean): boolean =>
   !typing &&
   (holdsLinkedDefault(field, value) ||
@@ -810,6 +809,7 @@ function Control(props: ControlProps) {
   if (entries === undefined && drawsChips(field, value, typing))
     return (
       <TemplateValue
+        id={id}
         labelId={props.labelId}
         field={field}
         lines={
@@ -821,7 +821,7 @@ function Control(props: ControlProps) {
             ? undefined
             : () => {
                 flushSync(() => onChange(emptyValueOf(field.type)))
-                focusControl(id)
+                operableAt(id)?.focus()
               }
         }
         onPart={onPart}
@@ -1214,6 +1214,7 @@ function EntryList({
   if (entries.length === 0)
     return readOnly || none === undefined ? null : <p className="form-entries-none">{none}</p>
   const remove = (index: number) => {
+    ignoreHeldKey()
     ignoreRepeatedClicks()
     onRemove(index)
   }

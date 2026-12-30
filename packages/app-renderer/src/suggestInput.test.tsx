@@ -25,6 +25,7 @@ const { PagesContext } = await import("./blockLink.tsx")
 const { FormView } = await import("./formView.tsx")
 const { FollowingContext } = await import("./following.ts")
 const { makeLiveStore } = await import("./live.ts")
+const { followStepFocus } = await import("./stepFocus.ts")
 quickTimers()
 afterEach(cleanup)
 
@@ -101,10 +102,12 @@ function form(
     offers = true,
     onPage = [],
     live = makeLiveStore(),
+    inStep = false,
   }: {
     offers?: boolean
     onPage?: ReadonlyArray<string>
     live?: ReturnType<typeof makeLiveStore>
+    inStep?: boolean
   } = {},
 ) {
   const asked: SuggestAsk[] = []
@@ -153,7 +156,13 @@ function form(
   }
   render(
     <Following live={live}>
-      <Page />
+      {inStep ? (
+        <section data-block-index="0" data-class="form">
+          <Page />
+        </section>
+      ) : (
+        <Page />
+      )}
     </Following>,
   )
   const lock = (locked: boolean) => act(() => setRunning(locked))
@@ -1382,6 +1391,23 @@ describe("a list's box with suggestions", () => {
     await later(200)
     await user.keyboard("{ArrowDown}{Control>}{Enter}{/Control}")
     expect(sent).toEqual([{ Region: ["ap"] }])
+  })
+})
+
+describe("a box with suggestions that is handed the focus", () => {
+  it("opens no list until it is pressed", async () => {
+    const { asked, user } = form([fieldOf("Region", "list")], undefined, { inStep: true })
+    const unfollow = followStepFocus(document)
+    await user.type(box(), "eu{Enter}{Escape}")
+    await user.tab()
+    const before = asked.length
+    await user.click(screen.getByRole("button", { name: "Remove eu" }))
+    await waitFor(() => expect(document.activeElement).toBe(box()))
+    expect(list()).toBeNull()
+    expect(asked).toHaveLength(before)
+    await user.click(box())
+    await rows()
+    unfollow()
   })
 })
 

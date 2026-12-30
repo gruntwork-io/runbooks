@@ -4,6 +4,7 @@ import { type CanRun, BlockView, DocumentView, TrustState } from "@runbooks/core
 import { makeLiveStore } from "./live.ts"
 import { installDom } from "./testDom.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
+import { stateOf } from "./test-utils/parts.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -305,7 +306,7 @@ const drawn = (): Drawn => {
     button:
       button === null
         ? "absent"
-        : !button.disabled
+        : stateOf(button) === "on"
           ? "on"
           : hidden
             ? "off, in a hidden block"

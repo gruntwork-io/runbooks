@@ -13,7 +13,7 @@ import { FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import type { NextFilesShown, NextFilesStore } from "./nextFiles.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
-import { partIn, partsIn } from "./test-utils/parts.ts"
+import { partIn, partsIn, stateOf } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
 
@@ -23,6 +23,7 @@ const { act, cleanup, fireEvent, render, renderHook, screen } =
   await import("@testing-library/react")
 const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { useSteadyShown, useStopTiming } = await import("./runTiming.ts")
+const { followStepFocus } = await import("./stepFocus.ts")
 
 beforeEach(() => jest.useFakeTimers())
 afterEach(() => {
@@ -455,10 +456,7 @@ const frame = () => {
 const buttons = () =>
   partsIn(frame(), "block-actions").flatMap((actions) => [...actions.querySelectorAll("button")])
 const row = () =>
-  buttons().map(
-    (button) =>
-      `${button.textContent} ${button.dataset["stop"] ?? (button.disabled ? "off" : "on")}`,
-  )
+  buttons().map((button) => `${button.textContent} ${button.dataset["stop"] ?? stateOf(button)}`)
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
 
 interface Page {
@@ -506,6 +504,12 @@ const CLONE = { run: "Clone", running: "Cloning", reset: "Clone again" }
 const CREATE = { run: "Create Pull Request", running: "Creating Pull Request" }
 const FOLDS_FORM = { folds: ["form"] }
 const FOUND = { findings: { path: "/work/repo" } }
+
+/** As a browser does: each keydown nobody prevents clicks what has the focus. */
+const enter = (repeat: boolean) => {
+  const on = document.activeElement ?? document.body
+  if (fireEvent.keyDown(on, { key: "Enter", repeat })) fireEvent.click(on)
+}
 
 type Moment = readonly [at: number, row: ReadonlyArray<string>]
 
@@ -627,6 +631,96 @@ describe("the row of a step's buttons over a run", () => {
     expect(row()).toEqual(["Check again on"])
   })
 
+  it.each([
+    [
+      "a script",
+      labelled(COMMAND),
+      {},
+      {},
+      undefined,
+      ["Run on", "Run off", "Run off", "Run on", "Run on"],
+    ],
+    [
+      "a check",
+      labelled(CHECK),
+      {},
+      {},
+      undefined,
+      [
+        "Check the tools on",
+        "Check the tools off",
+        "Check the tools off",
+        "Check the tools on",
+        "Check again on",
+      ],
+    ],
+    [
+      "a clone",
+      labelled(CLONE, { fields: [] }),
+      { block: FOLDS_FORM },
+      FOUND,
+      undefined,
+      ["Clone on", "Clone off", "Clone off", "Clone off", "Clone off"],
+    ],
+    [
+      "a Template whose files are read",
+      labelled(GENERATE),
+      { files: { _tag: "Reading" } as const },
+      {},
+      RENDERED,
+      ["Generate on", "Generate off", "Generate off", "Generate off", "Update off"],
+    ],
+  ])("keeps one run button for %s, with the focus on it", (_, views, given, found, shown, seen) => {
+    const { show } = page(views.idle, given)
+    const run = buttons()[0]!
+    act(() => run.focus())
+    const looks: string[] = []
+    const look = () => {
+      expect(buttons()[0]).toBe(run)
+      expect(document.activeElement).toBe(run)
+      looks.push(`${run.textContent} ${stateOf(run)}`)
+    }
+    look()
+    show(views.running)
+    look()
+    wait(500)
+    look()
+    wait(200)
+    show(views.done(found), shown)
+    look()
+    wait(200)
+    look()
+    expect(looks).toEqual(seen)
+  })
+
+  it("runs a script of 50 ms once while Enter is held for three seconds", () => {
+    const command = labelled(COMMAND)
+    const { show, sent } = page(command.idle)
+    act(() => button("Run").focus())
+    enter(false)
+    show(command.running)
+    wait(50)
+    show(command.done())
+    for (let turn = 0; turn < 30; turn++) {
+      wait(100)
+      enter(true)
+    }
+    expect(sent).toEqual([{ _tag: "RunBlock" }])
+    enter(false)
+    expect(sent).toHaveLength(2)
+  })
+
+  it("starts no clone from the Enter that pressed Clone again", () => {
+    const clone = labelled(CLONE, { fields: [] })
+    const { show, sent } = page(clone.done(FOUND), { block: FOLDS_FORM })
+    act(() => button("Clone again").focus())
+    enter(false)
+    show(clone.idle)
+    act(() => button("Clone").focus())
+    enter(true)
+    expect(sent).toEqual([{ _tag: "ResetBlock" }])
+  })
+
   it("shows Stop alone for a run from a folded form", () => {
     const push = labelled(CREATE, { fields: [] })
     const { show } = page(push.done(FOUND), { block: FOLDS_FORM })
@@ -661,8 +755,9 @@ describe("Stop in the page", () => {
     return drawn
   }
 
-  it("sends nothing from an ended Stop, which keeps the focus", () => {
+  it("sends nothing from an ended Stop, which keeps the focus until the row takes it", async () => {
     const { show, sent } = started()
+    const unfollow = followStepFocus(document)
     wait(500)
     const stop = button("Stop")
     act(() => stop.focus())
@@ -673,10 +768,13 @@ describe("Stop in the page", () => {
     expect(sent).toEqual([])
     expect(document.activeElement).toBe(stop)
     wait(200)
-    expect(document.activeElement).toBe(document.body)
+    await act(async () => {})
+    const buttonRow = screen.getByRole("group", { name: "deploy" })
+    expect(document.activeElement).toBe(buttonRow)
     wait(1_000)
-    expect(button("Reset").disabled).toBe(false)
-    expect(document.activeElement).toBe(document.body)
+    expect(stateOf(button("Reset"))).toBe("on")
+    expect(document.activeElement).toBe(buttonRow)
+    unfollow()
   })
 
   it("sends a press on an unseen Stop", () => {

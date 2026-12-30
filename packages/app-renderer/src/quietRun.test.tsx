@@ -18,7 +18,7 @@ import { NOTHING_PRESSED, type PressedStore } from "./pressed.ts"
 import { makeStore } from "./store.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
-import { partIn, partsIn } from "./test-utils/parts.ts"
+import { partIn, partsIn, stateOf } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 
 const uninstall = installDom()
@@ -601,10 +601,7 @@ const frame = () => {
 const buttons = () =>
   partsIn(frame(), "block-actions").flatMap((actions) => [...actions.querySelectorAll("button")])
 const row = () =>
-  buttons().map(
-    (button) =>
-      `${button.textContent} ${button.dataset["stop"] ?? (button.disabled ? "off" : "on")}`,
-  )
+  buttons().map((button) => `${button.textContent} ${button.dataset["stop"] ?? stateOf(button)}`)
 const button = (name: string) => screen.queryByRole<HTMLButtonElement>("button", { name })
 const line = () => partIn(frame(), "block-status")?.textContent
 const look = () => frame().dataset["look"]

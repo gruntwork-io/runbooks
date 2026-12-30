@@ -35,6 +35,7 @@ import {
 import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
+import { stateOf } from "../test-utils/parts.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
 
 const { RunbookMarkdown } = await import("../runbookMarkdown.tsx")
@@ -591,7 +592,7 @@ const drawnStep = (window: Window["window"]) =>
         ),
         offered: Array.from(
           step()?.querySelectorAll<HTMLButtonElement>('[data-testid="block-actions"] button') ?? [],
-          (button) => (button.disabled ? "" : String(button.textContent)),
+          (button) => (stateOf(button) === "on" ? String(button.textContent) : ""),
         ).filter(Boolean),
       })
       const close = async () => {

@@ -16,6 +16,7 @@ import { type BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { type Listing, type Lookup, useReply } from "@runbooks/ui/lookup"
+import { StepButton } from "@runbooks/ui/step-button"
 import { ChangesReply, LabelsReply, MAX_LABELS, type PullRequestAsk, StateReply } from "./asks.ts"
 import { COMMIT_SECTION, fieldsFor, formNoun } from "./fields.ts"
 import type { PullRequestFindings } from "./findings.ts"
@@ -535,13 +536,12 @@ function Opened({
       <div className="flex items-center gap-3">
         {pushOffered ? (
           <>
-            <Button
+            <StepButton
               key="push"
-              type="button"
               variant="outline"
               size="sm"
-              disabled={running || checking}
-              onClick={push}
+              unavailable={running || checking}
+              onPress={push}
             >
               {running || checking ? (
                 <>
@@ -551,27 +551,26 @@ function Opened({
               ) : (
                 "Git Push"
               )}
-            </Button>
-            <button
-              type="button"
-              disabled={running || checking}
-              onClick={another}
-              className="cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            </StepButton>
+            <StepButton
+              variant="plain"
+              unavailable={running || checking}
+              onPress={another}
+              className="cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
             >
               or create another {noun.abbrev}
-            </button>
+            </StepButton>
           </>
         ) : (
-          <Button
+          <StepButton
             key="another"
-            type="button"
             variant="outline"
             size="sm"
-            disabled={running}
-            onClick={another}
+            unavailable={running}
+            onPress={another}
           >
             Create another {noun.abbrev}
-          </Button>
+          </StepButton>
         )}
       </div>
       {running || !pushOffered ? null : (

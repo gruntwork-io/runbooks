@@ -204,15 +204,17 @@ describe("the tools after a check", () => {
   it("gives a row to land on to what is to fix only", () => {
     const row = (id: string) =>
       ["id", "tabindex", "aria-label"].map((name) => item(id).getAttribute(name))
-    const none = [null, null, null]
+    const none = (id: string) => [id, null, null]
     render(<Drawn opened />)
     expect(row("tool-tofu")).toEqual(["tools-1", "-1", "tofu (wrong version)"])
-    expect(["tool-git", "tool-bash", "tool-gh", "tool-glab"].map(row)).toEqual(Array(4).fill(none))
+    expect(["tool-git", "tool-bash", "tool-gh", "tool-glab"].map(row)).toEqual(
+      ["tools-0", "tools-2", "tools-3-0", "tools-3-1"].map(none),
+    )
     cleanup()
     const findings = found({ gh: { status: "missing" }, glab: { status: "missing" } })
     render(<Drawn list={listOf([{ anyOf: ["gh", "glab"] }])} findings={findings} />)
     expect(row("any-of-gh-glab")).toEqual(["tools-0", "-1", "either gh or glab"])
-    expect(["tool-gh", "tool-glab"].map(row)).toEqual(Array(2).fill(none))
+    expect(["tool-gh", "tool-glab"].map(row)).toEqual(["tools-0-0", "tools-0-1"].map(none))
   })
 
   it("says the results are earlier ones while they are, and is busy while the check runs", () => {
