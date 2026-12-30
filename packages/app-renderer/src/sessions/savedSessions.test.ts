@@ -244,17 +244,17 @@ describe("scriptRunning", () => {
       scriptRunning(client, SESSION),
     )
 
-  it("says none when no block of the session is running", async () => {
-    expect(await checkedWith(view([]))).toBe("none")
-    expect(await checkedWith(view([IDLE, DONE]))).toBe("none")
+  it("says 0 when no block of the session is running", async () => {
+    expect(await checkedWith(view([]))).toBe(0)
+    expect(await checkedWith(view([IDLE, DONE]))).toBe(0)
   })
 
-  it("says none when the session has already closed", async () => {
-    expect(await checkedWith(fails({ _tag: "UnknownSession", session: SESSION }))).toBe("none")
+  it("says 0 when the session has already closed", async () => {
+    expect(await checkedWith(fails({ _tag: "UnknownSession", session: SESSION }))).toBe(0)
   })
 
-  it("says running when a block is", async () => {
-    expect(await checkedWith(view([IDLE, { _tag: "Running" }]))).toBe("running")
+  it("says 1 when one block is running", async () => {
+    expect(await checkedWith(view([IDLE, { _tag: "Running" }]))).toBe(1)
   })
 
   it("says unknown when the engine can't be asked, refuses, or fails", async () => {

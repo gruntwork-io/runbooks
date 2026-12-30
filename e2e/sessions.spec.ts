@@ -753,8 +753,11 @@ test.describe("Saved sessions", () => {
         ({ dialog }) => {
           const asked: string[] = []
           Object.assign(globalThis, { stopAsked: asked })
-          dialog.showMessageBox = (async (...args: unknown[]) => {
-            asked.push((args.at(-1) as { detail: string }).detail)
+          const closing = dialog.showMessageBox.bind(dialog)
+          dialog.showMessageBox = (async (...args: Parameters<typeof closing>) => {
+            const { detail = "" } = args.at(-1) as { detail?: string }
+            if (detail.includes("Closing Runbooks")) return closing(...args)
+            asked.push(detail)
             return { response: 0, checkboxChecked: false }
           }) as typeof dialog.showMessageBox
         },

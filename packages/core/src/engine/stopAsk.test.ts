@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { BlockSummary, scriptRunningIn, stopAsk } from "./protocol.ts"
+import {
+  BlockSummary,
+  type ScriptCheck,
+  scriptsRunningIn,
+  type Stopping,
+  stopAsk,
+} from "./protocol.ts"
 
 const summary = (cls: string, block: string, status: unknown): BlockSummary =>
   Schema.decodeUnknownSync(BlockSummary)({
@@ -16,71 +22,80 @@ const RUNNING = { _tag: "Running" }
 const IDLE = { _tag: "Idle" }
 const DONE = { _tag: "Done", outcome: "success" }
 
-describe("scriptRunningIn", () => {
-  it("is false for a session with no blocks", () => {
-    expect(scriptRunningIn([])).toBe(false)
+describe("scriptsRunningIn", () => {
+  it("counts no script in a session with no blocks", () => {
+    expect(scriptsRunningIn([])).toBe(0)
   })
 
-  it("is true when a task, a form or a credential block is running, whichever place it is in", () => {
-    for (const cls of ["task", "form", "credential"])
-      expect([
-        cls,
-        scriptRunningIn([summary("task", "a", IDLE), summary(cls, "b", RUNNING)]),
-      ]).toEqual([cls, true])
-  })
-
-  it("is false when every block is idle or done", () => {
+  it("counts each running task", () => {
+    expect(scriptsRunningIn([summary("task", "a", RUNNING)])).toBe(1)
     expect(
-      scriptRunningIn([
+      scriptsRunningIn([
+        summary("task", "a", RUNNING),
+        summary("task", "b", IDLE),
+        summary("task", "c", RUNNING),
+      ]),
+    ).toBe(2)
+  })
+
+  it("counts no sign-in and no form at work", () => {
+    expect(
+      scriptsRunningIn([summary("credential", "a", RUNNING), summary("form", "b", RUNNING)]),
+    ).toBe(0)
+  })
+
+  it("counts nothing where every block is idle, done or has no status", () => {
+    expect(
+      scriptsRunningIn([
         summary("task", "a", IDLE),
-        summary("form", "b", DONE),
-        summary("credential", "c", DONE),
+        summary("task", "b", DONE),
         summary("display", "d", undefined),
       ]),
-    ).toBe(false)
-  })
-
-  it("is false for a display block, which has no status to run", () => {
-    expect(scriptRunningIn([summary("display", "d", undefined)])).toBe(false)
+    ).toBe(0)
   })
 })
 
+const WORDS: ReadonlyArray<readonly [Stopping, string, string]> = [
+  ["switch", "Switching sessions", "Stop and switch"],
+  ["start new", "Starting a new session", "Stop and start new session"],
+  ["close", "Closing the runbook", "Stop and close"],
+  ["open", "Opening another runbook", "Stop and open"],
+  ["quit", "Closing Runbooks", "Stop and close"],
+  ["restart", "Restarting Runbooks", "Stop and restart"],
+]
+
+const asks = (check: ScriptCheck) => WORDS.map(([stopping]) => stopAsk(stopping, check))
+
+const asked = (title: string, detail: (doing: string) => string) =>
+  WORDS.map(([, doing, stop]) => ({ title, detail: detail(doing), keep: "Keep running", stop }))
+
 describe("stopAsk", () => {
-  it("asks about switching sessions, naming none, when a script is running, and offers to keep it running or stop it and switch", () => {
-    expect(stopAsk("brave-badger", "running")).toEqual({
-      title: "Stop the running script?",
-      detail: "A script is still running. Switching sessions stops it.",
-      keep: "Keep running",
-      stop: "Stop and switch",
-    })
+  it("asks nothing when no script is running", () => {
+    for (const ask of asks(0)) expect(ask).toBeUndefined()
   })
 
-  it("asks about starting a new session when a script is running and there is no session to switch to", () => {
-    expect(stopAsk(undefined, "running")).toEqual({
-      title: "Stop the running script?",
-      detail: "A script is still running. Starting a new session stops it.",
-      keep: "Keep running",
-      stop: "Stop and start new session",
-    })
+  it("asks about the one script that is running, saying what stops it", () => {
+    expect(asks(1)).toEqual(
+      asked("Stop the running script?", (doing) => `A script is still running. ${doing} stops it.`),
+    )
   })
 
-  it("says Runbooks couldn't check, for switching sessions, when it can't tell whether a script is running", () => {
-    expect(stopAsk("brave-badger", "unknown")).toEqual({
-      title: "Stop a script that may be running?",
-      detail:
-        "Runbooks couldn't check whether a script is running. Switching sessions stops one that is.",
-      keep: "Keep running",
-      stop: "Stop and switch",
-    })
+  it("asks about several running scripts in the plural, with their number", () => {
+    expect(asks(2)).toEqual(
+      asked(
+        "Stop the running scripts?",
+        (doing) => `2 scripts are still running. ${doing} stops them.`,
+      ),
+    )
   })
 
-  it("says Runbooks couldn't check, for a new session, when it can't tell whether a script is running", () => {
-    expect(stopAsk(undefined, "unknown")).toEqual({
-      title: "Stop a script that may be running?",
-      detail:
-        "Runbooks couldn't check whether a script is running. Starting a new session stops one that is.",
-      keep: "Keep running",
-      stop: "Stop and start new session",
-    })
+  it("says Runbooks couldn't check when it can't tell whether a script is running", () => {
+    expect(asks("unknown")).toEqual(
+      asked(
+        "Stop a script that may be running?",
+        (doing) =>
+          `Runbooks couldn't check whether a script is running. ${doing} stops one that is.`,
+      ),
+    )
   })
 })

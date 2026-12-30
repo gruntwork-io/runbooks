@@ -98,6 +98,20 @@ const viewWith = (running: boolean) => ({
   warnings: [],
 })
 
+const viewOf = (...classes: ReadonlyArray<"task" | "credential">) => ({
+  ...viewWith(true),
+  blocks: classes.map((cls, n) =>
+    withCanRun({
+      block: `b${n}`,
+      tag: "Example",
+      class: cls,
+      status: { _tag: "Running" },
+      actions: [],
+      outputs: {},
+    }),
+  ),
+})
+
 const openedAs = (session: string) => ({ _tag: "Opened", session: { ...viewWith(false), session } })
 
 const deleteAsk = (name: string, bin = "Trash") =>
@@ -293,6 +307,27 @@ describe("the Sessions dialog", () => {
     )
     await waitFor(() => expect(opened).toEqual([OTHER]))
     expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER, replacing: SHOWN }])
+  })
+
+  it("asks about several running scripts in the plural", async () => {
+    const user = userEvent.setup()
+    const { open } = await sessionsOf({ GetSession: () => viewOf("task", "task") })
+    await open()
+    await user.click(row("calm-cedar"))
+    const confirm = await screen.findByRole("alertdialog")
+    expect(confirm.textContent).toContain("Stop the running scripts?")
+    expect(confirm.textContent).toContain(
+      "2 scripts are still running. Switching sessions stops them.",
+    )
+  })
+
+  it("switches without asking while only a sign-in is at work", async () => {
+    const user = userEvent.setup()
+    const { opened, open } = await sessionsOf({ GetSession: () => viewOf("credential") })
+    await open()
+    await user.click(row("calm-cedar"))
+    await waitFor(() => expect(opened).toEqual([OTHER]))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
   })
 
   it("switches without asking when the shown session has already closed, as no script is left to stop", async () => {
@@ -525,9 +560,7 @@ describe("the Sessions dialog", () => {
     await user.click(row("quiet-otter"))
     await says("quiet-otter is no longer saved, so it can't be opened.")
     await user.click(row("steady-heron"))
-    await says(
-      "This session is closed, so the window shows the session it had. Open it again with Switch Session.",
-    )
+    await says("The session on screen is already closed, so nothing was switched.")
     await user.click(row("bold-falcon"))
     await says("An agent has bold-falcon open, so it can't be opened here.")
     expect(opened).toEqual([])

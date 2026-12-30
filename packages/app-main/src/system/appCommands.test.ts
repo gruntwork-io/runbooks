@@ -9,6 +9,7 @@ import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { appEngine } from "../engine.ts"
 import { serveAppCommands } from "./appCommands.ts"
+import { makeStopQuestion } from "./stopQuestion.ts"
 import { closeRunbook } from "./systemMenu.ts"
 
 let folder: string
@@ -148,7 +149,11 @@ describe("Close Runbook after a switch", () => {
         const main = yield* makeInProcessClient("person")
         yield* close(
           page,
-          closeRunbook(main, { reload: () => reloads++, log: (line) => logged.push(line) }),
+          closeRunbook(main, {
+            stopQuestion: makeStopQuestion({ show: () => Promise.resolve(1), front: () => {} }),
+            reload: () => reloads++,
+            log: (line) => logged.push(line),
+          }),
           () => reloads > 0,
         )
         const open = (yield* page.ListSessions()).map((s) => path.basename(path.dirname(s.path)))

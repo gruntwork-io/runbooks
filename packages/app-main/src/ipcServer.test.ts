@@ -632,6 +632,7 @@ const launchesOf = (
   later: Queue.Queue<Launch>,
   shown: string[] = [],
   watch: WatchMode = "notice",
+  mayReplace: Launches["mayReplace"] = () => Effect.succeed(true),
 ): Launches => {
   const notices = makeLaunchNotices({
     later,
@@ -642,6 +643,7 @@ const launchesOf = (
     takeFirst: () => first,
     later,
     watch,
+    mayReplace,
     clones: path.join(folder, "user data", "v1", "clones"),
     log: (line) => logged.push(line),
     show: () => shown.push("shown"),
@@ -671,6 +673,7 @@ const asPerson = <A, E>(
       readonly shown: string[]
     },
   ) => Effect.Effect<A, E, Effect.Services<ReturnType<typeof makeInProcessClient>>>,
+  mayReplace?: Launches["mayReplace"],
 ) =>
   Effect.runPromise(
     Effect.scoped(
@@ -683,7 +686,7 @@ const asPerson = <A, E>(
         contents.navigate()
         const later = yield* makeLaterLaunches()
         const shown: string[] = []
-        const launches = launchesOf(first, later, shown)
+        const launches = launchesOf(first, later, shown, "notice", mayReplace)
         return yield* Effect.gen(function* () {
           yield* Effect.forkScoped(serveLaunch(protocol, launches))
           const person = yield* makeInProcessClient("person")
@@ -692,6 +695,159 @@ const asPerson = <A, E>(
       }),
     ).pipe(Effect.timeout("5 seconds")),
   )
+
+describe("opening another runbook in the place of the one on screen", () => {
+  const onScreen = () => path.join(folder, "on.mdx")
+  const another = () => path.join(folder, "another.mdx")
+
+  beforeEach(() => {
+    writeFileSync(onScreen(), "# On screen\n")
+    writeFileSync(another(), "# Another\n")
+  })
+
+  const recording = (answer: boolean) => {
+    const asked: SessionId[] = []
+    const mayReplace: Launches["mayReplace"] = (_client, session) =>
+      Effect.sync(() => {
+        asked.push(session)
+        return answer
+      })
+    return { asked, mayReplace }
+  }
+
+  const launching = (
+    launch: (person: EngineClient) => Effect.Effect<Launch, unknown>,
+    answer: boolean,
+  ) => {
+    const { asked, mayReplace } = recording(answer)
+    return asPerson(
+      { argument: onScreen(), startedIn: folder },
+      (person, { later, launches, shown }) =>
+        Effect.gen(function* () {
+          withNoPage(launches)
+          while ((yield* person.ListSessions()).length === 0) yield* Effect.sleep(5)
+          const next = yield* launch(person)
+          const before = yield* person.ListSessions()
+          const savedBefore = yield* person.ListSavedSessions({})
+          const gone = path.join(folder, "gone")
+          waitToOpen(later, next, launches.log)
+          waitToOpen(later, { argument: gone, startedIn: undefined }, launches.log)
+          yield* until(() => told.some(({ message }) => message.endsWith(gone)))
+          const after = yield* person.ListSessions()
+          return {
+            asked,
+            shown: [...shown],
+            open: after.map((session) => session.path),
+            refused: told.slice(0, -1).map(({ message }) => message),
+            before,
+            after,
+            savedBefore,
+            savedAfter: yield* person.ListSavedSessions({}),
+          }
+        }),
+      mayReplace,
+    )
+  }
+
+  const inPlace = (argument: string, over: Partial<Launch> = {}) =>
+    Effect.succeed<Launch>({ argument, startedIn: undefined, inPlace: true, ...over })
+
+  it.each<[string, Partial<Launch>]>([
+    ["File > Open Runbook…", {}],
+    ["a dropped file", { dropped: { files: 1 } }],
+    ["Open from URL…", { remote: "https://example.com/r", source: "https://example.com/r" }],
+  ])("asks once about the session on screen for %s, and replaces it", async (_, over) => {
+    const { asked, before, open, shown } = await launching(() => inPlace(another(), over), true)
+    expect(asked).toEqual([before[0]!.session])
+    expect(open).toEqual([another()])
+    expect(shown).toEqual(["shown"])
+  })
+
+  it("opens and closes nothing once the person keeps what runs", async () => {
+    const seen = await launching(() => inPlace(another()), false)
+    expect(seen.asked).toHaveLength(1)
+    expect(seen.after).toEqual(seen.before)
+    expect(seen.savedAfter).toEqual(seen.savedBefore)
+    expect(seen.shown).toEqual([])
+    expect(seen.refused).toEqual([])
+  })
+
+  it("asks about the runbook on screen once it has changed on disk", async () => {
+    const { asked } = await launching(() => {
+      writeFileSync(onScreen(), "# Changed\n")
+      return inPlace(onScreen())
+    }, false)
+    expect(asked).toHaveLength(1)
+  })
+
+  it("doesn't ask when the runbook on screen is opened again", async () => {
+    const { asked, open } = await launching(() => inPlace(onScreen()), false)
+    expect(asked).toEqual([])
+    expect(open).toEqual([onScreen()])
+  })
+
+  it("doesn't ask about a runbook that has errors, and says why it can't be opened", async () => {
+    writeFileSync(another(), "# Broken\n\n[click](javascript:alert(1))\n")
+    const { asked, open, refused } = await launching(() => inPlace(another()), false)
+    expect(asked).toEqual([])
+    expect(open).toEqual([onScreen()])
+    expect(refused).toEqual([`Runbooks could not open ${another()}`])
+  })
+
+  it("doesn't ask about a file that isn't there, and says so", async () => {
+    const missing = path.join(folder, "missing.mdx")
+    const { asked, refused } = await launching(() => inPlace(missing), false)
+    expect(asked).toEqual([])
+    expect(refused).toEqual([`Runbooks could not open ${missing}`])
+  })
+
+  it("doesn't ask about a launch that opens beside the runbook on screen", async () => {
+    const { asked, open } = await launching(() => inPlace(another(), { inPlace: false }), false)
+    expect(asked).toEqual([])
+    expect(open).toEqual([onScreen(), another()])
+  })
+
+  it("doesn't ask about a saved session, which Open Recent has asked about", async () => {
+    const { asked, open } = await launching(
+      (person) =>
+        Effect.gen(function* () {
+          const opened = yield* person.OpenSession({ path: another() })
+          if (opened._tag !== "Opened") throw new Error("The runbook did not open.")
+          yield* person.CloseSession({ session: opened.session.session })
+          const session = { id: opened.session.session, name: "brave-badger", path: another() }
+          return { session, startedIn: undefined, inPlace: true }
+        }),
+      false,
+    )
+    expect(asked).toEqual([])
+    expect(open).toEqual([another()])
+  })
+
+  it("takes down the dialog of a Try again once the person keeps what runs, and still says what else didn't open", async () => {
+    const { asked, mayReplace } = recording(false)
+    const late = path.join(folder, "late.mdx")
+    await asPerson(
+      { argument: onScreen(), startedIn: folder },
+      (person, { later, launches }) =>
+        Effect.gen(function* () {
+          while ((yield* person.ListSessions()).length === 0) yield* Effect.sleep(5)
+          const open = (argument: string) =>
+            waitToOpen(later, { argument, startedIn: undefined, inPlace: true }, launches.log)
+          open(late)
+          open(path.join(folder, "gone.mdx"))
+          yield* until(() => kept.length === 2)
+          writeFileSync(late, "# Late\n")
+          launches.notices.retry()
+          const notice = () => Effect.runSync(launches.notices.service.notice)
+          yield* until(() => notice()?._tag !== "NotOpened")
+          expect(notice()).toEqual({ _tag: "OthersNotOpened", count: 1 })
+          expect((yield* person.ListSessions()).map((s) => s.path)).toEqual([onScreen()])
+        }),
+      mayReplace,
+    )
+    expect(asked).toHaveLength(1)
+  })
+})
 
 describe("a runbook the launch names", () => {
   const listFirst = (
@@ -2033,7 +2189,7 @@ describe("what main writes to its standard error when a runbook doesn't open", (
         new SessionBusy({ session: SessionId.make("00000000-0000-7000-8000-000000000001") }),
       ),
       "the session",
-      "it is being opened or closed elsewhere. Try again.",
+      "it is still opening or closing. Try again in a moment.",
     ],
     [
       "saved sessions that can't be read",

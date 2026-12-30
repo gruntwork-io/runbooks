@@ -14,7 +14,7 @@ The installed app checks GitHub for a new release each time it starts, about ten
 1. It reads `https://github.com/gruntwork-io/runbooks/releases.atom` to find the newest release.
 2. It downloads that release's update file: `latest-mac.yml` on macOS, `latest.yml` on Windows or `latest-linux.yml` on Linux.
 
-If that release is newer than yours, Runbooks tells you, downloads it from GitHub and asks whether to restart to install it. If you choose not to restart, the update installs when you quit.
+If that release is newer than yours, Runbooks tells you, downloads it from GitHub and asks whether to restart to install it. If you choose not to restart, the update installs when you quit. If a script is running, **Restart** [asks first](/commands/sessions/#stopping-a-running-script), and **Keep running** leaves Runbooks open.
 
 These requests go to GitHub, not to Gruntwork. GitHub sees your IP address, as it does for any request. electron-updater also sends an `x-user-staging-id` header with a random ID that it creates once and keeps in a file named `.updaterId` in the Runbooks data folder. The ID is not derived from your machine or your account. GitHub counts how often each release file is downloaded, and Gruntwork can see those counts but not who made the downloads.
 

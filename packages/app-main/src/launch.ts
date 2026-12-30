@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Cause, Deferred, Effect, Layer, Predicate, Queue } from "effect"
+import { Cause, Deferred, Effect, Layer, Option, Predicate, Queue } from "effect"
 import type { RpcClientError, RpcServer } from "effect/rpc"
 import { cutText } from "@runbooks/core/cut-text"
 import type { ConfigError } from "@runbooks/core/document/configError"
@@ -10,6 +10,7 @@ import { errorMessage } from "@runbooks/core/errors/message"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   eachOnce,
+  type EngineClient,
   type EngineServed,
   type Forbidden,
   markedOneLine,
@@ -37,6 +38,7 @@ import type { LaunchNotices, NotOpenedNotice } from "./launchNotices.ts"
 import { resolveRemoteRunbook } from "./remoteRunbook.ts"
 import { isRunbookFile, NOT_A_RUNBOOK, RUNBOOK_FILE } from "./runbookFile.ts"
 import { type DesktopFolders, launchFolder } from "./sessions/launchFolder.ts"
+import type { ScriptsClient } from "./system/stopQuestion.ts"
 
 export function launchArgument(
   argv: ReadonlyArray<string>,
@@ -264,7 +266,7 @@ const failureOf = (failure: LaunchFailure): NotOpened => {
     case "UnknownSession":
       return failed("the session", "it is no longer saved.", { _tag: "NotSaved" })
     case "SessionBusy":
-      return failed("the session", "it is being opened or closed elsewhere. Try again.", {
+      return failed("the session", "it is still opening or closing. Try again in a moment.", {
         _tag: "Busy",
       })
     case "SessionsUnreadable":
@@ -366,6 +368,7 @@ type Outcome =
   | { readonly _tag: "Opened"; readonly runbook: string; readonly shownChanged: boolean }
   | { readonly _tag: "NothingToResume" }
   | { readonly _tag: "Stopped" }
+  | { readonly _tag: "Kept" }
   | NotOpened
 
 export const MAX_NOTICE_ERRORS = 10
@@ -498,6 +501,7 @@ export interface Launches {
   readonly log: (line: string) => void
   readonly show: () => void
   readonly notices: LaunchNotices
+  readonly mayReplace: (client: ScriptsClient, session: SessionId) => Effect.Effect<boolean>
 }
 
 export interface OpenFromUrlOptions {
@@ -591,9 +595,21 @@ const runbookOf = (
 const untilStopped = ({ retryOf }: Launch): Effect.Effect<undefined> =>
   retryOf === undefined ? Effect.never : Effect.as(Deferred.await(retryOf), undefined)
 
+const keepsShown = (
+  client: ScriptsClient & Pick<EngineClient, "CheckLaunch">,
+  mayReplace: Launches["mayReplace"],
+  shown: SessionId,
+  payload: Parameters<EngineClient["CheckLaunch"]>[0],
+) =>
+  Effect.gen(function* () {
+    const check = yield* Effect.option(client.CheckLaunch(payload))
+    if (Option.isNone(check) || check.value._tag !== "WouldOpen") return false
+    return check.value.session !== shown && !(yield* mayReplace(client, shown))
+  })
+
 const openLaunch = (
   launch: Launch,
-  { clones, log, watch }: Launches,
+  { clones, log, watch, mayReplace }: Launches,
 ): Effect.Effect<Outcome, never, EngineServed | FileSystem | RemoteServices> => {
   const say = (notOpened: NotOpened) => {
     for (const line of linesOf(notOpened)) log(redactSecrets(line))
@@ -620,7 +636,16 @@ const openLaunch = (
       (argument !== undefined && isRemoteSource(argument)
         ? redactSourceCredentials(argument)
         : undefined)
+    const kept =
+      replaced !== undefined &&
+      launch.session === undefined &&
+      runbook !== undefined &&
+      (yield* keepsShown(client, mayReplace, replaced.session, {
+        path: runbook,
+        ...(remote === undefined ? {} : { remote }),
+      }))
     if (stopped(launch)) return { _tag: "Stopped" } satisfies Outcome
+    if (kept) return { _tag: "Kept" } satisfies Outcome
     const result =
       launch.session === undefined
         ? yield* client.LaunchRunbook({
@@ -690,6 +715,8 @@ export const serveLaunch = (
           )
         case "Stopped":
           return
+        case "Kept":
+          return notices.kept(launch)
         case "NothingToResume": {
           if (launch.retryOf === undefined) return
           const nothing = engineFailed(shownLaunch(launch), "there is no session to resume.")

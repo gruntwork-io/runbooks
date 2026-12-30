@@ -207,7 +207,13 @@ export {
 
 export { listedNameOf, recentSessionsOf, runbookNameOf } from "../domain/system/recentSessions.ts"
 
-export { type ScriptCheck, scriptRunningIn, type StopCheck, stopAsk } from "./stopAsk.ts"
+export {
+  type ScriptCheck,
+  scriptsRunningIn,
+  type StopAsk,
+  stopAsk,
+  type Stopping,
+} from "./stopAsk.ts"
 
 export { MAX_MARKS } from "../document/invisible.ts"
 
@@ -1490,18 +1496,18 @@ export const LaunchResult = Schema.Union([
 ])
 export type LaunchResult = typeof LaunchResult.Type
 
-export const RenameResult = Schema.Union([
-  Schema.TaggedStruct("Renamed", { name: SessionName }),
-  Schema.TaggedStruct("NameInvalid", { problem: Schema.String }),
-  Schema.TaggedStruct("NameTaken", {}),
-])
-export type RenameResult = typeof RenameResult.Type
 export const CheckLaunchResult = Schema.Union([
   Schema.TaggedStruct("WouldOpen", { session: Schema.optionalKey(SessionId) }),
   OpenResult.members[1],
 ])
 export type CheckLaunchResult = typeof CheckLaunchResult.Type
 
+export const RenameResult = Schema.Union([
+  Schema.TaggedStruct("Renamed", { name: SessionName }),
+  Schema.TaggedStruct("NameInvalid", { problem: Schema.String }),
+  Schema.TaggedStruct("NameTaken", {}),
+])
+export type RenameResult = typeof RenameResult.Type
 
 export const ReloadFilesResult = Schema.Union([
   Schema.TaggedStruct("Reloaded", {}),
@@ -1829,12 +1835,6 @@ export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
   error: Schema.Union([RunbookUnreadable, Forbidden]),
 }).middleware(PersonOnlyMiddleware) {}
 
-export const SessionFolder = Schema.Struct({
-  folder: AbsolutePath,
-})
-export type SessionFolder = typeof SessionFolder.Type
-
-export class GetSessionFolder extends Rpc.make("GetSessionFolder", {
 export class CheckLaunch extends Rpc.make("CheckLaunch", {
   payload: {
     path: AbsolutePath,
@@ -1844,6 +1844,12 @@ export class CheckLaunch extends Rpc.make("CheckLaunch", {
   error: Schema.Union([RunbookUnreadable, Forbidden]),
 }).middleware(PersonOnlyMiddleware) {}
 
+export const SessionFolder = Schema.Struct({
+  folder: AbsolutePath,
+})
+export type SessionFolder = typeof SessionFolder.Type
+
+export class GetSessionFolder extends Rpc.make("GetSessionFolder", {
   payload: session,
   success: SessionFolder,
   error: Schema.Union([UnknownSession, Forbidden]),
@@ -2375,13 +2381,13 @@ export const EngineProtocol = RpcGroup.make(
   ResetSession,
   DeleteSavedSession,
   LaunchRunbook,
+  CheckLaunch,
   GetSessionFolder,
   OpenSessionFolder,
   ShowRunbookFile,
   Events,
   ReadEvents,
   GetBlock,
-  CheckLaunch,
   GetScriptFiles,
   GetGeneratedFiles,
   ReviewGeneratedFiles,
@@ -2484,13 +2490,13 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "ResetSession":
     case "DeleteSavedSession":
     case "LaunchRunbook":
+    case "CheckLaunch":
     case "GetSessionFolder":
     case "OpenSessionFolder":
     case "ShowRunbookFile":
     case "Events":
     case "ReadEvents":
     case "GetBlock":
-    case "CheckLaunch":
     case "GetScriptFiles":
     case "GetGeneratedFiles":
     case "ReviewGeneratedFiles":

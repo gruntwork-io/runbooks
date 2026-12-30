@@ -169,6 +169,15 @@ If the session you click is being opened right now, as when an agent opens its r
 
 The welcome screen lists the five sessions you used last under **Recent sessions**, the most recent first. Each shows its runbook's name and when you used it, then how many of its steps are done, and how many can't run, the session's name and, where it isn't the runbook's name, the folder's. **All sessions…**, beside the heading, opens the Sessions dialog. Choose a session to open it as **Switch Session…** does, in place of the open one, and Runbooks asks first if a script is running, or can't check whether one is, since opening it stops the script. A session whose runbook file has been deleted isn't listed. On macOS, **File > Open Recent** lists the ten you used last, adding the folder's name where two in different folders have the same name, as in `Deploy (team-a) (brave-badger)`. Runbooks also tells the operating system each time you open a runbook, so the Dock menu on macOS and the taskbar's jump list on Windows list it, and choosing it there opens the runbook in its most recent session, as [Opening Runbooks](/authoring/opening-runbooks/) says. They list a `.mdx` file only, since the app is registered for no other, and not a runbook opened from a URL.
 
+## Stopping a running script
+
+Runbooks asks before it stops a script that is running, and when it can't check whether one is. **Keep running** is the default button. A clone or a pull request under way counts as a script. A sign-in doesn't.
+
+- **Switch Session…**, **Open Recent**, **Recent sessions** and **Start New Session** ask about the session on screen. So do **Close Runbook**, and **Open Runbook…**, **Open from URL…** or a drop onto the window when another runbook would take its place.
+- Closing the window, quitting, and **Restart** in the **Update Ready** box ask about every open session, also one behind the runbook on screen or an AI agent's. If you keep the scripts running after **Restart**, the update installs when you quit.
+
+Runbooks doesn't ask when the computer shuts down or you log out, or when its process gets `SIGHUP`, `SIGINT` or `SIGTERM`. It stops the scripts, with the [same time to clean up](/authoring/blocks/command/#background-processes) as when you quit.
+
 ## The session's history
 
 Runbooks saves an entry in the session's history each time you act on a block:

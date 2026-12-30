@@ -77,6 +77,22 @@ export const WIDE_WINDOW = { width: 1280, height: 900 }
 const CONSOLE_CHECK =
   "The window logged errors the test doesn't expect (unexpected), or didn't log ones it does (unmatched). Fix the window, or name each error the test logs on purpose with test.use({ consoleErrors: { named: [...] } })"
 
+/** Answers the box a close or a quit shows over a running script, so no spec's close hangs on it. */
+const stopScriptsOnClose = (app: ElectronApplication) =>
+  runInMain(
+    app,
+    ({ dialog }) => {
+      const show = dialog.showMessageBox.bind(dialog)
+      dialog.showMessageBox = (async (...args: Parameters<typeof show>) => {
+        const box: { detail?: string; buttons?: string[] } = args.at(-1) ?? {}
+        const stop = box.buttons?.indexOf("Stop and close") ?? -1
+        if (stop < 0 || !box.detail?.includes("Closing Runbooks")) return show(...args)
+        return { response: stop, checkboxChecked: false }
+      }) as typeof dialog.showMessageBox
+    },
+    undefined,
+  )
+
 export const test = base.extend<
   {
     packagedApp: string | undefined
@@ -161,6 +177,7 @@ export const test = base.extend<
       })
       open.add(app)
       app.on("close", () => open.delete(app))
+      await stopScriptsOnClose(app)
       const heard: LoggedError[] = []
       const hear = (error: LoggedError) => {
         heard.push(error)

@@ -2,11 +2,17 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import type { BrowserWindow, MenuItemConstructorOptions, OpenDialogOptions } from "electron"
-import { Effect, Queue, type Scope } from "effect"
+import type {
+  BrowserWindow,
+  MenuItemConstructorOptions,
+  MessageBoxOptions,
+  OpenDialogOptions,
+} from "electron"
+import { Effect, Fiber, Queue, Schema, type Scope } from "effect"
 import { RunbookReloads } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
+  BlockId,
   DOCS_URL,
   type EngineClient,
   type EngineServed,
@@ -20,13 +26,8 @@ import { makeLaterLaunches } from "../launch.ts"
 import { INSTALL_CLI, UNINSTALL_CLI } from "./cliInstallDialogs.ts"
 import { applicationMenu, type MenuEntry } from "./menu.ts"
 import { menuEntries } from "./menuEntries.ts"
-import {
-  askToOpenRunbook,
-  closeRunbook,
-  closeShownSession,
-  rereadShownRunbook,
-  systemMenu,
-} from "./systemMenu.ts"
+import { makeStopQuestion } from "./stopQuestion.ts"
+import { askToOpenRunbook, closeRunbook, rereadShownRunbook, systemMenu } from "./systemMenu.ts"
 
 const shown = (menu: MenuItemConstructorOptions | undefined): string[] =>
   (menu?.submenu as MenuItemConstructorOptions[] | undefined)?.map((item) =>
@@ -460,6 +461,8 @@ describe("an entry's window command", () => {
   })
 })
 
+const STOP_FIXTURE = path.resolve(import.meta.dirname, "../../../../blocks/command/testdata/stop")
+
 describe("the runbook the window shows", () => {
   let folder: string
   beforeEach(() => {
@@ -507,74 +510,217 @@ describe("the runbook the window shows", () => {
       ),
     )
 
-  it("closes the session opened last, and leaves the one before it open", async () => {
-    const left = await withEngine((client) =>
+  const closeAnswering = (response: number | Error) => {
+    const asked: MessageBoxOptions[] = []
+    const logged: string[] = []
+    let reloads = 0
+    let meanwhile: Effect.Effect<unknown, unknown> = Effect.void
+    let release: () => void = () => {}
+    let held: Promise<void> | undefined
+    const stopQuestion = makeStopQuestion({
+      show: async (box) => {
+        asked.push(box)
+        await Effect.runPromise(meanwhile)
+        await held
+        if (response instanceof Error) throw response
+        return response
+      },
+      front: () => {},
+    })
+    return {
+      asked,
+      logged,
+      reloads: () => reloads,
+      close: (client: EngineClient) =>
+        closeRunbook(client, {
+          stopQuestion,
+          reload: () => reloads++,
+          log: (line) => logged.push(line),
+        }),
+      whileUp: (effect: Effect.Effect<unknown, unknown>) => {
+        meanwhile = effect
+      },
+      hold: () => {
+        held = new Promise((resolve) => {
+          release = resolve
+        })
+      },
+      answer: () => release(),
+    }
+  }
+
+  const runbooksOpen = (client: EngineClient) =>
+    Effect.map(client.ListSessions(), (sessions) =>
+      sessions.map((s) => path.basename(path.dirname(s.path))),
+    )
+
+  const openRunning = (client: EngineClient) =>
+    Effect.gen(function* () {
+      const opened = yield* client.OpenSession({ path: path.join(STOP_FIXTURE, "runbook.mdx") })
+      if (opened._tag !== "Opened") throw new Error("The runbook did not open.")
+      const { session, trust } = opened.session
+      yield* client.TrustSession({ session, hash: trust.hash })
+      yield* client.RunBlock({ session, block: Schema.decodeSync(BlockId)("sleeps") })
+      while (true) {
+        const { blocks } = yield* client.GetSession({ session })
+        if (blocks.some((block) => block.class === "task" && block.status._tag === "Running"))
+          return session
+        yield* Effect.sleep("10 millis")
+      }
+    })
+
+  it("closes the session opened last, leaves the one before it open and loads the page again", async () => {
+    const box = closeAnswering(1)
+    const open = await withEngine((client) =>
       Effect.gen(function* () {
         for (const name of ["first", "second"])
           yield* client.OpenSession({ path: path.join(folder, name, "runbook.mdx") })
-        const closed = yield* closeShownSession(client)
-        return {
-          closed,
-          open: (yield* client.ListSessions()).map((s) => path.basename(path.dirname(s.path))),
-        }
+        yield* box.close(client)
+        return yield* runbooksOpen(client)
       }),
     )
-    expect(left).toEqual({ closed: true, open: ["first"] })
+    expect(open).toEqual(["first"])
+    expect(box.asked).toEqual([])
+    expect(box.reloads()).toBe(1)
+    expect(box.logged).toEqual([])
   })
 
   it("closes the session a person opened last, and leaves an agent's opened since open", async () => {
-    const left = await withEngine((person) =>
+    const box = closeAnswering(1)
+    const open = await withEngine((person) =>
       Effect.gen(function* () {
         yield* person.ChangeSettings({ changes: { agentAccess: true } })
         const agent = yield* makeInProcessClient("agent")
         yield* person.OpenSession({ path: path.join(folder, "first", "runbook.mdx") })
         yield* agent.OpenSession({ path: path.join(folder, "second", "runbook.mdx") })
-        const closed = yield* closeShownSession(person)
-        return {
-          closed,
-          open: (yield* person.ListSessions()).map((s) => path.basename(path.dirname(s.path))),
-        }
+        yield* box.close(person)
+        return yield* runbooksOpen(person)
       }),
     )
-    expect(left).toEqual({ closed: true, open: ["second"] })
+    expect(open).toEqual(["second"])
   })
 
-  it("closes nothing when only an agent's runbook is open", async () => {
-    const left = await withEngine((person) =>
+  it("closes nothing and loads nothing again when only an agent's runbook is open, or none", async () => {
+    const box = closeAnswering(1)
+    const open = await withEngine((person) =>
       Effect.gen(function* () {
+        yield* box.close(person)
         yield* person.ChangeSettings({ changes: { agentAccess: true } })
         const agent = yield* makeInProcessClient("agent")
         yield* agent.OpenSession({ path: path.join(folder, "second", "runbook.mdx") })
-        return {
-          closed: yield* closeShownSession(person),
-          open: (yield* person.ListSessions()).length,
-        }
+        yield* box.close(person)
+        return yield* runbooksOpen(person)
       }),
     )
-    expect(left).toEqual({ closed: false, open: 1 })
+    expect(open).toEqual(["second"])
+    expect(box.reloads()).toBe(0)
+    expect(box.logged).toEqual([])
   })
 
-  it("closes nothing when no runbook is open", async () => {
-    expect(await withEngine(closeShownSession)).toBe(false)
-  })
-
-  it("reloads the page once Close Runbook closed the shown runbook, and not when none is open", async () => {
-    const reloads = await withEngine((client) =>
+  it("leaves a running script and its runbook alone on Keep running", async () => {
+    const box = closeAnswering(0)
+    const open = await withEngine((client) =>
       Effect.gen(function* () {
-        let reloaded = 0
-        const logged: string[] = []
-        const close = closeRunbook(client, {
-          reload: () => reloaded++,
-          log: (line) => logged.push(line),
-        })
-        yield* close
-        const none = reloaded
-        yield* client.OpenSession({ path: path.join(folder, "first", "runbook.mdx") })
-        yield* close
-        return { none, closed: reloaded, logged, open: (yield* client.ListSessions()).length }
+        yield* openRunning(client)
+        yield* box.close(client)
+        return yield* runbooksOpen(client)
       }),
     )
-    expect(reloads).toEqual({ none: 0, closed: 1, logged: [], open: 0 })
+    expect(box.asked.map((asked) => asked.detail)).toEqual([
+      "A script is still running. Closing the runbook stops it.",
+    ])
+    expect(open).toEqual(["stop"])
+    expect(box.reloads()).toBe(0)
+  })
+
+  it("closes the runbook with a running script on Stop and close, and loads the page again", async () => {
+    const box = closeAnswering(1)
+    const open = await withEngine((client) =>
+      Effect.gen(function* () {
+        yield* openRunning(client)
+        yield* box.close(client)
+        return yield* runbooksOpen(client)
+      }),
+    )
+    expect(box.asked).toHaveLength(1)
+    expect(open).toEqual([])
+    expect(box.reloads()).toBe(1)
+  })
+
+  it("closes the runbook it asked about, not one that came on screen meanwhile, and loads nothing again", async () => {
+    const box = closeAnswering(1)
+    const open = await withEngine((client) =>
+      Effect.gen(function* () {
+        yield* openRunning(client)
+        box.whileUp(client.OpenSession({ path: path.join(folder, "first", "runbook.mdx") }))
+        yield* box.close(client)
+        return yield* runbooksOpen(client)
+      }),
+    )
+    expect(open).toEqual(["first"])
+    expect(box.reloads()).toBe(0)
+    expect(box.logged).toEqual([])
+  })
+
+  it("logs nothing and loads nothing again when the runbook it asked about is gone by then", async () => {
+    const box = closeAnswering(1)
+    await withEngine((client) =>
+      Effect.gen(function* () {
+        const session = yield* openRunning(client)
+        box.whileUp(client.CloseSession({ session }))
+        yield* box.close(client)
+      }),
+    )
+    expect(box.asked).toHaveLength(1)
+    expect(box.logged).toEqual([])
+    expect(box.reloads()).toBe(0)
+  })
+
+  it("shows one box for a second Close Runbook while the box is up", async () => {
+    const box = closeAnswering(1)
+    box.hold()
+    const open = await withEngine((client) =>
+      Effect.gen(function* () {
+        yield* openRunning(client)
+        const first = yield* Effect.forkChild(box.close(client), { startImmediately: true })
+        while (box.asked.length === 0) yield* Effect.sleep("10 millis")
+        yield* box.close(client)
+        const meanwhile = yield* runbooksOpen(client)
+        box.answer()
+        yield* Fiber.join(first)
+        return { meanwhile, after: yield* runbooksOpen(client) }
+      }),
+    )
+    expect(open).toEqual({ meanwhile: ["stop"], after: [] })
+    expect(box.asked).toHaveLength(1)
+    expect(box.reloads()).toBe(1)
+  })
+
+  it("asks with the words for a check that failed, before it closes", async () => {
+    const box = closeAnswering(0)
+    const open = await withEngine((client) =>
+      Effect.gen(function* () {
+        yield* client.OpenSession({ path: path.join(folder, "first", "runbook.mdx") })
+        yield* box.close({ ...client, GetSession: () => Effect.die("unreadable") })
+        return yield* runbooksOpen(client)
+      }),
+    )
+    expect(box.asked.map((asked) => asked.message)).toEqual(["Stop a script that may be running?"])
+    expect(open).toEqual(["first"])
+  })
+
+  it("logs that it could not close when the box can't be shown, and closes nothing", async () => {
+    const box = closeAnswering(new Error("no display"))
+    const open = await withEngine((client) =>
+      Effect.gen(function* () {
+        yield* openRunning(client)
+        yield* box.close(client)
+        return yield* runbooksOpen(client)
+      }),
+    )
+    expect(box.logged).toEqual(["Runbooks could not close the runbook: no display"])
+    expect(open).toEqual(["stop"])
+    expect(box.reloads()).toBe(0)
   })
 
   it("reads the runbook a person opened last again from disk, then reloads the page: a changed one asks for trust again, and an agent's isn't read", async () => {

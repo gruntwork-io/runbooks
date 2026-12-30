@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import type { BrowserWindow, MessageBoxOptions } from "electron"
+import type { MessageBoxOptions } from "electron"
 import { Effect, Layer, Queue, Schema, type Scope } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
@@ -16,6 +16,7 @@ import {
   UnknownSession,
 } from "@runbooks/core/protocol"
 import { type Launch, makeLaterLaunches } from "../launch.ts"
+import { makeStopQuestion } from "../system/stopQuestion.ts"
 import { testEngine } from "../test-utils/testEngine.ts"
 import { keepRecentSessionsListed, makeRecentChanges, openRecentSession } from "./recent.ts"
 
@@ -273,17 +274,14 @@ describe("Open Recent", () => {
 
   const reply = (response: number | Error) => {
     const asked: MessageBoxOptions[] = []
-    return {
-      asked,
-      dialog: {
-        showMessageBox: (_window: BrowserWindow, options: MessageBoxOptions) => {
-          asked.push(options)
-          return response instanceof Error
-            ? Promise.reject(response)
-            : Promise.resolve({ response, checkboxChecked: false })
-        },
+    const stopQuestion = makeStopQuestion({
+      show: (box) => {
+        asked.push(box)
+        return response instanceof Error ? Promise.reject(response) : Promise.resolve(response)
       },
-    }
+      front: () => {},
+    })
+    return { asked, stopQuestion }
   }
 
   const openRecent = (
@@ -316,7 +314,8 @@ describe("Open Recent", () => {
               yield* Effect.sleep("10 millis")
             }
           }
-          const dialog = reply(response)
+          const { asked, stopQuestion } = reply(response)
+          const questions: Array<ReadonlyArray<string | undefined>> = []
           const later = yield* makeLaterLaunches()
           const logged: string[] = []
           const client =
@@ -326,12 +325,17 @@ describe("Open Recent", () => {
                 ? yield* makeInProcessClient("agent")
                 : { ...person, GetSession: asking === "closed" ? alreadyClosed : cannotRead }
           yield* openRecentSession(client, TARGET, {
-            window: {} as BrowserWindow,
-            dialog: dialog.dialog,
+            stopQuestion: {
+              mayStop: (engine, stopping, session) => {
+                questions.push([stopping, session])
+                return stopQuestion.mayStop(engine, stopping, session)
+              },
+            },
             later,
             log: (line) => logged.push(line),
           })
-          return { asked: dialog.asked, launches: yield* Queue.clear(later), logged }
+          const onScreen = opened?._tag === "Opened" ? opened.session.session : undefined
+          return { asked, questions, onScreen, launches: yield* Queue.clear(later), logged }
         }),
       ).pipe(Effect.scoped, Effect.provide(testEngine(folder))),
     )
@@ -355,6 +359,12 @@ describe("Open Recent", () => {
     expect(asked).toEqual([])
     expect(launches).toEqual([SWITCH])
     expect(logged).toEqual([])
+  })
+
+  it("asks of the session on screen only, as a switch", async () => {
+    const { questions, onScreen } = await openRecent("idle", 0)
+    expect(onScreen).toBeDefined()
+    expect(questions).toEqual([["switch", onScreen]])
   })
 
   it("asks before it stops a running script, without naming the session it switches to", async () => {
