@@ -233,6 +233,103 @@ const listenTo = (page: ReturnType<typeof drawn>) => {
   }
 }
 
+const READING: NextFilesShown = { _tag: "Reading" }
+const RENDERED: Shown = { nextFiles: { _tag: "Rendered", version: V1 } }
+const FILE = {
+  path: "main.tf",
+  change: "modified",
+  additions: 1,
+  deletions: 1,
+  diff: { _tag: "Lines", lines: [{ kind: "addition", text: "env" }] },
+}
+const nextOf = (files: ReadonlyArray<unknown>, more: Record<string, unknown> = {}) =>
+  ({
+    _tag: "Read",
+    next: Schema.decodeUnknownSync(NextFiles)({
+      version: V1,
+      folder: FOLDER,
+      files,
+      total: files.length,
+      ...more,
+    }),
+  }) as const
+const NOTHING = nextOf([])
+const readOf = (state: string | undefined, more: Record<string, unknown> = {}) =>
+  nextOf([state === undefined ? FILE : { ...FILE, edited: "changed", state }], more)
+
+const givenFiles = () => {
+  let shown: NextFilesShown = READING
+  const listeners = new Set<() => void>()
+  const store: NextFilesStore = {
+    ...NO_NEXT_FILES,
+    get: () => shown,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    open: () => () => {},
+  }
+  const show = (next: NextFilesShown) =>
+    inReact(() => {
+      shown = next
+      listeners.forEach((listener) => listener())
+    })
+  return { store, show }
+}
+
+const LABELS = {
+  labels: { run: "Generate", running: "Generating", again: "Update", done: "Up to date" },
+}
+const BY_ITSELF = { byItself: true }
+const passQuiet = () => inReact(() => void jest.advanceTimersByTime(500))
+
+const templatePage = (block?: DocumentBlock) => {
+  const files = givenFiles()
+  const presses = makeStore<ReadonlyMap<BlockId, number>>(new Map())
+  const page = shownPage(view(IDLE, LABELS), {
+    ...(block === undefined ? {} : { block }),
+    following: {
+      nextFiles: files.store,
+      settings: makeSettingsStore({ ...SETTINGS, editedFiles: "ask" }),
+      pressed: { ...presses, held: NOTHING_PRESSED.held },
+    },
+  })
+  const listen = listenTo(page)
+  const said: string[] = []
+  const hear = () => void said.push(...listen())
+  const tells = () => {
+    hear()
+    return said.splice(0)
+  }
+  const press = (count: 0 | 1) =>
+    inReact(() => presses.set(new Map(count === 0 ? [] : [[view(IDLE).block, count]])))
+  const set = (
+    run: string,
+    status: Record<string, unknown>,
+    fields: Record<string, unknown> = {},
+    shown: Shown = {},
+  ) => {
+    page.set(ran(run, status, { ...LABELS, ...fields }), shown)
+    hear()
+  }
+  const ends = (run: string) => {
+    files.show(READING)
+    set(run, DONE, {}, NEXT)
+  }
+  const generates = (run: string) => {
+    press(1)
+    set(run, RUNNING)
+    press(0)
+    passHold()
+    ends(run)
+  }
+  const reads = (run: string, next: NextFilesShown) => {
+    set(run, DONE, {}, RENDERED)
+    files.show(next)
+  }
+  return { files, tells, press, set, ends, generates, reads, now: () => [tells(), page.seen()] }
+}
+
 const lines = () => partsIn(document.body, "block-status").map((line) => line.textContent)
 
 describe("the step's result line", () => {
@@ -245,59 +342,32 @@ describe("the step's result line", () => {
     expect(lines()).toEqual(["Done"])
   })
 
-  it("shows no line while changes wait or are held, nor while they are read again, and shows it for kept ones", () => {
-    let shown: NextFilesShown = { _tag: "Reading" }
-    const listeners = new Set<() => void>()
-    const store: NextFilesStore = {
-      ...NO_NEXT_FILES,
-      get: () => shown,
-      subscribe: (listener) => {
-        listeners.add(listener)
-        return () => listeners.delete(listener)
-      },
-      open: () => () => {},
-    }
-    const show = (next: NextFilesShown) =>
-      inReact(() => {
-        shown = next
-        listeners.forEach((listener) => listener())
-      })
-    const file = {
-      path: "main.tf",
-      change: "modified",
-      additions: 1,
-      deletions: 1,
-      diff: { _tag: "Lines", lines: [{ kind: "addition", text: "env" }] },
-    }
-    const read = (state: string | undefined, more: Record<string, unknown> = {}) =>
-      ({
-        _tag: "Read",
-        next: Schema.decodeUnknownSync(NextFiles)({
-          version: V1,
-          folder: FOLDER,
-          files: [state === undefined ? file : { ...file, edited: "changed", state }],
-          total: 1,
-          ...more,
-        }),
-      }) as const
+  it("shows no line while changes wait or are held, nor while they are read again, shows it for kept ones, and none when they can't be shown", () => {
+    const files = givenFiles()
     const page = shownPage(undefined, {
       following: {
-        nextFiles: store,
+        nextFiles: files.store,
         settings: makeSettingsStore({ ...SETTINGS, editedFiles: "mine" }),
       },
     })
-    page.set(view(DONE), { nextFiles: { _tag: "Rendered", version: V1 } })
+    page.set(view(DONE), RENDERED)
     expect(lines()).toEqual([])
     for (const [next, line] of [
-      [read(undefined, { waits: "autoAcceptOff" }), []],
-      [{ _tag: "Reading" }, []],
-      [read("held", { edited: 1, held: 1 }), []],
-      [read("kept", { edited: 1, kept: 1 }), ["Done"]],
-      [{ _tag: "Reading" }, ["Done"]],
+      [readOf(undefined, { waits: "autoAcceptOff" }), []],
+      [READING, []],
+      [readOf("held", { edited: 1, held: 1 }), []],
+      [readOf("kept", { edited: 1, kept: 1 }), ["Done"]],
+      [READING, ["Done"]],
+      [{ _tag: "Failed", line: "no" }, []],
+      [READING, []],
+      [readOf(undefined), []],
+      [NOTHING, ["Done"]],
+      [readOf(undefined), ["Done"]],
     ] as const) {
-      show(next)
+      files.show(next)
       expect(lines()).toEqual([...line])
     }
+    expect(page.heard()).toBe("")
   })
 
   it("stands under the buttons and the error count, above the badge, the reply and the foot", async () => {
@@ -575,27 +645,138 @@ describe("the step's result line", () => {
     expect(tells()).toEqual(["3 tools found"])
   })
 
+  const firstDone = (t: ReturnType<typeof templatePage>) => {
+    t.generates("r-1")
+    t.reads("r-1", NOTHING)
+    t.tells()
+  }
+  const runsByItself = (t: ReturnType<typeof templatePage>, run: string) => {
+    t.set(run, RUNNING, BY_ITSELF)
+    passQuiet()
+  }
+  const HELD = readOf("held", { edited: 1, held: 1 })
+
+  it("says a Template's result once, when its files are read and nothing waits, and shows it before", () => {
+    const t = templatePage()
+    t.generates("r-1")
+    expect(t.now()).toEqual([["Generating…"], "Up to date"])
+    t.reads("r-1", READING)
+    expect(t.now()).toEqual([[], "Up to date"])
+    t.reads("r-1", NOTHING)
+    expect(t.now()).toEqual([["Up to date"], "Up to date"])
+    t.set("r-1", DONE, {}, NEXT)
+    t.reads("r-1", NOTHING)
+    expect(t.now()).toEqual([[], "Up to date"])
+  })
+
+  it.each([
+    ["a file is held", RENDERED, HELD],
+    ["changes wait", RENDERED, readOf(undefined, { waits: "autoAcceptOff" })],
+    ["its changes can't be read", RENDERED, { _tag: "Failed", line: "no" }],
+    ["its changes can't be made", { nextFiles: { _tag: "Failed", message: "no" } }, READING],
+  ] as const)("takes the line away and never says the result when %s", (_, shown, next) => {
+    const t = templatePage()
+    t.generates("r-1")
+    expect(t.now()).toEqual([["Generating…"], "Up to date"])
+    t.set("r-1", DONE, {}, shown)
+    t.files.show(next)
+    expect(t.now()).toEqual([[], undefined])
+    t.reads("r-1", readOf("kept", { edited: 1, kept: 1 }))
+    expect(t.now()).toEqual([[], "Up to date"])
+  })
+
   it("says the first write of a Template and one somebody pressed, not one that started by itself", () => {
-    const LABELS = { labels: { run: "Generate", running: "Generating", done: "Up to date" } }
-    const presses = makeStore<ReadonlyMap<BlockId, number>>(new Map())
-    const pressed = { ...presses, held: NOTHING_PRESSED.held }
-    const page = shownPage(ran("r-1", RUNNING, LABELS), { following: { pressed } })
-    const tells = listenTo(page)
-    const write = (run: string, count: number) => {
-      inReact(() => presses.set(new Map(count === 0 ? [] : [[view(IDLE).block, count]])))
-      page.set(ran(run, RUNNING, LABELS))
-      inReact(() => presses.set(new Map()))
-      page.set(ran(run, DONE, LABELS), NEXT)
-      passHold()
-      return tells()
-    }
-    page.set(ran("r-1", DONE, LABELS), NEXT)
+    const t = templatePage()
+    t.generates("r-1")
+    t.reads("r-1", NOTHING)
+    expect(t.now()).toEqual([["Generating…", "Up to date"], "Up to date"])
+    t.set("r-2", RUNNING, BY_ITSELF)
+    t.ends("r-2")
     passHold()
-    expect(tells()).toEqual(["Up to date"])
-    expect([write("r-2", 0), page.seen()]).toEqual([[], "Up to date"])
-    expect(write("r-3", 1)).toEqual(["Up to date"])
-    page.set(ran("r-4", DONE, LABELS), NEXT)
-    expect(tells()).toEqual([])
+    t.reads("r-2", NOTHING)
+    expect(t.now()).toEqual([[], "Up to date"])
+    t.press(1)
+    t.ends("r-3")
+    t.press(0)
+    t.reads("r-3", NOTHING)
+    expect(t.now()).toEqual([["Up to date"], "Up to date"])
+    t.generates("r-4")
+    t.reads("r-4", NOTHING)
+    expect(t.now()).toEqual([["Up to date"], "Up to date"])
+    t.ends("r-5")
+    t.reads("r-5", NOTHING)
+    expect(t.now()).toEqual([[], "Up to date"])
+  })
+
+  it("says the write of an agent's run after other writes", () => {
+    const t = templatePage()
+    firstDone(t)
+    t.set("r-2", RUNNING)
+    passHold()
+    t.ends("r-2")
+    t.reads("r-2", NOTHING)
+    expect(t.now()).toEqual([["Up to date"], "Up to date"])
+  })
+
+  it("says no write by itself after a press that started no run", () => {
+    const t = templatePage()
+    firstDone(t)
+    t.press(1)
+    t.press(0)
+    t.ends("r-2")
+    t.reads("r-2", NOTHING)
+    expect(t.now()).toEqual([[], "Up to date"])
+  })
+
+  it("shows a long write by itself, and says neither it nor its result", () => {
+    const t = templatePage()
+    firstDone(t)
+    runsByItself(t, "r-2")
+    expect(t.now()).toEqual([[], "Generating…"])
+    t.ends("r-2")
+    passHold()
+    t.reads("r-2", NOTHING)
+    expect(t.now()).toEqual([[], "Up to date"])
+  })
+
+  it("shows no line after a long write by itself while a file is held", () => {
+    const t = templatePage()
+    t.generates("r-1")
+    t.reads("r-1", HELD)
+    t.tells()
+    runsByItself(t, "r-2")
+    expect(t.now()).toEqual([[], "Generating…"])
+    t.ends("r-2")
+    passHold()
+    expect(t.now()).toEqual([[], undefined])
+    t.reads("r-2", HELD)
+    expect(t.now()).toEqual([[], undefined])
+  })
+
+  it("says each failure of a write by itself", () => {
+    const t = templatePage()
+    firstDone(t)
+    for (const run of ["r-2", "r-3"]) {
+      t.set(run, RUNNING, BY_ITSELF)
+      t.set(run, FAILED)
+      passHold()
+      expect(t.tells()).toEqual(["Failed: no"])
+    }
+  })
+
+  it("says a result that waits for its files also when the step is opened meanwhile, not when it is hidden", async () => {
+    const user = userEvent.setup()
+    const t = templatePage(placed({ autoCollapse: true }))
+    t.generates("r-1")
+    t.tells()
+    await user.click(screen.getByRole("button", { name: "Open" }))
+    t.reads("r-1", NOTHING)
+    expect(t.tells()).toEqual(["Up to date"])
+    t.generates("r-2")
+    t.tells()
+    t.set("r-2", DONE, {}, { hidden: true, ...NEXT })
+    t.reads("r-2", NOTHING)
+    expect(t.tells()).toEqual([])
   })
 
   it("draws the frame's own line with no DOM", () => {

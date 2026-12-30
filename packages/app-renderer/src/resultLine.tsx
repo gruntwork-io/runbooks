@@ -23,7 +23,7 @@ import { AwayContext } from "./announced.tsx"
 import { BlockLink } from "./blockLink.tsx"
 import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import { noticeOf } from "./files/pendingText.ts"
-import { useEditedFiles, useNextFiles, usePresses } from "./following.ts"
+import { useEditedFiles, usePresses } from "./following.ts"
 import { type Look, SIGN_OF } from "./look.ts"
 import { InlineMarkdown } from "./markdown.tsx"
 import type { NextFilesShown } from "./nextFiles.ts"
@@ -66,24 +66,34 @@ function Claimed({
   return given && place !== null ? createPortal(words, place) : null
 }
 
+type News = "none" | "due" | "said"
+
 interface Now {
   readonly run: RunId | undefined
   readonly tag: Tag
   readonly look: Look
   readonly folded: boolean
-  readonly line: boolean
-  readonly presses: number
+  readonly words: boolean
+  readonly pressed: boolean
+  readonly byItself: boolean
   readonly hadNext: boolean
+  readonly waits: boolean | undefined
 }
 
 interface Drawn extends Now {
-  /** Somebody pressed here since the last result. */
-  readonly asked: boolean
-  readonly news: boolean
+  readonly waits: boolean
+  readonly line: boolean
+  readonly news: News
 }
 
-/** A write that starts by itself, as at each letter typed, follows next files and no press. */
-function isNews(seen: Drawn, look: Look, asked: boolean, form: boolean): boolean {
+/** A run that was over before the window read it as running has no `byItself`. */
+function startedByItself(seen: Drawn, now: Now): boolean {
+  if (seen.run === now.run) return seen.byItself
+  if (now.tag === "Running") return now.byItself
+  return seen.hadNext && !seen.pressed && !now.pressed
+}
+
+function isNews(seen: Drawn, look: Look, byItself: boolean, form: boolean): boolean {
   switch (look) {
     case "notRun":
       return false
@@ -91,7 +101,7 @@ function isNews(seen: Drawn, look: Look, asked: boolean, form: boolean): boolean
       return !seen.hadNext
     case "done":
       // A submitted form that waited is done again with nothing submitted.
-      return (asked || !seen.hadNext) && !(form && seen.tag === "Blocked")
+      return !byItself && !(form && seen.tag === "Blocked")
     case "warning":
     case "failed":
     case "stopped":
@@ -99,48 +109,52 @@ function isNews(seen: Drawn, look: Look, asked: boolean, form: boolean): boolean
   }
 }
 
-function drawnAfter(seen: Drawn, now: Now, form: boolean, away: boolean): Drawn {
-  const asked = seen.asked || now.presses > seen.presses
-  const hadNext = seen.hadNext || now.hadNext
-  if (seen.run === now.run && seen.tag === now.tag && seen.look === now.look) {
-    const stays = !seen.line || (now.line && seen.folded === now.folded)
-    return { ...now, hadNext, asked, news: seen.news && stays && !away }
-  }
-  const ended = now.look !== "notRun" && now.look !== "running"
-  const news = !away && isNews(seen, now.look, asked, form)
-  return { ...now, hadNext, asked: asked && !ended, news }
+function toldOf(tag: Tag, waits: boolean | undefined): News {
+  if (tag !== "Done" || waits === false) return "said"
+  return waits === undefined ? "due" : "none"
 }
 
-function useNews(now: Now, form: boolean, away: boolean): boolean {
-  const [seen, setSeen] = useState<Drawn>({ ...now, asked: now.presses > 0, news: false })
+function drawnAfter(seen: Drawn, now: Now, form: boolean, away: boolean): Drawn {
+  const hadNext = seen.hadNext || now.hadNext
+  const byItself = startedByItself(seen, now)
+  const known = hadNext ? now.waits : false
+  const waits = known ?? (now.tag === "Running" && !byItself ? false : seen.waits)
+  const line = now.words && !(now.tag === "Done" && waits)
+  const drawn = { ...now, hadNext, byItself, waits, line }
+  if (away) return { ...drawn, news: "none" }
+  if (seen.run !== now.run || seen.tag !== now.tag || seen.look !== now.look) {
+    const news = isNews(seen, now.look, byItself, form) ? toldOf(now.tag, known) : "none"
+    return { ...drawn, news }
+  }
+  if (seen.news === "due") return { ...drawn, news: toldOf(now.tag, known) }
+  const stays = !seen.line || (line && seen.folded === now.folded)
+  return { ...drawn, news: stays ? seen.news : "none" }
+}
+
+function useNews(now: Now, form: boolean, away: boolean): Drawn {
+  const [seen, setSeen] = useState<Drawn>({
+    ...now,
+    waits: now.hadNext && now.waits !== false,
+    line: now.words,
+    news: "none",
+  })
   const next = drawnAfter(seen, now, form, away)
   if (!Equal.equals(next, seen)) setSeen(next)
-  return next.news
+  return next
 }
 
 function waitsNow(
   state: NextFilesState | undefined,
-  shown: NextFilesShown | undefined,
+  read: NextFilesShown | undefined,
   choice: EditedFiles,
 ): boolean | undefined {
-  if (state === undefined || state._tag === "Failed" || shown?._tag === "Failed") return false
-  if (state._tag === "Rendering" || shown === undefined || shown._tag === "Reading")
-    return undefined
-  const tone = shown.next.files.length === 0 ? undefined : noticeOf(shown.next, choice)?.tone
-  return tone === "waits" || tone === "held"
-}
-
-/** While the next files are read, the last answer holds. */
-function useChangesWait(
-  block: BlockView["block"] | undefined,
-  state: NextFilesState | undefined,
-): boolean {
-  const shown = useNextFiles(block, state)
-  const choice = useEditedFiles()
-  const [held, setHeld] = useState(true)
-  const waits = waitsNow(state, shown, choice) ?? held
-  if (waits !== held) setHeld(waits)
-  return waits
+  if (state === undefined || state._tag === "Rendering") return undefined
+  if (state._tag === "Failed" || read?._tag === "Failed") return true
+  if (read?._tag !== "Read") return undefined
+  if (read.next.files.length === 0) return false
+  const tone = noticeOf(read.next, choice)?.tone
+  // Changes with no notice are what Auto-accept writes next.
+  return tone === undefined ? undefined : tone !== "kept"
 }
 
 export function ResultLine({
@@ -149,6 +163,7 @@ export function ResultLine({
   look,
   folded,
   nextFiles,
+  read,
   hidden,
   ownLine,
   onPage,
@@ -159,52 +174,60 @@ export function ResultLine({
   readonly look: Look
   readonly folded: boolean
   readonly nextFiles: NextFilesState | undefined
+  readonly read: NextFilesShown | undefined
   readonly hidden: boolean
   readonly ownLine: OwnLine
   readonly onPage: ReadonlySet<string>
   readonly reply: ReactNode
 }) {
   const away = useContext(AwayContext) || hidden
+  const choice = useEditedFiles()
+  const pressed = usePresses({ id: view.block }) > 0
   const task = ifClass(view, "task")
   const status = statusOf(view)
   const run = task?.log?.run
-  const waits = useChangesWait(task?.block, nextFiles)
-  const presses = usePresses({ id: view.block })
   const { claim, setPlace } = ownLine
   const words =
     task?.question !== undefined || claim === "none"
       ? null
       : claim === "words"
         ? undefined
-        : status?._tag === "Done" && waits
-          ? null
-          : (message ?? wordsOf(status, task, onPage))
-  const hadNext = look !== "running" && nextFiles !== undefined
-  const news = useNews(
-    { run, tag: status?._tag, look, folded, line: words !== null, presses, hadNext },
+        : (message ?? wordsOf(status, task, onPage))
+  const { line: hasLine, news } = useNews(
+    {
+      run,
+      tag: status?._tag,
+      look,
+      folded,
+      words: words !== null,
+      pressed,
+      byItself: task?.byItself === true,
+      hadNext: nextFiles !== undefined,
+      waits: waitsNow(nextFiles, read, choice),
+    },
     ifClass(view, "form") !== undefined,
     away,
   )
-  const line =
-    words === null ? null : (
-      <div key={run} className="block-result-line">
-        {createElement(look === "notRun" ? Circle : SIGN_OF[look], { "aria-hidden": "true" })}
-        <p
-          className="block-status"
-          data-testid="block-status"
-          ref={claim === "words" ? setPlace : undefined}
-        >
-          {words}
-        </p>
-      </div>
-    )
+  const said = news === "said"
+  const line = hasLine ? (
+    <div key={run} className="block-result-line">
+      {createElement(look === "notRun" ? Circle : SIGN_OF[look], { "aria-hidden": "true" })}
+      <p
+        className="block-status"
+        data-testid="block-status"
+        ref={claim === "words" ? setPlace : undefined}
+      >
+        {words}
+      </p>
+    </div>
+  ) : null
   return (
     <>
       <div className={folded ? "block-result sr-only" : "block-result"} data-testid="block-result">
         <div aria-live="polite" aria-atomic="true">
-          {news ? line : null}
+          {said ? line : null}
         </div>
-        {news || folded ? null : line}
+        {said || folded ? null : line}
       </div>
       {folded || task?.fromEarlierRun !== true ? null : (
         <div className="block-earlier-run">
