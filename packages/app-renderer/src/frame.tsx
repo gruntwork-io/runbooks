@@ -1109,7 +1109,8 @@ function TaskWaits({
   readonly cancel: Cancel | undefined
 }) {
   const checking = checkingOf(view.canRun)
-  const slow = useSlow(checking !== undefined)
+  const agentChecking = view.canRun._tag === "Ready" ? view.canRun.checking : undefined
+  const slow = useSlow(checking !== undefined || agentChecking !== undefined)
   const quiet = view.status._tag === "Done" && view.canRun._tag === "Blocked" && heldBy.length === 0
   const by = waitingLineOf(view).filter(
     ({ _tag }) => !quiet || (_tag !== "Exclusive" && _tag !== "Untrusted"),
@@ -1123,31 +1124,22 @@ function TaskWaits({
     )
     .map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "env" }))
   return (
-    <Blockers
-      by={[...by, ...added]}
-      quiet={quiet}
-      checking={slow ? checking : undefined}
-      onPage={onPage}
-      cancel={cancel}
-    />
+    <>
+      <Blockers
+        by={[...by, ...added]}
+        quiet={quiet}
+        checking={slow ? checking : undefined}
+        onPage={onPage}
+        cancel={cancel}
+      />
+      {slow && agentChecking !== undefined ? (
+        <AgentCheckLine checking={agentChecking} onPage={onPage} />
+      ) : null}
+    </>
   )
 }
 
 const signInList = new Intl.ListFormat("en-GB", { type: "conjunction" })
-
-function AgentCheck({
-  canRun,
-  onPage,
-}: {
-  readonly canRun: CanRun
-  readonly onPage: ReadonlySet<string>
-}) {
-  const checking = canRun._tag === "Ready" ? canRun.checking : undefined
-  const slow = useSlow(checking !== undefined)
-  return slow && checking !== undefined ? (
-    <AgentCheckLine checking={checking} onPage={onPage} />
-  ) : null
-}
 
 function AgentCheckLine({
   checking,
@@ -1638,10 +1630,7 @@ function Body({
               }
               blockers={
                 task === undefined ? null : (
-                  <>
-                    <TaskWaits view={task} heldBy={heldBy} onPage={onPage} cancel={cancel} />
-                    <AgentCheck canRun={task.canRun} onPage={onPage} />
-                  </>
+                  <TaskWaits view={task} heldBy={heldBy} onPage={onPage} cancel={cancel} />
                 )
               }
               row={

@@ -321,10 +321,13 @@ describe("a step whose sign-in is being checked for an agent's run", () => {
     await press("Run")
     expect(asked()).toEqual(["RunBlock"])
     await show(task(CHECKING))
-    await wait(300)
     expect(button("Run").disabled).toBe(true)
     expect(lines()).toEqual(["azure, which is being checked"])
     expect(heard("first")).toEqual([])
+    await wait(100)
+    expect(heard("being checked").map((region) => region.textContent)).toEqual([
+      "Waiting for azure, which is being checked.",
+    ])
   })
 })
 
