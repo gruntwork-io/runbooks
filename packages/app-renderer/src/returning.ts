@@ -139,7 +139,7 @@ const typing = (): boolean => globalThis.document.activeElement?.closest(FIELDS)
 
 const focusIsFree = (): boolean => {
   const active = globalThis.document.activeElement
-  return active === null || active === globalThis.document.body
+  return active === null || active === globalThis.document.body || active.matches("main.app-main")
 }
 
 interface Landing {

@@ -853,6 +853,15 @@ describe("a notice about the reload comes first", () => {
     stays(change)
   })
 
+  it("takes a focus on the scroller itself as free for the step it returns to", () => {
+    const change = open({ place, live: { trust: untrusted } })
+    pane.className = "app-main"
+    pane.tabIndex = -1
+    pane.focus()
+    change({ trust: trusted })
+    returned()
+  })
+
   it("is what the page kept, not one a session without this notice kept before", () => {
     keepPlace(inChapter(TOP))
     open({ place, live: { trust: untrusted } })

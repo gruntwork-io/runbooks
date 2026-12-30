@@ -7,15 +7,25 @@ import {
   useSyncExternalStore,
 } from "react"
 import { ContentsIcon } from "./contents/contentsIcon.tsx"
+import { scrollsByKey } from "./files/userScrolls.ts"
 import { FindBar } from "./find/findBar.tsx"
 import { onRunbookShown } from "./find/opening.ts"
 import { useOpening } from "./following.ts"
 import { shiftHold } from "./keptHeight.ts"
+import { lendFocus } from "./lendFocus.ts"
 import { mediaStore } from "./mediaQuery.ts"
 import { resumeLanding } from "./scrolling.ts"
 import type { makeStore } from "./store.ts"
 
 const LOW = mediaStore("(height < 450px)", false)
+
+function focusForKeyScroll(page: HTMLElement) {
+  return (event: KeyboardEvent) => {
+    const shortcut = event.ctrlKey || event.metaKey || event.altKey
+    if (shortcut || event.defaultPrevented || event.target !== page.ownerDocument.body) return
+    if (scrollsByKey(event)) lendFocus(page)
+  }
+}
 
 /**
  * The runbook's page, with what stays above it: one notice, then Find's row. In a low window the
@@ -70,6 +80,11 @@ export function RunbookColumn({
   const lookAgain = useEffectEvent(look)
   useLayoutEffect(() => followResize())
   useEffect(() => onRunbookShown(() => followResize()), [])
+  useEffect(() => {
+    const onKeyDown = focusForKeyScroll(page.current!)
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
   useLayoutEffect(() => {
     const main = page.current!
     // What is in the page can get taller with no scroll.

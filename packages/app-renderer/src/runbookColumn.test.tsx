@@ -415,6 +415,22 @@ describe("Find's row going from the very top of the page", () => {
 })
 
 describe("the page of a runbook that was just opened", () => {
+  it("takes the focus for a key that scrolls, pressed with nothing focused", () => {
+    const { page } = setUp()
+    fireEvent.keyDown(document.body, { key: "PageDown" })
+    expect(document.activeElement).toBe(page())
+  })
+
+  it("leaves the focus for a key typed in a field, and for a shortcut", async () => {
+    setUp()
+    fireEvent.keyDown(document.body, { key: "ArrowDown", ctrlKey: true })
+    fireEvent.keyDown(document.body, { key: "ArrowDown", metaKey: true })
+    expect(document.activeElement).toBe(document.body)
+    await openFind()
+    fireEvent.keyDown(field(), { key: " " })
+    expect(document.activeElement).toBe(field())
+  })
+
   it("is hidden until the states are in, or the half second is up", () => {
     const opening = makeStore({ ...SETTLED.get(), known: false })
     render(
