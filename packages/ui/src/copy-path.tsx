@@ -161,18 +161,17 @@ export function CopyPath({
   const { result, copy, notCopied } = useCopyToClipboard(FEEDBACK)
   const [menu, setMenu] = useState<Place | undefined>(undefined)
   const button = useRef<HTMLButtonElement>(null)
+  const drawn = useRef<HTMLDivElement>(null)
   const form = shellForm(path)
-  const copyForShell = () => {
-    setMenu(undefined)
-    copyShellForm(form, (word) => void copy(word), notCopied)
-  }
-  const copyAsWritten = () => {
-    setMenu(undefined)
-    void copy(path)
-  }
+  const copyForShell = () => copyShellForm(form, (word) => void copy(word), notCopied)
   const close = (refocus: boolean) => {
+    if (refocus || drawn.current?.contains(document.activeElement) === true)
+      button.current?.focus({ preventScroll: true })
     setMenu(undefined)
-    if (refocus) button.current?.focus()
+  }
+  const chosen = () => {
+    ignoreHeldKey()
+    close(true)
   }
   const openMenu = (event: MouseEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>) => {
     event.preventDefault()
@@ -209,12 +208,18 @@ export function CopyPath({
       {menu === undefined
         ? null
         : createPortal(
-            <div onKeyDown={({ key }) => key === "Tab" && button.current?.focus()}>
+            <div ref={drawn}>
               <PathMenu
                 place={menu}
                 openers={() => (button.current === null ? [] : openersOf(button.current))}
-                onAsWritten={copyAsWritten}
-                onForShell={copyForShell}
+                onAsWritten={() => {
+                  chosen()
+                  void copy(path)
+                }}
+                onForShell={() => {
+                  chosen()
+                  copyForShell()
+                }}
                 onClose={close}
               />
             </div>,

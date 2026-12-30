@@ -142,15 +142,49 @@ describe("the kit's path copier", () => {
     expect(heard).toEqual([false])
   })
 
-  it("copies once for an Enter held on a row, whose repeats find no button", async () => {
+  it("gives the focus back to the button after a choice, where a held Enter copies once", async () => {
     const written = installClipboard()
     draw()
     fireEvent.contextMenu(button())
     const user = userEvent.setup()
-    await user.keyboard("{Enter>}")
-    expect(document.activeElement).toBe(document.body)
-    await user.keyboard("{Enter>}")
+    await user.keyboard("{Enter>2}")
+    expect(document.activeElement === button()).toBe(true)
     expect(written).toEqual(["/work/deploy/runbook.mdx"])
+  })
+
+  it.each([
+    ["a scroll", () => fireEvent.scroll(document)],
+    ["a resize", () => fireEvent.resize(window)],
+    ["a change of window", () => fireEvent.blur(window)],
+  ])("gives the focus back to the button, without a scroll, when %s closes the menu", (_, away) => {
+    draw()
+    fireEvent.contextMenu(button())
+    const focus = jest.spyOn(button(), "focus")
+    away()
+    expect(screen.queryByRole("menu")).toBeNull()
+    expect(document.activeElement === button()).toBe(true)
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]])
+  })
+
+  it("takes no focus back when a press elsewhere closes the menu", async () => {
+    render(
+      <>
+        <CopyPath path="/work/x" shown="/work/x" />
+        <input aria-label="Name" />
+        <p>Text</p>
+      </>,
+    )
+    const user = userEvent.setup()
+    const opener = screen.getByRole("button")
+    for (const [spot, focused] of [
+      [screen.getByRole("textbox"), screen.getByRole("textbox")],
+      [screen.getByText("Text"), document.body],
+    ] as const) {
+      fireEvent.contextMenu(opener)
+      await user.click(spot)
+      expect(screen.queryByRole("menu")).toBeNull()
+      expect(document.activeElement === focused).toBe(true)
+    }
   })
 
   it("closes the menu on a press outside it, on Tab, and when the window loses focus, copying nothing", () => {
