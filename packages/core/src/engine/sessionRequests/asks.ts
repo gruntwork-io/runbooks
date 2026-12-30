@@ -1,6 +1,7 @@
 import { roleKey } from "@runbooks/blocks-core/contract"
 import { Array as Arr, type Duration, Effect, Exit, Function, Option, Schema } from "effect"
 import { CredentialAction, targetText } from "../../credential/lifecycle.ts"
+import type { Identity } from "../../credential/provider.ts"
 import type { ShownState } from "../../credential/shownState.ts"
 import { shownQuestion } from "../blockWords.ts"
 import { repositoryPathOf } from "../nodeReads.ts"
@@ -53,6 +54,33 @@ const sameAsked = (held: Pending["asked"], asked: Pending["asked"]): boolean => 
 const decodeApprovalId = Schema.decodeSync(ApprovalId)
 const sameAction = Schema.toEquivalence(CredentialAction)
 
+function pickedTarget(
+  targets: Readonly<Record<string, string>>,
+  state: ShownState | undefined,
+): { readonly target: ApprovalTarget } | Record<string, never> {
+  const choices =
+    state?._tag === "SignedOut" || state?._tag === "Switching" ? (state.choices ?? []) : []
+  const [level, id] = Object.entries(targets)[0] ?? []
+  if (level === undefined || id === undefined) return {}
+  const choice = choices.find((each) => each.level.name === level)
+  const name = choice?.options.find((option) => option.id === id)?.name
+  return {
+    target: {
+      level: targetText(level),
+      id: targetText(id),
+      ...(name === undefined || name === id ? {} : { name: targetText(name) }),
+    },
+  }
+}
+
+function foundTarget({ principal, targets }: Identity): { readonly target: ApprovalTarget } {
+  const lines = Object.values(targets).flatMap((target) => {
+    if (target === null) return []
+    return [target.name === target.id ? target.id : `${target.name} (${target.id})`]
+  })
+  return { target: { name: targetText(lines.join(", ") || principal) } }
+}
+
 function targetOf(
   action: CredentialAction,
   state: ShownState | undefined,
@@ -102,22 +130,10 @@ function targetOf(
     case "ChangeTarget":
     case "Switch":
       return { target: { level: targetText(action.level) } }
-    case "SignIn": {
-      if (state?._tag !== "Switching") return {}
-      const [level, id] = Object.entries(action.targets ?? {})[0] ?? []
-      if (level === undefined || id === undefined) return {}
-      const named = state.choices
-        .find((choice) => choice.level.name === level)
-        ?.options.find((option) => option.id === id)?.name
-      return {
-        target: {
-          level: targetText(level),
-          id: targetText(id),
-          ...(named === undefined ? {} : { name: targetText(named) }),
-        },
-      }
-    }
+    case "SignIn":
+      return pickedTarget(action.targets ?? {}, state)
     case "Confirm":
+      return state?._tag === "Found" ? foundTarget(state.identity) : {}
     case "Decline":
     case "Cancel":
     case "CheckAgain":

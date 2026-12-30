@@ -230,6 +230,11 @@ function interactionOf(data: {
   return { level, id, ...(name === undefined ? {} : { name: shownTargetName(name) }) }
 }
 
+const constraintsOf = (constraints: Constraints) => ({
+  pins: { ...constraints.pins },
+  requirements: constraints.requirements.map((requirement) => ({ ...requirement })),
+})
+
 export const openPluginProvider = (
   plugin: string,
   config: ProviderConfig,
@@ -256,7 +261,7 @@ export const openPluginProvider = (
       const strings = stringsIn(value)
       return secrets.some((known) => strings.some((text) => text.includes(Redacted.value(known))))
     }
-    const noSecretIn = (what: string, value: unknown) =>
+    const noSecretIn = (what: string, value: unknown): Effect.Effect<void, CredentialError> =>
       holdsSecret(value)
         ? Effect.fail(failed(`${name} put a secret in ${what}, so the app refused it.`))
         : Effect.void
@@ -346,13 +351,14 @@ export const openPluginProvider = (
     const withSession = <A>(
       use: (
         session: Session,
+        current: Running,
       ) => Effect.Effect<
         A,
         PluginTransportError | PluginRemoteError<Wire.ErrorKind> | CredentialError
       >,
     ): Effect.Effect<A, CredentialError> =>
       Effect.flatMap(ensure, (current) =>
-        use(current.session).pipe(
+        use(current.session, current).pipe(
           Effect.catch((error) =>
             error._tag === "CredentialError"
               ? Effect.fail(error)
@@ -406,18 +412,13 @@ export const openPluginProvider = (
         Effect.mapError(() => failed(`${name} described itself in a way this app cannot use.`)),
       )
 
-    const identityOf = (what: string, wire: Wire.Identity) =>
+    const identityOf = (current: Running, what: string, wire: Wire.Identity) =>
       Effect.andThen(
         noSecretIn(what, wire),
         Effect.mapError(decodeIdentity(wire), () =>
           failed(`${name} answered ${what} with an identity this app cannot read.`),
         ),
-      )
-
-    const constraintsOf = (constraints: Constraints) => ({
-      pins: { ...constraints.pins },
-      requirements: constraints.requirements.map((requirement) => ({ ...requirement })),
-    })
+      ).pipe(Effect.tapError(() => retire(current)))
 
     const sourceOf = (source: ResolvedSource): Wire.Source => {
       switch (source.kind) {
@@ -548,7 +549,7 @@ export const openPluginProvider = (
       ),
 
       detect: (sources, constraints) =>
-        withSession((session) =>
+        withSession((session, current) =>
           Effect.gen(function* () {
             for (const source of sources)
               if (source.kind === "values")
@@ -559,8 +560,10 @@ export const openPluginProvider = (
               ...constraintsOf(constraints),
             })
             if (!result.found) return Option.none()
-            yield* noSecretIn("a detection source's name", result.source)
-            const identity = yield* identityOf("detect", result.identity)
+            yield* noSecretIn("a detection source's name", result.source).pipe(
+              Effect.tapError(() => retire(current)),
+            )
+            const identity = yield* identityOf(current, "detect", result.identity)
             return Option.some({ identity, source: result.source })
           }),
         ),
@@ -584,7 +587,7 @@ export const openPluginProvider = (
               }),
               (identity) =>
                 Effect.map(
-                  identityOf("signIn", identity),
+                  identityOf(current, "signIn", identity),
                   (signedIn): ReadonlyArray<SignInEvent> => [
                     { _tag: "SignedIn", identity: signedIn },
                   ],
@@ -611,9 +614,9 @@ export const openPluginProvider = (
         ),
 
       select: (targets) =>
-        withSession((session) =>
+        withSession((session, current) =>
           Effect.flatMap(session.call(Select, { targets: { ...targets } }), (identity) =>
-            identityOf("select", identity),
+            identityOf(current, "select", identity),
           ),
         ),
 

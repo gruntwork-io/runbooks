@@ -323,6 +323,79 @@ describe("the plugin's process", () => {
     expect(result.after).toBe("notSignedIn")
   })
 
+  const UNREADABLE = { ...IDENTITY, expiresAt: "soon" }
+  const constraints = { pins: {}, requirements: [] }
+
+  it.each<
+    [
+      string,
+      string,
+      Answer,
+      (provider: CredentialProvider) => Effect.Effect<unknown, CredentialError>,
+    ]
+  >([
+    [
+      "detect",
+      "an identity",
+      answers({ found: true, identity: UNREADABLE, source: "cli" }),
+      (provider) => provider.detect([], constraints),
+    ],
+    [
+      "detect",
+      "a source's name",
+      answers({ found: true, identity: IDENTITY, source: `keys ${SECRET}` }),
+      (provider) =>
+        provider.detect(
+          [
+            {
+              kind: "values",
+              from: "a",
+              values: { key: { value: Redacted.make(SECRET), secret: true } },
+            },
+          ],
+          constraints,
+        ),
+    ],
+    ["signIn", "an identity", answers(UNREADABLE), signIn],
+    [
+      "select",
+      "an identity",
+      answers(UNREADABLE),
+      (provider) => provider.select({ account: "111" }),
+    ],
+  ])(
+    "ends when the app refuses what %s answered, %s, and the next call starts a fresh one",
+    async (method, _, answer, call) => {
+      const started = await withProvider(
+        { [method]: answer, targets: answers({ targets: [] }) },
+        (provider, processes) =>
+          Effect.gen(function* () {
+            yield* failureOf(call(provider))
+            yield* provider.targets("account", Option.none(), Option.none())
+            return processes.envs.length
+          }),
+      )
+      expect(started).toBe(2)
+    },
+  )
+
+  it.each<[string, (provider: CredentialProvider) => Effect.Effect<unknown, CredentialError>]>([
+    ["detect", (provider) => provider.detect([], constraints)],
+    ["signIn", signIn],
+    ["select", (provider) => provider.select({ account: "111" })],
+  ])("serves the next call after the plugin's own error to %s", async (method, call) => {
+    const started = await withProvider(
+      { [method]: refuse("accessDenied", "No."), targets: answers({ targets: [] }) },
+      (provider, processes) =>
+        Effect.gen(function* () {
+          yield* failureOf(call(provider))
+          yield* provider.targets("account", Option.none(), Option.none())
+          return processes.envs.length
+        }),
+    )
+    expect(started).toBe(1)
+  })
+
   it("ends after it signs out, and the next call starts a fresh one", async () => {
     const started = await withProvider(
       { signOut: answers({}), detect: answers({ found: false }) },
