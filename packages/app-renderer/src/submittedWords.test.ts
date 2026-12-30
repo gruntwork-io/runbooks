@@ -150,12 +150,15 @@ describe("what the window says of a request the engine refused behind a Submit",
 
 const INVISIBLE = String.fromCodePoint(0x200b)
 
-const documentOf = (blocks: ReadonlyArray<readonly [id: string, step: boolean]>): DocumentView =>
+const documentOf = (
+  blocks: ReadonlyArray<readonly [id: string, step: boolean, title?: string]>,
+): DocumentView =>
   Schema.decodeUnknownSync(DocumentView)({
     hash: `sha256:${"1".repeat(64)}`,
     tree: { type: "root", children: [] },
-    blocks: blocks.map(([id, step], index) => ({
+    blocks: blocks.map(([id, step, title], index) => ({
       _tag: "Configured",
+      ...(title === undefined ? {} : { title }),
       index,
       id,
       tag: "Example",
@@ -176,14 +179,10 @@ const UNTRUSTED = { _tag: "Untrusted" }
 const ROWS: ReadonlyArray<
   readonly [what: string, by: ReadonlyArray<unknown>, line: string, drawn?: DocumentView]
 > = [
-  ["a run", [waitingFor("a", "run")], "it was waiting for a to run successfully."],
-  ["an environment", [waitingFor("a", "env")], "it was waiting for a to run successfully."],
-  ["a Git sign-in", [waitingFor("a", "git-credential")], "it was waiting for a to sign in to Git."],
-  [
-    "a repository",
-    [waitingFor("a", "repository")],
-    "it was waiting for a to clone its repository.",
-  ],
+  ["a run", [waitingFor("a", "run")], "it was waiting for a to be done."],
+  ["an environment", [waitingFor("a", "env")], "it was waiting for a to be done."],
+  ["a Git sign-in", [waitingFor("a", "git-credential")], "it was waiting for a to be done."],
+  ["a repository", [waitingFor("a", "repository")], "it was waiting for a to be done."],
   ["a form's values", [waitingFor("config")], "it was waiting for values in config."],
   ["an empty field", [emptyInput("config", "Region")], "it was waiting for Region in config."],
   [
@@ -225,7 +224,7 @@ const ROWS: ReadonlyArray<
   [
     "a form inside a step",
     [waitingFor("deploy", "run"), waitingFor("inner")],
-    "it was waiting for deploy to run successfully, and for 1 more block.",
+    "it was waiting for deploy to be done, and for 1 more block.",
     documentOf([
       ["deploy", true],
       ["inner", false],
@@ -234,7 +233,7 @@ const ROWS: ReadonlyArray<
   [
     "two more, one a form inside a step",
     [waitingFor("deploy", "run"), waitingFor("inner"), waitingFor("test", "run")],
-    "it was waiting for deploy to run successfully, and for 2 more blocks.",
+    "it was waiting for deploy to be done, and for 2 more blocks.",
     documentOf([
       ["deploy", true],
       ["inner", false],
@@ -244,7 +243,7 @@ const ROWS: ReadonlyArray<
   [
     "blocks that changed places since the session was opened",
     [waitingFor("config"), waitingFor("a", "run")],
-    "it was waiting for a to run successfully, and for 1 more step.",
+    "it was waiting for a to be done, and for 1 more step.",
     documentOf([
       ["a", true],
       ["config", true],
@@ -276,7 +275,7 @@ describe("what the window says of a request refused as blocked", () => {
   for (const subject of SUBJECTS)
     it(`starts the line of ${subject.name} its own way`, async () => {
       expect(await lineFor(subject, { answer: refused(blockedBy(waitingFor("g", "run"))) })).toBe(
-        `${subject.start}: it was waiting for g to run successfully.`,
+        `${subject.start}: it was waiting for g to be done.`,
       )
     })
 
@@ -298,6 +297,67 @@ describe("what the window says of a request refused as blocked", () => {
         }),
       ),
     )
-    expect(line).toBe("It didn't run: it was waiting for g to run successfully.")
+    expect(line).toBe("It didn't run: it was waiting for g to be done.")
+  })
+})
+
+const TITLED = documentOf([
+  ["a", true, "Deploy"],
+  ["config", true, `Set${INVISIBLE}tings`],
+  ["size", true, "Pick a size"],
+  ["owner", true, "Sign in"],
+])
+
+const SETTINGS = "Set[U+200B]tings"
+
+const TITLED_ROWS: ReadonlyArray<readonly [what: string, answer: unknown, line: string]> = [
+  [
+    "forms whose Submits were refused",
+    refused({
+      ...blockedBy(waitingFor("config"), waitingFor("size")),
+      refusedForms: ["config", "size"],
+    }),
+    `It didn't run: ${SETTINGS}, Pick a size weren't submitted. The forms say why. Submit them, then try again.`,
+  ],
+  [
+    "fields not reviewed",
+    refused({ _tag: "NeedsReview", form: "config", fields: [], unreviewed: ["Region"] }),
+    `It didn't run: Region in ${SETTINGS} are not reviewed.`,
+  ],
+  [
+    "a step waited for",
+    refused(blockedBy(waitingFor("owner", "env"))),
+    "It didn't run: it was waiting for Sign in to be done.",
+  ],
+]
+
+describe("what the window says by the steps' names", () => {
+  for (const [what, answer, line] of TITLED_ROWS)
+    it(`names the steps after a refused run: ${what}`, async () => {
+      expect(await lineFor(RUN, { answer, drawn: TITLED })).toBe(line)
+    })
+
+  it("names the steps that run with a login it can't change", async () => {
+    let line: string | undefined
+    await Effect.runPromise(
+      heldEngine((engine) =>
+        Effect.gen(function* () {
+          const live = engine.following.live as ReturnType<typeof makeLiveStore>
+          live.set({ ...live.get(), document: TITLED })
+          const saying = yield* engine.ask(
+            engine.following.act(blockId("owner"), {
+              _tag: "ActOnCredential",
+              action: { _tag: "SignOut" },
+            }),
+          )
+          yield* SETTLE
+          yield* engine.answer("ActOnCredential owner", { _tag: "InUse", by: ["a", "config"] })
+          line = yield* Fiber.join(saying)
+        }),
+      ),
+    )
+    expect(line).toBe(
+      `It can't change this login while Deploy, ${SETTINGS} are running with it. Try again once they end.`,
+    )
   })
 })

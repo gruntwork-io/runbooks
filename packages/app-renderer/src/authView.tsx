@@ -62,6 +62,7 @@ import { focusUnlessTypingElsewhere, lendFocus } from "./lendFocus.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { useStepNames } from "./stepName.ts"
 import { TARGETS } from "./targetWords.ts"
 import { UNSEEN } from "./unseen.ts"
 import { useSlow } from "./useSlow.ts"
@@ -631,6 +632,7 @@ function FoundIn({
   readonly block: string | undefined
   readonly onPage: ReadonlySet<string>
 }) {
+  const nameOf = useStepNames()
   if (source === "env") return "Found a login in the environment Runbooks started in."
   if (source === block) return "Found the login this block had before."
   if (onPage.has(source))
@@ -640,7 +642,7 @@ function FoundIn({
         <BlockLink block={source} onPage={onPage} />.
       </>
     )
-  return `Found a login in the ${source} source.`
+  return `Found a login in the ${markedOneLine(nameOf(source))} source.`
 }
 
 const FILLED = "bg-info text-info-foreground hover:bg-info hover:shadow-md"

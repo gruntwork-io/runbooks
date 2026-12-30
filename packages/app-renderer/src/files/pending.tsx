@@ -8,6 +8,7 @@ import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { FollowingContext, useEditedFiles, useInstructionMode } from "../following.ts"
 import { MoreLinesNote, MoreNextFiles, NextFileBody, NextFileCard } from "../nextFilesView.tsx"
 import { ScriptText } from "../scriptText.tsx"
+import { heardName } from "../stepName.ts"
 import { FolderPath } from "./copy.tsx"
 import { FileTree } from "./fileTree.tsx"
 import { KeptCountContext, PendingContext } from "./pendingStore.ts"
@@ -170,7 +171,7 @@ function PendingGroupView({
       className="pending-group"
       id={pendingGroupId(block)}
       data-testid={pendingGroupId(block)}
-      aria-label={`Pending in ${markedOneLine(title)}`}
+      aria-label={`Pending in ${heardName(title)}`}
     >
       <h3>{markedOneLine(title)}</h3>
       {status.why === undefined ? null : (

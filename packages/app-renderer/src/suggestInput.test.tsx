@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { type ReactNode, useContext, useEffect, useState } from "react"
-import { BlockId, type BlockView, FieldView } from "@runbooks/core/protocol"
+import { BlockId, type BlockView, DocumentView, FieldView } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
 import { installDom, scrolledTo } from "./testDom.ts"
@@ -677,7 +677,7 @@ describe("the marked row of a list of suggestions", () => {
     arrow("ArrowDown")
     await waitFor(() => expect(asked).toHaveLength(2))
     await later(20)
-    expect(active()).toBe("Sign in to login for suggestions")
+    expect(active()).toBe("For suggestions, do this step first: login")
   })
 
   it("stays under a pointer that clicked Refresh, when the same rows come back", async () => {
@@ -965,6 +965,50 @@ interface Says {
   readonly onPage?: ReadonlyArray<string>
 }
 
+const signInTitled = (title: string) => {
+  const live = makeLiveStore()
+  const document = Schema.decodeUnknownSync(DocumentView)({
+    hash: `sha256:${"0".repeat(64)}`,
+    tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+    blocks: [
+      {
+        _tag: "Configured",
+        props: {},
+        index: 0,
+        tag: "SignIn",
+        block: "SignIn",
+        class: "credential",
+        id: "login",
+        title,
+        step: true,
+        effects: [],
+        span: { start: { line: 1, column: 1 }, end: { line: 2, column: 1 } },
+      },
+    ],
+    warnings: [],
+  })
+  live.set({ blocks: new Map(), document, shown: new Map() })
+  return live
+}
+
+describe("a sign-in that suggestions wait for, with a title", () => {
+  it.each<[string, ReadonlyArray<string>, number]>([
+    ["on the page", ["login"], 1],
+    ["not on the page", [], 0],
+  ])("is named by its title where it is drawn and said, %s", async (_, onPage, options) => {
+    const { user } = form([fieldOf("Region", "string")], () => ({ _tag: "SignIn", block: LOGIN }), {
+      onPage,
+      live: signInTitled(`Sign${ZERO_WIDTH}in to AWS`),
+    })
+    await user.click(box())
+    const words = "For suggestions, do this step first: SignU+200Bin to AWS"
+    const heard = "For suggestions, do this step first: Sign[U+200B]in to AWS."
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(heard))
+    expect(popup()).toBe(options === 1 ? words : `${words}.`)
+    expect(screen.queryAllByRole("option")).toHaveLength(options)
+  })
+})
+
 describe("a list of suggestions, for the room the window has", () => {
   const size = (["innerHeight", "innerWidth"] as const).map(
     (name) => [name, Object.getOwnPropertyDescriptor(window, name)!] as const,
@@ -1126,7 +1170,7 @@ describe("what stands in place of suggestions", () => {
   })
 
   it("goes to the sign-in it needs from its row, by keyboard too, and only names one that isn't on the page", async () => {
-    const words = "Sign in to login for suggestions"
+    const words = "For suggestions, do this step first: login"
     await says({ _tag: "SignIn", block: LOGIN }, { announced: `${words}.` })
     await says(
       { _tag: "SignIn", block: LOGIN },

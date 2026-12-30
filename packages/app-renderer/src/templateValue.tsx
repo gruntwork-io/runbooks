@@ -12,6 +12,7 @@ import {
 import { BlockLink } from "./blockLink.tsx"
 import { tooLongToEnter } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { heardName, type NameOf, useStepNames } from "./stepName.ts"
 import { ValueNote } from "./valueNote.tsx"
 
 type FieldValue = NonNullable<FieldView["default"]>
@@ -79,7 +80,10 @@ function valueOf(state: Part["state"]): string | undefined {
   }
 }
 
-function sourceOf(part: Part): {
+function sourceOf(
+  part: Part,
+  nameOf: NameOf,
+): {
   readonly linked: string
   readonly entered: string
   readonly reset: string
@@ -93,7 +97,7 @@ function sourceOf(part: Part): {
     }
   }
   if (part.key.startsWith("outputs.")) {
-    const block = part.key.split(".")[1]!
+    const block = heardName(nameOf(part.key.split(".")[1]!))
     return {
       linked: `The output of ${block}.`,
       entered: `Entered by hand in place of the output of ${block}.`,
@@ -118,26 +122,26 @@ export interface Chip {
   readonly busy: boolean
 }
 
-const chipOf = (part: Part): Chip => ({
+const chipOf = (part: Part, nameOf: NameOf): Chip => ({
   look: lookOf(part.state),
   label: part.label,
   value: valueOf(part.state),
   secret: part.sensitive,
-  description: describe(part),
+  description: describe(part, nameOf),
   waitsFor: part.state._tag === "Waiting" ? part.state.block : undefined,
-  reset: sourceOf(part).reset,
+  reset: sourceOf(part, nameOf).reset,
   busy: part.state._tag === "Rendering",
 })
 
-function describe(part: Part): string {
-  const source = sourceOf(part)
+function describe(part: Part, nameOf: NameOf): string {
+  const source = sourceOf(part, nameOf)
   switch (part.state._tag) {
     case "Ready":
       return source.linked
     case "Entered":
       return source.entered
     case "Waiting":
-      return `Waiting for ${part.state.block} to run.`
+      return `Waiting for ${heardName(nameOf(part.state.block))} to be done.`
     case "Rendering":
       return "Being worked out."
     case "Failed":
@@ -210,7 +214,6 @@ export function ValueChip({
       <BlockLink
         block={waitsFor}
         onPage={onPage}
-        focus
         className={onPage.has(waitsFor) ? `${chip} ${PRESSED} hover:no-underline` : chip}
         title={
           onPage.has(waitsFor)
@@ -362,10 +365,11 @@ export function TemplateValue({
   readonly locked?: boolean
 }) {
   const disabled = onClear === undefined
+  const nameOf = useStepNames()
   const chip = (part: Part, index: number) => (
     <ValueChip
       key={`${index}-${part.key}`}
-      chip={chipOf(part)}
+      chip={chipOf(part, nameOf)}
       disabled={disabled}
       locked={locked}
       onPage={onPage}

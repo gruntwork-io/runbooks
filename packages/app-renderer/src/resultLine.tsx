@@ -2,7 +2,9 @@ import { Equal, Predicate } from "effect"
 import { Circle } from "lucide-react"
 import {
   Children,
+  createContext,
   createElement,
+  Fragment,
   type ReactNode,
   useContext,
   useLayoutEffect,
@@ -28,6 +30,7 @@ import { type Look, SIGN_OF } from "./look.ts"
 import { InlineMarkdown } from "./markdown.tsx"
 import type { NextFilesShown } from "./nextFiles.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { useStepNames } from "./stepName.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type Task = Extract<BlockView, { readonly class: "task" }>
@@ -168,6 +171,16 @@ function waitsNow(
   return tone === undefined ? undefined : tone !== "kept"
 }
 
+/** Whether the line around is being read out: a name in it then keeps its words. */
+const SaidContext = createContext(false)
+
+function StepName({ block }: { readonly block: string }) {
+  const name = useStepNames()(block)
+  const said = useContext(SaidContext)
+  const [first] = useState(name)
+  return <ScriptText text={said ? first : name} oneLine />
+}
+
 export function ResultLine({
   view,
   message,
@@ -237,7 +250,7 @@ export function ResultLine({
     <>
       <div className={folded ? "block-result sr-only" : "block-result"} data-testid="block-result">
         <div aria-live="polite" aria-atomic="true">
-          {said ? line : null}
+          {said ? <SaidContext value={true}>{line}</SaidContext> : null}
         </div>
         {said || folded ? null : line}
       </div>
@@ -343,7 +356,17 @@ function failure(error: Failure, kept: boolean, onPage: ReadonlySet<string>): Re
     case "PropError":
       return failed(error.message, error.prop)
     case "TaskBlocked":
-      return `Failed: it was blocked by ${error.by.join(", ")}`
+      return (
+        <>
+          {"Failed: it was blocked by "}
+          {error.by.map((block, index) => (
+            <Fragment key={block}>
+              {index === 0 ? null : ", "}
+              <StepName block={block} />
+            </Fragment>
+          ))}
+        </>
+      )
     default: {
       const unhandled: never = error
       throw new Error(`The frame has no words for the failure ${JSON.stringify(unhandled)}.`)
@@ -369,7 +392,10 @@ function credentialFailure(
     <>
       {failed(message)}
       {" It relies on "}
-      <BlockLink block={credential.block} onPage={onPage} />.
+      <BlockLink block={credential.block} onPage={onPage}>
+        <StepName block={credential.block} />
+      </BlockLink>
+      .
     </>
   )
 }

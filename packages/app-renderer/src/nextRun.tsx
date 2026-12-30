@@ -12,6 +12,7 @@ import { BlockLink } from "./blockLink.tsx"
 import type { BlockStatus } from "@runbooks/core/protocol"
 import { ScriptCode, ScriptText, undrawnCharacters } from "./scriptText.tsx"
 import { ScriptFacts } from "./sourceView.tsx"
+import { heardName, useStepNames } from "./stepName.ts"
 import { tooLongToEnter } from "./following.ts"
 import { type Chip, ValueChip } from "./templateValue.tsx"
 
@@ -117,8 +118,7 @@ const COUNT = BYTES
 const labelOf = (source: Reference["source"]): string =>
   source._tag === "Input" ? source.path.join(".") : `${source.block}.${source.key}`
 
-function outputChip(source: Output, state: Reference["state"]): Chip {
-  const block = markedOneLine(source.block)
+function outputChip(source: Output, state: Reference["state"], block: string): Chip {
   const linked: Chip = {
     look: "linked",
     label: labelOf(source),
@@ -139,7 +139,7 @@ function outputChip(source: Output, state: Reference["state"]): Chip {
         ...linked,
         look: "waiting",
         secret: true,
-        description: `Waiting for ${block} to run.`,
+        description: `Waiting for ${block} to be done.`,
       }
     case "Missing":
       return { ...linked, look: "failed", description: `${block} gave no such output.` }
@@ -173,6 +173,7 @@ function ReferenceView({
   readonly onOutput: OnOutput | undefined
   readonly runGetsIt: boolean
 }) {
+  const nameOf = useStepNames()
   const words = (text: ReactNode) =>
     text === undefined ? null : (
       <>
@@ -184,7 +185,7 @@ function ReferenceView({
     return (
       <>
         <ValueChip
-          chip={outputChip(source, state)}
+          chip={outputChip(source, state, heardName(nameOf(source.block)))}
           disabled={onOutput === undefined}
           onPage={onPage}
           refuse={(value) => tooLongToEnter([{ block: source.block, key: source.key, value }])}

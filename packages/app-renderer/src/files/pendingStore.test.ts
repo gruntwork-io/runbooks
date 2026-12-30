@@ -177,7 +177,8 @@ const started = () => {
   const counts = () => [store.kept.get().map(({ next }) => next.kept), store.get().length]
   const groups = () => [store.held.get().map(({ next }) => next.total), store.get().length]
   const waiting = () => Array.from(store.waiting.get(), ([id, next]) => [id, next.total])
-  return { answer, show, counts, groups, waiting }
+  const titles = () => store.get().map(({ title }) => title)
+  return { answer, show, counts, groups, waiting, titles }
 }
 
 type Started = ReturnType<typeof started>
@@ -278,6 +279,17 @@ describe("a block's groups as the Files button counts them", () => {
     rb.show({ _tag: "Rendering" })
     leaves(rb)
     expect(rb.groups()).toEqual([[], 0])
+  })
+})
+
+describe("the name a block's changes wait under", () => {
+  it("is the id as written for a blank title", () => {
+    const rb = started()
+    rb.answer(V1, readOf(V1, 0))
+    rb.show({ _tag: "Rendered", version: V1 }, DONE, {
+      blocks: [{ ...BLOCK, title: " ", idAsWritten: "my-vpc" }],
+    })
+    expect(rb.titles()).toEqual(["my-vpc"])
   })
 })
 

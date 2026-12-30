@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import {
   BlockView,
   DocumentBlock,
+  DocumentView,
   INVISIBLE_CHARACTER,
   LIMITS,
   MAX_MARKS,
@@ -207,6 +208,46 @@ describe("a task's next run, in its frame", () => {
     const run = screen.getByRole("button", { name: "Run" })
     const env = screen.getByRole("region", { name: "Environment variables" })
     expect(env.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("names the step in a chip's description by its title, marked and cut at 80, and keeps the reference as the chip's label", () => {
+    const with_ = following(
+      [view("greet", READY)],
+      [
+        shownAt(0, {
+          scripts: [inline(1)],
+          env: [
+            { name: "TITLE", parts: [reference(output("fetch", "title"), { _tag: "Waiting" })] },
+            { name: "TOKEN", parts: [reference(output("login", "token"), { _tag: "Hidden" })] },
+          ],
+        }),
+      ],
+    )
+    const blocks = [
+      GREET,
+      placed({ id: "fetch", title: "Fetch the\u200b title" }),
+      placed({ id: "login", title: "a".repeat(300) }),
+    ].map((block, index) => ({ ...block, index }))
+    with_.live.set({
+      ...with_.live.get(),
+      document: Schema.decodeUnknownSync(DocumentView)({
+        hash: DOCUMENT,
+        tree: { type: "root", children: [] },
+        blocks,
+        warnings: [],
+      }),
+    })
+    drawn(with_, ...blocks)
+    expect(
+      screen.getByRole("button", {
+        name: "fetch.title: Waiting for Fetch the[U+200B] title to be done.",
+      }),
+    ).toBeDefined()
+    expect(
+      screen.getByRole("button", {
+        name: `login.token: The output of ${"a".repeat(79)}…. It is sensitive.`,
+      }),
+    ).toBeDefined()
   })
 
   it("says a sensitive value is hidden, by its name only", () => {
@@ -426,13 +467,17 @@ describe("a task's next run, in its frame", () => {
       },
     )
     drawn(with_, GREET, placed({ id: "fetch" }))
-    await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
+    await user.click(
+      screen.getByRole("button", { name: "fetch.title: Waiting for fetch to be done." }),
+    )
     const box = screen.getByLabelText("Value for fetch.title")
     expect(document.activeElement).toBe(box)
     expect(box.getAttribute("type")).toBe("password")
     await user.type(box, "Typed by hand{Enter}")
     expect(asked).toEqual([["greet", "fetch.title", "Typed by hand"]])
-    await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
+    await user.click(
+      screen.getByRole("button", { name: "fetch.title: Waiting for fetch to be done." }),
+    )
     await user.type(screen.getByLabelText("Value for fetch.title"), "no{Escape}")
     expect(asked).toHaveLength(1)
     inReact(() =>
@@ -474,7 +519,9 @@ describe("a task's next run, in its frame", () => {
       GREET,
       placed({ id: "fetch" }),
     )
-    await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
+    await user.click(
+      screen.getByRole("button", { name: "fetch.title: Waiting for fetch to be done." }),
+    )
     await user.type(screen.getByLabelText("Value for fetch.title"), "x{Enter}")
     expect(within(frameOf("greet")).getByRole("status").textContent).toBe(
       "It wasn't entered: the block's env no longer reads fetch.title.",
@@ -502,7 +549,9 @@ describe("a task's next run, in its frame", () => {
       GREET,
       placed({ id: "fetch" }),
     )
-    await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
+    await user.click(
+      screen.getByRole("button", { name: "fetch.title: Waiting for fetch to be done." }),
+    )
     await user.type(screen.getByLabelText("Value for fetch.title"), "x{Enter}")
     await user.click(within(frameOf("greet")).getByRole("button", { name: "Run" }))
     const said = () => partIn(frameOf("greet"), "block-said")?.textContent

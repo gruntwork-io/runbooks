@@ -11,6 +11,7 @@ import {
 } from "@runbooks/core/protocol"
 import { lookOf } from "../look.ts"
 import type { Section, Sections } from "../palette/sections.ts"
+import { stepIn } from "../stepName.ts"
 
 export type Sign =
   | "notDone"
@@ -121,9 +122,8 @@ function whyOf(step: CountedStep, source: RowsSource): string | undefined {
   const named = new Set<number>()
   for (const blocker of status.by) {
     if (!("block" in blocker)) continue
-    const found = source.document.blocks.find(({ id }) => id === blocker.block)
-    if (found === undefined) continue
-    named.add("nestedIn" in found ? found.nestedIn : found.index)
+    const found = stepIn(source.document.blocks, blocker.block)
+    if (found !== undefined) named.add(found.index)
   }
   named.delete(step.index)
   const [first] = named

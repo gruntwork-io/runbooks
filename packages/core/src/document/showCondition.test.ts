@@ -118,6 +118,14 @@ describe("describeShowCondition", () => {
       "check_plan succeeds or ends with a warning",
     )
   })
+
+  it("says a result by the name given for its block, and an output by its reference", () => {
+    const nameOf = (block: string) => `Step ${block}`
+    expect(describeShowCondition(result("fail"), nameOf)).toBe("Step check_plan fails")
+    expect(describeShowCondition(output(["gitlab"]), nameOf)).toBe(
+      'git_auth.GIT_PROVIDER is "gitlab"',
+    )
+  })
 })
 
 describe("describeHidden", () => {

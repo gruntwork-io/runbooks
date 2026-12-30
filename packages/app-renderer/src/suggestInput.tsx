@@ -22,6 +22,7 @@ import { useListBasis } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { isHandedFocus } from "./stepFocus.ts"
+import type { NameOf } from "./stepName.ts"
 import type { Suggested } from "./suggest.ts"
 
 const TYPED_AFTER_MILLIS = 150
@@ -50,6 +51,7 @@ export interface Suggesting {
   readonly signIn: string
   readonly ask: (query: string, refresh: boolean) => Effect.Effect<Suggested>
   readonly onPage: ReadonlySet<string>
+  readonly nameOf: NameOf
 }
 
 interface Asked {
@@ -80,7 +82,7 @@ const placeAt = (box: DOMRect) => {
   return { ...listPlace(box, TALLEST), alignOffset: Math.min(0, past) }
 }
 
-const signInWords = ({ block }: SignIn): string => `Sign in to ${block} for suggestions`
+const signInWords = (name: string): string => `For suggestions, do this step first: ${name}`
 
 const waitingFor = (read: string): string => (read.includes(".") ? read : fieldLabel(read))
 
@@ -112,6 +114,7 @@ function answered(
   reply: Suggested,
   query: string,
   onPage: ReadonlySet<string>,
+  nameOf: NameOf,
 ): Pick<Given, "rows" | "notes"> {
   switch (reply._tag) {
     case "Items": {
@@ -128,7 +131,7 @@ function answered(
     case "SignIn":
       return onPage.has(reply.block)
         ? { rows: [reply], notes: [] }
-        : { rows: [], notes: [`${signInWords(reply)}.`] }
+        : { rows: [], notes: [`${signInWords(nameOf(reply.block))}.`] }
     case "Waiting":
       return { rows: [], notes: [`Waiting for ${reply.on.map(waitingFor).join(", ")}.`] }
     case "Unavailable":
@@ -142,12 +145,19 @@ function answered(
   }
 }
 
-function givenBy(reply: Suggested, query: string, onPage: ReadonlySet<string>): Given {
-  const { rows, notes } = answered(reply, query, onPage)
+function givenBy(
+  reply: Suggested,
+  query: string,
+  onPage: ReadonlySet<string>,
+  nameOf: NameOf,
+): Given {
+  const { rows, notes } = answered(reply, query, onPage, nameOf)
   const count = rows.filter(({ _tag }) => _tag === "Item").length
   const words = [
     ...(count === 0 ? [] : [`${count} ${count === 1 ? "suggestion" : "suggestions"}.`]),
-    ...rows.flatMap((row) => (row._tag === "SignIn" ? [`${signInWords(row)}.`] : [])),
+    ...rows.flatMap((row) =>
+      row._tag === "SignIn" ? [markedOneLine(`${signInWords(nameOf(row.block))}.`)] : [],
+    ),
     ...notes.map(markedOneLine),
   ].join(" ")
   return { rows, notes, said: { words }, offered: reply._tag !== "NotOffered" }
@@ -159,7 +169,7 @@ const textsOf = ({ label, value, detail }: Item): ReadonlyArray<string> => [
   ...(detail === undefined || detail === label ? [] : [detail]),
 ]
 
-function RowText({ row }: { readonly row: Row }): ReactNode {
+function RowText({ row, nameOf }: { readonly row: Row; readonly nameOf: NameOf }): ReactNode {
   switch (row._tag) {
     case "Item": {
       const [label = "", ...others] = textsOf(row.item)
@@ -184,14 +194,14 @@ function RowText({ row }: { readonly row: Row }): ReactNode {
         </>
       )
     case "SignIn":
-      return signInWords(row)
+      return <ScriptText text={signInWords(nameOf(row.block))} oneLine />
     default:
       return Function.absurd(row)
   }
 }
 
 export function SuggestInput({
-  suggesting: { name, field: fieldName, signIn, ask, onPage },
+  suggesting: { name, field: fieldName, signIn, ask, onPage, nameOf },
   chosen,
   stays = false,
   onText,
@@ -248,7 +258,7 @@ export function SuggestInput({
         ),
       )
       if (typed) yield* Effect.sleep(TYPED_AFTER_MILLIS)
-      const next = givenBy(yield* ask(query, refresh === true), query, onPage)
+      const next = givenBy(yield* ask(query, refresh === true), query, onPage, nameOf)
       setGiven(next)
       setOffered(next.offered)
       setSlow(false)
@@ -484,7 +494,7 @@ export function SuggestInput({
                         {picked ? "✓" : ""}
                       </span>
                     ) : null}
-                    <RowText row={row} />
+                    <RowText row={row} nameOf={nameOf} />
                   </div>
                 )
               })}

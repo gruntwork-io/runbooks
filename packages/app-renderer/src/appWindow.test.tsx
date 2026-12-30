@@ -373,13 +373,13 @@ describe("a run that waits for a sign-in", () => {
     await waitFor(() => expect(main.asked.some(({ tag }) => tag === "SetValues")).toBe(true))
     await user.click(screen.getByRole("button", { name: "Sign out" }))
     await user.click(screen.getByRole("button", { name: "Run" }))
-    expect(await strip()).toContain("azure to run successfully")
+    expect(await strip()).toContain("Waiting for azure to be done.")
 
     await switchTo(/^calm-crane/)
     await screen.findByRole("heading", { name: "Haystack" })
     expect(screen.queryByTestId("block-blockers")).toBeNull()
     await switchTo(/^brave-badger/)
-    expect(await strip()).toContain("azure to run successfully")
+    expect(await strip()).toContain("Waiting for azure to be done.")
   })
 })
 
