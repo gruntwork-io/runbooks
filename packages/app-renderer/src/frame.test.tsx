@@ -776,6 +776,22 @@ const appliedBy = (selector: string): string => {
   return bodies.join("")
 }
 
+const groundOf = (kind: string, look: string): string | undefined => {
+  const box = globalThis.document.createElement("div")
+  box.innerHTML = `<section data-class="${kind}" data-look="${look}"></section>`
+  const found: Array<{ readonly weight: number; readonly ground: string }> = []
+  postcss.parse(readFileSync(new URL("./app.css", import.meta.url), "utf8")).walkRules((rule) => {
+    const ground = /(?:^|\s)(bg-[\w/-]+)/.exec((rule.nodes ?? []).map(String).join(" "))?.[1]
+    if (ground === undefined) return
+    for (const one of rule.selectors) {
+      const state = /^\.block-frame((?:\[[^\]]*\])*)$/.exec(one)?.[1]
+      if (state !== undefined && box.firstElementChild?.matches(`section${state}`) === true)
+        found.push({ weight: one.split("[").length, ground })
+    }
+  })
+  return found.sort((a, b) => a.weight - b.weight).at(-1)?.ground
+}
+
 const followingViews = (...views: BlockView[]): Following => {
   const live = makeLiveStore()
   live.set({ blocks: new Map(views.map((shown) => [shown.block, shown])), trust: UNTRUSTED })
@@ -961,7 +977,10 @@ describe("a block's frame, as the engine has the block", () => {
       { _tag: "Failed", error: { _tag: "TaskFailed", message: "tofu was not found" } },
       "Failed: tofu was not found",
     ],
-    [{ _tag: "Failed", error: { _tag: "TaskCancelled" } }, "Cancelled"],
+    [
+      { _tag: "Failed", error: { _tag: "TaskCancelled" } },
+      "Stopped. It may already have changed things.",
+    ],
     [
       { _tag: "Failed", error: { _tag: "TaskTimedOut", afterMillis: 90_000 } },
       "Timed out after 90 seconds",
@@ -1041,27 +1060,58 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it.each([
-    ['[data-status="Running"]', "text-info"],
-    ['[data-status="Done"]', "text-success"],
-    ['[data-status="Done"][data-outcome="warning"]', "text-warning"],
+    ['[data-look="running"]', "text-info"],
+    ['[data-look="done"]', "text-success"],
+    ['[data-look="warning"]', "text-warning"],
+    ['[data-look="failed"]', "text-destructive"],
   ])("colours the status line of a block with %s as %s", (state, tone) => {
     expect(appliedBy(`.block-frame${state} > .block-status`).trim()).toBe(`@apply ${tone};`)
   })
 
-  it("says a block cancelled after a done run gives that run's outputs to the blocks that read it, and may have changed things", () => {
+  it("says a block stopped after a done run gives that run's outputs to the blocks that read it, and may have changed things", () => {
     const cancelled = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
     const shown = (fields: Record<string, unknown>) =>
       /<p data-testid="block-status">(.*?)<\/p>/.exec(
         page(followingViews(view("setup", cancelled, fields)), placed({ id: "setup" })),
       )?.[1]
     expect([shown({ keptOutputs: true }), shown({})]).toEqual([
-      "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things.",
-      "Cancelled",
+      "Stopped. It may already have changed things. Steps that read its outputs still get the earlier ones.",
+      "Stopped. It may already have changed things.",
     ])
     const outputs = { run: { _tag: "Shown", value: "run 1" } }
     expect(
       page(followingViews(view("setup", cancelled, { outputs })), placed({ id: "setup" })),
     ).toContain("<dt>run</dt><dd><span>run 1</span>")
+  })
+
+  it("paints the ground by the look: a stopped step's as one that hasn't run, and a sign-in's amber until it is done", () => {
+    expect(
+      [
+        ["task", "notRun"],
+        ["task", "stopped"],
+        ["task", "running"],
+        ["task", "done"],
+        ["task", "warning"],
+        ["task", "failed"],
+        ["credential", "notRun"],
+        ["credential", "running"],
+        ["credential", "done"],
+        ["credential", "failed"],
+        ["form", "done"],
+      ].map(([kind, look]) => `${kind} ${look} ${groundOf(kind!, look!)}`),
+    ).toEqual([
+      "task notRun bg-muted",
+      "task stopped bg-muted",
+      "task running bg-info-muted",
+      "task done bg-success-muted",
+      "task warning bg-warning-muted",
+      "task failed bg-destructive-muted",
+      "credential notRun bg-warning-muted/50",
+      "credential running bg-warning-muted",
+      "credential done bg-success-muted",
+      "credential failed bg-destructive-muted",
+      "form done bg-success-muted",
+    ])
   })
 
   describe("for a task that names its messages", () => {
@@ -1126,7 +1176,7 @@ describe("a block's frame, as the engine has the block", () => {
           { _tag: "PropError", prop: "env", message: "reads no field" },
         ].map((error) => statusOf({ _tag: "Failed", error })),
       ).toEqual([
-        "Cancelled",
+        "Stopped. It may already have changed things.",
         "Timed out after 90 seconds",
         "Failed: Runbooks could not write the script: ENOSPC.",
         "Failed: `env` reads no field",
@@ -1200,6 +1250,7 @@ describe("a block's frame, as the engine has the block", () => {
       "check-circle",
       "alert-triangle",
       "x-circle",
+      "circle-minus",
     ]
     const marked = (kind: "task" | "credential", status?: Record<string, unknown>) => {
       const box = globalThis.document.createElement("div")
@@ -1216,6 +1267,7 @@ describe("a block's frame, as the engine has the block", () => {
       return {
         status: frame?.getAttribute("data-status") ?? undefined,
         outcome: frame?.getAttribute("data-outcome") ?? undefined,
+        look: frame?.getAttribute("data-look") ?? undefined,
         icon: icons.filter((name) => icon?.classList.contains(`lucide-${name}`)),
       }
     }
@@ -1228,21 +1280,25 @@ describe("a block's frame, as the engine has the block", () => {
       marked("task", { _tag: "Done", outcome: "success" }),
       marked("task", { _tag: "Done", outcome: "warning" }),
       marked("task", { _tag: "Failed", error: { _tag: "TaskCancelled" } }),
+      marked("task", { _tag: "Failed", error: { _tag: "TaskTimedOut", afterMillis: 90_000 } }),
+      marked("task", { _tag: "Done", outcome: "warning", optional: true }),
       marked("task", { _tag: "Misconfigured" }),
       marked("credential", { _tag: "Idle" }),
       marked("credential", { _tag: "Done", outcome: "warning" }),
     ]).toEqual([
-      { status: undefined, outcome: undefined, icon: ["square-terminal"] },
-      { status: "Idle", outcome: undefined, icon: ["square-terminal"] },
-      { status: "Blocked", outcome: undefined, icon: ["square-terminal"] },
-      { status: "NeedsInput", outcome: undefined, icon: ["square-terminal"] },
-      { status: "Running", outcome: undefined, icon: ["loader-2"] },
-      { status: "Done", outcome: "success", icon: ["check-circle"] },
-      { status: "Done", outcome: "warning", icon: ["alert-triangle"] },
-      { status: "Failed", outcome: undefined, icon: ["x-circle"] },
-      { status: "Misconfigured", outcome: undefined, icon: ["x-circle"] },
-      { status: "Idle", outcome: undefined, icon: ["key-round"] },
-      { status: "Done", outcome: "warning", icon: ["alert-triangle"] },
+      { status: undefined, outcome: undefined, look: "notRun", icon: ["square-terminal"] },
+      { status: "Idle", outcome: undefined, look: "notRun", icon: ["square-terminal"] },
+      { status: "Blocked", outcome: undefined, look: "notRun", icon: ["square-terminal"] },
+      { status: "NeedsInput", outcome: undefined, look: "notRun", icon: ["square-terminal"] },
+      { status: "Running", outcome: undefined, look: "running", icon: ["loader-2"] },
+      { status: "Done", outcome: "success", look: "done", icon: ["check-circle"] },
+      { status: "Done", outcome: "warning", look: "warning", icon: ["alert-triangle"] },
+      { status: "Failed", outcome: undefined, look: "stopped", icon: ["circle-minus"] },
+      { status: "Failed", outcome: undefined, look: "failed", icon: ["x-circle"] },
+      { status: "Done", outcome: "warning", look: "done", icon: ["check-circle"] },
+      { status: "Misconfigured", outcome: undefined, look: "failed", icon: ["x-circle"] },
+      { status: "Idle", outcome: undefined, look: "notRun", icon: ["key-round"] },
+      { status: "Done", outcome: "warning", look: "warning", icon: ["alert-triangle"] },
     ])
   })
 
@@ -1741,7 +1797,7 @@ describe("a block's frame, as the engine has the block", () => {
           act: (block, request) =>
             Effect.sync(() => {
               asked.push(`${request._tag} ${block}`)
-              return "It wasn't running, so nothing was cancelled."
+              return "It wasn't running, so nothing was stopped."
             }),
         }}
       >
@@ -1773,7 +1829,7 @@ describe("a block's frame, as the engine has the block", () => {
     await user.click(screen.getByRole("button", { name: "Cancel producer" }))
     expect(asked).toEqual(["CancelBlock producer"])
     expect(partIn(consumer, "block-said")?.textContent).toBe(
-      "It wasn't running, so nothing was cancelled.",
+      "It wasn't running, so nothing was stopped.",
     )
   })
 
@@ -2171,7 +2227,7 @@ describe("a block's frame, as the engine has the block", () => {
     const said = frame.textContent ?? ""
     expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(notices[0].heading))
     expect(said.indexOf(notices[0].message)).toBeLessThan(said.indexOf(notices[1].heading))
-    expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Cancelled"))
+    expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Stopped"))
     expect(await announced()).toEqual(notices.map(({ heading, message }) => [heading, message]))
     const startedOver = followingViews(view("repo", { _tag: "Idle" }, { notices }))
     const shown = page(startedOver, placed({ id: "repo" }))
@@ -3861,6 +3917,11 @@ describe("a task's default view", () => {
     expect(toneOf({ _tag: "Done", outcome: "success" })).toBe("success")
     expect(toneOf({ _tag: "Done", outcome: "warning", exitCode: 2 })).toBe("warn")
     expect(toneOf({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })).toBe("fail")
+    expect(toneOf({ _tag: "Failed", error: { _tag: "TaskTimedOut", afterMillis: 1000 } })).toBe(
+      "fail",
+    )
+    expect(toneOf({ _tag: "Failed", error: { _tag: "TaskCancelled" } })).toBe("none")
+    expect(toneOf({ _tag: "Done", outcome: "warning", optional: true })).toBe("success")
     for (const status of [{ _tag: "Idle" }, { _tag: "Running" }])
       expect(toneOf(status)).toBe("none")
   })
@@ -4868,7 +4929,7 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock", answer: { choice: "delete", subject: "/work/s/infra" } },
       "It didn't run: the question you answered had changed or gone by then, so it asks again.",
     ],
-    ["notRunning", { _tag: "CancelBlock" }, "It wasn't running, so nothing was cancelled."],
+    ["notRunning", { _tag: "CancelBlock" }, "It wasn't running, so nothing was stopped."],
     ["reset", { _tag: "ResetBlock" }, undefined],
     [
       { _tag: "AwaitingApproval", approval: "a-1" },
@@ -6401,23 +6462,113 @@ describe("a person's mark that a step is done, in instruction mode", () => {
       )
     const on = shown(true)
     expect(on).toContain('data-completed="true"')
+    expect(on).toContain('data-look="done"')
     expect(on).toContain('aria-pressed="true" aria-label="Mark as done: deploy">')
     expect(on).toContain("Done</button>")
     const off = shown(false)
+    expect(off).toContain('data-look="failed"')
     expect(off).not.toContain("data-completed")
     expect(off).not.toContain("aria-pressed")
-    expect(appliedBy('.block-frame[data-status][data-completed="true"]')).toContain(
-      "border-success/30 bg-success-muted",
-    )
-    const tinting: string[] = []
-    postcss.parse(readFileSync(new URL("./app.css", import.meta.url), "utf8")).walkRules((rule) => {
-      if ((rule.nodes ?? []).some((node) => /(^|\s)(bg-|background)/.test(String(node))))
-        tinting.push(...rule.selectors.filter((one) => /^\.block-frame(\[[^\]]*\])+$/.test(one)))
-    })
-    expect(tinting.at(-1)).toBe('.block-frame[data-status][data-completed="true"]')
     const words = appliedBy('.block-mark[aria-pressed="true"]')
     expect(words).toContain("text-success-muted-foreground hover:text-success-muted-foreground")
     expect(words).not.toMatch(/(^|\s)(hover:)?text-success(\s|;|$)/)
+  })
+
+  const PASSED = { _tag: "Done", outcome: "success" }
+
+  it.each([
+    ["task", { _tag: "Failed", error: { _tag: "TaskFailed", message: "no tofu" } }, "failed"],
+    ["task", PASSED, "done"],
+    ["task", { _tag: "Done", outcome: "warning" }, "warning"],
+    ["task", { _tag: "Running" }, "running"],
+    ["task", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, "stopped"],
+    ["credential", PASSED, "done"],
+    ["form", PASSED, "done"],
+  ] as const)(
+    "gives a %s the look of one that hasn't run until it is marked, whatever its run did, and that run's look outside the mode (%j)",
+    (kind, status, outside) => {
+      const drawn = (on: boolean, markedDone: boolean) => {
+        const more =
+          kind === "form" ? { actions: ["setValues"], fields: [REGION] } : { instruction: DEPLOY }
+        const box = globalThis.document.createElement("div")
+        box.innerHTML = page(
+          inInstructionMode(
+            followingViews(
+              view("deploy", status, {
+                class: kind,
+                ...(markedDone ? { markedDone } : {}),
+                ...more,
+              }),
+            ),
+            on,
+          ),
+          placed({
+            id: "deploy",
+            class: kind,
+            ...(kind === "task" ? { icon: "square-terminal" } : {}),
+          }),
+        )
+        const frame = box.querySelector("section")
+        const icon = frame?.querySelector(":scope > header > svg")
+        return {
+          look: frame?.getAttribute("data-look"),
+          says: partIn(frame, "block-status") !== null,
+          icon: ["square-terminal", "check-circle"].find((name) =>
+            icon?.classList.contains(`lucide-${name}`),
+          ),
+        }
+      }
+      const unmarked = drawn(true, false)
+      const marked = drawn(true, true)
+      expect([unmarked.look, unmarked.says]).toEqual(["notRun", false])
+      expect([marked.look, marked.says]).toEqual(["done", false])
+      if (kind === "task")
+        expect([unmarked.icon, marked.icon]).toEqual(["square-terminal", "check-circle"])
+      expect(drawn(false, false).look).toBe(outside)
+    },
+  )
+
+  it("draws the form that a run's pass folded away, as no run shows in the mode", () => {
+    const shown = (on: boolean) =>
+      page(
+        inInstructionMode(
+          followingViews(deploy({ fields: [REGION], findings: { path: "/work" } }, PASSED)),
+          on,
+        ),
+        placed({ id: "deploy", folds: ["form"] }),
+      )
+    expect(shown(true)).toContain('data-testid="field-region"')
+    expect(shown(false)).not.toContain('data-testid="field-region"')
+  })
+
+  it("opens a step its run folded as the mode comes on, folds it again as it goes off, and keeps one that a person opened open", async () => {
+    const user = userEvent.setup()
+    const live = makeLiveStore()
+    live.set({ blocks: new Map([["deploy", deploy({}, PASSED)]]) })
+    render(
+      <FollowingContext value={{ ...followingViews(), live }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "deploy", autoCollapse: true })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const folded = () => screen.getByRole("region", { name: "<Example> block" }).dataset["folded"]
+    const turn = (instructionMode: boolean) =>
+      inReact(() => live.set({ ...live.get(), instructionMode }))
+    expect(folded()).toBe("true")
+    turn(true)
+    expect(folded()).toBe("false")
+    turn(false)
+    expect(folded()).toBe("true")
+    await user.click(screen.getByRole("button", { name: "Open" }))
+    turn(true)
+    turn(false)
+    expect(folded()).toBe("false")
   })
 
   it("names each step's mark by its title, or its id with none, with the words it shows in it, marked as one line and cut, pressed or not", () => {
@@ -6451,6 +6602,12 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     const unmarked = shown({})
     expect(unmarked).toContain('data-folded="false"')
     expect(unmarked).toContain("tofu apply")
+    const ran = page(
+      inInstructionMode(followingViews(deploy({}, { _tag: "Done", outcome: "success" }))),
+      placed({ id: "deploy", autoCollapse: true }),
+    )
+    expect(ran).toContain('data-folded="false"')
+    expect(ran).not.toContain(">Open</button>")
   })
 
   it("asks the engine, as the person, to mark the step done, then to take the mark off, and says why when it did not", async () => {

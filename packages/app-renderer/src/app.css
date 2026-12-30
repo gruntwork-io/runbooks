@@ -622,26 +622,21 @@
   .block-frame[data-class="credential"] {
     @apply border-warning/30 bg-warning-muted/50;
   }
-  .block-frame[data-class="credential"][data-status="Running"] {
+  .block-frame[data-class="credential"][data-look="running"] {
     @apply bg-warning-muted;
   }
-  .block-frame[data-class="task"][data-status="Running"] {
+  .block-frame[data-class="task"][data-look="running"] {
     @apply border-info/40 bg-info-muted;
   }
-  .block-frame[data-status="Done"] {
+  .block-frame[data-look="done"] {
     @apply border-success/30 bg-success-muted;
   }
-  .block-frame[data-status="Done"][data-outcome="warning"] {
+  .block-frame[data-look="warning"] {
     @apply border-warning/30 bg-warning-muted;
   }
-  .block-frame[data-status="Failed"],
-  .block-frame[data-status="Misconfigured"],
+  .block-frame[data-look="failed"],
   .block-frame:has(> .block-errors) {
     @apply border-destructive/30 bg-destructive-muted;
-  }
-  /* `[data-status]` adds the weight to outrank a warning's and a running sign-in's tint. */
-  .block-frame[data-status][data-completed="true"] {
-    @apply border-success/30 bg-success-muted;
   }
 
   .block-frame:has(> .block-header > .block-icon) {
@@ -657,24 +652,20 @@
   .block-frame[data-class="credential"] > .block-header > .block-icon {
     @apply text-warning;
   }
-  .block-frame[data-class="task"][data-status="Running"] > .block-header > .block-icon {
+  .block-frame[data-class="task"][data-look="running"] > .block-header > .block-icon {
     @apply animate-spin text-info;
   }
-  .block-frame[data-class="credential"][data-status="Running"] > .block-header > .block-icon {
+  .block-frame[data-class="credential"][data-look="running"] > .block-header > .block-icon {
     @apply animate-spin;
   }
-  .block-frame[data-status="Done"] > .block-header > .block-icon {
+  .block-frame[data-look="done"] > .block-header > .block-icon {
     @apply text-success;
   }
-  .block-frame[data-status="Done"][data-outcome="warning"] > .block-header > .block-icon {
+  .block-frame[data-look="warning"] > .block-header > .block-icon {
     @apply text-warning;
   }
-  .block-frame[data-status="Failed"] > .block-header > .block-icon,
-  .block-frame[data-status="Misconfigured"] > .block-header > .block-icon {
+  .block-frame[data-look="failed"] > .block-header > .block-icon {
     @apply text-destructive;
-  }
-  .block-frame[data-status][data-completed="true"] > .block-header > .block-icon {
-    @apply text-success;
   }
 
   .block-header {
@@ -861,17 +852,16 @@
   .block-frame[data-status="NeedsInput"] > .block-status {
     @apply text-warning-foreground;
   }
-  .block-frame[data-status="Running"] > .block-status {
+  .block-frame[data-look="running"] > .block-status {
     @apply text-info;
   }
-  .block-frame[data-status="Done"] > .block-status {
+  .block-frame[data-look="done"] > .block-status {
     @apply text-success;
   }
-  .block-frame[data-status="Done"][data-outcome="warning"] > .block-status {
+  .block-frame[data-look="warning"] > .block-status {
     @apply text-warning;
   }
-  .block-frame[data-status="Failed"] > .block-status,
-  .block-frame[data-status="Misconfigured"] > .block-status {
+  .block-frame[data-look="failed"] > .block-status {
     @apply text-destructive;
   }
   .block-blockers {

@@ -4,50 +4,42 @@ import type { BlockStatus } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
+import { type Look, lookOf } from "../look.ts"
 import { IconButton } from "./searchBar.tsx"
 
-const CHIP_TONES = {
+const CHIP_TONES: Readonly<Record<Look, string>> = {
+  notRun: "bg-muted text-muted-foreground",
   running: "bg-info-muted text-info",
   done: "bg-success-muted text-success-muted-foreground",
   warning: "bg-warning-muted text-warning-foreground",
   failed: "bg-destructive-muted text-destructive",
-} as const
+  stopped: "bg-muted text-muted-foreground",
+}
 
-function runStatusOf(
-  status: BlockStatus | undefined,
-): { readonly label: string; readonly tone: keyof typeof CHIP_TONES } | undefined {
+function wordsOf(status: BlockStatus | undefined): string | undefined {
   switch (status?._tag) {
     case "Running":
-      return { label: "Running", tone: "running" }
+      return "Running"
     case "Done":
-      return status.outcome === "success"
-        ? { label: "Done", tone: "done" }
-        : {
-            label:
-              status.exitCode === undefined
-                ? "Done, with warnings"
-                : `Done, with warnings: exit code ${status.exitCode}`,
-            tone: "warning",
-          }
+      if (lookOf(status) === "done") return "Done"
+      return status.exitCode === undefined
+        ? "Done, with a warning"
+        : `Done, with a warning: exit code ${status.exitCode}`
     case "Failed":
       switch (status.error._tag) {
         case "TaskFailed":
-          return {
-            label:
-              status.error.exitCode === undefined
-                ? "Failed"
-                : `Failed: exit code ${status.error.exitCode}`,
-            tone: "failed",
-          }
+          return status.error.exitCode === undefined
+            ? "Failed"
+            : `Failed: exit code ${status.error.exitCode}`
         case "TaskCancelled":
-          return { label: "Cancelled", tone: "warning" }
+          return "Stopped"
         case "TaskTimedOut":
-          return { label: "Timed out", tone: "failed" }
+          return "Timed out"
         case "PropError":
         case "TaskBlocked":
         case "PathOutsideRoot":
         case "CredentialError":
-          return { label: "Failed", tone: "failed" }
+          return "Failed"
         default: {
           const unhandled: never = status.error
           throw new Error(`The maximized log has no words for ${JSON.stringify(unhandled)}.`)
@@ -91,7 +83,7 @@ export function Maximized({
   readonly notes: ReactNode
   readonly children: ReactNode
 }) {
-  const ran = runStatusOf(status)
+  const words = wordsOf(status)
   return (
     <AppModal
       ref={dialogRef}
@@ -119,12 +111,12 @@ export function Maximized({
           <DialogTitle className="m-0 truncate text-sm leading-normal font-medium">
             {`Logs \u2013 ${block}`}
           </DialogTitle>
-          {ran === undefined ? null : (
+          {words === undefined ? null : (
             <span
               role="status"
-              className={`shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-medium ${CHIP_TONES[ran.tone]}`}
+              className={`shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-medium ${CHIP_TONES[lookOf(status)]}`}
             >
-              {ran.label}
+              {words}
             </span>
           )}
         </div>

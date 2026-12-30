@@ -5,6 +5,7 @@ import {
   CheckCircle,
   ChevronDown,
   ChevronRight,
+  CircleMinus,
   Copy,
   Database,
   KeyRound,
@@ -104,6 +105,7 @@ import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
 import { LogView, type LogViewHandle } from "./logs/logView.tsx"
+import { type Look, lookOf } from "./look.ts"
 import { MarkDoneButton } from "./markDoneButton.tsx"
 import { useRunLog, wholeLog } from "./logs/runLog.ts"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
@@ -453,7 +455,7 @@ export function BlockFrame({
     task?.status,
     task?.findings,
   )
-  const formFolded = foldedFor !== undefined
+  const formFolded = !instructed && foldedFor !== undefined
   const { id: suggestTo } = block
   const suggest =
     suggestTo === undefined || (instructionMode && !takenInInstructionMode({ _tag: "Suggest" }))
@@ -517,15 +519,11 @@ export function BlockFrame({
   const marks =
     instructionMode && block._tag === "Configured" && block.step && block.id !== undefined
   const marked = marks && markedIn(view, instructionMode)
-  const doneOrMarked = done || marked
+  const look = marks ? (marked ? "done" : "notRun") : lookOf(status)
+  const finished = instructionMode ? marked : done
   const folds =
     block._tag === "Configured" && block.autoCollapse === true && foldsWhenDone(block.class)
-  const [opened, setOpened] = useState(false)
-  const [wasDone, setWasDone] = useState(doneOrMarked)
-  if (wasDone !== doneOrMarked) {
-    setWasDone(doneOrMarked)
-    setOpened(false)
-  }
+  const [opened, setOpened] = useOpened(done, marked, instructionMode)
   const toggleMark = (marking: BlockId) => () => {
     const toMark = !marked
     ignoreRepeatedClicks()
@@ -539,7 +537,7 @@ export function BlockFrame({
   }
   const folded =
     folds &&
-    doneOrMarked &&
+    finished &&
     !opened &&
     !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
   const stoppedSaid = said === STOPPED_LINE
@@ -578,6 +576,7 @@ export function BlockFrame({
       data-class={block.class}
       data-status={status?._tag}
       data-outcome={done ? status.outcome : undefined}
+      data-look={bare ? undefined : look}
       data-completed={marked || undefined}
       data-view-data={viewDataState}
       style={FRAME_STYLE}
@@ -585,7 +584,7 @@ export function BlockFrame({
       {nested || bare ? null : (
         <>
           <header className="block-header">
-            <StatusIcon kind={block.class} icon={ifClass(block, "task")?.icon} status={status} />
+            <StatusIcon kind={block.class} icon={ifClass(block, "task")?.icon} look={look} />
             {block.title === undefined ? null : (
               <span className="block-title" data-testid="block-title">
                 {oneLine(block.title)}
@@ -601,7 +600,7 @@ export function BlockFrame({
               />
             ) : null}
             {block.id === undefined ? null : <BlockIdBadge id={block.idAsWritten ?? block.id} />}
-            {folds && doneOrMarked ? (
+            {folds && finished ? (
               <button
                 type="button"
                 className="block-fold"
@@ -668,7 +667,11 @@ export function BlockFrame({
             </>
           ) : (
             <>
-              {status === undefined || instructed || nested || drawsState ? null : (
+              {status === undefined ||
+              instructed ||
+              nested ||
+              drawsState ||
+              (marks && done) ? null : (
                 <Status
                   status={status}
                   line={view === undefined ? [] : waitingLineOf(view)}
@@ -746,6 +749,7 @@ export function BlockFrame({
                     view={view}
                     runbook={runbook}
                     factsAbove={filesOf(shown?.nextRun)}
+                    look={look}
                   />
                 </>
               )}
@@ -760,13 +764,13 @@ export function BlockFrame({
 function StatusIcon({
   kind,
   icon: named,
-  status,
+  look,
 }: {
   readonly kind: DocumentBlock["class"]
   readonly icon: IconName | undefined
-  readonly status: BlockStatus | undefined
+  readonly look: Look
 }) {
-  const icon = iconOf(kind, named, status)
+  const icon = iconOf(kind, named, look)
   return icon === undefined
     ? null
     : createElement(icon, { className: "block-icon", "aria-hidden": "true" })
@@ -775,7 +779,7 @@ function StatusIcon({
 function iconOf(
   kind: DocumentBlock["class"],
   named: IconName | undefined,
-  status: BlockStatus | undefined,
+  look: Look,
 ): LucideIcon | undefined {
   let idle: LucideIcon
   switch (kind) {
@@ -794,22 +798,22 @@ function iconOf(
       throw new Error(`The frame has no icon for the class ${String(unhandled)}.`)
     }
   }
-  switch (status?._tag) {
-    case "Running":
-      return Loader2
-    case "Done":
-      return status.outcome === "success" ? CheckCircle : AlertTriangle
-    case "Failed":
-    case "Misconfigured":
-      return XCircle
-    case undefined:
-    case "Idle":
-    case "Blocked":
-    case "NeedsInput":
+  switch (look) {
+    case "notRun":
       return idle
+    case "running":
+      return Loader2
+    case "done":
+      return CheckCircle
+    case "warning":
+      return AlertTriangle
+    case "failed":
+      return XCircle
+    case "stopped":
+      return CircleMinus
     default: {
-      const unhandled: never = status
-      throw new Error(`The frame has no icon for the status ${JSON.stringify(unhandled)}.`)
+      const unhandled: never = look
+      throw new Error(`The frame has no icon for the look ${String(unhandled)}.`)
     }
   }
 }
@@ -947,8 +951,8 @@ function failure(error: Failure, kept: boolean, onPage: ReadonlySet<string>): Re
       return failed(error.message)
     case "TaskCancelled":
       return kept
-        ? "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things."
-        : "Cancelled"
+        ? "Stopped. It may already have changed things. Steps that read its outputs still get the earlier ones."
+        : "Stopped. It may already have changed things."
     case "TaskTimedOut":
       return `Timed out after ${Math.round(error.afterMillis / 1000)} seconds`
     case "PropError":
@@ -1434,11 +1438,13 @@ function Foot({
   view,
   runbook,
   factsAbove,
+  look,
 }: {
   readonly block: Configured
   readonly view: BlockView | undefined
   readonly runbook: string
   readonly factsAbove: ReadonlySet<string>
+  readonly look: Look
 }) {
   const { id } = block
   const logs = useRef<LogViewHandle>(null)
@@ -1451,7 +1457,7 @@ function Foot({
   if (task === undefined && (id === undefined || scriptFiles.length === 0)) return null
   const quiet = holdsSize(block)
   return (
-    <div className="block-foot" data-testid="block-foot" data-panel-tone={toneOf(task?.status)}>
+    <div className="block-foot" data-testid="block-foot" data-panel-tone={PANEL_TONES[look]}>
       {log && task?.plan !== undefined ? (
         <FootPlan block={task.block} page={task.log} plan={task.plan} logs={logs} />
       ) : null}
@@ -1517,9 +1523,20 @@ function useFoldedFor(
   return foldedFor
 }
 
-function toneOf(status: BlockStatus | undefined): "success" | "warn" | "fail" | undefined {
-  if (status?._tag === "Done") return status.outcome === "success" ? "success" : "warn"
-  return status?._tag === "Failed" ? "fail" : undefined
+function useOpenedSince(done: boolean) {
+  const [opened, setOpened] = useState(false)
+  const [wasDone, setWasDone] = useState(done)
+  if (wasDone !== done) {
+    setWasDone(done)
+    setOpened(false)
+  }
+  return [opened, setOpened] as const
+}
+
+function useOpened(done: boolean, marked: boolean, instructionMode: boolean) {
+  const afterRun = useOpenedSince(done)
+  const afterMark = useOpenedSince(marked)
+  return instructionMode ? afterMark : afterRun
 }
 
 function Body({
@@ -1793,6 +1810,15 @@ function runButtonFor(
 }
 
 const RUN_WORDS: TaskLabels = { run: "Run", running: "Running" }
+
+const PANEL_TONES: Readonly<Record<Look, "success" | "warn" | "fail" | undefined>> = {
+  notRun: undefined,
+  running: undefined,
+  done: "success",
+  warning: "warn",
+  failed: "fail",
+  stopped: undefined,
+}
 
 function runWords(view: ViewOf<"task"> | undefined): TaskLabels {
   return view?.labels ?? RUN_WORDS

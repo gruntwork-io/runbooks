@@ -877,7 +877,7 @@ function cancelled(result: CancelResult): string | undefined {
     case "cancelled":
       return undefined
     case "notRunning":
-      return "It wasn't running, so nothing was cancelled."
+      return "It wasn't running, so nothing was stopped."
     case "notAsked":
       return "It no longer asked that question, so nothing was cancelled."
     default:

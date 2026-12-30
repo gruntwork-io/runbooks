@@ -51,7 +51,7 @@ export function PrerequisitesView({
   return (
     <div ref={view} className="mb-3 grid grid-cols-[minmax(0,1fr)] gap-3 text-sm">
       {stopped ? (
-        <p className="m-0 text-sm font-semibold text-destructive">
+        <p className="m-0 text-sm font-semibold text-muted-foreground">
           {groups === undefined
             ? "The check was stopped, so there are no results."
             : "The check was stopped. These results are from the check before it."}

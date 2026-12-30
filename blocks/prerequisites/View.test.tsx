@@ -120,8 +120,7 @@ const element = (status: BlockStatus, findings?: CheckFindings, props: Props = {
 
 const checkedTools = () => screen.queryByTestId("checked-tools")
 
-const stopLine = (container: HTMLElement) =>
-  container.querySelector("p.text-destructive")?.textContent
+const stopLine = () => screen.queryByText(/^The check was stopped/)?.textContent
 
 const fineButton = () => screen.queryByRole("button", { name: /^Nothing to do/ })
 
@@ -322,20 +321,21 @@ describe("Prerequisites' view, from one check to the next", () => {
     rerender(element({ _tag: "Running" }))
     expect(checkedTools()?.getAttribute("aria-busy")).toBe("true")
     expect(checkedTools()?.getAttribute("data-earlier")).toBe("true")
-    expect(stopLine(container)).toBeUndefined()
+    expect(stopLine()).toBeUndefined()
 
     rerender(element(STOPPED))
-    expect(stopLine(container)).toBe(EARLIER)
+    expect(stopLine()).toBe(EARLIER)
+    expect(screen.getByText(EARLIER).className).toContain("text-muted-foreground")
     expect(checkedTools()?.getAttribute("aria-busy")).toBeNull()
     expect(checkedTools()?.getAttribute("data-earlier")).toBe("true")
 
     rerender(element({ _tag: "Idle" }))
     expect(checkedTools()).toBeNull()
-    expect(stopLine(container)).toBeUndefined()
+    expect(stopLine()).toBeUndefined()
     expect(container.textContent).toContain(INTRO)
 
     rerender(element(STOPPED))
-    expect(stopLine(container)).toBe(NO_RESULTS)
+    expect(stopLine()).toBe(NO_RESULTS)
   })
 
   it("shows the list of before, with no stop line, after a check that couldn't run", () => {
@@ -343,7 +343,7 @@ describe("Prerequisites' view, from one check to the next", () => {
     rerender(element({ _tag: "Running" }))
     rerender(element(failedWith({ _tag: "TaskFailed", message: "bash couldn't run: ENOENT." })))
     expect(checkedTools()).toBeNull()
-    expect(stopLine(container)).toBeUndefined()
+    expect(stopLine()).toBeUndefined()
     expect(container.textContent).toContain(INTRO)
   })
 

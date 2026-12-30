@@ -189,7 +189,7 @@ A script that runs past `timeoutMs` fails too.
 
 ### Messages
 
-The block's status line says how its run stands: "Running...", "Done", "Done, with warnings" and what exit code 2 means, or "Failed:" and why. `runningMessage`, `successMessage` and `failMessage` put your own words in its place, in the same line:
+The block's status line says how its run stands: "Running...", "Done", "Done, with warnings" and what exit code 2 means, "Stopped" and that it may already have changed things, or "Failed:" and why. `runningMessage`, `successMessage` and `failMessage` put your own words in its place, in the same line:
 
 ```mdx
 <Command
@@ -547,7 +547,7 @@ Command and Check blocks can run at the same time. A block's Run button is disab
 
 A block that is waiting says so above its buttons, and names the blocks it is waiting for, and for an `exclusive` block, which of the two runs alone. A block waiting for a form's values names the form's empty fields, such as **Waiting for input values: Project Name in project**, and says to fill them in. Click a name to scroll to that block. A block that is running has a **Cancel** button beside its name, such as **Cancel build**, which stops it as that block's own **Stop** does.
 
-Stopping a block that is running again after a success leaves it cancelled, not done: Runbooks can't tell what the stopped run changed. It keeps the outputs its earlier run gave, so a block that only reads them can run with them, and it says so: "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things." A block that names it in `dependsOn` or `envFrom` waits for a run that succeeds. A block stopped on its first run, or after a run that failed, says "Cancelled", has no outputs, and the blocks that wait for it wait for another run.
+Stopping a block that is running again after a success leaves it stopped, not done: Runbooks can't tell what the stopped run changed. It keeps the outputs its earlier run gave, so a block that only reads them can run with them, and it says so: "Stopped. It may already have changed things. Steps that read its outputs still get the earlier ones." A block that names it in `dependsOn` or `envFrom` waits for a run that succeeds. A block stopped on its first run, or after a run that failed, says "Stopped. It may already have changed things.", has no outputs, and the blocks that wait for it wait for another run.
 
 Each ID in `dependsOn`, `envFrom` and `inputsId` must name a block in the runbook that can satisfy it. An ID that no block has, a block of the wrong kind, or the block itself is a configuration error, and the error gives the line.
 
