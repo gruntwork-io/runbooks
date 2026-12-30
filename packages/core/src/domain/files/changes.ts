@@ -10,7 +10,6 @@ import {
   RepositoryUnreadable,
 } from "./shapes.ts"
 import { LIMITS } from "../../limits.ts"
-import type { GitError, SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import {
   type DiffCount,
@@ -20,6 +19,7 @@ import {
 } from "../../services/GitClient.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
 import { commitsAheadOfBase } from "../git/operations.ts"
+import { unreadableByGit } from "./unreadableByGit.ts"
 
 type Change = RepositoryChange["change"]
 
@@ -118,23 +118,18 @@ const diffOf = (folder: string, file: Listed, entry: DiffEntry | undefined, room
     }),
   )
 
-const gitFailure = (error: GitError | SpawnError): string =>
-  error._tag === "GitError" && error.stderr !== "" ? `: ${error.stderr}` : "."
-
 const listChanges = (
   folder: string,
 ): Effect.Effect<ReadonlyArray<Listed>, RepositoryUnreadable, GitClient> =>
   Effect.gen(function* () {
     const git = yield* GitClient
-    const status = yield* git.status(folder).pipe(
-      Effect.mapError(
-        (error) =>
-          new RepositoryUnreadable({
-            folder,
-            message: `git could not list the changes in ${folder}${gitFailure(error)}`,
-          }),
-      ),
-    )
+    const status = yield* git
+      .status(folder)
+      .pipe(
+        Effect.mapError((error) =>
+          unreadableByGit(folder, error, `git could not list the changes in ${folder}`),
+        ),
+      )
     const seen = new Set<string>()
     return [...listedOf(status)].sort(byPath).filter(({ path: at }) => {
       if (seen.has(at)) return false
@@ -310,13 +305,7 @@ export const repositoryChangeSummary = (
       base === undefined
         ? 0
         : yield* commitsAheadOfBase(folder, base).pipe(
-            Effect.mapError(
-              (error) =>
-                new RepositoryUnreadable({
-                  folder,
-                  message: `${error.command} failed${gitFailure(error)}`,
-                }),
-            ),
+            Effect.mapError((error) => unreadableByGit(folder, error, `${error.command} failed`)),
           )
     return {
       files: listed.length - nested.length,

@@ -360,27 +360,28 @@ describe("runbooks test, on a clone the run's token isn't for", () => {
   })
 })
 
+const URL = "https://git.example.com/acme/infra.git"
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync(
+    "env",
+    [
+      "GIT_CONFIG_GLOBAL=/dev/null",
+      "GIT_CONFIG_NOSYSTEM=1",
+      "git",
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "maintenance.auto=false",
+      ...args,
+    ],
+    { cwd, stdio: "pipe" },
+  )
+
 describe("runbooks test, adopting a checkout whose own config is hostile", () => {
-  const URL = "https://git.example.com/acme/infra.git"
-  const git = (cwd: string, ...args: string[]) =>
-    execFileSync(
-      "env",
-      [
-        "GIT_CONFIG_GLOBAL=/dev/null",
-        "GIT_CONFIG_NOSYSTEM=1",
-        "git",
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.com",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "maintenance.auto=false",
-        ...args,
-      ],
-      { cwd, stdio: "pipe" },
-    )
   const snapshot = (dir: string) =>
     Object.fromEntries(
       nodeFs
@@ -931,4 +932,130 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       `${mine} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
     )
   })
+})
+
+describe("runbooks test, on a clone whose .git goes away during the run", () => {
+  it.each([
+    { name: "plain", adopts: false, props: "", after: "clone", before: "it is read" },
+    {
+      name: "sparse",
+      adopts: false,
+      props: ' prefilledRepoPath="mod"',
+      after: "clone",
+      before: "its sparse checkout is set",
+    },
+    { name: "adopted", adopts: true, props: "", after: "clone", before: "it is checked out" },
+    {
+      name: "pointed",
+      adopts: true,
+      props: "",
+      after: "checkout",
+      before: "its origin is pointed",
+    },
+  ])(
+    "stops the clone when its .git goes away before $before",
+    async ({ name, adopts, props, after }) => {
+      const mine = nodePath.join(folder, `${name}-mine`)
+      const upper = nodePath.join(folder, `${name}-upper`)
+      for (const [at, folders] of [
+        [mine, ["mod"]],
+        [upper, ["k1", "k2"]],
+      ] as const) {
+        nodeFs.mkdirSync(at)
+        git(at, "init", "-q", "-b", "main")
+        for (const inner of folders) {
+          nodeFs.mkdirSync(nodePath.join(at, inner))
+          nodeFs.writeFileSync(nodePath.join(at, inner, "main.tf"), "resource {}\n")
+        }
+        git(at, "add", ".")
+        git(at, "commit", "-qm", "First commit")
+      }
+      git(mine, "remote", "add", "origin", URL)
+      git(upper, "remote", "add", "origin", "https://git.example.com/me/outer.git")
+      const tmp = nodePath.join(upper, "tmp")
+      nodeFs.mkdirSync(tmp)
+      const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
+      const moved = nodePath.join(folder, `${name}-moved-git`)
+      const bin = nodePath.join(home, "bin")
+      const hooks = nodePath.join(home, "hooks")
+      nodeFs.mkdirSync(bin)
+      nodeFs.mkdirSync(hooks)
+      const ran = nodePath.join(folder, `${name}-ran-post-checkout`)
+      nodeFs.writeFileSync(
+        nodePath.join(hooks, "post-checkout"),
+        `#!/bin/sh\n${after === "clone" ? `if [ "$PWD" = ${shellQuote(upper)} ]; then touch ${shellQuote(ran)}; fi` : `mv .git ${shellQuote(moved)}`}\n`,
+        { mode: 0o755 },
+      )
+      if (after === "clone") {
+        const real = shellQuote(
+          execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(),
+        )
+        nodeFs.writeFileSync(
+          nodePath.join(bin, "git"),
+          [
+            "#!/bin/bash",
+            `[ "$1" = clone ] && [ "$2" = --progress ] || exec ${real} "$@"`,
+            `${real} "$@" || exit`,
+            `mv "\${!#}/.git" ${shellQuote(moved)}`,
+            "",
+          ].join("\n"),
+          { mode: 0o755 },
+        )
+      }
+      nodeFs.writeFileSync(
+        nodePath.join(home, ".gitconfig"),
+        [
+          "[core]",
+          `\thooksPath = ${JSON.stringify(hooks)}`,
+          `[url ${JSON.stringify(`file://${mine}`)}]`,
+          `\tinsteadOf = ${URL}`,
+          "",
+        ].join("\n"),
+      )
+      const state = () => ({
+        refs: git(upper, "for-each-ref").toString(),
+        index: git(upper, "ls-files", "-v").toString(),
+        config: nodeFs.readFileSync(nodePath.join(upper, ".git", "config"), "utf8"),
+        files: ["k1", "k2"].map((inner) =>
+          nodeFs.existsSync(nodePath.join(upper, inner, "main.tf")),
+        ),
+      })
+      const held = state()
+      const runbook = runbookOf(`goes-${name}`, {
+        "runbook.mdx": `# Goes\n\n<GitClone id="c" title="Clone" prefilledUrl="${URL}"${props} />\n`,
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          "  - name: goes",
+          ...(adopts ? ["    inputs:", `      c.adoptCheckout: ${JSON.stringify(mine)}`] : []),
+          "    steps:",
+          "      - block: c",
+          "        expect: fail",
+          "",
+        ].join("\n"),
+      })
+
+      const { code, stdout } = await runbooksTest(runbook, {
+        home,
+        pathFirst: bin,
+        flags: ["--verbose", "--output", "json"],
+        env: [
+          `TMPDIR=${tmp}`,
+          "GIT_ALLOW_PROTOCOL=file:http",
+          `GIT_CEILING_DIRECTORIES=${nodePath.dirname(folder)}`,
+        ],
+      })
+
+      expect(state()).toEqual(held)
+      expect(nodeFs.existsSync(moved)).toBe(true)
+      expect(nodeFs.existsSync(ran)).toBe(false)
+      const [report] = (JSON.parse(stdout) as Report).runbooks
+      const message = report?.tests[0]?.steps[0]?.message
+      expect(message).toContain("is not a git checkout: git finds no repository there.")
+      expect(message).toContain(`${tmp}/`)
+      expect(code).toBe(0)
+    },
+  )
 })

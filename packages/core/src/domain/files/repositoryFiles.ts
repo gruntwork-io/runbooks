@@ -8,13 +8,10 @@ import {
   RepositoryUnreadable,
 } from "./shapes.ts"
 import { LIMITS } from "../../limits.ts"
-import type { GitError, SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { GitClient } from "../../services/GitClient.ts"
 import { stripUrlCredentials } from "../git/url.ts"
-
-const gitFailure = (error: GitError | SpawnError): string =>
-  error._tag === "GitError" && error.stderr !== "" ? `: ${error.stderr}` : "."
+import { unreadableByGit } from "./unreadableByGit.ts"
 
 const isGits = (relative: string): boolean =>
   relative.split("/").some((part) => part.toLowerCase() === ".git")
@@ -43,15 +40,13 @@ export const readRepositoryInfo = (
 ): Effect.Effect<RepositoryInfo, RepositoryUnreadable, GitClient> =>
   Effect.gen(function* () {
     const git = yield* GitClient
-    const info = yield* git.getInfo(folder).pipe(
-      Effect.mapError(
-        (error) =>
-          new RepositoryUnreadable({
-            folder,
-            message: `git could not say what ${folder} has checked out${gitFailure(error)}`,
-          }),
-      ),
-    )
+    const info = yield* git
+      .getInfo(folder)
+      .pipe(
+        Effect.mapError((error) =>
+          unreadableByGit(folder, error, `git could not say what ${folder} has checked out`),
+        ),
+      )
     return {
       folder,
       ref: info.branch,

@@ -101,14 +101,23 @@ interface GitErrorFields {
   readonly stderr: string
   readonly exitCode: number
   readonly stoppedByRunbooks?: true
+  readonly noRepository?: true
 }
 
 export class GitError extends Data.TaggedError("GitError")<GitErrorFields> {
   constructor(
     failure: Pick<GitErrorFields, "command" | "stderr"> &
       (
-        | { readonly exitCode: number; readonly stoppedByRunbooks?: never }
-        | { readonly exitCode: 1; readonly stoppedByRunbooks: true }
+        | {
+            readonly exitCode: number
+            readonly stoppedByRunbooks?: never
+            readonly noRepository?: true
+          }
+        | {
+            readonly exitCode: 1
+            readonly stoppedByRunbooks: true
+            readonly noRepository?: never
+          }
       ),
   ) {
     super(failure)

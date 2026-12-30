@@ -5017,6 +5017,35 @@ describe("resuming a credential", () => {
     }
   })
 
+  it("does not take up a saved login whose check lands on another account and cannot select the saved one again", async () => {
+    const on = machine(PINNED)
+    await start(on, signedIn, { providers: { cloud: inEnvironment } })
+    const calls: ProviderCall[] = []
+    const elsewhere: Identity = {
+      ...WHO,
+      targets: { account: { id: "222", name: "acct-222" }, role: WHO.targets.role! },
+    }
+    const state = await start(
+      on,
+      Effect.flatMap(open, (rb) =>
+        Effect.race(rb.until("cloud", "Ready"), rb.until("cloud", "SignedOut")),
+      ),
+      {
+        providers: {
+          cloud: (): ScriptedProvider => ({
+            ...cloud((source) => source.kind === "values", elsewhere)(),
+            select: () =>
+              Effect.fail(new CredentialError({ kind: "network", message: "Offline." })),
+          }),
+        },
+        calls,
+      },
+    )
+    expect(state._tag).toBe("SignedOut")
+    expect(calls.filter(({ method }) => method === "select")).toHaveLength(1)
+    expect(detectedIn(calls)).toEqual([["values"], ["env"]])
+  })
+
   it("gives the first run after such a resume the login it had, and the block stays Ready", async () => {
     const on = machine(`${PINNED}\n\n<Echo id="echo" envFrom={["cloud"]} />`)
     await start(on, signedIn, { providers: { cloud: inEnvironment } })

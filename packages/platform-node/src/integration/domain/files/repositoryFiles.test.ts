@@ -84,6 +84,15 @@ describe("reading a repository with real git", () => {
     expect(JSON.stringify(await info())).not.toContain("ghp_secret")
   })
 
+  it("says that a folder without .git is no repository", async () => {
+    const folder = at("repo", "modules")
+    const failed = await run(Effect.flip(readRepositoryInfo(folder)).pipe(Effect.provide(real)))
+    expect(failed.noRepository).toBe(true)
+    expect(failed.message).toBe(
+      `${folder} is not a git repository any more: git finds no repository there. Clone it again, or select another checkout, then try again.`,
+    )
+  })
+
   it("lists a folder with its ignored entries marked, no .git, and lists none past a link out of it", async () => {
     nodeFs.mkdirSync(at("repo", ".terraform"))
     nodeFs.writeFileSync(at("repo", ".terraform", "lock"), "x")
