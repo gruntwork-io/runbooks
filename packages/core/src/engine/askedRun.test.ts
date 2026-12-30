@@ -381,7 +381,7 @@ const hold = (rb: Rb, wait: Wait, route: Route, tenant = "t1") =>
       world.render = gate
       // An entry is answered once its render ends.
       yield* Effect.forkChild(
-        route === "approval" ? rb.set("vault", password()) : rb.set("slow", { Seed: "s1" }),
+        route === "approval" ? rb.set("vault", password()) : rb.agentSets("slow", { Seed: "s1" }),
       )
       yield* settle
     }

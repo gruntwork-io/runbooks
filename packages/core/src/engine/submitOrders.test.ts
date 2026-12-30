@@ -170,17 +170,29 @@ const ordered = (seed: number, submitters: "person" | "both") => {
     yield* engine.trustSession({ session, hash: trust.hash })
     yield* settle
     const at = (block: string) => ({ session, block: blockId(block) })
+    // A person's entry behind their own unanswered request enters late, so it is an agent's here.
+    const mine = new Map<string, Fiber.Fiber<unknown, unknown>>()
+    const unanswered = (block: string) => {
+      const last = mine.get(block)
+      return last !== undefined && last.pollUnsafe() === undefined
+    }
+    const send = <A, E, R>(block: string, request: Effect.Effect<A, E, R>) =>
+      Effect.gen(function* () {
+        mine.set(block, yield* Effect.forkChild(Effect.exit(request)))
+        yield* settle
+      })
     const onCloud = (tag: "SignOut" | "CheckAgain" | "Confirm") =>
-      Effect.andThen(
-        Effect.forkChild(
-          Effect.exit(engine.actOnCredential({ ...at("cloud"), action: { _tag: tag } })),
-        ),
-        settle,
-      )
+      send("cloud", engine.actOnCredential({ ...at("cloud"), action: { _tag: tag } }))
     const signIn = Effect.andThen(onCloud("CheckAgain"), onCloud("Confirm"))
     const asAgent = <A, E, R>(request: Effect.Effect<A, E, R>) =>
       Effect.provideService(request, Caller, { origin: "agent" })
-    const submitAlone = (block: string) => Effect.andThen(engine.runBlock(at(block)), settle)
+    // Not awaited here: it can wait behind a sign-out that waits for a held entry.
+    const alone: Array<Fiber.Fiber<unknown, unknown>> = []
+    const submitAlone = (block: string) =>
+      Effect.gen(function* () {
+        alone.push(yield* Effect.forkChild(Effect.exit(engine.runBlock(at(block)))))
+        yield* settle
+      })
     yield* signIn
     yield* submitAlone("up")
 
@@ -207,9 +219,10 @@ const ordered = (seed: number, submitters: "person" | "both") => {
       }
       const set = (block: string, values: Readonly<Record<string, string>>, by = "person") => {
         const request = engine.setValues({ ...at(block), values })
-        return Effect.andThen(
-          Effect.forkChild(Effect.exit(by === "agent" ? asAgent(request) : request)),
-          settle,
+        return Effect.suspend(() =>
+          by === "agent" || unanswered(block) || unanswered("cloud")
+            ? Effect.andThen(Effect.forkChild(Effect.exit(asAgent(request))), settle)
+            : send(block, request),
         )
       }
       const someone = () => (random() < 0.4 ? "agent" : "person")
@@ -402,7 +415,7 @@ const ordered = (seed: number, submitters: "person" | "both") => {
 
       const tell = (what: string) =>
         wrong.push(`seed ${seed} round ${round} [${done.join(" ")}] ${what}`)
-      const hanging = [pressedRun, ...all.map(({ fiber }) => fiber)].filter(
+      const hanging = [pressedRun, ...alone.splice(0), ...all.map(({ fiber }) => fiber)].filter(
         (fiber) => fiber.pollUnsafe() === undefined,
       )
       if (hanging.length > 0) {

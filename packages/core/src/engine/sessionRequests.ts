@@ -1,5 +1,5 @@
 import type { BlockId, Roots } from "@runbooks/blocks-core/contract"
-import type { DateTime, Effect, Scope, Semaphore } from "effect"
+import type { DateTime, Effect, PubSub, Scope, Semaphore } from "effect"
 import type { ConfiguredNode } from "../document/document.ts"
 import type { Credentials } from "./credentials.ts"
 import type { Form } from "./form.ts"
@@ -22,6 +22,7 @@ import { makeRequestChanges, type RequestChanges } from "./sessionRequests/chang
 import { type Commands, makeCommands } from "./sessionRequests/commands.ts"
 import type { EnterValues } from "./sessionRequests/enterValues.ts"
 import { makeNewWaits } from "./sessionRequests/newWaits.ts"
+import { makeRequestOrder, type RequestsInOrder } from "./sessionRequests/order.ts"
 import { makePresses } from "./sessionRequests/presses.ts"
 import { makeRefusals } from "./sessionRequests/refusals.ts"
 import { makeOpenRequests, type OpenRequests } from "./sessionRequests/requests.ts"
@@ -98,7 +99,12 @@ export interface RequestsHost
     index: number,
   ) => Pick<BlockRecord, "request"> & Readonly<Pick<BlockRecord, "run" | "form" | "markedDone">>
   readonly runAt: (index: number) => Run | undefined
-  readonly credentials: Pick<Credentials, "stateOf" | "shown" | "refusal" | "act" | "recheck">
+  readonly credentials: Pick<
+    Credentials,
+    "stateOf" | "shown" | "refusal" | "act" | "recheck" | "waitingFor"
+  >
+  readonly startingOver: ReadonlySet<BlockId>
+  readonly changed: PubSub.PubSub<void>
   readonly trustedRunner: () => Runner | undefined
   readonly update: <A>(
     change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
@@ -127,7 +133,8 @@ export interface SessionRequests
     >,
     RunCommands,
     ApprovalCommands,
-    Commands {}
+    Commands,
+    RequestsInOrder {}
 
 export const makeRequests = (host: RequestsHost): SessionRequests => {
   const requests = makeOpenRequests(host)
@@ -142,5 +149,15 @@ export const makeRequests = (host: RequestsHost): SessionRequests => {
   const runs = makeRunCommands({ ...made, ...presses })
   const approvals = makeApprovalCommands({ ...made, ...changes })
   const commands = makeCommands({ ...made, ...changes })
-  return { ...requests, ...waits, ...asked, ...changes, ...runs, ...approvals, ...commands }
+  const inOrder = makeRequestOrder({ ...host, ...requests, ...newWaits })
+  return {
+    ...inOrder,
+    ...requests,
+    ...waits,
+    ...asked,
+    ...changes,
+    ...runs,
+    ...approvals,
+    ...commands,
+  }
 }

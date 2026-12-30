@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Cause, Deferred, Effect, Exit, Layer, Option, Schema } from "effect"
+import { Cause, Deferred, Effect, Exit, type Fiber, Layer, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
@@ -192,6 +192,15 @@ const order = (trail: string[]) =>
 
     const fork = <A, E, R>(command: Effect.Effect<A, E, R>) =>
       Effect.asVoid(Effect.forkChild(Effect.exit(command)))
+    // A person's entry behind their own unanswered one, or a check, enters late, so it is an agent's here.
+    const mine = new Map<string, Fiber.Fiber<unknown, unknown>>()
+    const unanswered = (block: string) => mine.has(block) && !mine.get(block)!.pollUnsafe()
+    const own = <A, E, R>(block: string, command: Effect.Effect<A, E, R>) =>
+      Effect.map(Effect.forkChild(Effect.exit(command)), (fiber) => void mine.set(block, fiber))
+    const entry = <A, E>(block: string, command: Effect.Effect<A, E, Caller>) =>
+      Effect.suspend(() =>
+        unanswered(block) || unanswered("cloud") ? fork(asAgent(command)) : own(block, command),
+      )
     const press = <A, E, R>(name: string, command: Effect.Effect<A, E, R>) =>
       Effect.suspend(() => {
         const one: Press = { name, asked: valuesOf(model), answer: undefined }
@@ -220,7 +229,7 @@ const order = (trail: string[]) =>
         model[of] = value
         return [
           `${block}.${field}=${value}`,
-          fork(engine.setValues({ ...target(block), values: { [field]: value } })),
+          entry(block, engine.setValues({ ...target(block), values: { [field]: value } })),
         ]
       }
     const byPerson: Step = () => ["a person's run", press("run", engine.runBlock(target("gen")))]
@@ -289,7 +298,7 @@ const order = (trail: string[]) =>
         const value = `u${++made}`
         return [
           `unread.Note=${value}`,
-          fork(engine.setValues({ ...target("unread"), values: { Note: value } })),
+          entry("unread", engine.setValues({ ...target("unread"), values: { Note: value } })),
         ]
       },
       submit,
@@ -307,7 +316,10 @@ const order = (trail: string[]) =>
       () => ["checks end", opened(world.checks)],
       () => [
         "check again",
-        fork(engine.actOnCredential({ ...target("cloud"), action: { _tag: "CheckAgain" } })),
+        own(
+          "cloud",
+          engine.actOnCredential({ ...target("cloud"), action: { _tag: "CheckAgain" } }),
+        ),
       ],
     ]
 
