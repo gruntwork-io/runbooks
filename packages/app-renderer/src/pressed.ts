@@ -1,4 +1,4 @@
-import { Effect, Equal } from "effect"
+import { Effect, Equal, Exit } from "effect"
 import {
   type BlockId,
   type BlockView,
@@ -72,28 +72,82 @@ const formsNestedIn = (live: LiveStore, step: BlockId): ReadonlyArray<BlockId> =
   })
 }
 
+export type RequestKind =
+  | "entry"
+  | "submit"
+  | "run"
+  | "signIn"
+  | "cancel"
+  | "reset"
+  | "keep"
+  | "list"
+
+interface Press {
+  readonly block: BlockId | undefined
+  readonly kind: RequestKind
+  readonly signIns: ReadonlyArray<BlockId>
+}
+
+/** A sign-in's action waits for each entry and each Submit pressed before it, and a run for the action. */
+function signInsBefore(unanswered: ReadonlySet<Press>, run?: Press): ReadonlyArray<BlockId> {
+  const signIns = new Set<BlockId>()
+  let entered = false
+  for (const press of unanswered) {
+    if (press === run) break
+    if (press.kind === "entry" || press.kind === "submit") entered = true
+    else if (press.kind === "signIn" && entered && press.block !== undefined)
+      signIns.add(press.block)
+  }
+  return Array.from(signIns)
+}
+
 function makeHeldRuns(engine: EngineClient, session: SessionId, live: LiveStore) {
   const store = makeStore(NONE_HELD)
+  const unanswered = new Set<Press>()
   const release = (block: BlockId, signIns: ReadonlyArray<BlockId>) => {
     if (store.get().get(block) !== signIns) return
     const next = new Map(store.get())
     next.delete(block)
     store.set(next)
   }
+  const releaseOnceShown = (block: BlockId, signIns: ReadonlyArray<BlockId>) => {
+    if (store.get().get(block) !== signIns) return
+    Effect.runFork(
+      Effect.ensuring(
+        untilShown(engine, session, live, block),
+        Effect.sync(() => release(block, signIns)),
+      ),
+    )
+  }
+  const releaseWaiting = (block: BlockId) => {
+    for (const press of unanswered)
+      if (press.block === block && signInsBefore(unanswered, press).length > 0)
+        release(block, press.signIns)
+  }
   return {
     get: store.get,
     subscribe: store.subscribe,
-    hold: (block: BlockId, signIns: ReadonlyArray<BlockId>) =>
-      store.set(new Map(store.get()).set(block, signIns)),
-    release,
-    releaseOnceShown: (block: BlockId, signIns: ReadonlyArray<BlockId>) => {
-      Effect.runFork(
-        Effect.ensuring(
-          untilShown(engine, session, live, block),
-          Effect.sync(() => release(block, signIns)),
-        ),
-      )
-    },
+    listed: <A, E>(
+      block: BlockId | undefined,
+      kind: RequestKind,
+      asked: Effect.Effect<A, E>,
+    ): Effect.Effect<A, E> =>
+      Effect.suspend(() => {
+        if (block !== undefined && (kind === "cancel" || kind === "reset")) releaseWaiting(block)
+        const signIns = kind === "run" ? signInsBefore(unanswered) : []
+        const press: Press = { block, kind, signIns }
+        unanswered.add(press)
+        if (block !== undefined && signIns.length > 0)
+          store.set(new Map(store.get()).set(block, signIns))
+        return Effect.onExit(asked, (exit) =>
+          Effect.sync(() => {
+            unanswered.delete(press)
+            if (block === undefined || signIns.length === 0) return
+            if (Exit.isSuccess(exit)) releaseOnceShown(block, signIns)
+            else release(block, signIns)
+          }),
+        )
+      }),
   }
 }
 
