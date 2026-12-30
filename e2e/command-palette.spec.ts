@@ -382,13 +382,15 @@ test.describe("Command palette's highlighted row", () => {
       )
     })
 
-    // The screen's own pointer, over the list: page.hover() doesn't move it. Another worker's window can cover this one, so try again.
+    // The screen's own pointer, over the list: page.hover() doesn't move it. Both windows take the real mouse for it. Another worker's window can cover this one, so try again.
     await expect(async () => {
       await runInMain(
         app,
         async ({ BrowserWindow }) => {
           const [main] = BrowserWindow.getAllWindows()
+          main?.setIgnoreMouseEvents(false)
           const above = new BrowserWindow(main?.getBounds())
+          above.setIgnoreMouseEvents(false)
           await above.loadURL("data:text/html,above")
           main?.moveTop()
           above.moveTop()

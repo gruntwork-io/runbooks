@@ -30,7 +30,11 @@ else
   fail "ldd can't read $app"
 fi
 git --version || fail "git is missing"
-ldconfig -p | grep -q 'libsecret-1\.so\.0 ' || fail "libsecret-1.so.0 is missing"
+if cached="$(ldconfig -p)"; then
+  grep -q 'libsecret-1\.so\.0 ' <<<"$cached" || fail "libsecret-1.so.0 is missing"
+else
+  fail "ldconfig can't run"
+fi
 leads="$(readlink -f /usr/bin/runbooks)"
 [ "$leads" = "$launcher" ] || fail "/usr/bin/runbooks leads to '$leads', not to $launcher"
 [ -x "$launcher" ] || fail "$launcher is missing or not executable"
