@@ -136,7 +136,7 @@ export const makeRereading = (host: RereadingHost): Rereading => {
   const fromDisk: Session["fromDisk"] = {
     lastRead: lastReadNow,
 
-    reload: (readDisk, files, by = "watcher") => {
+    reload: (readDisk, files, by) => {
       const reloaded = readThenTake(readDisk, (read) => {
         noteRead(read)
         const { parsed } = read

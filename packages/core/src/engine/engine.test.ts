@@ -6346,7 +6346,7 @@ describe("the step count, from what the engine sends", () => {
         const reload = (text: string) =>
           Effect.gen(function* () {
             yield* files.writeFile(RUNBOOK, text)
-            yield* (yield* RunbookReloads).reload(view.session, "read")
+            yield* (yield* RunbookReloads).reload(view.session, "read", "watcher")
             yield* rb.trust
           })
         expect((yield* counted(view.session)).slice(0, 3)).toEqual([0, 6, 4])

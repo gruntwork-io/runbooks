@@ -833,7 +833,7 @@ describe("a field's renders", () => {
           const held = yield* set(["{{ slow 0 }}"])
           yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
           yield* (yield* FileSystem).writeFile(RUNBOOK, `${SHARED}\n\n${note("After")}`)
-          const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
+          const reloaded = yield* (yield* RunbookReloads).reload(session, "read", "watcher")
           const next = yield* set(["{{ took 4 1 }}"])
           yield* Effect.sleep("50 millis")
           const beforeRelease = calls.some(({ template }) => template === "{{ took 4 1 }}")
@@ -876,11 +876,11 @@ describe("a field's renders", () => {
           millis = 1
           const files = yield* FileSystem
           yield* files.writeFile(RUNBOOK, `${FORM}\n\n${"- a\n".repeat(MAX_LIST_ITEMS + 1)}`)
-          const refused = yield* (yield* RunbookReloads).reload(session, "read")
+          const refused = yield* (yield* RunbookReloads).reload(session, "read", "watcher")
           yield* configRendered(session)
           const whileRefused = yield* items
           yield* files.writeFile(RUNBOOK, `${FORM}\n\n<Note id="note">After</Note>`)
-          const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
+          const reloaded = yield* (yield* RunbookReloads).reload(session, "read", "watcher")
           yield* configRendered(session)
           return { before, refused, whileRefused, reloaded, after: yield* items }
         }),
@@ -929,7 +929,7 @@ describe("a field's renders", () => {
           )
           yield* until(() => calls.some(({ template }) => template === "{{ slow 2 }}"))
           yield* (yield* FileSystem).writeFile(RUNBOOK, `${SHARED}\n\n${note("After")}`)
-          const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
+          const reloaded = yield* (yield* RunbookReloads).reload(session, "read", "watcher")
           const asked = calls.length
           yield* release.open
           yield* Fiber.join(set)
@@ -1023,7 +1023,7 @@ describe("a field's renders", () => {
             )
           const spent = yield* slow("config")
           yield* (yield* FileSystem).writeFile(RUNBOOK, formOf("other", "{{ took 5 1 }}"))
-          const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
+          const reloaded = yield* (yield* RunbookReloads).reload(session, "read", "watcher")
           return { spent, reloaded, other: yield* slow("other") }
         }),
       { answer: slowUntil(Latch.makeUnsafe(true)), runbook: formOf("config", "{{ took 2500 0 }}") },

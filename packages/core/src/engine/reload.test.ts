@@ -366,14 +366,14 @@ const opened = Effect.gen(function* () {
     save: (text: string) =>
       Effect.andThen(
         files.writeFile(RUNBOOK, text),
-        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "watcher")),
       ),
     saveHeld: (text: string) =>
       Effect.andThen(
         files.writeFile(RUNBOOK, text),
-        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "held")),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "held", "watcher")),
       ),
-    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "watcher")),
     remove: (file: string) => files.rm(file),
     next: (tag: EventEnvelope["event"]["_tag"], sequence: number | undefined) =>
       Effect.map(

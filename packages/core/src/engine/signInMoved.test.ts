@@ -227,7 +227,7 @@ const openSession = Effect.gen(function* () {
     save: (page: string) =>
       Effect.gen(function* () {
         yield* files.writeFile(RUNBOOK, page)
-        const result = yield* reloads.reload(session, "read")
+        const result = yield* reloads.reload(session, "read", "watcher")
         yield* settle
         return result
       }),

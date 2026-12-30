@@ -288,7 +288,7 @@ const opened = Effect.gen(function* () {
     reload: (next: string) =>
       Effect.gen(function* () {
         yield* fs.writeFile(RUNBOOK, next)
-        const reloaded = yield* reloads.reload(session, "read")
+        const reloaded = yield* reloads.reload(session, "read", "watcher")
         if (reloaded._tag !== "Reloaded") throw new Error(JSON.stringify(reloaded))
         yield* settle
       }),

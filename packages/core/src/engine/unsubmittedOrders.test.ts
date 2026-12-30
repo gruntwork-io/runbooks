@@ -266,7 +266,7 @@ const inOrder = async (orders: Orders, seed: number): Promise<void> => {
           forms.account = { starts, now: untouched ? starts : account.now, submitted: false }
         }
         yield* files.writeFile(RUNBOOK, runbookOf(forms))
-        yield* reloads.reload(session, "read")
+        yield* reloads.reload(session, "read", "watcher")
       } else if (act < 12) {
         done.push("open again")
         break

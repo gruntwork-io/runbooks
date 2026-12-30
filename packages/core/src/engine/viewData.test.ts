@@ -159,7 +159,7 @@ const commandsFor = (view: SessionView) =>
       reload: (text: string) =>
         Effect.andThen(
           files.writeFile(RUNBOOK, text),
-          Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+          Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "watcher")),
         ),
     }
   })
@@ -870,7 +870,7 @@ describe("a block's view data", () => {
               snippet('id="one" file="one.txt"', "ONE"),
             ].join("\n\n"),
           )
-          expect(yield* (yield* RunbookReloads).reload(rb.session, "read")).toEqual({
+          expect(yield* (yield* RunbookReloads).reload(rb.session, "read", "watcher")).toEqual({
             _tag: "Reloaded",
           })
           expect(yield* rb.viewData(0)).toEqual({ _tag: "Reading" })
@@ -891,7 +891,7 @@ describe("a block's view data", () => {
           yield* rb.viewDataOnce(0, isRendered("SAME"))
           yield* rb.viewDataOnce(1, isRendered("B"))
           yield* (yield* FileSystem).writeFile(RUNBOOK, snippet('id="b" file="x.txt"', "SAME"))
-          expect(yield* (yield* RunbookReloads).reload(rb.session, "read")).toEqual({
+          expect(yield* (yield* RunbookReloads).reload(rb.session, "read", "watcher")).toEqual({
             _tag: "Reloaded",
           })
           expect(yield* rb.viewDataOnce(0, isRendered("SAME"))).toEqual(rendered("x.txt", "SAME"))

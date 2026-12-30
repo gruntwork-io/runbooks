@@ -313,7 +313,7 @@ describe("an agent that waits for a step while its approval is answered", () => 
           const files = yield* FileSystem
           yield* files.writeFile(RUNBOOK, CHECKED.replace("\n\n</Step>", "\n\nNew.\n\n</Step>"))
           const reloads = yield* RunbookReloads
-          yield* reloads.reload(rb.session, "read")
+          yield* reloads.reload(rb.session, "read", "watcher")
         }),
     ],
   ]

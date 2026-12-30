@@ -116,7 +116,9 @@ const commandsFor = (view: SessionView) =>
       run: (block: string) => engine.runBlock(target(block)),
       wait: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 5000 }),
       reset: (block: string) => engine.resetBlock(target(block)),
-      reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+      reload: Effect.flatMap(RunbookReloads, (reloads) =>
+        reloads.reload(session, "read", "watcher"),
+      ),
       set: (block: string, path: string) =>
         engine.setValues({ ...target(block), values: { path } }),
       document: engine.getDocument({ session }),

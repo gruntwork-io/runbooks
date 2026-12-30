@@ -2067,7 +2067,7 @@ export interface Session {
     readonly reload: (
       readDisk: Effect.Effect<RunbookRead>,
       files: ReloadFilesFrom,
-      by?: ReloadBy,
+      by: ReloadBy,
     ) => Effect.Effect<RunbookReload, UnknownSession>
     readonly filesChanged: (
       readDisk: Effect.Effect<ReadonlyMap<RunbookPath, FileFact>>,

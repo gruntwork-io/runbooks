@@ -241,7 +241,7 @@ const play = (actions: ReadonlyArray<Action>, confirmAgentRuns: boolean) => {
                 `Saved ${did.length}.\n\n${PAGES.signIn}\n\n${PAGES.clone.plain}`,
               ),
             )
-            yield* Effect.forkChild(Effect.ignore(reloads.reload(session, "read")))
+            yield* Effect.forkChild(Effect.ignore(reloads.reload(session, "read", "watcher")))
           })
         case "open again":
           return Effect.gen(function* () {

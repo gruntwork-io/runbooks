@@ -287,7 +287,7 @@ const withPage = <A, E>(
           save: (text) =>
             Effect.gen(function* () {
               yield* files.writeFile(RUNBOOK, text)
-              return yield* reloads.reload(session, "read")
+              return yield* reloads.reload(session, "read", "watcher")
             }),
           type: (values, as, block = "form") =>
             (as === "agent" ? agent : person).SetValues({

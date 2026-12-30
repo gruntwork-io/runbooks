@@ -637,7 +637,7 @@ describe("an accept of next files that comes after the render was let go", () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem
           yield* fs.writeFile(RUNBOOK, `${runbook("Writer")}\n\nMore.\n`)
-          yield* (yield* RunbookReloads).reload(rb.session, "read")
+          yield* (yield* RunbookReloads).reload(rb.session, "read", "watcher")
         }),
     ],
     ["a reset", (rb) => rb.engine.resetBlock(rb.target("gen"))],

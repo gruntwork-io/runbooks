@@ -333,7 +333,7 @@ const rig = (calls: ProviderCall[], closed: { count: number }, database: Databas
       save: (page: string) =>
         Effect.gen(function* () {
           yield* files.writeFile(RUNBOOK, page)
-          yield* reloads.reload(session, "read")
+          yield* reloads.reload(session, "read", "watcher")
           yield* settle
         }),
     }

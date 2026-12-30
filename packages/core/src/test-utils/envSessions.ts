@@ -434,7 +434,7 @@ export const withEnvSession = <A>(
         reload: (runbook) =>
           Effect.gen(function* () {
             yield* files.writeFile(setup.file, runbook)
-            yield* reloads.reload(session, "read")
+            yield* reloads.reload(session, "read", "watcher")
             const reloaded = yield* engine.getSession({ session })
             yield* engine.trustSession({ session, hash: reloaded.trust.hash })
           }),

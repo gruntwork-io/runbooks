@@ -309,7 +309,7 @@ const opened = Effect.gen(function* () {
     save: (runbook: ReadonlyArray<string>) =>
       Effect.gen(function* () {
         yield* files.writeFile(RUNBOOK, runbook.join("\n\n"))
-        const reloaded = yield* reloads.reload(session, "read")
+        const reloaded = yield* reloads.reload(session, "read", "watcher")
         yield* settle
         return reloaded
       }),

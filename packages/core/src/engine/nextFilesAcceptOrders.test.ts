@@ -446,7 +446,7 @@ const sequence = Effect.gen(function* () {
         "a reload",
         Effect.andThen(
           fs.writeFile(RUNBOOK, runbook(`Text ${++made}.`)),
-          reloads.reload(session, "read"),
+          reloads.reload(session, "read", "watcher"),
         ),
       ),
     () => press("a reset", engine.resetBlock(gen)),
