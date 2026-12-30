@@ -181,6 +181,17 @@ describe("a finish", () => {
     })
   })
 
+  it("tells the trust notice it starts a process only with a final check", async () => {
+    const effects = await withSession(
+      '<Finish title="Done" id="done" />\n\n<Finish title="Done" id="command" command="true" />\n\n<Finish title="Done" id="path" path="lib.sh" />',
+      (s) =>
+        Effect.map(s.client.GetDocument({ session: s.session }), ({ blocks }) =>
+          blocks.map((block) => (block._tag === "Configured" ? block.effects : undefined)),
+        ),
+    )
+    expect(effects).toEqual([[], ["process"], ["process"]])
+  })
+
   it("names a Reset only with no final check, which is where its Finish can't act again", async () => {
     const [bare, checked] = await withSession(
       '<Finish title="Finish" id="done" />\n\n<Finish title="Finish" id="checked" command="ok" />',

@@ -1328,6 +1328,25 @@ describe("a question that offers some of its block's choices, one of which does 
     )
     expect(told).toEqual(["seed"])
   })
+
+  it("takes ahead a choice that only deletes files", async () => {
+    const choices = [{ ...DELETE, effects: ["files"] }, USE, SEED] as const
+    const Wipe = defineTask({
+      ...Seed,
+      name: "Wipe",
+      effects: ["process"],
+      question: { ...Seed.question!, choices },
+    })
+    await withSession(
+      '<Wipe id="x" label="x" />',
+      (rb, fs) =>
+        Effect.gen(function* () {
+          yield* folderOf(rb, fs, false)
+          expect((yield* rb.ask("x", "delete"))._tag).toBe("Started")
+        }),
+      { blocks: { Wipe } },
+    )
+  })
 })
 
 describe("a question that offers a key its block has no choice for", () => {

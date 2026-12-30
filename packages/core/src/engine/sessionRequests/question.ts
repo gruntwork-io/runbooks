@@ -103,7 +103,7 @@ export const repliesOnly = (slot: Slot, choice: string): boolean =>
     slot.runnable,
     ({ node }) =>
       node.block.question?.choices.some(
-        (offered) => offered.key === choice && offered.effects !== undefined,
+        (offered) => offered.key === choice && offered.effects?.includes("push") === true,
       ) === true,
   )
 

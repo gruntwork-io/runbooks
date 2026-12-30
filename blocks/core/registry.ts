@@ -251,6 +251,20 @@ export function effectsOf(block: AnyBlock): ReadonlyArray<MachineEffect> {
   }
 }
 
+/** What the trust notice says a block with these props can do. The engine decides by `effectsOf`. */
+export function effectsFor(block: AnyBlock, props: unknown): ReadonlyArray<MachineEffect> {
+  switch (block.class) {
+    case "display":
+    case "form":
+      return []
+    case "task":
+    case "credential": {
+      const unused = block.unusedEffects?.(props) ?? []
+      return block.effects.filter((effect) => !unused.some((each) => each === effect))
+    }
+  }
+}
+
 export function suggestsOf(block: AnyBlock, props: unknown): Suggests | undefined {
   switch (block.class) {
     case "credential":

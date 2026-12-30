@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { Effect, Layer, Schema } from "effect"
-import { blocksOf, isAlias } from "@runbooks/blocks-core/registry"
+import { blocksOf, effectsOf, isAlias } from "@runbooks/blocks-core/registry"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -215,6 +215,22 @@ describe("the blocks the trust prompt lists as waiting for trust (waitsForTrust)
       new Set(["display true", "display false", "form true", "task true", "credential true"]),
     )
   }, 120_000)
+
+  it("say every effect their block declares, but for a block that names those it can't have", async () => {
+    const defined = Object.keys(registry).flatMap((tag) => blocksOf(registry, tag))
+    const opened = (await Promise.all(FIXTURES.map(openedOf))).flatMap((each) => each?.blocks ?? [])
+    for (const shown of opened) {
+      if (shown.class !== "task" && shown.class !== "credential") continue
+      const block = defined.find((each) => each.name === shown.block && each.class === shown.class)
+      const declared = block === undefined ? [] : effectsOf(block)
+      const narrows =
+        block !== undefined && "unusedEffects" in block && block.unusedEffects !== undefined
+      const said = narrows
+        ? declared.filter((effect) => shown.effects.some((each) => each === effect))
+        : declared
+      expect([shown.tag, shown.effects]).toEqual([shown.tag, said])
+    }
+  })
 
   it("leave out the displays that are passed a form's values, each named here with its reason", () => {
     const passed = Object.keys(registry)

@@ -18,6 +18,7 @@ import {
   methodList,
   methodsIssues,
   methodTab,
+  noBrowserWithout,
   openingMethod,
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
@@ -209,6 +210,7 @@ export const awsAuth = defineCredential({
   children: { kind: "none" },
   references: { detectCredentials: sourceBlocks(() => NEEDS_ONE_OF) },
   effects: ["network", "browser"],
+  unusedEffects: (p) => noBrowserWithout("sso", p.methods),
   scope: "aws",
   provider: "aws",
   taskProp: { name: "awsAuthId" },

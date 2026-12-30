@@ -61,6 +61,7 @@ import {
 } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
+  effectsFor,
   lookupOf,
   ownFieldsOf,
   type Registry,
@@ -1160,7 +1161,7 @@ function documentViewOf(
             ...placed,
             class: "task",
             step: true,
-            effects: node.block.effects,
+            effects: effectsFor(node.block, node.props),
             ...(node.block.finishesSession === true ? { finishesSession: true } : {}),
             ...foldsOf(node.block.folds),
             ...choiceEffectsOf(node.block.question?.choices),
@@ -1179,7 +1180,7 @@ function documentViewOf(
             ...placed,
             class: "credential",
             step: true,
-            effects: node.block.effects,
+            effects: effectsFor(node.block, node.props),
             ...(node.block.alwaysFindsSignIns === true ||
             node.block.request(node.props).detect.some(({ kind }) => kind !== "outputs")
               ? { findsSignIns: true }

@@ -1927,7 +1927,7 @@ describe("engine protocol", () => {
     for (const choiceEffects of [
       [],
       [{ label: "Seed", effects: [] }],
-      [{ label: "Seed", effects: ["files"] }],
+      [{ label: "Seed", effects: ["process"] }],
     ])
       expect(() => Schema.decodeUnknownSync(json)({ ...clone, choiceEffects })).toThrow(
         /at \["choiceEffects"\]/,

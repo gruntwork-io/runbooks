@@ -11,7 +11,7 @@ import {
   MAX_TARGET_CHARS,
 } from "@runbooks/blocks-core/contract"
 import { givenOf } from "@runbooks/blocks-core/given"
-import { resolveTag } from "@runbooks/blocks-core/registry"
+import { effectsFor, resolveTag } from "@runbooks/blocks-core/registry"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProvider } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
@@ -1636,6 +1636,12 @@ describe("GitAuth's provider from a value", () => {
     expect(instruction(props(READS))).toEqual([
       { kind: "text", markdown: "Log into GitHub or GitLab." },
     ])
+  })
+
+  it("as written and hidden, can open a browser, which one locked to GitLab can't", () => {
+    expect(effectsFor(gitAuth, props(READS))).toContain("browser")
+    const gitlab = props({ provider: "gitlab", hideProviderSelect: true })
+    expect(effectsFor(gitAuth, gitlab)).not.toContain("browser")
   })
 
   it("through the engine: waits for the answer, signs in to the provider it names, starts over on another when it changes, and fails naming one that is no provider", async () => {
