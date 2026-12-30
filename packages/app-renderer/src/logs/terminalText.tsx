@@ -1,6 +1,7 @@
 import ansiToReact from "ansi-to-react"
 import type { ReactElement } from "react"
-import { drawnText, hasCsi, stripAnsi } from "./ansi.ts"
+import { stripAnsi } from "@runbooks/core/protocol"
+import { drawnText, hasCsi } from "./ansi.ts"
 
 // TODO: drop the `.default` unwrap once ansi-to-react ships ESM (https://github.com/nteract/ansi-to-react/issues/77): Vite 8 gives its CommonJS default import as module.exports.
 const Ansi = (ansiToReact as unknown as { default?: typeof ansiToReact }).default ?? ansiToReact

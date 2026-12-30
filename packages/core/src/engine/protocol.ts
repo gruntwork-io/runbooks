@@ -137,6 +137,7 @@ export {
 } from "../stepCount.ts"
 
 export { assetUrl } from "../document/assetUrl.ts"
+export { charsetEnd, oscEnd, sequenceEnd, stripAnsi } from "../domain/ansi.ts"
 
 export { describeShowCondition } from "../document/showCondition.ts"
 

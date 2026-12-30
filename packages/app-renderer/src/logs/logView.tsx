@@ -21,7 +21,7 @@ import {
   useRef,
   useState,
 } from "react"
-import type { BlockView, LogPage } from "@runbooks/core/protocol"
+import { type BlockView, type LogPage, stripAnsi } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
   DropdownMenu,
@@ -30,7 +30,6 @@ import {
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
 import type { BlockStatus } from "@runbooks/core/protocol"
-import { stripAnsi } from "./ansi.ts"
 import { CopyButton } from "./copyButton.tsx"
 import { download, type LogFormat, logFile, logFileName } from "./download.ts"
 import { llmPrompt } from "./llmPrompt.ts"
