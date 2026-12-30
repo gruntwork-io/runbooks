@@ -3021,7 +3021,7 @@ const openSession = Effect.fnUntraced(function* (
         const rerenderFiles = nextFilesToRender()
         events.push(
           ...inOnePass(() => [
-            ...approvalChanges(credentials.requestOf),
+            ...approvalChanges(),
             ...askingChanges(),
             ...laterRounds.flat(),
             // In a circle the status asked first decides the others, so they are asked in page order.

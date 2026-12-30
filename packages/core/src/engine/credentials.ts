@@ -534,6 +534,31 @@ const shownAs = (
   text: string,
 ): string | undefined => ids[shownIds(hide, places, list, ids).indexOf(text)]
 
+const withIds = (
+  action: CredentialAction,
+  idOf: (level: string, id: string) => string,
+): CredentialAction => {
+  const targets = (given: Readonly<Record<string, string>>) =>
+    Object.fromEntries(Object.entries(given).map(([level, id]) => [level, idOf(level, id)]))
+  switch (action._tag) {
+    case "ChooseTarget":
+      return action.id === null ? action : { ...action, id: idOf(action.level, action.id) }
+    case "SignInTo":
+      return "role" in action ? action : { ...action, id: idOf(action.level, action.id) }
+    case "SignIn":
+      return action.targets === undefined ? action : { ...action, targets: targets(action.targets) }
+    case "CheckAgain":
+      return action.targets === undefined ? action : { ...action, targets: targets(action.targets) }
+    case "Confirm":
+    case "Decline":
+    case "Cancel":
+    case "ChangeTarget":
+    case "Switch":
+    case "SignOut":
+      return action
+  }
+}
+
 const GONE = {
   choice: "stands for none of its choices now. Choose one again.",
   default: "is not its default now. Send the one shown, or type a value.",
@@ -1300,6 +1325,8 @@ const expiringError = (block: BlockId) =>
 export interface Credentials {
   readonly stateOf: (index: number) => CredentialState | undefined
   readonly shown: (index: number, state: CredentialState | undefined) => ShownState | undefined
+  /** The action with each id as the block shows it, for a card: `act` takes either. */
+  readonly shownAction: (index: number, action: CredentialAction) => CredentialAction
   readonly waitingFor: (index: number) => BlockId | undefined
   readonly signingOut: (index: number) => boolean
   /** Whether it holds a saved login, which it signs in with again once trusted. */
@@ -1582,32 +1609,16 @@ export function makeCredentials(
 
   const unmaskedAction = (credential: Credential, action: CredentialAction): CredentialAction => {
     const hide = maskerOf(credential)
-    const real = (level: string, id: string) =>
-      unmaskedId(credential, level, offeredIds(credential, action._tag, level), hide, id)
-    const targets = (given: Readonly<Record<string, string>>) =>
-      Object.fromEntries(Object.entries(given).map(([level, id]) => [level, real(level, id)]))
-    switch (action._tag) {
-      case "ChooseTarget":
-        return action.id === null ? action : { ...action, id: real(action.level, action.id) }
-      case "SignInTo":
-        return "role" in action ? action : { ...action, id: real(action.level, action.id) }
-      case "SignIn":
-        return action.targets === undefined
-          ? action
-          : { ...action, targets: targets(action.targets) }
-      case "CheckAgain":
-        return action.targets === undefined
-          ? action
-          : { ...action, targets: targets(action.targets) }
-      case "Confirm":
-      case "Decline":
-      case "Cancel":
-      case "ChangeTarget":
-      case "Switch":
-      case "SignOut":
-        return action
-    }
+    return withIds(action, (level, id) =>
+      unmaskedId(credential, level, offeredIds(credential, action._tag, level), hide, id),
+    )
   }
+
+  const shownAction = (credential: Credential, action: CredentialAction): CredentialAction =>
+    withIds(action, (level, id) => {
+      const ids = offeredIds(credential, action._tag, level)
+      return shownBeside(maskerOf(credential), placesOf(credential), level, ids, id)
+    })
 
   const filledDefaults = (
     credential: Credential,
@@ -3988,6 +3999,7 @@ export function makeCredentials(
   return {
     stateOf: (index) => at(index).state,
     shown: shownFor,
+    shownAction: (index, action) => shownAction(at(index), action),
     signingOut: (index) => signingOut.has(at(index).slot.id),
     comesBack,
     checkingSavedLogin: (index) => {

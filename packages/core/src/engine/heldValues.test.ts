@@ -651,6 +651,12 @@ describe("a credential block that reads a sensitive input, whose provider lists 
     noHeldValueIn(eventsText())
   })
 
+  const LONG = `acct-LONG-${"abcdefghij".repeat(25)}`
+  const ACROSS = `${"x".repeat(190)}${HELD}`
+  const accountsWith = (id: string): ReadonlyArray<Target> => [
+    { id, name: `Held ${id}` },
+    ...ACCOUNTS.filter((account) => account.id !== id),
+  ]
   const approvalNow = (rb: EnvSession) =>
     Effect.map(rb.view("cloud"), (view) => asCredential(view).approval)
   const agentsCard = (rb: EnvSession, id: string) =>
@@ -666,12 +672,13 @@ describe("a credential block that reads a sensitive input, whose provider lists 
       card: Effect.Success<ReturnType<typeof agentsCard>>,
       rb: EnvSession,
     ) => ReturnType<UseEnvSession<void>>,
+    value = HELD,
   ) => {
-    const form = `<Form id="config">\n\`\`\`yaml\n- name: acct\n  type: string\n  sensitive: true\n  default: ${HELD}\n- name: hide\n  type: string\n  default: ""\n\`\`\`\n</Form>`
-    const region = `{{ if .inputs.hide }}${READS}{{ else }}${HELD}{{ end }}`
+    const form = `<Form id="config">\n\`\`\`yaml\n- name: acct\n  type: string\n  sensitive: true\n  default: ${value}\n- name: hide\n  type: string\n  default: ""\n\`\`\`\n</Form>`
+    const region = `{{ if .inputs.hide }}${READS}{{ else }}${value}{{ end }}`
     return withCloud(
       `${form}\n\n<CloudLogin id="cloud" detect={false} region="${region}" inputsId="config" />`,
-      { cloud: listing() },
+      { cloud: listing(accountsWith(id)) },
       (rb) =>
         Effect.gen(function* () {
           yield* rb.submit("config")
@@ -704,6 +711,70 @@ describe("a credential block that reads a sensitive input, whose provider lists 
       Effect.gen(function* () {
         expect(yield* approvalNow(rb)).toEqual(card)
       }),
+    )
+  })
+
+  for (const [what, id, value] of [
+    ["of over 200 characters", LONG, LONG],
+    ["that the cut at 200 characters splits", ACROSS, HELD],
+  ] as const)
+    it(`withdraws an agent's approval that names a value ${what}, once the block hides it`, async () => {
+      await askedBeforeHiding(
+        id,
+        (card, rb) =>
+          Effect.gen(function* () {
+            expect(card).toMatchObject({ target: { id: `${id.slice(0, 199)}…` } })
+            expect(yield* approvalNow(rb)).toBeUndefined()
+          }),
+        value,
+      )
+    })
+
+  for (const [what, id, value, shown] of [
+    ["a value", HELD, HELD, MASK],
+    ["a value of over 200 characters", LONG, LONG, MASK],
+    ["a value that the cut at 200 characters splits", ACROSS, HELD, `${"x".repeat(190)}${MASK}`],
+  ] as const)
+    it(`draws ${what} masked in the approval of an agent that sends it in clear, and chooses the real target once approved`, async () => {
+      await withCloud(
+        runbook.replace(HELD, value),
+        { cloud: listing(accountsWith(id)) },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.submit("config")
+            yield* choosing(rb)
+            const card = yield* agentsCard(rb, id)
+            expect(card).toMatchObject({ target: { level: "account", id: shown } })
+            noHeldValueIn(yield* clientsRead(rb, "cloud"), [value])
+            yield* confirm(card.approval)
+            yield* rb.until("cloud", "ChoosingTarget")
+            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Admin" })
+            yield* rb.until("cloud", "Ready")
+            expect(yield* agentsCard(rb, id)).toMatchObject({ target: { id: shown } })
+          }),
+        { agents: true },
+      )
+      expect(argsOf("cloud", "select")).toEqual([[{ account: id, role: "Admin" }]])
+      noHeldValueIn(eventsText(), [value])
+    })
+
+  it("tells two targets that mask alike apart in the approval of an agent that sends one in clear", async () => {
+    const twins = [
+      { id: HELD, name: "one" },
+      { id: HELD.toUpperCase(), name: "two" },
+    ]
+    await withCloud(
+      runbook,
+      { cloud: listing(twins) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.submit("config")
+          yield* choosing(rb)
+          expect(yield* agentsCard(rb, HELD.toUpperCase())).toMatchObject({
+            target: { id: `${MASK} (2)`, name: "two" },
+          })
+        }),
+      { agents: true },
     )
   })
 })
@@ -762,6 +833,24 @@ describe("a credential block that reads a sensitive input, whose sign-in form li
       }),
     )
     expect(argsOf("cloud", "signIn")[0]?.[2]).toMatchObject({ pins: { host: HELD } })
+    noHeldValueIn(eventsText())
+  })
+
+  it("draws the target masked in the approval of an agent whose SignIn names it in clear", async () => {
+    await withCloud(
+      runbook,
+      { cloud: () => provider({} as ProviderConfig) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.submit("config")
+          yield* rb.until("cloud", "SignedOut")
+          yield* asAgent(rb.act("cloud", SIGN_IN({ host: HELD })))
+          expect(asCredential(yield* rb.view("cloud")).approval).toMatchObject({
+            target: { level: "host", id: MASK, name: `Held ${MASK}` },
+          })
+        }),
+      { agents: true },
+    )
     noHeldValueIn(eventsText())
   })
 
@@ -867,6 +956,42 @@ describe("a credential block that reads a sensitive input, whose provider asks f
     )
     expect(signedInTo).toEqual([["tenant", TENANT]])
     noHeldValueIn(read)
+    noHeldValueIn(eventsText())
+  })
+
+  it("draws the target masked in the approval of an agent whose SignInTo names it in clear, and signs in to the real one once approved", async () => {
+    const signedInTo: Array<readonly [string, string]> = []
+    await withCloud(
+      runbook,
+      { cloud: needing },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.submit("config")
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "ChoosingTarget")
+          yield* asAgent(rb.act("cloud", { _tag: "SignInTo", level: "tenant", id: TENANT }))
+          const card = asCredential(yield* rb.view("cloud")).approval
+          if (card === undefined) return yield* Effect.die(new Error("no approval is open"))
+          expect(card).toMatchObject({
+            target: { level: "tenant", id: MASK, name: `Tenant ${MASK}` },
+          })
+          noHeldValueIn(yield* clientsRead(rb, "cloud"))
+          expect(signedInTo).toEqual([])
+          yield* confirm(card.approval)
+          yield* rb.until("cloud", "SigningInTo")
+        }),
+      {
+        agents: true,
+        extra: {
+          signInTo: (level, id) => {
+            signedInTo.push([level, id])
+            return Stream.make({ _tag: "Waiting" as const })
+          },
+        },
+      },
+    )
+    expect(signedInTo).toEqual([["tenant", TENANT]])
     noHeldValueIn(eventsText())
   })
 })
@@ -2782,6 +2907,26 @@ describe("two targets that mask alike after a sensitive role id changes", () => 
       reads()
     })
   }
+
+  it("withdraws an agent's approval that names a target in clear once a role's sensitive id is that target's", async () => {
+    await withCloud(
+      runbook(),
+      provider(),
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.submit("config")
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", SSO)
+          yield* picker(rb)
+          yield* asAgent(rb.act("cloud", choose(NEXT)))
+          const approval = Effect.map(rb.view("cloud"), (view) => asCredential(view).approval)
+          expect(yield* approval).toMatchObject({ target: { id: NEXT, name: `Next ${NEXT}` } })
+          yield* changeInput(rb)
+          expect(yield* approval).toBeUndefined()
+        }),
+      { agents: true },
+    )
+  })
 
   it("offers, on a refusal, each id as the options show it", async () => {
     await withCloud(runbook(), provider(), (rb) =>
