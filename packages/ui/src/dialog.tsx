@@ -75,18 +75,20 @@ function inViewUpTo(control: Element, box: Element) {
 
 function keepFocusedInView(box: HTMLElement | null) {
   if (box === null) return
+  let width = box.clientWidth
   let height = box.clientHeight
   let seen: Element | null = null
   const look = () => {
     // The scroll that a resize brings comes before the observer hears of the resize.
-    if (box.clientHeight !== height) return
+    if (box.clientWidth !== width || box.clientHeight !== height) return
     const focused = document.activeElement
     seen = focused && box.contains(focused) && inViewUpTo(focused, box) ? focused : null
   }
   const sizes = new ResizeObserver(() => {
-    const shorter = box.clientHeight < height
+    width = box.clientWidth
     height = box.clientHeight
-    if (shorter && seen === document.activeElement) seen?.scrollIntoView?.({ block: "nearest" })
+    if (seen !== null && seen === document.activeElement)
+      seen.scrollIntoView?.({ block: "nearest" })
     else look()
   })
   box.addEventListener("focusin", look)
