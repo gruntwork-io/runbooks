@@ -307,7 +307,8 @@ const withEngine = <A, E>(
   } = {},
 ): Promise<A> =>
   runOnQuickClock(
-    program.pipe(
+    // The engine's watchers read the settings once as they start: here, before a session is open.
+    Effect.andThen(Effect.yieldNow, program).pipe(
       Effect.provide(
         Engine.layer({
           registry: registryWith(scripts),

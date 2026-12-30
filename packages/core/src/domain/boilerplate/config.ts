@@ -174,7 +174,7 @@ const variableSchema = (place: VariableIn) =>
   Schema.StructWithRest(
     Schema.Struct({
       type: Schema.optionalKey(Schema.Unknown).pipe(
-        Schema.withDecodingDefaultKey(Effect.succeed("string")),
+        Schema.withDecodingDefault(Effect.succeed("string")),
       ),
     }),
     [rest],
