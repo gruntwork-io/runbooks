@@ -2,8 +2,8 @@ import { GIT_PROVIDER_FACTS, type GitProvider } from "@runbooks/core/domain/git/
 import { Effect, Option, Order } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
-import { isNoOrigin } from "@runbooks/core/domain/git/failure"
-import { couldNotStart } from "@runbooks/core/domain/git/operations"
+import { isNoOrigin, isNoRepository } from "@runbooks/core/domain/git/failure"
+import { couldNotStart, noRepositoryIn } from "@runbooks/core/domain/git/operations"
 import type { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
 import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
@@ -61,12 +61,14 @@ const noLabelsOf = (refused: OriginRefused): NoLabels => {
 }
 
 const gitUnread = (folder: string) => (error: GitError | SpawnError) =>
-  Effect.flatMap(
-    error._tag === "SpawnError"
-      ? couldNotStart(error, folder)
-      : Effect.succeed(`${error.command} failed.`),
-    (why) => Effect.fail(new LookupFailed({ message: quoted(why, undefined) })),
-  )
+  isNoRepository(error)
+    ? Effect.fail(new LookupFailed({ message: noRepositoryIn(folder) }))
+    : Effect.flatMap(
+        error._tag === "SpawnError"
+          ? couldNotStart(error, folder)
+          : Effect.succeed(`${error.command} failed.`),
+        (why) => Effect.fail(new LookupFailed({ message: quoted(why, undefined) })),
+      )
 
 export interface Located {
   readonly folder: string
@@ -192,7 +194,11 @@ const changes = (
     Effect.map((summary): ChangesReply => ({ _tag: "Changes", ...summary })),
     Effect.mapError((error) => {
       const held = heldTokens({ env: {}, gitCredential: Option.getOrUndefined(gitCredential) })
-      return new LookupFailed({ message: quoted(redactSecrets(error.message, held), undefined) })
+      return new LookupFailed({
+        message: error.noRepository
+          ? error.message
+          : quoted(redactSecrets(error.message, held), undefined),
+      })
     }),
   )
 }

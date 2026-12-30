@@ -121,6 +121,10 @@ export interface GitClientShape {
     url: string,
     auth?: RemoteAuth,
   ) => Effect.Effect<ReadonlyArray<string>, GitError | SpawnError>
+  readonly checkOwnRepository: (
+    repoPath: string,
+    env: GitEnvironment,
+  ) => Effect.Effect<void, GitError | SpawnError>
   readonly push: (
     repoPath: string,
     remote: string,

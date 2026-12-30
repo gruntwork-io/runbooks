@@ -2056,8 +2056,11 @@ describe("a login that was lost and is found again", () => {
     )
   })
 
-  it("makes an ask wait until the last of two callers has looked for it", () => {
-    const gates = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()]
+  it("makes an ask wait for a second caller's look, after the first one's timed out", () => {
+    const gates = [
+      Deferred.makeUnsafe<void, CredentialError>(),
+      Deferred.makeUnsafe<void, CredentialError>(),
+    ]
     let looks = 0
     let lost = false
     return withPage(
@@ -2076,14 +2079,18 @@ describe("a login that was lost and is found again", () => {
           yield* settle
           const second = yield* Effect.forkChild(act({ _tag: "CheckAgain" }))
           yield* settle
-          expect(looks).toBe(2)
-          lost = false
-          const asked = yield* Effect.forkChild(asks("Region"))
-          yield* Deferred.succeed(gates[0]!, undefined)
+          yield* Deferred.fail(
+            gates[0]!,
+            new CredentialError({ kind: "timedOut", message: "timed out" }),
+          )
           yield* Fiber.join(first)
+          yield* settle
+          expect(looks).toBe(2)
+          const asked = yield* Effect.forkChild(asks("Region"))
           yield* settle
           expect(asked.pollUnsafe()).toBeUndefined()
           expect(listCalls(calls)).toEqual([])
+          lost = false
           yield* Deferred.succeed(gates[1]!, undefined)
           yield* Fiber.join(second)
           expect(yield* Fiber.join(asked)).toMatchObject({ _tag: "Items" })

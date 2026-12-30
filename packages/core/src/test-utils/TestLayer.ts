@@ -141,6 +141,14 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
         exitCode: 1,
       }),
     ),
+  checkOwnRepository: (_repoPath, _env) =>
+    Effect.fail(
+      new GitError({
+        command: "rev-parse",
+        stderr: notConfigured("GitClient", "checkOwnRepository"),
+        exitCode: 1,
+      }),
+    ),
   push: (_repoPath, _remote, _branch, _options) =>
     Effect.fail(
       new GitError({ command: "push", stderr: notConfigured("GitClient", "push"), exitCode: 1 }),
@@ -281,7 +289,10 @@ export const makeTestGitLabClient = (overrides: Partial<GitLabClientShape> = {})
   Layer.succeed(GitLabClient, makeStubGitLabClient(overrides))
 
 export const makeTestGitClient = (overrides: Partial<GitClientShape> = {}) =>
-  Layer.succeed(GitClient, makeStubGitClient(overrides))
+  Layer.succeed(
+    GitClient,
+    makeStubGitClient({ checkOwnRepository: () => Effect.void, ...overrides }),
+  )
 
 export const makeTestBoilerplate = (overrides: Partial<BoilerplateRendererShape> = {}) =>
   Layer.succeed(BoilerplateRenderer, makeStubBoilerplate(overrides))

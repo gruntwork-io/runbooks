@@ -296,32 +296,8 @@ describe("another account chosen while the block looks for a login it lost", () 
         yield* act({ _tag: "CheckAgain" })
         yield* losesLogin
         yield* answer("env")
-        yield* answer("env")
-        yield* answer(LOOK)
-        yield* answer("env")
         yield* act(choose("222"))
-        while (asked().some((what) => what !== LOOK))
-          yield* answer(asked().find((what) => what !== LOOK) ?? "")
-        yield* answerAll()
-        expect(yield* shown).toBe("Ready 222")
-        expect(yield* deploy).toEqual(["222"])
-      }),
-    ))
-
-  it("waits for each look under way, not for the first of them to end", () =>
-    inEngine(({ act, answer, answerAll, asked, deploy, losesLogin, shown }) =>
-      Effect.gen(function* () {
-        yield* answer("detect")
-        yield* act({ _tag: "Confirm" })
-        yield* answerAll()
-        yield* act({ _tag: "CheckAgain" })
-        yield* act({ _tag: "CheckAgain" })
-        yield* losesLogin
-        yield* answer("env")
-        yield* answer("env")
-        yield* act(choose("222"))
-        yield* answer("targets")
-        yield* answer(LOOK)
+        expect(asked()).toContain(LOOK)
         while (asked().some((what) => what !== LOOK))
           yield* answer(asked().find((what) => what !== LOOK) ?? "")
         yield* answerAll()

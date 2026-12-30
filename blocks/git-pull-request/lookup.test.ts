@@ -133,7 +133,7 @@ interface World {
   readonly ahead: (ref: string) => ReturnType<GitClientShape["countCommitsNotIn"]>
   readonly unreadable?: GitError
   readonly branches?: ReadonlySet<string>
-  readonly branchUnreadable?: string
+  readonly branchUnreadable?: GitError
   readonly originUnread?: GitError | SpawnError
   readonly folderThere?: boolean
 }
@@ -249,13 +249,7 @@ const withLookups = <A>(
       : {
           hasLocalBranch: (_folder: string, branch: string) =>
             world.branchUnreadable !== undefined
-              ? Effect.fail(
-                  new GitError({
-                    command: "git rev-parse",
-                    stderr: world.branchUnreadable,
-                    exitCode: 128,
-                  }),
-                )
+              ? Effect.fail(world.branchUnreadable)
               : Effect.succeed(world.branches?.has(branch) === true),
         }),
     getRemoteUrl: (folder) =>
@@ -1229,7 +1223,7 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
   it("fails with git's words, with no control character in them, when git can't list the changes", async () => {
     const unreadable = new GitError({
       command: "git status",
-      stderr: "\u001b[31mfatal: not a git repository\u001b[0m",
+      stderr: "\u001b[31mfatal: not a git repository: sub/../.git/modules/sub\u001b[0m",
       exitCode: 128,
     })
     await withLookups(
@@ -1242,7 +1236,7 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
             "git could not list the changes in /work/",
           )
           expect(failed instanceof LookupFailed && failed.message).toContain(
-            "fatal: not a git repository",
+            "fatal: not a git repository: sub/../.git/modules/sub",
           )
           expect(failed instanceof LookupFailed && failed.message).not.toContain("\u001b")
         }),
@@ -1417,7 +1411,15 @@ describe("GitPullRequest's lookup, for the state of a request it opened", () => 
           expect(failed).toBeInstanceOf(LookupFailed)
           expect(messageOf(failed)).toBe("git rev-parse failed.")
         }),
-      { world: world({ branchUnreadable: "fatal: no" }) },
+      {
+        world: world({
+          branchUnreadable: new GitError({
+            command: "git rev-parse",
+            stderr: "fatal: no",
+            exitCode: 128,
+          }),
+        }),
+      },
     )
   })
 
@@ -1431,7 +1433,15 @@ describe("GitPullRequest's lookup, for the state of a request it opened", () => 
             const failed = yield* Effect.flip(ask("pr-gh", STATE))
             expect(failed).toEqual(new LookupFailed({ message: "git rev-parse failed." }))
           }),
-        { world: world({ branchUnreadable: `fatal: no ${token}` }) },
+        {
+          world: world({
+            branchUnreadable: new GitError({
+              command: "git rev-parse",
+              stderr: `fatal: no ${token}`,
+              exitCode: 128,
+            }),
+          }),
+        },
       )
   })
 
@@ -1471,4 +1481,44 @@ describe("GitPullRequest's lookup, for the state of a request it opened", () => 
       { world: world() },
     )
   })
+})
+
+describe("GitPullRequest's lookups, in a folder git finds no repository in", () => {
+  const answered = (command: string) =>
+    new GitError({
+      command,
+      stderr: "fatal: not a git repository",
+      exitCode: 128,
+      noRepository: true,
+    })
+  const workingFolders = `/work/${"a".repeat(200)}`
+  const state = { _tag: "State", number: 7, branch: "add-vpc" }
+
+  it.each<[string, unknown, Partial<World>]>([
+    ["Labels", LABELS, { originUnread: answered("git remote get-url origin") }],
+    ["State, reading origin", state, { originUnread: answered("git remote get-url origin") }],
+    [
+      "State, reading the branch",
+      state,
+      { branches: new Set(), branchUnreadable: answered("git rev-parse") },
+    ],
+    ["Changes", CHANGES, { unreadable: answered("git status") }],
+  ])(
+    "fails with what to do, whole, for a path longer than 200 characters: %s",
+    async (_, request, unread) => {
+      await withLookups(
+        { github: { pullRequestState: () => Effect.succeed("open") } },
+        ({ ask, session, signIn }) =>
+          Effect.gen(function* () {
+            yield* signIn("gh", "pr-gh")
+            const failed = yield* Effect.flip(ask("pr-gh", request))
+            expect(failed).toBeInstanceOf(LookupFailed)
+            expect(failed instanceof LookupFailed && failed.message).toBe(
+              `${workingFolders}/${session}/infra is not a git repository any more: git finds no repository there. Clone it again, or select another checkout, then try again.`,
+            )
+          }),
+        { workingFolders, world: { status: [], ahead: () => Effect.succeed(0), ...unread } },
+      )
+    },
+  )
 })

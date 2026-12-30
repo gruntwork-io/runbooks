@@ -566,7 +566,7 @@ describe("git-outside-owner", () => {
       ...[2, 3, 4, 5].map((line) => `git-outside-owner packages/app-main/src/start.ts:${line}`),
     ])
     expect(found[1]?.message).toBe(
-      "This call starts git, `git`. Only packages/core/src/domain/git/gitCliClient.ts starts git: ask GitClient, by one of its methods, or by `start` with an environment it built.",
+      "This call starts git, `git`. Only packages/core/src/domain/git/gitCliClient.ts starts git: ask GitClient, by one of its methods, or by `start` with an environment it built, after `checkOwnRepository` for one in a repository.",
     )
   })
 

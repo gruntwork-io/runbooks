@@ -13,8 +13,9 @@ import { SystemTrust } from "../../services/SystemTrust.ts"
 import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
 import type { SpawnError } from "../../errors/index.ts"
 import { GIT_PROVIDER_FACTS, type GitProvider, type GitProviderFacts } from "./providers.ts"
-import { isNoOrigin } from "./failure.ts"
+import { isNoOrigin, isNoRepository } from "./failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
+import { MAX_SHELL_WORD, namedWord } from "../exec/blockEnv.ts"
 import { gitCredentialUsername } from "./url.ts"
 import { forgeClientFor } from "../vcs/forgeClient.ts"
 import { withTrustReread } from "../vcs/forge-failure.ts"
@@ -68,12 +69,15 @@ export const deleteBranch = (repoPath: string, branch: string) =>
     return yield* gitClient.deleteBranch(repoPath, branch)
   })
 
+const failedWhile = (lead: string, { command, stderr }: GitError) =>
+  `${lead} ${command} failed:\n${stderr}`
+
 export const whileAsking = (lead: string) => (error: GitError | SpawnError) =>
-  error._tag === "SpawnError"
+  error._tag === "SpawnError" || isNoRepository(error)
     ? error
     : new GitError({
         command: error.command,
-        stderr: `${lead} ${error.command} failed:\n${error.stderr}`,
+        stderr: failedWhile(lead, error),
         ...(error.stoppedByRunbooks
           ? { exitCode: 1, stoppedByRunbooks: true }
           : { exitCode: error.exitCode }),
@@ -81,12 +85,10 @@ export const whileAsking = (lead: string) => (error: GitError | SpawnError) =>
 
 export const gitUnread =
   (lead: string, secrets: ReadonlyArray<string>) =>
-  (error: GitError | SpawnError): string => {
-    const asked = whileAsking(lead)(error)
-    return asked._tag === "SpawnError"
-      ? `${lead} Runbooks could not start ${asked.command}. Install Git and try again.`
-      : redactSecrets(asked.stderr.trim(), secrets)
-  }
+  (error: GitError | SpawnError): string =>
+    error._tag === "SpawnError"
+      ? `${lead} Runbooks could not start ${error.command}. Install Git and try again.`
+      : redactSecrets(failedWhile(lead, error).trim(), secrets)
 
 export const couldNotStart = (
   { command }: SpawnError,
@@ -100,12 +102,17 @@ export const couldNotStart = (
     ),
   )
 
+export const noRepositoryIn = (folder: string): string =>
+  `${namedWord(folder, MAX_SHELL_WORD)} is not a git repository any more: git finds no repository there. Clone it again, or select another checkout, then try again.`
+
 export const gitUnreadIn =
   (folder: string, lead: string, secrets: ReadonlyArray<string>) =>
   (error: GitError | SpawnError): Effect.Effect<string, never, FileSystem> =>
     error._tag === "SpawnError"
       ? Effect.map(couldNotStart(error, folder), (why) => `${lead} ${why}`)
-      : Effect.succeed(gitUnread(lead, secrets)(error))
+      : Effect.succeed(
+          isNoRepository(error) ? noRepositoryIn(folder) : gitUnread(lead, secrets)(error),
+        )
 
 const inRepo = (repoPath: string, rel: string) =>
   repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`
@@ -431,4 +438,15 @@ export const openRequest = (
       )
 
     return opened
-  })
+  }).pipe(
+    Effect.mapError((error) =>
+      error._tag === "GitError" && isNoRepository(error)
+        ? new GitError({
+            command: error.command,
+            stderr: noRepositoryIn(params.repoPath),
+            exitCode: error.exitCode,
+            noRepository: true,
+          })
+        : error,
+    ),
+  )
