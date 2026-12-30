@@ -21,6 +21,7 @@ import { goToBlock, PagesContext } from "./blockLink.tsx"
 import { useListBasis } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { isHandedFocus } from "./stepFocus.ts"
 import type { Suggested } from "./suggest.ts"
 
 const TYPED_AFTER_MILLIS = 150
@@ -385,7 +386,7 @@ export function SuggestInput({
               setMark(undefined)
             }}
             onFocus={() => {
-              if (!away.current) open()
+              if (!away.current && !isHandedFocus()) open()
               away.current = false
             }}
             onClick={open}

@@ -7,6 +7,7 @@ const STEP = ':is([data-class="task"], [data-class="form"])'
 const LINE = ".block-status"
 const OPERABLE = "input, select, textarea, button"
 const HIDING = ["class", "disabled", "hidden", "inert", "style"]
+const PRESSES: ReadonlySet<string> = new Set(["Enter", " "])
 
 interface Held {
   readonly step: HTMLElement
@@ -88,6 +89,19 @@ function waysFrom(held: Held): ReadonlyArray<HTMLElement | null | undefined> {
 
 const mayHide = ({ type }: MutationRecord): boolean => type === "attributes"
 
+let handing = false
+
+/** Whether the focus that is arriving was handed on, and not moved there by the person. */
+export const isHandedFocus = (): boolean => handing
+
+// The focus events are sent within the call.
+function handTo(element: HTMLElement): boolean {
+  handing = true
+  const took = lendFocus(element)
+  handing = false
+  return took
+}
+
 /** One owner for the page of where the focus goes when what had it in a step goes away. A sign-in block hands on its own. */
 export function followStepFocus(page: Document): () => void {
   let last: Held | undefined
@@ -99,12 +113,13 @@ export function followStepFocus(page: Document): () => void {
     const free = active === null || active === page.body
     if (isShown(control)) {
       // The browser took it as the control was disabled, and doesn't give it back.
-      if (free && !control.matches(":disabled")) lendFocus(control)
+      const toggled = records.some(({ attributeName }) => attributeName === "disabled")
+      if (toggled && free && !control.matches(":disabled")) handTo(control)
       return
     }
     if (!free && active !== control) return
-    ignoreHeldKey()
-    waysFrom(last).some((way) => way != null && isShown(way) && lendFocus(way))
+    ignoreHeldKey(PRESSES)
+    waysFrom(last).some((way) => way != null && isShown(way) && handTo(way))
     // A window behind another tells of no focus that moves.
     hold(heldBy(page.activeElement))
   }
@@ -124,6 +139,13 @@ export function followStepFocus(page: Document): () => void {
       if (last === undefined || page.activeElement === last.control) return
       if (isShown(last.control) && !last.control.matches(":disabled")) hold(undefined)
     })
+  // A person who does anything while the control can't have the focus has moved on.
+  const acted = (event: KeyboardEvent | PointerEvent) => {
+    if (last === undefined || ("repeat" in event && event.repeat)) return
+    if (page.activeElement !== last.control || last.control.matches(":disabled")) hold(undefined)
+  }
+  page.addEventListener("pointerdown", acted, true)
+  page.addEventListener("keydown", acted, true)
   // Captured: what React draws as the focus moves would else come first, and pull the focus back.
   page.addEventListener("focusin", focused, true)
   page.addEventListener("focusout", left, true)
@@ -132,5 +154,7 @@ export function followStepFocus(page: Document): () => void {
     observer.disconnect()
     page.removeEventListener("focusin", focused, true)
     page.removeEventListener("focusout", left, true)
+    page.removeEventListener("pointerdown", acted, true)
+    page.removeEventListener("keydown", acted, true)
   }
 }

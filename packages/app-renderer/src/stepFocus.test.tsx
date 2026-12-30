@@ -507,6 +507,56 @@ describe("a control that is still there", () => {
     expect(focused()).toBe("Browse")
   })
 
+  it.each([
+    ["clicked on plain text", () => fireEvent.pointerDown(document.body)],
+    ["pressed a key", () => fireEvent.keyDown(document.body, { key: "a" })],
+  ])("is left alone once the person has %s since it was disabled", async (_, does) => {
+    let off = false
+    const show = await opened(
+      { deploy: IDLE },
+      {
+        view: () => (
+          <button type="button" disabled={off}>
+            Browse
+          </button>
+        ),
+      },
+    )
+    const browse = focusOn("Browse")
+    off = true
+    await show({ deploy: { ...IDLE, actions: ["run", "reset"] } })
+    browse.blur()
+    await settled()
+    does()
+    off = false
+    await show({ deploy: IDLE })
+    expect(focused()).toBe("the page")
+  })
+
+  it("gets the focus back while the Enter that disabled it stays held", async () => {
+    let off = false
+    const show = await opened(
+      { deploy: IDLE },
+      {
+        view: () => (
+          <button type="button" disabled={off}>
+            Browse
+          </button>
+        ),
+      },
+    )
+    const browse = focusOn("Browse")
+    fireEvent.keyDown(browse, { key: "Enter" })
+    off = true
+    await show({ deploy: { ...IDLE, actions: ["run", "reset"] } })
+    browse.blur()
+    await settled()
+    fireEvent.keyDown(document.body, { key: "Enter", repeat: true })
+    off = false
+    await show({ deploy: IDLE })
+    expect(focused()).toBe("Browse")
+  })
+
   it("is passed on also where it was in the step before the page followed it", async () => {
     const page = document.body.appendChild(document.createElement("div"))
     page.innerHTML = `<section id="runbook-block-deploy" data-block-index="0" data-class="task">
@@ -528,7 +578,11 @@ describe("a control that is still there", () => {
     fireEvent.keyDown(reset, { key: "Enter" })
     await show({ deploy: IDLE })
     expect(focused()).toBe(ROW)
-    expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false)
+    for (const key of ["Enter", " "])
+      expect(fireEvent.keyDown(document.activeElement!, { key, repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(document.activeElement!, { key: "ArrowDown", repeat: true })).toBe(
+      true,
+    )
   })
 
   it("goes on where the browser tells of the focus leaving before the control is gone", async () => {
