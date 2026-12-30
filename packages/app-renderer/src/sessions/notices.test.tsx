@@ -623,6 +623,17 @@ describe("the notice of how the session opened", () => {
       expect(spoken()).toBe(`Resumed session brave-badger. ${before}`)
     })
 
+    it("names the step Next step goes to once instruction mode is on, not a lost sign-in", async () => {
+      const { store } = await noticeOf(
+        { opened: resumed(), blocks: viewsOf(checking("login")) },
+        { at: NEXT },
+      )
+      act(() => store.set({ ...store.get(), blocks: viewsOf(looking("login")) }))
+      expect(paragraph()).toBe("Last used 3 hours ago. 0 of 4 steps done. Next: Sign in.")
+      act(() => store.set({ ...store.get(), instructionMode: true }))
+      expect(paragraph()).toBe("Last used 3 hours ago. 0 of 4 steps done. Next: Say hello.")
+    })
+
     it("names the sign-in at the top of the page too", async () => {
       const { store } = await noticeOf({
         opened: resumed(),

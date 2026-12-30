@@ -155,8 +155,9 @@ export function OpenedNotice({
     markedOneLine(stepNameOf(block, shown?.get(index)))
   const [lost, setLost] = useState<ReadonlyArray<number>>([])
   const next =
-    progress.steps.find(({ index, state }) => lost.includes(index) && state !== "done") ??
-    (atNext ? progress.next : undefined)
+    progress.steps.find(
+      ({ index, state }) => !instructionMode && lost.includes(index) && state !== "done",
+    ) ?? (atNext ? progress.next : undefined)
   const words =
     opened === undefined || at._tag === "Unknown"
       ? undefined
