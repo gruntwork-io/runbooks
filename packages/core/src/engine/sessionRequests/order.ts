@@ -1,14 +1,7 @@
 import type { BlockId } from "@runbooks/blocks-core/contract"
 import { Clock, Deferred, Effect, Fiber, Function, Option, PubSub } from "effect"
 import { LIMITS } from "../../limits.ts"
-import type {
-  Approval,
-  CancelResult,
-  Origin,
-  RunResult,
-  SubmitName,
-  UnknownSession,
-} from "../protocol.ts"
+import type { Approval, CancelResult, Origin, RunResult, UnknownSession } from "../protocol.ts"
 import type { PressedSubmit, Session, Slot, StopAsked } from "../session.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
 import type { NewWaits } from "./newWaits.ts"
@@ -81,6 +74,7 @@ const stricter = (one: ReturnType<typeof waitOf>, other: ReturnType<typeof waitO
 interface Arrived {
   readonly block: BlockId | undefined
   readonly kind: RequestKind
+  readonly submit: PressedSubmit | undefined
   readonly sent: Deferred.Deferred<void>
   readonly answered: Deferred.Deferred<void>
   next: boolean
@@ -92,16 +86,16 @@ interface Arriving<A> {
   readonly kind: RequestKind
   readonly enters?: boolean
   readonly looks?: boolean
-  readonly submit?: SubmitName | undefined
   readonly dropped?: ((action: StopAsked["action"]) => A) | undefined
 }
 
 interface Turn {
   readonly dropped: boolean
   readonly pressed: PressedSubmit | undefined
+  readonly follows: ReadonlyArray<PressedSubmit>
 }
 
-const AT_ONCE: Turn = { dropped: false, pressed: undefined }
+const AT_ONCE: Turn = { dropped: false, pressed: undefined, follows: [] }
 
 const stopped = (
   action: StopAsked["action"],
@@ -162,6 +156,14 @@ export const makeRequestOrder = (host: OrderHost): RequestsInOrder => {
     return waits
   }
 
+  /** The last open Submit of each other form. */
+  const openSubmits = (block: BlockId | undefined): ReadonlyArray<PressedSubmit> => {
+    const last = new Map<BlockId, PressedSubmit>()
+    for (const { submit } of open)
+      if (submit !== undefined && submit.form !== block) last.set(submit.form, submit)
+    return Array.from(last.values())
+  }
+
   const inOrder = <A, E>(
     origin: Origin,
     arriving: Arriving<A>,
@@ -187,12 +189,12 @@ export const makeRequestOrder = (host: OrderHost): RequestsInOrder => {
         }
       const waits = waitsFor(arriving)
       const pressed =
-        kind === "submit" && block !== undefined
-          ? pressedSubmit(block, "person", arriving.submit)
-          : undefined
+        kind === "submit" && block !== undefined ? pressedSubmit(block, "person") : undefined
+      const follows = kind === "run" || kind === "submit" ? openSubmits(block) : []
       const mine: Arrived = {
         block,
         kind,
+        submit: pressed,
         sent: Deferred.makeUnsafe(),
         answered: Deferred.makeUnsafe(),
         next: false,
@@ -214,7 +216,7 @@ export const makeRequestOrder = (host: OrderHost): RequestsInOrder => {
       const go = Effect.suspend((): Effect.Effect<A, E> => {
         if (Option.isSome(kept)) return Effect.succeed(kept.value)
         mine.drop = undefined
-        const handled = request({ dropped: drops, pressed })
+        const handled = request({ dropped: drops, pressed, follows })
         return Effect.forkChild(handled, { startImmediately: true }).pipe(
           Effect.tap(() => Deferred.succeed(mine.sent, undefined)),
           Effect.flatMap((handling) =>
@@ -273,17 +275,17 @@ export const makeRequestOrder = (host: OrderHost): RequestsInOrder => {
           block,
           kind: runKindOf(slotOf(block)?.node.class),
           enters: order.values !== undefined,
-          submit: order.submit,
           dropped: stopped,
         },
-        ({ pressed }) =>
+        ({ pressed, follows }) =>
           session.runBlock(block, origin, nextRun, answer, nextFiles, accepting, {
             ...order,
             pressed,
+            follows,
           }),
       ),
-    acceptNextFiles: (block, version, files, follows) =>
-      inOrder("person", { block, kind: "run", dropped: stopped }, () =>
+    acceptNextFiles: (block, version, files) =>
+      inOrder("person", { block, kind: "run", dropped: stopped }, ({ follows }) =>
         session.acceptNextFiles(block, version, files, follows),
       ),
     keepNextFiles: (block, version, files) =>
@@ -302,15 +304,18 @@ export const makeRequestOrder = (host: OrderHost): RequestsInOrder => {
       inOrder(origin, { block, kind: "signIn", looks: action._tag === "SignIn" }, () =>
         session.actOnCredential(block, action, origin),
       ),
-    resolveApproval: (approval, approve, follows) => {
-      const resolve = () => session.resolveApproval(approval, approve, follows)
+    resolveApproval: (approval, approve) => {
+      const resolve = (follows?: ReadonlyArray<PressedSubmit>) =>
+        session.resolveApproval(approval, approve, follows)
       const asked = approve
         ? approvalsAsked().find((one) => one.approval.approval === approval)
         : undefined
       if (asked === undefined) return resolve()
       const kind = approvalKindOf(asked.approval.action)
       const dropped = kind === "run" ? stopped : undefined
-      return inOrder("person", { block: asked.slot.id, kind, dropped }, resolve)
+      return inOrder("person", { block: asked.slot.id, kind, dropped }, ({ follows }) =>
+        resolve(follows),
+      )
     },
   })
 

@@ -1,9 +1,8 @@
 import { type BlockId, ifClass } from "@runbooks/blocks-core/contract"
 import { Deferred, Effect, Option, Scope } from "effect"
-import { ApprovalId, type Follows, LIMITS, type Origin, type SubmitName } from "../protocol.ts"
+import { ApprovalId, type Origin } from "../protocol.ts"
 import type {
   BlockForm,
-  Followed,
   PressedSubmit,
   RequestOrder,
   Slot,
@@ -33,11 +32,7 @@ export interface NewWaits {
     approval?: ApprovalId,
   ) => Effect.Effect<WaitingRun, never, Scope.Scope>
   readonly beginWait: (wait: WaitingRun) => Effect.Effect<Effect.Effect<void> | undefined>
-  readonly pressedSubmit: (
-    form: BlockId,
-    origin: Origin,
-    name: SubmitName | undefined,
-  ) => PressedSubmit
+  readonly pressedSubmit: (form: BlockId, origin: Origin) => PressedSubmit
 }
 
 export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
@@ -46,14 +41,12 @@ export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
   const { waitingRuns, isLive, isStopped, isSecondRun, lostRefusal, targetChecks } = host
   const { beginCheck, release, readsRendering, runPressOf, submitPressOf } = host
 
-  const namedSubmits = new Map<SubmitName, PressedSubmit>()
-
   const beginWait = (wait: WaitingRun): Effect.Effect<Effect.Effect<void> | undefined> =>
     Effect.suspend(() => {
       if (lostRefusal(wait) !== undefined) return Effect.succeed(undefined)
       if (isSecondRun(wait) || wait.unsubmitted.length > 0) return Effect.succeed(undefined)
-      const ahead = wait.follows.flatMap(({ submit }) =>
-        submit === undefined || Deferred.isDoneUnsafe(submit.ended) ? [] : [submit.ended],
+      const ahead = wait.follows.flatMap(({ ended }) =>
+        Deferred.isDoneUnsafe(ended) ? [] : [ended],
       )
       if (ahead.length === 0 && wait.renderRefusal === undefined) return beginCheck(wait)
       const rendered = Effect.forEach(ahead, (ended) => Deferred.await(ended), {
@@ -94,49 +87,38 @@ export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
       }),
     )
 
-  const followedBy = (slot: Slot, presser: Origin, named: Follows) => {
+  const followedBy = (slot: Slot, presser: Origin, handed: ReadonlyArray<PressedSubmit>) => {
     const open = Array.from(waitingRuns).filter(
       (wait) => wait.submit !== undefined && wait.block !== slot.id && isLive(wait),
     )
-    const followed: ReadonlyArray<Followed> =
+    const followed =
       presser === "agent"
         ? Array.from(
-            new Map(open.map(({ block, submit }) => [block, submit])),
-            ([form, submit]) => ({ form, submit }),
+            new Map(
+              open.flatMap(({ block, submit }) =>
+                submit === undefined ? [] : [[block, submit] as const],
+              ),
+            ).values(),
           )
-        : named.flatMap(({ form, submit: name }) => {
-            const submit = namedSubmits.get(name)
-            return submit?.origin === "agent"
-              ? []
-              : [{ form, submit: submit?.form === form ? submit : undefined }]
-          })
+        : handed
     if (followed.length === 0) return { follows: [], forms: NONE_SUPPOSED }
-    const waiting = open.filter((wait) => followed.some(({ submit }) => submit === wait.submit))
+    const waiting = open.filter(({ submit }) => followed.some((one) => one === submit))
     const read = readingAs("trusted", () => formsReadThrough(slot), supposedSubmitted(waiting))
     const follows = followed.filter(({ form }) => form !== slot.id && read.has(form))
     return {
       follows,
       forms: supposedSubmitted(
-        waiting.filter((wait) => follows.some(({ submit }) => submit === wait.submit)),
+        waiting.filter(({ submit }) => follows.some((one) => one === submit)),
       ),
     }
   }
 
-  const pressedSubmit = (
-    form: BlockId,
-    origin: Origin,
-    name: SubmitName | undefined,
-  ): PressedSubmit => {
-    const submit = { form, origin, ended: Deferred.makeUnsafe<void>(), wentThrough: false }
-    if (name === undefined) return submit
-    namedSubmits.delete(name)
-    namedSubmits.set(name, submit)
-    for (const oldest of namedSubmits.keys()) {
-      if (namedSubmits.size <= LIMITS.maxNamedSubmits) break
-      namedSubmits.delete(oldest)
-    }
-    return submit
-  }
+  const pressedSubmit = (form: BlockId, origin: Origin): PressedSubmit => ({
+    form,
+    origin,
+    ended: Deferred.makeUnsafe<void>(),
+    wentThrough: false,
+  })
 
   const waitingRun = (
     slot: Slot,
@@ -172,11 +154,9 @@ export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
           submit:
             ifClass(slot.node, "form") === undefined
               ? undefined
-              : (order.pressed ?? pressedSubmit(slot.id, origin, order.submit)),
+              : (order.pressed ?? pressedSubmit(slot.id, origin)),
           follows,
-          behindSubmit: follows.some(
-            ({ submit }) => submit !== undefined && !Deferred.isDoneUnsafe(submit.ended),
-          ),
+          behindSubmit: follows.some(({ ended }) => !Deferred.isDoneUnsafe(ended)),
           block: slot.id,
           origin,
           startsItself,

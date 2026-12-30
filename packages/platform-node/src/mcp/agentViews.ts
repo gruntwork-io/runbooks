@@ -4,6 +4,7 @@ import { markedInvisible } from "@runbooks/core/document/invisible"
 import { fitPlan } from "@runbooks/core/domain/plan/summary"
 import {
   type BlockSummary,
+  BlockedRun,
   type BlockView,
   type EngineCommand,
   EngineEvent,
@@ -16,7 +17,10 @@ import {
   DocumentBlock,
   DocumentView,
   type PlanView,
+  Refusal,
+  RefusedRun,
   RunBlock,
+  RunResult,
   SessionView,
   ShownChanged,
   ShownView,
@@ -60,6 +64,18 @@ const AgentSessionView = SessionView.mapFields((fields) => ({
 const AgentOpenResult = OpenResult.mapMembers((members) =>
   members.map((member) =>
     member === Opened ? Schema.TaggedStruct("Opened", { session: AgentSessionView }) : member,
+  ),
+)
+
+const AgentRefusal = Refusal.mapMembers((members) =>
+  members.map((member) =>
+    member === BlockedRun ? Schema.TaggedStruct("Blocked", { by: BlockedRun.fields.by }) : member,
+  ),
+)
+
+const AgentRunResult = RunResult.mapMembers((members) =>
+  members.map((member) =>
+    member === RefusedRun ? Schema.TaggedStruct("Refused", { reason: AgentRefusal }) : member,
   ),
 )
 
@@ -176,13 +192,14 @@ const encodedAs = <A>(schema: Schema.Codec<A, unknown>) => ({
 })
 
 export const AGENT_PAYLOADS: { readonly [C in AgentCommand]?: Schema.Codec<unknown, unknown> } = {
-  RunBlock: RunBlock.payloadSchema.mapFields(Struct.omit(["submit", "follows", "values"])),
+  RunBlock: RunBlock.payloadSchema.mapFields(Struct.omit(["values"])),
 }
 
 export const AGENT_RESULTS: { readonly [C in AgentCommand]?: AgentResult<SuccessOf<C>> } = {
   OpenSession: { ...encodedAs(AgentOpenResult), project: openResultForAgent },
   GetSession: { ...encodedAs(AgentSessionView), project: sessionForAgent },
   GetDocument: encodedAs(AgentDocumentView),
+  RunBlock: encodedAs(AgentRunResult),
   ReadEvents: { ...encodedAs(AgentEventPage), project: eventPageForAgent },
   GetBlock: { project: blockForAgent },
   WaitForBlock: { project: (waited) => ({ ...waited, block: blockForAgent(waited.block) }) },

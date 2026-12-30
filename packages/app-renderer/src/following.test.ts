@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test"
-import { Effect, Fiber, Queue, Schema } from "effect"
+import { Effect, Queue, Schema } from "effect"
 import { BlockId, DocumentView, LIMITS, SessionId, TickKey } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fakeMain, fails } from "./fakeMain.ts"
@@ -250,35 +250,6 @@ describe("ticking a task-list item, as the person", () => {
   })
 })
 
-describe("asking for a field's suggestions", () => {
-  it("asks once the values typed before it are in, and holds up none typed after it", async () => {
-    const entered = Promise.withResolvers<unknown>()
-    const main = mainPicking(
-      { _tag: "Cancelled" },
-      { SetValues: entered.promise, Suggest: Promise.withResolvers().promise },
-    )
-    const block = Schema.decodeSync(BlockId)("cfg")
-    const sent = () =>
-      main.asked.flatMap(({ tag }) => (tag === "SetValues" || tag === "Suggest" ? [tag] : []))
-    await following(main, (followed) =>
-      Effect.gen(function* () {
-        yield* Effect.forkChild(followed.enter(block, { region: "eu-west-1" }))
-        yield* Effect.sleep("5 millis")
-        yield* Effect.forkChild(
-          followed.suggest(block, { field: "zone", query: "", refresh: false }),
-        )
-        yield* Effect.sleep("20 millis")
-        expect(sent()).toEqual(["SetValues"])
-        entered.resolve({ errors: {}, sequence: 1 })
-        while (sent().length < 2) yield* Effect.sleep("5 millis")
-        expect(sent()).toEqual(["SetValues", "Suggest"])
-        yield* followed.enter(block, { region: "us-east-1" })
-        expect(sent()).toEqual(["SetValues", "Suggest", "SetValues"])
-      }),
-    )
-  })
-})
-
 describe("entering a form's values", () => {
   it("sends no values, parts or a view's values that come to more than the values cap as JSON, and says so, naming the cap", async () => {
     const main = mainPicking({ _tag: "Cancelled" }, { SetValues: { errors: {}, sequence: 1 } })
@@ -301,50 +272,6 @@ describe("entering a form's values", () => {
       tooLong({ name: [{ key: "k", value: long }] }),
       tooLong({ name: long }),
     ])
-  })
-
-  const RUN = { _tag: "RunBlock", values: { name: "vpc" } } as const
-  const blockId = Schema.decodeSync(BlockId)
-  const enteringMain = (entry: Promise<unknown>) =>
-    mainPicking(
-      { _tag: "Cancelled" },
-      { SetValues: entry, RunBlock: { _tag: "Started", run: "r-1" }, CancelBlock: "cancelled" },
-    )
-  const arrived = (main: FakeMain, name: string) =>
-    Effect.gen(function* () {
-      while (!main.asked.some(({ tag }) => tag === name)) yield* Effect.yieldNow
-    })
-  const runs = (main: FakeMain) =>
-    main.asked.filter(({ tag }) => tag === "RunBlock").map(({ payload }) => payload)
-  const fork = <A>(asked: Effect.Effect<A>) => Effect.forkChild(asked, { startImmediately: true })
-
-  it("sends a run with values once the entry before it in its block is answered", async () => {
-    const entry = Promise.withResolvers<unknown>()
-    const main = enteringMain(entry.promise)
-    await following(main, (followed) =>
-      Effect.gen(function* () {
-        yield* fork(followed.enter(blockId("cfg"), { name: "old" }))
-        const run = yield* fork(followed.act(blockId("cfg"), RUN))
-        yield* fork(followed.act(blockId("other"), { _tag: "CancelBlock" }))
-        yield* arrived(main, "CancelBlock")
-        expect(runs(main)).toEqual([])
-        entry.resolve({ errors: {}, rejected: {}, unreviewed: [], sequence: 1 })
-        yield* Fiber.join(run)
-        expect(runs(main)).toEqual([{ session: SESSION, block: "cfg", values: RUN.values }])
-      }),
-    )
-  })
-
-  it("sends a run with values without waiting for another block's entry to be answered", async () => {
-    const main = enteringMain(new Promise(() => {}))
-    await following(main, (followed) =>
-      Effect.gen(function* () {
-        yield* fork(followed.enter(blockId("cfg"), { name: "old" }))
-        yield* fork(followed.act(blockId("other"), RUN))
-        yield* arrived(main, "RunBlock")
-        expect(runs(main)).toEqual([{ session: SESSION, block: "other", values: RUN.values }])
-      }),
-    )
   })
 
   it("sends no run whose values come to more than the values cap as JSON, and says so", async () => {

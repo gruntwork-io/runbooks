@@ -8,7 +8,7 @@ import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { type Constraints, CredentialProviders } from "@runbooks/core/credential/provider"
 import { type CredentialAction } from "@runbooks/core/credential/lifecycle"
 import { serveEngine } from "@runbooks/core/handlers"
-import { type BlockView, SubmitName } from "@runbooks/core/protocol"
+import { type BlockView } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { openTrusted } from "@runbooks/core/test-utils/credentialSession"
 import { heldRenders } from "@runbooks/core/test-utils/heldRenders"
@@ -29,7 +29,6 @@ import * as registry from "./index.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
-const NAMED = SubmitName.make("00000000-0000-4000-8000-000000000001")
 
 const tagOf = (provider: string): string => {
   const found = Object.keys(registry).find((tag) =>
@@ -233,7 +232,7 @@ describe("a sign-in that reads a form, while the form's Submit waits", () => {
               yield* renders.hold(press.held)
               yield* enter(press.before)
               pins.length = 0
-              const submit = yield* Effect.forkChild(client.RunBlock({ ...cfg, submit: NAMED }))
+              const submit = yield* Effect.forkChild(client.RunBlock(cfg))
               yield* settle
               yield* enter(press.after)
               const waited = submit.pollUnsafe() === undefined

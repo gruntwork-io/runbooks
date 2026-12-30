@@ -1,7 +1,7 @@
 import { ifClass } from "@runbooks/blocks-core/contract"
 import { Effect, Exit, Function, Option, Scope } from "effect"
 import { Forbidden, type NextRunVersion, type Origin } from "../protocol.ts"
-import type { Session, Slot, WaitingRun } from "../session.ts"
+import type { PressedSubmit, Session, Slot, WaitingRun } from "../session.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
 import type { Asked } from "./asked.ts"
 import { type Asks, OPENED_BY_AGENT } from "./asks.ts"
@@ -19,7 +19,7 @@ interface RunCommandsHost
     Pick<RequestsHost, "nextFilesFor" | "takeKept" | "acceptsOf" | "failedCheck">,
     Pick<RequestsHost, "canRunAs" | "unsubmittedFor" | "reviewFor" | "runReadsOf" | "start">,
     Pick<OpenRequests, "askingOf">,
-    Pick<Waits, "isLive" | "stoppedRun" | "lostRefusal" | "release">,
+    Pick<Waits, "isLive" | "isStopped" | "stoppedRun" | "lostRefusal" | "release">,
     Pick<Presses, "asPressed">,
     NewWaits,
     Pick<Asked, "runAsked" | "moveStop">,
@@ -31,12 +31,17 @@ interface RunCommandsHost
 
 export type RunCommands = Pick<Session, "runBlock" | "acceptNextFiles">
 
+const markRefused = (submit: PressedSubmit | undefined): void => {
+  if (submit !== undefined) submit.refused = true
+}
+
 export const makeRunCommands = (host: RunCommandsHost): RunCommands => {
   const { options, lock, notClosing, takenNow, byId, formOrTaskSlot } = host
   const { recordAt, trustedRunner, update, submitForm, enterValues } = host
   const { nextFilesFor, takeKept, acceptsOf, failedCheck } = host
   const { canRunAs, unsubmittedFor, reviewFor, runReadsOf, start } = host
-  const { askingOf, takenBy, waitingRuns, isLive, stoppedRun, lostRefusal, release } = host
+  const { askingOf, takenBy, waitingRuns, isLive, isStopped, stoppedRun, lostRefusal, release } =
+    host
   const { asPressed, waitingRun, beginWait, runAsked, moveStop } = host
   const { asksApproval, questionMet, ask, askQuestion, personAsked, withdrawAsking } = host
   const { overwritesEdit, nextRunChanged, runRefusal, startRefusal, changedSincePress } = host
@@ -225,7 +230,14 @@ export const makeRunCommands = (host: RunCommandsHost): RunCommands => {
                 : Scope.close(files.kept.scope, Exit.void),
             ),
           )
-        }).pipe(Effect.ensuring(release(wait)))
+        }).pipe(
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              if (result._tag === "Refused" && !isStopped(wait)) markRefused(wait.submit)
+            }),
+          ),
+          Effect.ensuring(release(wait)),
+        )
       // In the lock, as requests take it in the order they arrive: a stop sent after this run
       // finds its wait, and one sent before it never does.
       const entered = yield* lock.withPermit(
@@ -239,13 +251,15 @@ export const makeRunCommands = (host: RunCommandsHost): RunCommands => {
           if (origin === "person" && order.values !== undefined) {
             const slot = yield* formOrTaskSlot(block)
             const { rejected } = (yield* enterValues(slot, order.values, origin)).result
-            if (Object.keys(rejected).length > 0)
+            if (Object.keys(rejected).length > 0) {
+              markRefused(order.pressed)
               return {
                 answered: {
                   _tag: "Refused",
                   reason: { _tag: "ValuesRejected", rejected },
                 } as const,
               }
+            }
           }
           const wait = yield* waitingRun(named, origin, !asks, order)
           const waiting = yield* beginWait(wait)

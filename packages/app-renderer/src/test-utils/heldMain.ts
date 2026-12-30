@@ -44,20 +44,10 @@ const answerTo = (tag: string): unknown => {
   }
 }
 
-/** What a request says of Submits. */
-const Named = Schema.Struct({
-  submit: Schema.optionalKey(Schema.String),
-  follows: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ form: Schema.String, submit: Schema.String })),
-  ),
-})
-type Named = typeof Named.Type
-
 export interface Engine {
   readonly following: Following
   /** Each request that has left the window, as its tag and block. */
   readonly sent: () => ReadonlyArray<string>
-  readonly payloads: () => ReadonlyArray<Named>
   /** Answers the oldest unanswered request of that name. */
   readonly answer: (name: string, value?: unknown) => Effect.Effect<void>
   readonly ask: <A>(request: Effect.Effect<A>) => Effect.Effect<Fiber.Fiber<A>, never, Scope.Scope>
@@ -67,7 +57,6 @@ export const SETTLE = Effect.sleep("30 millis")
 
 export const heldEngine = (body: (engine: Engine) => Effect.Effect<void, never, Scope.Scope>) => {
   const sent: Array<string> = []
-  const payloads: Array<Named> = []
   const held: Array<{ name: string; tag: string; done: (value: unknown) => void }> = []
   const main = fakeMain((tag, payload) => {
     const { block } = Schema.decodeUnknownSync(
@@ -75,7 +64,6 @@ export const heldEngine = (body: (engine: Engine) => Effect.Effect<void, never, 
     )(payload)
     const name = block === undefined ? tag : `${tag} ${block}`
     sent.push(name)
-    payloads.push(Schema.decodeUnknownSync(Named)(payload))
     return new Promise((done) => {
       held.push({ name, tag, done })
     })
@@ -89,7 +77,6 @@ export const heldEngine = (body: (engine: Engine) => Effect.Effect<void, never, 
           settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
         }),
         sent: () => sent,
-        payloads: () => payloads,
         answer: (name, value) =>
           Effect.suspend(() => {
             const at = held.findIndex((request) => request.name === name)
