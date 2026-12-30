@@ -2,11 +2,13 @@ import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
 import { Effect, Layer, Option, Schema, Stream } from "effect"
 import { FileReadError } from "../../errors/index.ts"
+import { keptIn, leftBy, NOTHING_KEPT, ownedAfter } from "../../engine/nextFiles.ts"
 import { LIMITS, NEXT_FILE_UNREADABLE, NextFiles, type NextFile } from "../../engine/protocol.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { caseFoldingFileSystem } from "../../test-utils/CaseFoldingFileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { NO_FILE_HASH, type NextFilesRead, type Owned, readNextFiles } from "./nextFiles.ts"
+import { writeRendered } from "./writeRendered.ts"
 
 const RENDERED = "/tmp/runbooks-next-1"
 const OUTPUT = "/work/s1/generated"
@@ -619,4 +621,68 @@ describe("a task's next files", () => {
       ])
     })
   })
+})
+
+describe("an update with a file where a new folder belongs", () => {
+  const rendered = { "app/main.tf": "main\n", "other.txt": "new\n" }
+
+  const update = (fs: FileSystemShape, owned: Owned, choice: "ask" | "mine") =>
+    Effect.gen(function* () {
+      const next = yield* readNextFiles(RENDERED, OUTPUT, owned)
+      const left = leftBy(next, keptIn(next, NOTHING_KEPT), choice)
+      const writes = (at: string) => !left.has(at)
+      yield* Stream.runDrain(
+        writeRendered(
+          {
+            folder: RENDERED,
+            files: next.writes.filter(writes),
+            removed: next.removed.filter(writes),
+          },
+          OUTPUT,
+          { root: "generated", noun: "file", renderer: "the template", shown: (at) => at },
+        ),
+      )
+      return { next, owned: ownedAfter(owned, next, left) }
+    }).pipe(Effect.provide(Layer.succeed(FileSystem, fs)), Effect.runPromise)
+
+  const textAt = (fs: FileSystemShape, at: string) =>
+    Effect.runPromise(
+      fs.readFileUpTo(`${OUTPUT}/${at}`, 100).pipe(
+        Effect.map(({ text }) => text),
+        Effect.option,
+        Effect.map(Option.getOrUndefined),
+      ),
+    )
+
+  const PERSONS = { owned: {}, listed: [], after: "was here\n" }
+  const EARLIER_RENDERS = { owned: { app: "was here\n" }, listed: ["app"], after: undefined }
+
+  it.each([
+    ["ask", "a person's", PERSONS],
+    ["ask", "an earlier render's", EARLIER_RENDERS],
+    ["mine", "a person's", PERSONS],
+    ["mine", "an earlier render's", EARLIER_RENDERS],
+  ] as const)(
+    "with '%s' and %s file, leaves out what goes below it, writes the rest and updates again",
+    async (choice, _whose, inTheWay) => {
+      const fs = fileSystem({ rendered, output: { app: "was here\n", "other.txt": "old\n" } })
+      const first = await update(fs, owns({ ...inTheWay.owned, "other.txt": "old\n" }), choice)
+      expect(first.next.files.map((file) => file.path)).toEqual([
+        ...inTheWay.listed,
+        "app/main.tf",
+        "other.txt",
+      ])
+      expect(first.next.files.find((file) => file.path === "app/main.tf")).toMatchObject({
+        diff: { _tag: "Unreadable", reason: NEXT_FILE_UNREADABLE.notRead },
+        edited: "wasThere",
+      })
+      expect(await textAt(fs, "other.txt")).toBe("new\n")
+      expect(await textAt(fs, "app")).toBe(inTheWay.after)
+
+      await Effect.runPromise(fs.writeFile(`${RENDERED}/other.txt`, "newer\n"))
+      await update(fs, first.owned, choice)
+      expect(await textAt(fs, "other.txt")).toBe("newer\n")
+      expect(await textAt(fs, "app")).toBe(inTheWay.after)
+    },
+  )
 })

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import path from "node:path"
-import { Effect, Order, Stream } from "effect"
+import { Effect, Option, Order, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
 import { lineDiffHead } from "./lineDiff.ts"
 import { type DiffLine, NEXT_FILE_UNREADABLE, type NextFile, type NextFileDiff } from "./shapes.ts"
@@ -41,6 +41,16 @@ type Side =
       readonly bytes: Buffer | undefined
     }
 
+const fileInTheWay = (folder: string, at: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    for (let up = path.dirname(at); up.length >= folder.length; up = path.dirname(up)) {
+      const found = yield* Effect.option(fs.stat(up))
+      if (Option.isSome(found)) return !found.value.isDirectory
+    }
+    return false
+  })
+
 const sideOf = (folder: string, at: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -68,7 +78,12 @@ const sideOf = (folder: string, at: string) =>
     } as const
   }).pipe(
     Effect.catchTags({
-      FileNotFoundError: () => Effect.succeed<Side>({ _tag: "Absent" }),
+      FileNotFoundError: () =>
+        Effect.map(fileInTheWay(folder, at), (blocked): Side =>
+          blocked
+            ? { _tag: "Unreadable", reason: NEXT_FILE_UNREADABLE.notRead }
+            : { _tag: "Absent" },
+        ),
       FileReadError: (error) =>
         Effect.succeed<Side>({
           _tag: "Unreadable",
