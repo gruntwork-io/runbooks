@@ -38,7 +38,7 @@ Write exactly one of `rootDir` and `repository`, the root: both, or neither, is 
 | `pathLabel` | `string` | No |  | Yes | A caption over the Path box, such as `Target Path`. |
 | `pathLabelDescription` | `string` | No |  | Yes | Text under the caption, in markdown. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
-| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Its **Show** button shows the block in full again. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 
 **Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
