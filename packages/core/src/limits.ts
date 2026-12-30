@@ -50,6 +50,7 @@ export const LIMITS = {
   maxPreviewTreeChars: 24 * MAX_PREVIEW_MARKDOWN_CHARS,
   previewTimeLimitMillis: 2_000,
   maxRenderWaitMillis: 4_000,
+  maxLookWaitMillis: 250,
   maxFollowedSubmits: 100,
   maxNamedSubmits: 100,
   maxInvisibleCharacters: 100,
