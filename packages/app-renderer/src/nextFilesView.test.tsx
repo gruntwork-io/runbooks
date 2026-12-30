@@ -7,6 +7,7 @@ import {
   DocumentBlock,
   DocumentView,
   NextFiles,
+  type NextFilesState,
   NextFilesVersion,
   SessionId,
   Settings,
@@ -14,11 +15,13 @@ import {
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { fails, fakeMain } from "./fakeMain.ts"
+import { WaitingContext } from "./files/pendingStore.ts"
 import { FilesRevealContext, type Reveal, type RevealStore } from "./files/reveal.ts"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { NO_NEXT_FILES, type NextFilesShown, type NextFilesStore } from "./nextFiles.ts"
 import { makeSettingsStore } from "./settings.ts"
+import { makeStore } from "./store.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { partIn, partsIn, stateOf } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
@@ -29,7 +32,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { RunbookMarkdown: Markdown } = await import("./runbookMarkdown.tsx")
 const { updateOffer } = await import("./nextFilesView.tsx")
-const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -159,20 +162,25 @@ const revealsInto = (asked: Reveal[]): RevealStore => ({
   drop: () => {},
 })
 
-const draw = (value: Following, reveals: Reveal[] = []) =>
+const waitingStoreOf = (next?: NextFiles) =>
+  makeStore<ReadonlyMap<string, NextFiles>>(new Map(next === undefined ? [] : [["vpc", next]]))
+
+const draw = (value: Following, reveals: Reveal[] = [], waiting = waitingStoreOf()) =>
   render(
-    <FollowingContext value={value}>
-      <FilesRevealContext value={revealsInto(reveals)}>
-        <Markdown
-          document={{
-            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-            blocks: [BLOCK],
-          }}
-          runbook={RUNBOOK}
-          session={SESSION}
-        />
-      </FilesRevealContext>
-    </FollowingContext>,
+    <WaitingContext value={waiting}>
+      <FollowingContext value={value}>
+        <FilesRevealContext value={revealsInto(reveals)}>
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [BLOCK],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FilesRevealContext>
+      </FollowingContext>
+    </WaitingContext>,
   )
 
 const frame = () => {
@@ -282,10 +290,12 @@ describe("what a task's block says of its files, above its buttons", () => {
         WROTE,
         withSettings({ autoAccept: false }),
       ),
+      [],
+      waitingStoreOf(waiting("autoAcceptOff")),
     )
     expect([...new Set(opened)]).toEqual([`vpc ${V1}`])
     expect(said()).toEqual([
-      [null, "Wrote 2 files · removed 1Changed files"],
+      [null, "Last run wrote 2 files · removed 1Changed files"],
       ["waits", "2 changes wait: Auto-accept is off.Accept all"],
     ])
     expect(
@@ -294,6 +304,55 @@ describe("what a task's block says of its files, above its buttons", () => {
     expect(buttonNames()).toEqual([])
     await user.click(screen.getByRole("button", { name: "Accept all" }))
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
+  })
+
+  it("says Last run while changes wait, through a check, reading only the next run's line aloud", () => {
+    const ran = (run: string) =>
+      Schema.decodeUnknownSync(BlockView)(
+        withCanRun({
+          ...Schema.encodeSync(BlockView)(WROTE),
+          log: { run, offset: 0, total: 0, lines: [] },
+        }),
+      )
+    const next = waiting("autoAcceptOff")
+    const changes = waitingStoreOf(next)
+    const live = makeLiveStore()
+    const show = (run: string, nextFiles: NextFilesState) =>
+      act(() => {
+        live.set({
+          blocks: new Map([[VPC, ran(run)]]),
+          shown: new Map([[0, { index: 0, nextFiles }]]),
+        })
+      })
+    show("r-1", { _tag: "Rendered", version: V1 })
+    const value = following(
+      { _tag: "Rendered", version: V1 },
+      storeShowing({ _tag: "Read", next }),
+      [],
+      ran("r-1"),
+      withSettings({ autoAccept: false }),
+    )
+    draw({ ...value, live }, [], changes)
+    const written = () => {
+      const [row] = partsIn(frame(), "block-written-row")
+      return [row?.textContent, row?.getAttribute("role")]
+    }
+    const last = "Last run wrote 2 files · removed 1Changed files"
+    const plain = "Wrote 2 files · removed 1Changed files"
+    expect(written()).toEqual([last, null])
+    expect([frame().dataset["look"], frame().dataset["outcome"]]).toEqual([
+      "changesWait",
+      "success",
+    ])
+    expect(partIn(frame(), "block-foot")?.getAttribute("data-panel-tone")).toBe("warn")
+    show("r-1", { _tag: "Rendering" })
+    expect(written()).toEqual([last, null])
+    act(() => {
+      changes.set(new Map())
+    })
+    expect(written()).toEqual([plain, null])
+    show("r-2", { _tag: "Rendering" })
+    expect(written()).toEqual([plain, "status"])
   })
 
   it("accepts once while Enter is held", () => {
@@ -338,28 +397,27 @@ describe("what a task's block says of its files, above its buttons", () => {
     const user = userEvent.setup()
     const reveals: Reveal[] = []
     const held = { ...MAIN_TF, edited: "changed", state: "held" }
+    const next = Schema.decodeUnknownSync(NextFiles)({
+      version: V2,
+      folder: FOLDER,
+      files: [held],
+      total: 1,
+      edited: 1,
+      held: 1,
+    })
     draw(
       following(
         { _tag: "Rendered", version: V1 },
-        storeShowing({
-          _tag: "Read",
-          next: Schema.decodeUnknownSync(NextFiles)({
-            version: V2,
-            folder: FOLDER,
-            files: [held],
-            total: 1,
-            edited: 1,
-            held: 1,
-          }),
-        }),
+        storeShowing({ _tag: "Read", next }),
         [],
         WROTE,
         withSettings({ editedFiles: "ask" }),
       ),
       reveals,
+      waitingStoreOf(next),
     )
     expect(said()).toEqual([
-      [null, "Wrote 2 files · removed 1 · 1 heldChanged files"],
+      [null, "Last run wrote 2 files · removed 1 · 1 heldChanged files"],
       ["held", "1 file held: you changed it since the block wrote it.Review in Pending"],
     ])
     await user.click(screen.getByRole("button", { name: "Review in Pending" }))

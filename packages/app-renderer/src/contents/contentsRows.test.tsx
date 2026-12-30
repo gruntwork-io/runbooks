@@ -81,6 +81,7 @@ describe("the contents list's rows", () => {
       { ...stepRow, key: "6", sign: "stopped" },
       { ...stepRow, key: "7", sign: "running" },
       { ...stepRow, key: "8", sign: "done" },
+      { ...stepRow, key: "9", sign: "changesWait" },
     ])
     expect(named(rows)).toEqual([
       "Part 1: Plan, 0 of 2 steps done",
@@ -93,6 +94,7 @@ describe("the contents list's rows", () => {
       "Build, stopped",
       "Build, running",
       "Build, done",
+      "Build, done, changes wait",
     ])
     expect(rows.map((row) => row.textContent)).toEqual([
       "1Plan0/2",
@@ -105,13 +107,14 @@ describe("the contents list's rows", () => {
       "Build",
       "Build",
       "Build",
+      "Build",
     ])
     expect(rows.map((row) => row.dataset["text"])).toEqual([
       "Plan",
       "Plan",
       "Plan",
       "Notes",
-      ...Array.from({ length: 6 }, () => "Build"),
+      ...Array.from({ length: 7 }, () => "Build"),
     ])
   })
 

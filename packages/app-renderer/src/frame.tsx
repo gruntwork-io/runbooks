@@ -97,11 +97,12 @@ import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
 import { LogView, type LogViewHandle } from "./logs/logView.tsx"
-import { type Look, lookOf, SIGN_OF } from "./look.ts"
+import { lookOf, SIGN_OF, type StepLook, stepLookOf } from "./look.ts"
 import { MarkDoneButton } from "./markDoneButton.tsx"
 import { useRunLog, wholeLog } from "./logs/runLog.ts"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { NextFilesView, updateOffer } from "./nextFilesView.tsx"
+import { useWaiting } from "./files/pendingStore.ts"
 import { filesOf, NextRunView } from "./nextRun.tsx"
 import { ViewPlan } from "./plan/viewPlan.tsx"
 import { ScriptChange } from "./scriptChange.tsx"
@@ -306,6 +307,7 @@ export function BlockFrame({
   const shown = useShown(written.index)
   const block = filled(written, shown)
   const view = useBlockView(block.id)
+  const waits = useWaiting(block.id) !== undefined
   const status = statusOf(view)
   const task = ifClass(view, "task")
   const withForm = task ?? ifClass(view, "form")
@@ -519,7 +521,7 @@ export function BlockFrame({
   const marks =
     instructionMode && block._tag === "Configured" && block.step && block.id !== undefined
   const marked = marks && markedIn(view, instructionMode)
-  const look = marks ? (marked ? "done" : "notRun") : lookOf(steadyStatus)
+  const look = marks ? (marked ? "done" : "notRun") : stepLookOf(steadyStatus, waits)
   const finished = instructionMode ? marked : done
   const folds =
     block._tag === "Configured" && block.autoCollapse === true && foldsWhenDone(block.class)
@@ -736,7 +738,7 @@ export function BlockFrame({
         <ResultLine
           view={steady}
           message={messageOf(block, steadyStatus, runbook, session)}
-          look={look}
+          look={lookOf(steadyStatus)}
           folded={folded}
           {...files}
           hidden={shown?.hidden === true}
@@ -767,7 +769,7 @@ function StatusIcon({
 }: {
   readonly kind: DocumentBlock["class"]
   readonly icon: IconName | undefined
-  readonly look: Look
+  readonly look: StepLook
 }) {
   const icon = iconOf(kind, named, look)
   return icon === undefined
@@ -778,7 +780,7 @@ function StatusIcon({
 function iconOf(
   kind: DocumentBlock["class"],
   named: IconName | undefined,
-  look: Look,
+  look: StepLook,
 ): LucideIcon | undefined {
   let idle: LucideIcon
   switch (kind) {
@@ -1269,7 +1271,7 @@ function Foot({
   readonly status: BlockStatus | undefined
   readonly runbook: string
   readonly factsAbove: ReadonlySet<string>
-  readonly look: Look
+  readonly look: StepLook
 }) {
   const { id } = block
   const logs = useRef<LogViewHandle>(null)
@@ -1660,13 +1662,14 @@ function runButtonFor(
 
 const RUN_WORDS: TaskLabels = { run: "Run", running: "Running" }
 
-const PANEL_TONES: Readonly<Record<Look, "success" | "warn" | "fail" | undefined>> = {
+const PANEL_TONES: Readonly<Record<StepLook, "success" | "warn" | "fail" | undefined>> = {
   notRun: undefined,
   running: undefined,
   done: "success",
   warning: "warn",
   failed: "fail",
   stopped: undefined,
+  changesWait: "warn",
 }
 
 function runWords(view: ViewOf<"task"> | undefined): TaskLabels {
@@ -1915,6 +1918,7 @@ function TaskView({
     <>
       <NextFilesView
         block={view?.block}
+        run={view?.log?.run}
         written={
           view?.files === undefined
             ? undefined

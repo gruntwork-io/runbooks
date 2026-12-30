@@ -631,6 +631,7 @@
   .block-frame[data-look="done"] {
     @apply border-success/30 bg-success-muted;
   }
+  .block-frame[data-look="changesWait"],
   .block-frame[data-look="warning"] {
     @apply border-warning/30 bg-warning-muted;
   }
@@ -661,6 +662,7 @@
   .block-frame[data-look="done"] > .block-header > .block-icon {
     @apply text-success;
   }
+  .block-frame[data-look="changesWait"] > .block-header > .block-icon,
   .block-frame[data-look="warning"] > .block-header > .block-icon {
     @apply text-warning;
   }
@@ -859,6 +861,7 @@
   .block-frame[data-look="running"] > .block-result {
     @apply text-info;
   }
+  .block-frame[data-look="changesWait"] > .block-result,
   .block-frame[data-look="done"] > .block-result {
     @apply text-success-muted-foreground;
   }
@@ -982,6 +985,9 @@
   }
   .block-frame .block-written-row[data-tone="kept"] {
     @apply text-foreground [&>svg]:text-muted-foreground;
+  }
+  .block-frame .block-written-row[data-waits] > svg {
+    @apply text-warning;
   }
   .block-frame .next-files-note {
     @apply mb-2 text-sm text-muted-foreground;
@@ -2804,6 +2810,8 @@
 .palette-place > .contents-mark[data-mark="done"] {
   @apply text-success-muted-foreground;
 }
+.contents-row > .contents-mark[data-mark="changesWait"],
+.palette-place > .contents-mark[data-mark="changesWait"],
 .contents-row > .contents-mark[data-mark="warnings"],
 .palette-place > .contents-mark[data-mark="warnings"] {
   @apply text-warning-foreground;

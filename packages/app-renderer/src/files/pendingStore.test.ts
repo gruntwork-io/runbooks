@@ -37,7 +37,11 @@ const documentOf = (blocks: ReadonlyArray<unknown>) =>
     warnings: [],
   })
 
-const viewOf = (status: unknown, actions: ReadonlyArray<string>) =>
+const viewOf = (
+  status: unknown,
+  actions: ReadonlyArray<string>,
+  more: Record<string, unknown> = {},
+) =>
   Schema.decodeUnknownSync(BlockView)(
     withCanRun({
       block: "vpc",
@@ -46,6 +50,7 @@ const viewOf = (status: unknown, actions: ReadonlyArray<string>) =>
       status,
       actions,
       outputs: {},
+      ...more,
       labels: { run: "Generate", running: "Generating", again: "Update" },
     }),
   )
@@ -77,7 +82,25 @@ const readOf = (version: NextFilesVersion, kept: number): NextFilesShown => {
   }
 }
 
+const stoppedRead = (state: "held" | "kept"): NextFilesShown => ({
+  _tag: "Read",
+  next: Schema.decodeUnknownSync(NextFiles)({
+    version: V1,
+    folder: FOLDER,
+    files: [{ ...fileOf("a.tf", true), state }],
+    total: 1,
+    edited: 1,
+    [state]: 1,
+  }),
+})
+
 const DONE = { _tag: "Done", outcome: "success" }
+const FAILED = { _tag: "Failed", error: { _tag: "TaskFailed", message: "It failed.", exitCode: 1 } }
+const RUNNING = { _tag: "Running" }
+
+const EMPTY = { _tag: "EmptyInput", block: "vpc", input: "region" }
+const INVALID = { _tag: "WaitingFor", block: "form", capability: "values" }
+const blockedBy = (...by: ReadonlyArray<unknown>) => ({ _tag: "Blocked", by })
 
 const stops: Array<() => void> = []
 afterEach(() => {
@@ -113,14 +136,32 @@ const started = () => {
       hidden = false,
       blocks = [BLOCK],
       actions = ["run", "reset"],
+      run,
+      byItself,
+      instructionMode = false,
+      canRun,
     }: {
       hidden?: boolean
       blocks?: ReadonlyArray<unknown>
       actions?: ReadonlyArray<string>
+      run?: string
+      byItself?: true
+      instructionMode?: boolean
+      canRun?: unknown
     } = {},
   ) =>
     live.set({
-      blocks: new Map([["vpc", viewOf(status, actions)]]),
+      blocks: new Map([
+        [
+          "vpc",
+          viewOf(status, actions, {
+            ...(run === undefined ? {} : { log: { run, offset: 0, total: 0, lines: [] } }),
+            ...(byItself === undefined ? {} : { byItself }),
+            ...(canRun === undefined ? {} : { canRun }),
+          }),
+        ],
+      ]),
+      instructionMode,
       document: documentOf(blocks),
       shown: new Map([
         [
@@ -135,7 +176,8 @@ const started = () => {
     })
   const counts = () => [store.kept.get().map(({ next }) => next.kept), store.get().length]
   const groups = () => [store.held.get().map(({ next }) => next.total), store.get().length]
-  return { answer, show, counts, groups }
+  const waiting = () => Array.from(store.waiting.get(), ([id, next]) => [id, next.total])
+  return { answer, show, counts, groups, waiting }
 }
 
 type Started = ReturnType<typeof started>
@@ -236,5 +278,128 @@ describe("a block's groups as the Files button counts them", () => {
     rb.show({ _tag: "Rendering" })
     leaves(rb)
     expect(rb.groups()).toEqual([[], 0])
+  })
+})
+
+describe("a block whose changes wait or are held", () => {
+  /** Done by the run r-1, with the changes of its next render read. */
+  const afterRun = (read: NextFilesShown = readOf(V1, 0)) => {
+    const rb = started()
+    rb.answer(V1, read)
+    rb.show({ _tag: "Rendered", version: V1 }, DONE, { run: "r-1" })
+    expect(rb.waiting()).toEqual([["vpc", 1]])
+    return rb
+  }
+  const byItself = { run: "r-2", byItself: true as const }
+
+  it.each([
+    [
+      "renders again",
+      (rb: Started) => rb.show({ _tag: "Rendering" }, DONE, { run: "r-1" }),
+      undefined,
+    ],
+    [
+      "shows a version not yet read",
+      (rb: Started) => rb.show({ _tag: "Rendered", version: V2 }, DONE, { run: "r-1" }),
+      undefined,
+    ],
+    [
+      "can't read its next files",
+      (rb: Started) => {
+        rb.answer(V2, { _tag: "Failed", line: "Not read." })
+        rb.show({ _tag: "Rendered", version: V2 }, DONE, { run: "r-1" })
+      },
+      undefined,
+    ],
+    ...(
+      [
+        ["has a field of its own emptied", { _tag: "NeedsInput", fields: ["region"] }],
+        ["has a field it reads emptied", blockedBy(INVALID, EMPTY)],
+        ["has a value it reads typed halfway", blockedBy(INVALID)],
+        ["checks its sign-in before a run", { _tag: "Starting", checking: ["login"] }],
+      ] as const
+    ).map(
+      ([name, canRun]) =>
+        [
+          name,
+          (rb: Started) => rb.show(undefined, DONE, { run: "r-1", canRun }),
+          undefined,
+        ] as const,
+    ),
+    [
+      "runs by itself",
+      (rb: Started) => {
+        rb.show(undefined, RUNNING, byItself)
+        rb.show({ _tag: "Rendering" }, DONE, { run: "r-2" })
+      },
+      undefined,
+    ],
+    [
+      "holds a file over a run by itself that was never seen as Running",
+      (rb: Started) => rb.show({ _tag: "Rendering" }, DONE, { run: "r-2" }),
+      stoppedRead("held"),
+    ],
+    [
+      "renders again after a run that failed, with changes that still wait",
+      (rb: Started) => {
+        rb.answer(V2, readOf(V2, 0))
+        rb.show({ _tag: "Rendered", version: V2 }, FAILED, { run: "r-2" })
+        rb.show({ _tag: "Rendering" }, FAILED, { run: "r-2" })
+      },
+      undefined,
+    ],
+  ])("stays one while it %s", (_, then, read) => {
+    const rb = afterRun(read)
+    then(rb)
+    expect(rb.waiting()).toEqual([["vpc", 1]])
+  })
+
+  it.each([
+    ["is run", (rb: Started) => rb.show(undefined, RUNNING, { run: "r-2" })],
+    ["is reset", (rb: Started) => rb.show(undefined, { _tag: "Idle" })],
+    [
+      "is hidden",
+      (rb: Started) => rb.show({ _tag: "Rendering" }, DONE, { run: "r-1", hidden: true }),
+    ],
+    [
+      "is in instruction mode",
+      (rb: Started) =>
+        rb.show({ _tag: "Rendered", version: V1 }, DONE, { run: "r-1", instructionMode: true }),
+    ],
+  ])("is no longer one once it %s, with a file held", (_, leaves) => {
+    const rb = afterRun(stoppedRead("held"))
+    leaves(rb)
+    expect(rb.waiting()).toEqual([])
+  })
+
+  it.each([
+    [
+      "its login signed out or expired",
+      blockedBy({ _tag: "WaitingFor", block: "login", capability: "env" }),
+    ],
+    ["its form left unsubmitted", blockedBy({ _tag: "Unsubmitted", block: "form" })],
+    ["a field empty and its form unsubmitted", blockedBy(EMPTY, { _tag: "Untrusted" })],
+  ])("is no longer one once it can't be checked, with %s", (_, canRun) => {
+    const rb = afterRun()
+    rb.show(undefined, DONE, { run: "r-1", canRun })
+    expect(rb.waiting()).toEqual([])
+    rb.answer(V2, readOf(V2, 0))
+    rb.show({ _tag: "Rendered", version: V2 }, DONE, { run: "r-1" })
+    expect(rb.waiting()).toEqual([["vpc", 1]])
+  })
+
+  it("is no longer one once a run that was never seen as Running has made its files anew", () => {
+    const rb = afterRun()
+    rb.show({ _tag: "Rendered", version: V1 }, DONE, { run: "r-2" })
+    const beforeCheck = rb.waiting()
+    rb.show({ _tag: "Rendering" }, DONE, { run: "r-2" })
+    expect([beforeCheck, rb.waiting()]).toEqual([[["vpc", 1]], []])
+  })
+
+  it("is not one for files that are only kept", () => {
+    const rb = started()
+    rb.answer(V1, stoppedRead("kept"))
+    rb.show({ _tag: "Rendered", version: V1 })
+    expect(rb.waiting()).toEqual([])
   })
 })

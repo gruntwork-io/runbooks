@@ -8,6 +8,7 @@ import {
   type NextFileDiff,
   type NextFilesState,
   type NextFilesVersion,
+  type RunId,
 } from "@runbooks/core/protocol"
 import { StepButton } from "@runbooks/ui/step-button"
 import { useEditedFiles } from "./following.ts"
@@ -20,6 +21,7 @@ import {
   type Written,
   writtenLine,
 } from "./files/pendingText.ts"
+import { useWaiting } from "./files/pendingStore.ts"
 import { FilesRevealContext } from "./files/reveal.ts"
 import { plural, sizeText } from "./files/words.ts"
 import type { NextFilesShown } from "./nextFiles.ts"
@@ -57,12 +59,14 @@ export function NextFilesView({
   state,
   shown,
   act,
+  run,
 }: {
   readonly block: BlockId | undefined
   readonly written: Written | undefined
   readonly state: NextFilesState | undefined
   readonly shown: NextFilesShown | undefined
   readonly act: (request: ViewRequest) => void
+  readonly run?: RunId | undefined
 }) {
   const reveals = useContext(FilesRevealContext)
   const choice = useEditedFiles()
@@ -71,10 +75,20 @@ export function NextFilesView({
       ? shown.next
       : undefined
   const notice = next === undefined ? undefined : noticeOf(next, choice)
-  const line = written === undefined ? "" : writtenLine(written, next)
+  const waiting = useWaiting(block)
+  const waits = waiting !== undefined
+  // Once a run's line has said its changes wait, its words changing back is no news to read aloud.
+  const [quietRun, setQuietRun] = useState<RunId | null | undefined>(null)
+  if (waits && notice !== undefined && quietRun !== run) setQuietRun(run)
+  const line = written === undefined ? "" : writtenLine(written, next ?? waiting, waits)
   const summary =
     block === undefined || line === "" ? null : (
-      <div className="block-written-row" data-testid="block-written-row" role="status">
+      <div
+        className="block-written-row"
+        data-testid="block-written-row"
+        data-waits={waits ? "" : undefined}
+        role={waits || quietRun === run ? undefined : "status"}
+      >
         <CheckIcon aria-hidden />
         <span>{line}</span>
         <StepButton
