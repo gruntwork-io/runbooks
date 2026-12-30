@@ -9,3 +9,9 @@
   outputs={["ran_by"]}
   command={`[ -f bash.exe ] && env | grep -qi '^path=' && ! env | grep -i '^NoDefaultCurrentDirectoryInExePath=' && echo ran_by=bash >> "$RUNBOOK_OUTPUT"`}
 />
+
+`exit-three` and `write` need `pwsh`.
+
+<Command id="exit-three" command={"#!/usr/bin/env pwsh\nexit 3"} />
+
+<Command id="write" outputs={["script"]} command={"#!/usr/bin/env pwsh\n\"script=$PSCommandPath\" >> $env:RUNBOOK_OUTPUT"} />

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { copyFileSync, cpSync, existsSync } from "node:fs"
+import { copyFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { Effect, Stream } from "effect"
+import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { tempFolder } from "./test-utils/runCliForTest.ts"
 
 setDefaultTimeout(60_000)
@@ -66,3 +69,106 @@ describe.skipIf(process.platform !== "win32")(
     })
   },
 )
+
+const PWSH_TESTS = `version: 1
+tests:
+  - name: pwsh
+    steps:
+      - block: exit-three
+        expect: fail
+      - block: write
+`
+
+describe.skipIf(process.platform !== "win32")("a pwsh script", () => {
+  let folder: ReturnType<typeof tempFolder>
+
+  beforeEach(() => {
+    folder = tempFolder()
+  })
+
+  afterEach(() => {
+    folder.remove()
+  })
+
+  it("runs from a folder with a blank in its name, and its exit code is the step's", () => {
+    cpSync(FIXTURE, folder.path, { recursive: true })
+    writeFileSync(path.join(folder.path, "runbook_test.yml"), PWSH_TESTS)
+    const temp = path.join(folder.path, "a temp")
+    mkdirSync(temp)
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !["TEMP", "TMP"].includes(name.toUpperCase())),
+    )
+    const ran = spawnSync(CLI, ["test", folder.path, "--output", "json"], {
+      env: { ...env, TEMP: temp, TMP: temp },
+      encoding: "utf8",
+      timeout: 50_000,
+    })
+    const script = {
+      _tag: "Shown",
+      value: expect.stringMatching(/a temp[\\/][^\\/]+[\\/]script\.ps1$/),
+    }
+    expect(JSON.parse(ran.stdout)).toMatchObject({
+      runbooks: [
+        {
+          tests: [
+            {
+              steps: [
+                { block: "exit-three", actual: "fail", passed: true, exitCode: 3 },
+                { block: "write", actual: "success", passed: true, outputs: { script } },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    expect(ran.status).toBe(0)
+  })
+})
+
+describe.skipIf(process.platform !== "win32")("the bash on PATH", () => {
+  let folder: ReturnType<typeof tempFolder>
+  let system32: string
+
+  beforeEach(() => {
+    folder = tempFolder()
+    system32 = path.join(folder.path, "System32")
+    mkdirSync(system32)
+    writeFileSync(path.join(system32, "bash.exe"), "")
+  })
+
+  afterEach(() => {
+    folder.remove()
+  })
+
+  const echo = (first: ReadonlyArray<string>) => {
+    const machine = Object.entries(process.env).filter(
+      ([name]) => !["PATH", "SYSTEMROOT"].includes(name.toUpperCase()),
+    )
+    const env = {
+      ...Object.fromEntries(machine),
+      SystemRoot: folder.path,
+      PATH: [...first, process.env["PATH"]].join(";"),
+    }
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const spawner = yield* ProcessSpawner
+        const running = yield* spawner.spawn("bash", ["-c", "echo ran"], { cwd: folder.path, env })
+        const lines = yield* Stream.runCollect(running.output)
+        return { lines: lines.map(({ line }) => line), exitCode: yield* running.exitCode }
+      }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+    )
+  }
+
+  it("isn't started when it is WSL's", async () => {
+    const refused: unknown = await echo([system32]).catch((error: unknown) => error)
+    expect(refused).toMatchObject({
+      _tag: "SpawnError",
+      reason: expect.stringContaining(`WSL's (${path.join(system32, "bash.exe")})`),
+    })
+  })
+
+  it("runs a script when Git's comes before WSL's", async () => {
+    const git = path.join(process.env["ProgramFiles"]!, "Git", "bin")
+    expect(await echo([git, system32])).toEqual({ lines: ["ran"], exitCode: 0 })
+  })
+})

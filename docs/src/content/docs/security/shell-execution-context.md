@@ -183,8 +183,6 @@ Runbooks finds the interpreter by its file name on `PATH`, not at the path the s
 
 A script for bash or sh runs under `bash`, which first loads the [logging functions](/authoring/blocks/command/#logging). Bash runs POSIX `sh` scripts as they are. For a `#!/bin/sh` script Runbooks turns on Bash's `xpg_echo` option, so `echo "a\nb"` prints two lines, as `sh` does on macOS, Debian and Ubuntu. A `#!/bin/bash` script keeps Bash's default, where `echo` prints `\n` as written unless you pass `-e`.
 
-Runbooks runs a script for `pwsh` or `powershell` with `-File`, unless its shebang already passes `-File` or `-Command`, and gives an inline script's file the `.ps1` extension. On Windows, PowerShell runs only a file with that extension, so end the name of a script file you give in `path` with `.ps1`. The machine's execution policy still applies: the default for Windows PowerShell (`powershell`) on Windows 10 and 11 refuses every script file.
-
 Start each script with a shebang so the interpreter does not depend on the default:
 
 ```bash
@@ -192,6 +190,26 @@ Start each script with a shebang so the interpreter does not depend on the defau
 set -e
 # Your script here...
 ```
+
+### PowerShell
+
+A script whose first line names `pwsh` runs on every system as `pwsh -NoProfile -NonInteractive <arguments> -File <path>`, where `<arguments>` are the first line's own. Your profile isn't loaded, and a script that asks a question fails instead of waiting. The script's `exit` code is the step's [exit code](/authoring/blocks/command/#exit-codes).
+
+The file ends in `.ps1`. A `path` file that doesn't runs from a copy beside it that does, such as `setup.ps1` for `setup`, and `$PSCommandPath` has that name. In a folder that gets [no copy](/authoring/blocks/command/#reading-the-runbooks-files), a script runs as `script.ps1` in a temporary folder.
+
+Runbooks refuses these as the runbook opens, in an inline script and in a `path` file:
+
+| First line | Write instead |
+|------------|---------------|
+| One that names `powershell`, Windows PowerShell 5.1 | `#!/usr/bin/env pwsh` |
+| One with `-Command`, `-c`, `-CommandWithArgs`, `-EncodedCommand` or a short form of one | The command in the script's body |
+
+A `-File` in the first line does no harm. Runbooks doesn't pass `-ExecutionPolicy`: add it to the first line if you need it.
+
+The step fails, and says so, when `pwsh` isn't installed. To install PowerShell 7:
+
+- **Windows:** run `winget install --id Microsoft.PowerShell --source winget`, then restart Runbooks, which doesn't read `PATH` again.
+- **macOS and Linux:** follow [Microsoft's instructions](https://learn.microsoft.com/powershell/scripting/install/installing-powershell).
 
 ## Demo runbooks
 

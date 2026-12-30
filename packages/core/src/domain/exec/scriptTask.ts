@@ -18,11 +18,12 @@ import { IDENTIFIER } from "../../document/envName.ts"
 import { MAX_NAME_CHARS } from "../../document/nameLimit.ts"
 import { LIMITS } from "../../limits.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
+import type { SpawnError } from "../../errors/index.ts"
 import { FileSystem, temporaryFolder } from "../../services/FileSystem.ts"
 import { type CutLine, linesCut, ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import { shellQuote, unsafeShellWord } from "./blockEnv.ts"
 import { LOG_CHANNELS, logChannelFiles, tagLogLine } from "./logChannels.ts"
-import { LOGGING_FUNCTIONS, resolveScriptRunner, scriptExtension } from "./script.ts"
+import { isPwsh, LOGGING_FUNCTIONS, resolveScriptRunner, scriptExtension } from "./script.ts"
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000
 
@@ -117,8 +118,20 @@ const toEvent = ({ line, source, cut }: CutLine): TaskEvent<string> => ({
   cut,
 })
 
-const couldNot = (what: string) => (error: { readonly _tag: string; readonly cause?: unknown }) =>
-  new TaskFailed({ message: `Runbooks could not ${what}: ${codeOf(error.cause) ?? error._tag}.` })
+const couldNot =
+  (what: string) =>
+  (error: { readonly _tag: string; readonly cause?: unknown; readonly reason?: string }) =>
+    new TaskFailed({
+      message: `Runbooks could not ${what}: ${error.reason ?? codeOf(error.cause) ?? error._tag}.`,
+    })
+
+const PWSH_MISSING =
+  "Runbooks could not start pwsh: PowerShell 7 isn't installed, or isn't on PATH. Install it and try again: https://learn.microsoft.com/powershell/scripting/install/installing-powershell"
+
+const couldNotStart = (interpreter: string) => (error: SpawnError) =>
+  error.reason === undefined && isPwsh(interpreter) && codeOf(error.cause) === "ENOENT"
+    ? new TaskFailed({ message: PWSH_MISSING })
+    : couldNot(`start ${interpreter}`)(error)
 
 const codeOf = (cause: unknown): string | undefined =>
   Predicate.isObjectOrArray(cause) && "code" in cause && typeof cause.code === "string"
@@ -127,6 +140,16 @@ const codeOf = (cause: unknown): string | undefined =>
 
 const folderOf = (relative: string): string =>
   relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : ""
+
+const freePs1Name = (place: string, files: RunbookFiles): string => {
+  const folded = (path: string) => path.normalize("NFC").toLowerCase()
+  const held = [...files.keys()].map(folded)
+  const taken = (name: string) =>
+    held.some((path) => path === folded(name) || path.startsWith(`${folded(name)}/`))
+  let name = `${place}.ps1`
+  for (let n = 2; taken(name); n++) name = `${place}-${n}.ps1`
+  return name
+}
 
 const COPY_WRITES = 16
 
@@ -172,16 +195,20 @@ export const runScript = (
       const sourceFolder = `${folder}/source`
       const place = p.path === undefined ? undefined : runbook?.placeOf(p.path)
       const inCopy = copy === undefined || place === undefined ? undefined : { copy, path: place }
+      const renamed =
+        inCopy !== undefined && isPwsh(runner.interpreter) && !/\.ps1$/i.test(inCopy.path)
+          ? freePs1Name(inCopy.path, inCopy.copy)
+          : undefined
       const scriptFile =
         inCopy === undefined
           ? `${folder}/script${scriptExtension(runner.interpreter)}`
-          : `${sourceFolder}/${inCopy.path}`
+          : `${sourceFolder}/${renamed ?? inCopy.path}`
       const logs = logChannelFiles(folder, LOG_CHANNELS)
       const helpers = `${folder}/helpers.sh`
       // Sourced on the script's first line, so its line numbers stay its own.
       const text = runner.wrap ? `. ${shellQuote(helpers)}; ${script}` : script
       if (copy !== undefined)
-        yield* writeCopy(sourceFolder, copy, inCopy?.path).pipe(
+        yield* writeCopy(sourceFolder, copy, renamed === undefined ? inCopy?.path : undefined).pipe(
           Effect.mapError(couldNot("copy the runbook's folder")),
         )
       const held = inCopy?.copy.get(inCopy.path)
@@ -214,7 +241,7 @@ export const runScript = (
               log.level === null ? undefined : (line) => tagLogLine(line, log.level!, new Date()),
           })),
         })
-        .pipe(Effect.mapError(couldNot(`start ${runner.interpreter}`)))
+        .pipe(Effect.mapError(couldNotStart(runner.interpreter)))
 
       return Stream.concat(
         Stream.map(linesCut(running.output, LIMITS.maxLogLineLength), toEvent),
