@@ -549,6 +549,30 @@ describe("GitCliClientLive.getInfo (real repo)", () => {
       commitSha: sha,
     })
   })
+
+  it("fails with noRepository when .git goes away before its last read", async () => {
+    git(repoPath, "remote", "add", "origin", "https://github.com/acme/infra.git")
+    const bin = path.join(repoPath, "bin")
+    fs.mkdirSync(bin)
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh\n'${Bun.which("git")}' "$@"\ncode=$?\nif [ "$2" = --abbrev-ref ]; then mv .git gone; fi\nexit $code\n`,
+      { mode: 0o755 },
+    )
+    const saved = process.env.PATH
+    process.env.PATH = [bin, saved].join(path.delimiter)
+    try {
+      const result = await Effect.runPromise(
+        Effect.flatMap(GitClient, (client) => client.getInfo(repoPath)).pipe(
+          Effect.provide(layer),
+          Effect.result,
+        ),
+      )
+      expect(result).toMatchObject(Result.fail({ _tag: "GitError", noRepository: true }))
+    } finally {
+      restoreEnv("PATH", saved)
+    }
+  })
 })
 
 describe("GitCliClientLive.getInfo on a repository with no commit yet", () => {
@@ -893,6 +917,29 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     )
   })
 
+  it("fails with git's words, not noRepository, when its config gets a bad line after a good call", async () => {
+    const global = path.join(root, "global.gitconfig")
+    process.env.GIT_CONFIG_GLOBAL = global
+    fs.writeFileSync(global, "")
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        yield* client.getCurrentBranch(work)
+        fs.writeFileSync(global, "[runbooks\n")
+        return yield* Effect.result(client.getCurrentBranch(work))
+      }).pipe(Effect.provide(layer)),
+    )
+    expect(result).toEqual(
+      Result.fail(
+        new GitError({
+          command: "git config --list",
+          stderr: `fatal: bad config line 1 in file ${global}`,
+          exitCode: 128,
+        }),
+      ),
+    )
+  })
+
   it(`environmentIn stops a listing of settings of more than ${COLLECTED_OUTPUT_BOUNDS.chars} characters with a GitError`, async () => {
     const global = path.join(root, "global.gitconfig")
     fs.writeFileSync(
@@ -942,7 +989,10 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
   it("runs git with the app's environment through gitSpawnEnvIn, as every command does", async () => {
     await run((g) => g.hasLocalBranch(work, "main"))
     const queries = spawned.filter(({ args }) => args[0] === "rev-parse")
-    expect(queries.map(({ args }) => args[0])).toEqual(["rev-parse"])
+    expect(queries.map(({ args }) => args.slice(0, 2))).toEqual([
+      ["rev-parse", "--resolve-git-dir"],
+      ["rev-parse", "--verify"],
+    ])
     for (const { env } of queries) {
       expect(env?.["GIT_TERMINAL_PROMPT"]).toBe("0")
       expect(Number(env?.["GIT_CONFIG_COUNT"])).toBeGreaterThan(0)
@@ -1593,6 +1643,68 @@ describe("GitCliClientLive's git version", () => {
     expect([unknown.calls(), failing.calls()]).toEqual([["--version"], ["--version"]])
   })
 
+  const question = "git rev-parse --resolve-git-dir .git"
+  const unreadable = "fatal: Unable to read current working directory: Operation not permitted"
+  const noRepository = {
+    command: question,
+    stderr: "fatal: not a git repository",
+    exitCode: 128,
+    noRepository: true,
+  } as const
+
+  it.each([
+    {
+      name: "the question ends with 69",
+      asked: "echo 'license not accepted' >&2; exit 69",
+      expected: { command: question, stderr: "license not accepted", exitCode: 69 },
+    },
+    {
+      name: "the question ends with 137",
+      asked: "exit 137",
+      expected: { command: question, stderr: "", exitCode: 137 },
+    },
+    {
+      name: "git stops working after a good call",
+      versionAgain: "exit 69",
+      asked: "echo 'bad config' >&2; exit 128",
+      expected: { command: question, stderr: "bad config", exitCode: 128 },
+    },
+    {
+      name: "git may not read the folder",
+      asked: `echo "fatal: not a gitdir '.git'" >&2; exit 128`,
+      searched: `echo '${unreadable}' >&2; exit 128`,
+      expected: { command: "git rev-parse --git-dir", stderr: unreadable, exitCode: 128 },
+    },
+    {
+      name: "the folder holds no repository",
+      asked: `echo "fatal: not a gitdir '.git'" >&2; exit 128`,
+      searched: "echo 'fatal: not a git repository' >&2; exit 128",
+      expected: noRepository,
+    },
+  ])(
+    "answers noRepository only for a folder with none: $name",
+    async ({ versionAgain = ":", asked, searched = ":", expected }) => {
+      const bin = path.join(tmp, "asked")
+      fs.mkdirSync(bin)
+      const seen = path.join(bin, "seen")
+      fs.writeFileSync(
+        path.join(bin, "git"),
+        `#!/bin/sh
+case "$1 $2" in
+  "--version ") if [ -e '${seen}' ]; then ${versionAgain}; fi; : > '${seen}'; echo 'git version 2.38.0' ;;
+  "rev-parse --resolve-git-dir") ${asked} ;;
+  "rev-parse --git-dir") ${searched} ;;
+esac
+`,
+        { mode: 0o755 },
+      )
+      const result = await withClient([bin, "/usr/bin", "/bin"].join(path.delimiter), (client) =>
+        Effect.result(client.status(tmp)),
+      )
+      expect(result).toEqual(Result.fail(new GitError(expected)))
+    },
+  )
+
   it.each(["2.38.0", "2.54.0 (Apple Git-157)", "3.0.0"])("runs Git %s", async (version) => {
     const fresh = printing(version)
     const code = await withClient(fresh.path, (client) => start(client, fresh.path, "status"))
@@ -1956,15 +2068,9 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
       Effect.gen(function* () {
         const client = yield* GitClient
         const check = yield* Effect.forkChild(client.checkIgnored(os.tmpdir(), paths))
-        yield* waitFor(() => spawner.processes.length === 1)
-        expect(spawner.processes[0]!.args[0]).toBe("config")
-        spawner.processes[0]!.finish(0)
-        yield* waitFor(() => spawner.processes.length === 2)
-        expect(spawner.processes[1]!.args[0]).toBe("ls-files")
-        spawner.processes[1]!.finish(0)
-        yield* waitFor(() => spawner.processes.length === 3)
-        expect(spawner.processes[2]!.args[0]).toBe("check-ignore")
-        return yield* then(check, spawner.processes[2]!)
+        yield* answerRepository(spawner.processes)
+        expect(spawner.processes[3]!.args[0]).toBe("check-ignore")
+        return yield* then(check, spawner.processes[3]!)
       }).pipe(
         Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
         Effect.provide(TestClock.layer()),
@@ -2128,26 +2234,35 @@ describe("GitCliClientLive.environmentIn's deadline", () => {
   })
 })
 
+const answerRepository = (
+  processes: ReadonlyArray<ControlledProcess>,
+  then: ReadonlyArray<string> = [],
+) =>
+  Effect.gen(function* () {
+    const commands = ["config", "ls-files", "rev-parse", ...then]
+    for (const [at, command] of commands.entries()) {
+      yield* waitFor(() => processes.length === at + 1)
+      expect(processes[at]!.args[0]).toBe(command)
+      processes[at]!.finish(0)
+    }
+    yield* waitFor(() => processes.length === commands.length + 1)
+    return processes[commands.length]!
+  })
+
 const whileGitRuns = <A, E>(
   operation: (client: GitClientShape) => Effect.Effect<unknown, unknown>,
   then: (
     run: Fiber.Fiber<unknown, unknown>,
     running: ControlledProcess,
   ) => Effect.Effect<A, E, never>,
+  asked: ReadonlyArray<string> = [],
 ) => {
   const spawner = makeControlledSpawner({ answersGitVersion: true })
   return Effect.runPromise(
     Effect.gen(function* () {
       const client = yield* GitClient
       const run = yield* Effect.forkChild(operation(client))
-      yield* waitFor(() => spawner.processes.length === 1)
-      expect(spawner.processes[0]!.args[0]).toBe("config")
-      spawner.processes[0]!.finish(0)
-      yield* waitFor(() => spawner.processes.length === 2)
-      expect(spawner.processes[1]!.args[0]).toBe("ls-files")
-      spawner.processes[1]!.finish(0)
-      yield* waitFor(() => spawner.processes.length === 3)
-      return yield* then(run, spawner.processes[2]!)
+      return yield* then(run, yield* answerRepository(spawner.processes, asked))
     }).pipe(
       Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
       Effect.provide(TestClock.layer()),
@@ -2199,6 +2314,35 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
     expect(outcome.before).toBeUndefined()
     expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
     expect(outcome.killed).toBe(true)
+  })
+
+  it("gives the git that asks whether the folder still holds the repository 60 seconds too", async () => {
+    const spawner = makeControlledSpawner({ answersGitVersion: true })
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        const run = yield* Effect.forkChild(client.getCurrentBranch(os.tmpdir()))
+        for (const at of [0, 1]) {
+          yield* waitFor(() => spawner.processes.length === at + 1)
+          spawner.processes[at]!.finish(0)
+        }
+        yield* waitFor(() => spawner.processes.length === 3)
+        yield* TestClock.adjust(MINUTE - 1)
+        const before = run.pollUnsafe()
+        yield* TestClock.adjust(1)
+        return {
+          args: spawner.processes[2]!.args.slice(0, 2),
+          before,
+          after: yield* endOfRun(run),
+        }
+      }).pipe(
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+        Effect.provide(TestClock.layer()),
+      ),
+    )
+    expect(outcome.args).toEqual(["rev-parse", "--resolve-git-dir"])
+    expect(outcome.before).toBeUndefined()
+    expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
   })
 
   it("answers a failure, not that there is no such branch, when the git that looks for it is stopped at 60 seconds", async () => {
@@ -2256,12 +2400,11 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
           Effect.gen(function* () {
             yield* answerNext("config")
             yield* answerNext("ls-files")
+            yield* answerNext("rev-parse")
             yield* answerNext(command, lines)
           })
         yield* inRepository("rev-parse", [{ line: SHA, source: "stdout" }])
-        yield* answerNext("config")
-        yield* answerNext("ls-files")
-        yield* answerNext("diff", [
+        yield* inRepository("diff", [
           {
             line: `:100644 100644 ${SHA} ${SHA} M\0a.txt\0` + "1\t1\ta.txt\0",
             source: "stdout",
@@ -2330,6 +2473,7 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
           yield* TestClock.adjust(9 * MINUTE)
           return { args: running.args, atAMinute, after: yield* endOfRun(run) }
         }),
+      ["rev-parse"],
     )
     expect(outcome.args).toContain("push")
     expect(outcome.atAMinute).toBeUndefined()
@@ -2347,7 +2491,7 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
   ) => {
     const spawner = makeRecordingSpawner(
       (_command, args) =>
-        ["config", "ls-files"].includes(args[0]!)
+        ["config", "ls-files"].includes(args[0]!) || args[1] === "--resolve-git-dir"
           ? { lines: [], exitCode: 0 }
           : { lines: said(args), exitCode },
       { answersGitVersion: true },

@@ -5,7 +5,7 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Layer, Result } from "effect"
+import { Effect, Layer, Result, Stream } from "effect"
 import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
 import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
@@ -340,11 +340,25 @@ describe("a checkout's own git config and hooks (real git)", () => {
       failure: { stderr: expect.stringContaining("core.worktree"), stoppedByRunbooks: true },
     })
     expect(ran("filter")).toBe(false)
-    expect((await run((git) => git.status(elsewhere)))._tag).toBe("Failure")
+    expect(await run((git) => git.status(elsewhere))).toMatchObject({
+      failure: { _tag: "GitError", noRepository: true },
+    })
+    const statusElsewhere = () =>
+      run((git) =>
+        Effect.gen(function* () {
+          const forGit = yield* git.environmentIn(elsewhere, process.env)
+          const proc = yield* git.start(["status"], forGit, elsewhere)
+          const said = Array.from(yield* Stream.runCollect(proc.output), ({ line }) => line)
+          return { exitCode: yield* proc.exitCode, said: said.join("\n") }
+        }).pipe(Effect.scoped),
+      )
+    expect(await statusElsewhere()).toMatchObject({
+      success: { exitCode: 128, said: expect.stringContaining("clean filter 'planted' failed") },
+    })
     expect(ran("filter")).toBe(false)
 
     plain(submodule, ["config", "--unset", "filter.planted.clean"])
-    expect((await run((git) => git.status(elsewhere)))._tag).toBe("Success")
+    expect(await statusElsewhere()).toMatchObject({ success: { exitCode: 0 } })
   })
 
   it("works where git itself writes core.worktree: in a submodule's own folder, and in a linked worktree of it", async () => {
@@ -897,9 +911,16 @@ describe("a checkout's own git config and hooks (real git)", () => {
   it("finds the checkout a folder is in, though the temporary folder is the checkout's own folder", async () => {
     const inside = path.join(repo, "src", "deep")
     fs.mkdirSync(inside, { recursive: true })
-    expect(
-      await withTemporaryFolder(repo, () => run((git) => git.getCurrentBranch(inside))),
-    ).toEqual(Result.succeed("main"))
+    const found = await withTemporaryFolder(repo, () =>
+      run((git) =>
+        Effect.gen(function* () {
+          const forGit = yield* git.environmentIn(inside, process.env)
+          const proc = yield* git.start(["-C", inside, "rev-parse", "--show-toplevel"], forGit)
+          return Array.from(yield* Stream.runCollect(proc.output), ({ line }) => line)
+        }).pipe(Effect.scoped),
+      ),
+    )
+    expect(found).toEqual(Result.succeed([fs.realpathSync(repo)]))
   })
 
   describe("in the folder it is given, not in the repository the environment names", () => {

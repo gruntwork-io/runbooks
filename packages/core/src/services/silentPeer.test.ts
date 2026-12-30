@@ -33,7 +33,7 @@ const SETTLE_TURNS = 200
 
 type Needs = GitClient | ProcessSpawner | FileSystem | Environment
 
-const MAX_PROCESSES = 12
+const MAX_PROCESSES = 13
 
 interface Silence {
   readonly started: ReadonlyArray<string>
@@ -146,6 +146,13 @@ const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone 
     ),
   ),
   listRemoteRefs: givesUp(git((c) => c.listRemoteRefs(URL))),
+  checkOwnRepository: givesUp(
+    git((c) =>
+      Effect.flatMap(c.environment({ PATH: TEST_GIT_PATH }), (env) =>
+        c.checkOwnRepository(REPO, env),
+      ),
+    ),
+  ),
   push: givesUp(git((c) => c.push(REPO, "origin", "main"))),
   deleteBranch: givesUp(git((c) => c.deleteBranch(REPO, "topic"))),
   getCurrentBranch: givesUp(git((c) => c.getCurrentBranch(REPO))),

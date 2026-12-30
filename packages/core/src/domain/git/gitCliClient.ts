@@ -87,7 +87,7 @@ import {
   userValue,
   withTransportsHeld,
 } from "./env.ts"
-import { ended, lastLineOf, withFetchHint } from "./failure.ts"
+import { ended, isNoRepository, isUnreadableFolder, lastLineOf, withFetchHint } from "./failure.ts"
 import { namedWord } from "../exec/blockEnv.ts"
 import { quoted } from "../vcs/forge-failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
@@ -117,6 +117,7 @@ const withGit = <A>(
   command: string,
   cwd: string | undefined,
   read: (proc: SpawnedProcess) => Effect.Effect<A, GitError | Cause.TimeoutError | OutputTooLarge>,
+  deadlineMs = CONFIG_READ_TIMEOUT_MS,
 ): Effect.Effect<A, GitError | SpawnError, GitSpawner> =>
   Effect.gen(function* () {
     const git = yield* GitSpawner
@@ -125,10 +126,7 @@ const withGit = <A>(
     Effect.scoped,
     Effect.catchTag("TimeoutError", () =>
       Effect.fail(
-        stopped(
-          command,
-          `${command} did not finish within ${CONFIG_READ_TIMEOUT_MS / 1000} seconds.`,
-        ),
+        stopped(command, `${command} did not finish within ${deadlineMs / 1000} seconds.`),
       ),
     ),
     Effect.catchTag("OutputTooLarge", (error) =>
@@ -136,8 +134,8 @@ const withGit = <A>(
     ),
   )
 
-const collected = (proc: SpawnedProcess) =>
-  Effect.map(collectOutput(proc, CONFIG_READ_TIMEOUT_MS), ({ exitCode, stdout, stderr }) => ({
+const collected = (proc: SpawnedProcess, deadlineMs = CONFIG_READ_TIMEOUT_MS) =>
+  Effect.map(collectOutput(proc, deadlineMs), ({ exitCode, stdout, stderr }) => ({
     exitCode,
     stdout: stdout.join("\n"),
     stderr: stderr.join("\n"),
@@ -256,6 +254,36 @@ const insideWorkTree = (
     readGit(inherited, platform, ["rev-parse", "--is-inside-work-tree"], "git rev-parse", cwd),
     ({ exitCode, stdout }) => exitCode === 0 && stdout.trim() === "true",
   )
+
+const checkRepository = (cwd: string, env: GitEnvironment) =>
+  Effect.gen(function* () {
+    const ask = (args: ReadonlyArray<string>, command: string) =>
+      withGit(
+        env,
+        args,
+        command,
+        cwd,
+        (proc) => collected(proc, GIT_READ_DEADLINE_MS),
+        GIT_READ_DEADLINE_MS,
+      )
+    const command = "git rev-parse --resolve-git-dir .git"
+    const { exitCode, stderr } = yield* ask(["rev-parse", "--resolve-git-dir", ".git"], command)
+    if (exitCode === 0) return
+    const gitWorks =
+      exitCode === 128 &&
+      (yield* checkGitVersion(env).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      ))
+    if (!gitWorks) return yield* new GitError({ command, stderr, exitCode })
+    const search = "git rev-parse --git-dir"
+    const found = yield* ask(["rev-parse", "--git-dir"], search)
+    return yield* new GitError(
+      isUnreadableFolder(found)
+        ? { command: search, stderr: found.stderr, exitCode: found.exitCode }
+        : { command, stderr: "fatal: not a git repository", exitCode: 128, noRepository: true },
+    )
+  })
 
 const inFolder = (folder: string, gitlink: string) =>
   folder.endsWith("/") ? `${folder}${gitlink}` : `${folder}/${gitlink}`
@@ -413,7 +441,7 @@ interface Deps {
   readonly environment: EnvironmentShape
 }
 
-function inRepo<A>(
+function inFolderWithGit<A>(
   deps: Deps,
   cwd: string,
   read: (
@@ -428,6 +456,25 @@ function inRepo<A>(
       Effect.provideService(FileSystem, deps.files),
     ),
   )
+}
+
+function inRepo<A>(deps: Deps, cwd: string, read: Parameters<typeof inFolderWithGit<A>>[2]) {
+  return inFolderWithGit(deps, cwd, (folder, inherited, platform) => {
+    const check = checkRepository(folder, gitSpawnEnv(inherited, platform))
+    return read(folder, inherited, platform).pipe(
+      Effect.tapError((first) =>
+        first._tag === "GitError" && first.command === GIT_VERSION_CHECK
+          ? Effect.void
+          : check.pipe(
+              Effect.catchIf(
+                (error) => !isNoRepository(error),
+                () => Effect.void,
+              ),
+            ),
+      ),
+      Effect.tap(() => check),
+    )
+  })
 }
 
 const repoEnv = (deps: Deps, cwd: string) => inRepo(deps, cwd, envIn)
@@ -768,13 +815,15 @@ const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
 
 function makeGitClient(deps: Deps): GitClientShape {
   const { platform } = deps.environment
+  const checkOwnRepository = (repoPath: string, env: GitEnvironment) =>
+    checkRepository(repoPath, env).pipe(Effect.provideService(GitSpawner, deps.git))
   return {
     cloneSimple: (url: string, dest: string, options?: CloneOptions) =>
       Effect.gen(function* () {
         const into = path.resolve(options?.repoPath ?? "", dest)
         // git clones a folder of the address's name before the address.
         const from = path.dirname(into)
-        const { env: held, entries } = yield* inRepo(deps, from, heldConfigIn)
+        const { env: held, entries } = yield* inFolderWithGit(deps, from, heldConfigIn)
         const env = yield* withToken(deps, held, entries, url, options)
         const ref = options?.ref
         // git clone --branch takes only a branch or tag name: a commit is checked out after.
@@ -801,12 +850,14 @@ function makeGitClient(deps: Deps): GitClientShape {
           if (fetched) {
             rev = commit
           } else {
+            yield* checkOwnRepository(dest, env)
             yield* runGit(deps, ["fetch", "origin", commit], dest, undefined, env, REMOTE)
             rev = "FETCH_HEAD"
           }
         }
 
         if (commit) {
+          yield* checkOwnRepository(dest, env)
           yield* runGit(deps, ["checkout", "--detach", rev], dest, undefined, env, REMOTE)
         }
         yield* refuseOverSize(deps, dest)
@@ -899,6 +950,8 @@ function makeGitClient(deps: Deps): GitClientShape {
         }),
       ),
 
+    checkOwnRepository,
+
     push: (repoPath: string, remote: string, branch: string, options?: PushOptions) =>
       Effect.gen(function* () {
         const args = [
@@ -915,6 +968,11 @@ function makeGitClient(deps: Deps): GitClientShape {
         const { env: held, entries } = yield* inRepo(deps, repoPath, heldConfigIn)
         const steering = requestSettings(entries)
         const env = withTransportsHeld(held, entries)
+        const pushWith = (pushEnv: GitEnvironment) =>
+          Effect.andThen(
+            checkOwnRepository(repoPath, pushEnv),
+            runGit(deps, args, repoPath, undefined, pushEnv, REMOTE),
+          )
 
         const auth = options?.auth
         if (steering.length > 0 || (auth !== undefined && auth.token !== "")) {
@@ -939,12 +997,12 @@ function makeGitClient(deps: Deps): GitClientShape {
               auth,
               pushAddresses(entries, remote, pushUrls),
             )
-            yield* runGit(deps, args, repoPath, undefined, authEnv, REMOTE)
+            yield* pushWith(authEnv)
             return
           }
         }
 
-        yield* runGit(deps, args, repoPath, undefined, env, REMOTE)
+        yield* pushWith(env)
       }).pipe(
         Effect.timeoutOrElse({
           duration: PUSH_DEADLINE_MS,
@@ -1001,7 +1059,10 @@ function makeGitClient(deps: Deps): GitClientShape {
 
         const remoteUrl = yield* runGit(deps, ["remote", "get-url", "origin"], repoPath).pipe(
           Effect.map(wholeOrigin),
-          Effect.orElseSucceed(() => undefined),
+          Effect.catchIf(
+            (error) => !isNoRepository(error),
+            () => Effect.succeed(undefined),
+          ),
         )
 
         return { branch, refType, remoteUrl, commitSha } satisfies GitInfo
