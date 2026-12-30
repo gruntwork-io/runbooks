@@ -67,6 +67,34 @@ describe("runGitSteps", () => {
     expect(logs).toContain("runbook/123 is already checked out, so this run adds to it…")
   })
 
+  it.each([
+    { staged: [{ path: "new.tf", status: "A" }], expected: ["commit", "committed", "push"] },
+    { staged: [], expected: ["push"] },
+  ])("says it has committed before the push, and only if it did", async ({ staged, expected }) => {
+    const steps: string[] = []
+
+    const layer = makeTestLayer({
+      git: {
+        getCurrentBranch: () => Effect.succeed("runbook/123"),
+        status: () => Effect.succeed([...staged]),
+        hasRef: () => Effect.succeed(true),
+        hasCommitsNotIn: () => Effect.succeed(true),
+        stageAll: () => Effect.void,
+        commit: () => Effect.sync(() => void steps.push("commit")),
+        push: () => Effect.sync(() => void steps.push("push")),
+      },
+      github: { createPullRequest: (_token, p) => openedPr(p) },
+    })
+
+    await Effect.runPromise(
+      openRequest("github", "tok", params, undefined, () => steps.push("committed")).pipe(
+        Effect.provide(layer),
+      ),
+    )
+
+    expect<unknown>(steps).toEqual(expected)
+  })
+
   it("on a resumed branch with nothing staged, skips the commit but still pushes", async () => {
     const steps: string[] = []
 

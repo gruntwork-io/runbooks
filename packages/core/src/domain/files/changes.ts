@@ -39,7 +39,7 @@ const changeOf = (status: string): Change =>
       ? "deleted"
       : "modified"
 
-const listedOf = (entries: ReadonlyArray<StatusEntry>): ReadonlyArray<Listed> =>
+export const listedOf = (entries: ReadonlyArray<StatusEntry>): ReadonlyArray<Listed> =>
   entries.flatMap(({ path: at, status, origPath }): ReadonlyArray<Listed> => {
     const folder = at.endsWith("/")
     const file = { path: folder ? at.slice(0, -1) : at, folder, untracked: status === "??" }
@@ -50,6 +50,12 @@ const listedOf = (entries: ReadonlyArray<StatusEntry>): ReadonlyArray<Listed> =>
       : [created]
   })
 
+export const isInEmbedded = (
+  file: { readonly path: string; readonly untracked: boolean },
+  embedded: ReadonlyArray<string>,
+): boolean =>
+  file.untracked && embedded.some((at) => file.path === at || file.path.startsWith(`${at}/`))
+
 const leavingOutEmbedded = (folder: string, listed: ReadonlyArray<Listed>) =>
   Effect.gen(function* () {
     const untracked = listed
@@ -57,10 +63,8 @@ const leavingOutEmbedded = (folder: string, listed: ReadonlyArray<Listed>) =>
       .slice(0, LIMITS.maxRepositoryChanges)
       .map((file) => (file.folder ? `${file.path}/` : file.path))
     const embedded = yield* embeddedFolders(folder, untracked)
-    const inEmbedded = (file: Listed) =>
-      file.untracked && embedded.some((at) => file.path === at || file.path.startsWith(`${at}/`))
     return [
-      ...listed.filter((file) => !inEmbedded(file)),
+      ...listed.filter((file) => !isInEmbedded(file, embedded)),
       ...embedded.map((path): Listed => ({
         path,
         change: "created",

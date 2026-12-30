@@ -6,6 +6,7 @@ import {
   TaskFailed,
   type TaskInput,
   type TaskReads,
+  type UncommittedFile,
 } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import { Cause, type Duration, Effect, Exit, Option, Schema, Scope, Stream } from "effect"
@@ -50,6 +51,7 @@ const taskInput = (
   answer: string | undefined,
   rendered: RenderedOutput | undefined,
   earlierFindings: Schema.Json | undefined,
+  earlierChanges: ReadonlyArray<UncommittedFile> | undefined,
 ): TaskInput<string, string, Referenced> => ({
   ...reads,
   env,
@@ -65,7 +67,15 @@ const taskInput = (
   answer: Option.fromUndefinedOr(answer),
   ...(rendered === undefined ? {} : { rendered }),
   ...(earlierFindings === undefined ? {} : { findings: earlierFindings }),
+  ...(earlierChanges === undefined ? {} : { earlierChanges }),
 })
+
+export const repositoryFolderOf = (
+  paths: Readonly<Record<string, string>>,
+  repositoryPath: string | undefined,
+  named: Option.Option<RepositoryRef>,
+): string | undefined =>
+  repositoryPath === undefined ? Option.getOrUndefined(named)?.path : paths[repositoryPath]
 
 const planIsRead = (ran: Exit.Exit<unknown, TaskError>): boolean =>
   Exit.isSuccess(ran) ||
@@ -77,6 +87,7 @@ const planIsRead = (ran: Exit.Exit<unknown, TaskError>): boolean =>
 interface RunTaskHost
   extends
     Pick<RunsHost, "rendersFolder" | "updateRunning" | "settleKeptElsewhere">,
+    Pick<RunsHost, "earlierChangesOf">,
     Pick<RunRecords, "turnSeed">,
     Pick<RunEvents, "flush" | "record" | "recordWrote" | "recordCopied" | "finish">,
     Pick<RunEnvs, "gitCredentialFor" | "runEnv"> {}
@@ -104,7 +115,7 @@ export interface RunTask {
 export const makeRunTask = (host: RunTaskHost): RunTask => {
   const { rendersFolder, updateRunning, settleKeptElsewhere, turnSeed, gitCredentialFor, runEnv } =
     host
-  const { flush, record, recordWrote, recordCopied, finish } = host
+  const { flush, record, recordWrote, recordCopied, finish, earlierChangesOf } = host
 
   const task = (
     run: Run,
@@ -148,6 +159,8 @@ export const makeRunTask = (host: RunTaskHost): RunTask => {
         const paths = yield* runner.resolve(at, named, repositoryPath)
         if (repositoryPath !== undefined && run.state._tag === "Running")
           run.state.repository = Option.fromUndefinedOr(paths[repositoryPath])
+        const folder = repositoryFolderOf(paths, repositoryPath, at.repository)
+        run.repositoryFolder = folder
         const files = block.effects.includes("process")
           ? yield* Scope.provide(runner.makeRunFiles, held)
           : undefined
@@ -166,6 +179,7 @@ export const makeRunTask = (host: RunTaskHost): RunTask => {
           answer,
           writing?.rendered,
           earlierFindings,
+          folder === undefined ? undefined : earlierChangesOf(folder),
         )
         const ran = yield* Effect.exit(
           Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>

@@ -769,6 +769,40 @@ function listTracked(deps: Deps, repoPath: string, folders: ReadonlyArray<string
   })
 }
 
+const STATUS = [
+  "--no-optional-locks",
+  "status",
+  "--porcelain=v1",
+  "-z",
+  "--untracked-files=all",
+] as const
+
+function statusEntries(fields: ReadonlyArray<string>): StatusEntry[] {
+  const entries: StatusEntry[] = []
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i]!
+    const xy = field.slice(0, 2)
+    const entry: StatusEntry = { path: field.slice(3), status: xy.trim() }
+    if (xy.includes("R") || xy.includes("C")) {
+      entries.push({ ...entry, origPath: fields[++i] })
+    } else {
+      entries.push(entry)
+    }
+  }
+  return entries
+}
+
+function statusOf(deps: Deps, repoPath: string, paths: ReadonlyArray<string>) {
+  return Effect.gen(function* () {
+    if (paths.length === 0) return []
+    const env = withVariables(yield* repoEnv(deps, repoPath), LITERAL_PATHSPECS)
+    const outputs = yield* Effect.forEach(pathRuns(paths), (run) =>
+      runGit(deps, [...STATUS, "--no-renames", "--", ...run], repoPath, undefined, env, LISTING),
+    )
+    return statusEntries(outputs.flatMap(nulFields))
+  })
+}
+
 function isSparseCheckout(deps: Deps, repoPath: string) {
   return runGit(deps, ["config", "--bool", "--get", "core.sparseCheckout"], repoPath).pipe(
     Effect.map((lines) => lines.join("").trim() === "true"),
@@ -1169,29 +1203,11 @@ function makeGitClient(deps: Deps): GitClientShape {
       }),
 
     status: (repoPath: string) =>
-      Effect.gen(function* () {
-        const lines = yield* runGit(
-          deps,
-          ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
-          repoPath,
-          undefined,
-          undefined,
-          LISTING,
-        )
-        const fields = nulFields(lines)
-        const entries: StatusEntry[] = []
-        for (let i = 0; i < fields.length; i++) {
-          const field = fields[i]!
-          const xy = field.slice(0, 2)
-          const entry: StatusEntry = { path: field.slice(3), status: xy.trim() }
-          if (xy.includes("R") || xy.includes("C")) {
-            entries.push({ ...entry, origPath: fields[++i] })
-          } else {
-            entries.push(entry)
-          }
-        }
-        return entries
-      }),
+      runGit(deps, [...STATUS], repoPath, undefined, undefined, LISTING).pipe(
+        Effect.map((lines) => statusEntries(nulFields(lines))),
+      ),
+
+    statusOf: (repoPath, paths) => statusOf(deps, repoPath, paths),
 
     hasCommitsNotIn: (repoPath: string, ref: string) =>
       runGit(deps, ["rev-list", "--count", `${ref}..HEAD`, "--"], repoPath).pipe(

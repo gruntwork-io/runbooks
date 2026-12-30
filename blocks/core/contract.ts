@@ -365,6 +365,11 @@ export interface RepositoryRef {
   readonly unlisted?: true
 }
 
+export interface UncommittedFile {
+  readonly path: string
+  readonly change: "created" | "modified" | "deleted"
+}
+
 export interface GitCredentialRef {
   readonly block: BlockId
   readonly provider: string
@@ -444,6 +449,8 @@ export interface QuestionInput<N extends string> {
   readonly values: TaskValues
   readonly paths: { readonly [Name in N]: string }
   readonly roots: Roots
+  readonly repository: Option.Option<RepositoryRef>
+  readonly earlierChanges?: ReadonlyArray<UncommittedFile>
 }
 
 export interface RenderedOutput {
@@ -517,6 +524,7 @@ interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
   readonly answer: Option.Option<C>
   readonly rendered?: RenderedOutput
   readonly findings?: Schema.Json
+  readonly earlierChanges?: ReadonlyArray<UncommittedFile>
 }
 
 export type ResumedCheck =
@@ -548,6 +556,7 @@ export type TaskEvent<K extends string, F = never> =
   | { readonly _tag: "ExitWarning"; readonly exitCode: number }
   | { readonly _tag: "Findings"; readonly findings: F }
   | { readonly _tag: "CheckedOut"; readonly branch: string }
+  | { readonly _tag: "EarlierChanges"; readonly files: ReadonlyArray<UncommittedFile> }
 
 const WARNING_EXIT_CODE = 2
 

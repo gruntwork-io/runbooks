@@ -241,6 +241,13 @@ describe("GitCliClientLive's command lines (real repo)", () => {
     for (const args of named("show")) expect(args).toContain("--no-textconv")
   })
 
+  it("statusOf of no paths gives none and runs no git", async () => {
+    fs.writeFileSync(path.join(repoPath, "tracked.txt"), "two\n")
+    const result = await run((client) => client.statusOf(repoPath, []))
+    expect(result).toEqual(Result.succeed([]))
+    expect(spawned).toEqual([])
+  })
+
   it("pushes with no file protocol, no submodule and git's own receive-pack", async () => {
     await run((client) => client.push(repoPath, "origin", "main"))
     expect(named("push")).toHaveLength(1)
@@ -505,6 +512,50 @@ describe("GitCliClientLive.status (real repo)", () => {
     git(sub, "commit", "-m", "sub initial")
 
     expect(await runStatus(repoPath)).toEqual([{ path: "my repo/", status: "??" }])
+  })
+
+  it("statusOf tells the asked paths only, as written, a rename as a deletion and an addition", async () => {
+    const write = (name: string, text: string) => fs.writeFileSync(path.join(repoPath, name), text)
+    write("[ab].txt", "one\n")
+    write("a.txt", "one\n")
+    write("same.txt", "one\n")
+    git(repoPath, "add", ".")
+    git(repoPath, "commit", "-m", "more")
+    write("my file.txt", "two\n")
+    write("[ab].txt", "two\n")
+    write("a.txt", "two\n")
+    write("new.txt", "new\n")
+    fs.rmSync(path.join(repoPath, "café.txt"))
+    git(repoPath, "mv", "old.txt", "renamed.txt")
+    fs.utimesSync(path.join(repoPath, "same.txt"), new Date(0), new Date(0))
+    const index = fs.readFileSync(path.join(repoPath, ".git", "index"))
+
+    const entries = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        return yield* client.statusOf(repoPath, [
+          "[ab].txt",
+          "café.txt",
+          "new.txt",
+          "old.txt",
+          "renamed.txt",
+          "same.txt",
+          "never.txt",
+        ])
+      }).pipe(Effect.provide(layer)),
+    )
+
+    expect(entries).toHaveLength(5)
+    expect(entries).toEqual(
+      expect.arrayContaining([
+        { path: "[ab].txt", status: "M" },
+        { path: "café.txt", status: "D" },
+        { path: "new.txt", status: "??" },
+        { path: "old.txt", status: "D" },
+        { path: "renamed.txt", status: "A" },
+      ]),
+    )
+    expect(fs.readFileSync(path.join(repoPath, ".git", "index"))).toEqual(index)
   })
 })
 

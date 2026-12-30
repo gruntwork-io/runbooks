@@ -24,6 +24,7 @@ import type {
   StopAsked,
 } from "../session.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
+import { repositoryFolderOf } from "../sessionRuns/task.ts"
 import type { Asked } from "./asked.ts"
 import { choicesBy, choicesOf, choiceView, type Met, sameQuestion, type Taken } from "./question.ts"
 import type { OpenRequests } from "./requests.ts"
@@ -133,7 +134,7 @@ function targetOf(
 interface AsksHost
   extends
     Pick<RequestsHost, "options" | "records" | "recordAt" | "credentials" | "update">,
-    Pick<RequestsHost, "hiddenAt" | "readsFor" | "repositoryFor">,
+    Pick<RequestsHost, "hiddenAt" | "readsFor" | "repositoryFor" | "earlierChangesOf">,
     Pick<OpenRequests, "requestOf" | "askingOf" | "endAsking" | "endApproval">,
     Pick<Asked, "stopAsked"> {}
 
@@ -173,7 +174,7 @@ export interface Asks {
 
 export const makeAsks = (host: AsksHost): Asks => {
   const { options, records, recordAt, credentials, update } = host
-  const { hiddenAt, readsFor, repositoryFor } = host
+  const { hiddenAt, readsFor, repositoryFor, earlierChangesOf } = host
   const { requestOf, askingOf, endAsking, endApproval, stopAsked } = host
   const { roots } = options
 
@@ -226,16 +227,23 @@ export const makeAsks = (host: AsksHost): Asks => {
       const choices = block.question?.choices
       if (choices === undefined) return Option.none<Met>()
       const values = readsFor(slot).values
+      const repository = repositoryFor(slot)
+      const repositoryPath = repositoryPathOf(block)
       const resolved = yield* Effect.option(
-        runner.resolve(
-          { roots, repository: repositoryFor(slot) },
-          block.paths?.(props, values) ?? {},
-          repositoryPathOf(block),
-        ),
+        runner.resolve({ roots, repository }, block.paths?.(props, values) ?? {}, repositoryPath),
       )
       if (Option.isNone(resolved)) return Option.none<Met>()
+      const paths = resolved.value
+      const folder = repositoryFolderOf(paths, repositoryPath, repository)
+      const earlierChanges = folder === undefined ? undefined : earlierChangesOf(folder)
       const asked = yield* Effect.exit(
-        runner.ask(block, props, { values, paths: resolved.value, roots }),
+        runner.ask(block, props, {
+          values,
+          paths,
+          roots,
+          repository,
+          ...(earlierChanges === undefined ? {} : { earlierChanges }),
+        }),
       )
       if (Exit.isFailure(asked)) return "unchecked" as const
       if (Option.isNone(asked.value)) return Option.none<Met>()

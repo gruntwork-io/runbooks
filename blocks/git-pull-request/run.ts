@@ -19,6 +19,7 @@ import {
   isNoRepository,
   lastLineOf,
 } from "@runbooks/core/domain/git/failure"
+import { stillUncommitted } from "@runbooks/core/domain/git/earlierChanges"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import {
   deleteBranch,
@@ -464,6 +465,14 @@ const pullRequest = (
       .status(repo)
       .pipe(Effect.catch((error) => failedInRepository(repo, error, credential.token, held)))
     yield* refuseLinksIntoGit(repo, changes)
+    const earlier = input.earlierChanges ?? []
+    if (!Option.contains(input.answer, "include")) {
+      const { length } = stillUncommitted(earlier, changes)
+      if (length > 0)
+        return yield* failed(
+          `${length === 1 ? "1 file was" : `${length} files were`} changed before this runbook used the repository, and nobody has chosen to include ${length === 1 ? "it" : "them"}. Nothing was committed. Run this again to be asked.`,
+        )
+    }
 
     if (
       isSet(values, names.replaceExistingBranch) &&
@@ -521,7 +530,9 @@ const pullRequest = (
     const trust = yield* Effect.serviceOption(SystemTrust)
     const unsecret = (text: string) => redactSecrets(text, [credential.token, ...held])
     const progress = (line: string) => say(unsecret(line))
-    const opened = openRequest(provider, credential.token, params, progress)
+    const opened = openRequest(provider, credential.token, params, progress, () => {
+      if (earlier.length > 0) emit({ _tag: "EarlierChanges", files: [] })
+    })
     return yield* opened.pipe(
       Effect.map((request): ReadonlyArray<Event> => {
         const url = unsecret(request.url)

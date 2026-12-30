@@ -128,6 +128,19 @@ A push that `origin` doesn't answer, such as an SSH connection that stalls, stop
 
 When the provider's certificate fails as the request is opened, the branch is pushed already, since git checks certificates by its own rules. The run fails and says which of two problems it is, then quotes the error: a certificate no authority Runbooks trusts signed, which adding your organization's CA certificate with **Custom CA Certificate…** fixes (see [Custom CA certificates](/security/custom-ca-certificates/)), as does installing it in your operating system's trust store, or a certificate that has expired or was issued for another host, which only the host's administrator can fix, unless it is this computer's date and time that are wrong. Before it fails on an untrusted certificate, the run reads the trust store again and tries once more, so a certificate installed there since Runbooks started needs no restart. When the store can't be read again, the message says to restart Runbooks after installing it there. Once it is fixed, run the block again with the **Branch Name** the message names, so the run picks up on the pushed branch and opens its request. In `runbooks mcp`, the message says to set `NODE_EXTRA_CA_CERTS` to the CA certificate file instead, then run it again: start the server again, as it reads the variable only as it starts.
 
+## Changes made before the runbook
+
+A [GitClone](/authoring/blocks/gitclone/) that uses a folder that was already there, with **Use existing** or as a local checkout, notes the files in it with uncommitted changes. While one of them still has uncommitted changes, this block and its **Git Push** ask before they commit it, under the heading **This repository already had uncommitted changes**. **Include earlier changes** commits and pushes those files with the runbook's own changes. Only you can choose it. Once a file is committed, the block doesn't ask about it again.
+
+To keep the files out:
+
+1. Choose **Cancel**.
+2. In the repository's folder, set them aside, naming their paths: `git stash push --include-untracked -- <files>`.
+3. Run the block again.
+4. Bring them back with `git stash pop`.
+
+Don't use a plain `git stash` here: it also takes away what the runbook changed, so the request would have none of it. A named file that the runbook changed too is set aside whole, with the runbook's changes to it.
+
 ## The token
 
 The block pushes and calls the provider's API with the token of the login `gitAuthId` names (see below), or else a token from its variables, such as an auth block's that it names in `envFrom`.

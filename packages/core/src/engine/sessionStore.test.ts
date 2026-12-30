@@ -60,6 +60,7 @@ import {
   SEQUENCE_RESERVE,
   type Saved,
   SavedCredential,
+  SavedEarlierChanges,
   SavedEntered,
   type SavedEvent,
   type SavedKind,
@@ -1118,6 +1119,7 @@ describe("the saved state's schemas", () => {
     credential: SavedCredential,
     review: SavedReview,
     ticks: SavedTicks,
+    earlierChanges: SavedEarlierChanges,
     overview: SavedOverview,
   }
   const SHAPES: Readonly<Record<number, { readonly [kind in SavedKind]: string }>> = {
@@ -1130,6 +1132,7 @@ describe("the saved state's schemas", () => {
       credential: "135eab362c0ea5ee",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
+      earlierChanges: "c806fec6a15f46a4",
       overview: "2dab718181cf804d",
     },
   }
@@ -1474,6 +1477,13 @@ describe("the rows version 2 saved", () => {
       {
         title: "three thousand items",
         json: `{"ticks":{${Array.from({ length: 3000 }, (_, n) => `"${n.toString(16).padStart(16, "0")}":${n % 2 === 0}`).join(",")}}}`,
+      },
+    ],
+    earlierChanges: [
+      { title: "a folder with no files", json: '{"/work/repo":[]}' },
+      {
+        title: "each kind of change",
+        json: '{"/work/repo":[{"path":"a.tf","change":"created"},{"path":"b.tf","change":"modified"},{"path":"c.tf","change":"deleted"}],"/work/other":[]}',
       },
     ],
     overview: [
@@ -2216,6 +2226,7 @@ describe("resuming a saved session", () => {
       ownedAlone: new Map(),
       credentials: new Map([[blockId("cloud"), LOGIN.payload]]),
       ticks: new Map(),
+      earlierChanges: new Map(),
       overview: {},
       resumed: { lastUsed: DateTime.makeUnsafe(86_400_000), problems: [] },
     })

@@ -160,6 +160,24 @@ describe("GitClone's view", () => {
     expect(markup).not.toMatch(/text-success[" ]/)
   })
 
+  it("says under the tracked files how many already had uncommitted changes, and nothing with none", () => {
+    for (const [earlier, said] of [
+      [
+        3,
+        "3 files already had uncommitted changes. Set them aside now if they shouldn&#x27;t go into a pull request.",
+      ],
+      [
+        1,
+        "1 file already had uncommitted changes. Set it aside now if it shouldn&#x27;t go into a pull request.",
+      ],
+    ] as const)
+      expect(lines(drawn(DONE, { ...LOCAL_FOUND, earlier })).slice(2, 4)).toEqual([
+        "13 tracked files",
+        said,
+      ])
+    expect(drawn(DONE, LOCAL_FOUND)).not.toContain("uncommitted")
+  })
+
   it("says one file as one, and leaves out a count git didn't give", () => {
     expect(lines(drawn(DONE, { ...FOUND, files: 1 }))).toContain("Downloaded 1 file")
     const { files: _, ...uncounted } = FOUND

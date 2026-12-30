@@ -27,7 +27,7 @@ import { makeOpenRequests, type OpenRequests } from "./sessionRequests/requests.
 import { type ApprovalCommands, makeApprovalCommands } from "./sessionRequests/resolveApproval.ts"
 import { makeRunCommands, type RunCommands } from "./sessionRequests/runBlock.ts"
 import { makeWaits, type Waits } from "./sessionRequests/waits.ts"
-import type { SessionRuns } from "./sessionRuns.ts"
+import type { RunsHost, SessionRuns } from "./sessionRuns.ts"
 
 export interface RequestsHost
   extends
@@ -77,6 +77,7 @@ export interface RequestsHost
   readonly lock: Pick<Semaphore.Semaphore, "withPermit">
   readonly diskReads: Pick<Semaphore.Semaphore, "withPermit">
   readonly closing: () => boolean
+  readonly earlierChangesOf: RunsHost["earlierChangesOf"]
   readonly notClosing: Effect.Effect<void, UnknownSession>
   readonly takenNow: (request: InstructionModeRequest) => Effect.Effect<void, InstructionModeOn>
   readonly runbook: () => Pick<

@@ -5,7 +5,13 @@ import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { BLOCK_ENV, BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
+import {
+  BLOCK_ENV,
+  BlockId,
+  defineTask,
+  TaskFailed,
+  type UncommittedFile,
+} from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -63,6 +69,7 @@ import { emptyClone, QUERY_TIMEOUT_MS, runGitClone } from "./run.ts"
 const RUNBOOK = "/rb/runbook.mdx"
 
 const branchesRead: Array<Option.Option<string>> = []
+const earlierRead: Array<ReadonlyArray<UncommittedFile> | undefined> = []
 
 const reads = defineTask({
   name: "Reads",
@@ -75,7 +82,12 @@ const reads = defineTask({
   outputs: () => ({}),
   paths: () => ({}),
   run: (_p, input) =>
-    Stream.fromEffectDrain(Effect.sync(() => branchesRead.push(input.repository.branch))),
+    Stream.fromEffectDrain(
+      Effect.sync(() => {
+        branchesRead.push(input.repository.branch)
+        earlierRead.push(input.earlierChanges)
+      }),
+    ),
   instruction: () => [],
 })
 
@@ -286,6 +298,17 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
               "fatal: not a git repository (or any of the parent directories): .git",
             ])
           : answer(["true"])
+      if (args.join(" ") === "--no-optional-locks status --porcelain=v1 -z --untracked-files=all") {
+        const changes = world.checkouts?.[fromWorking(cwd ?? "")]?.changes
+        if (changes === "fails") return answer([], 128, ["fatal: git-crypt: not found"])
+        if (changes === "hangs") return { ...answer([]), silent: true as const }
+        return answer(
+          (changes ?? [])
+            .map((line) => `${line}\0`)
+            .join("")
+            .split("\n"),
+        )
+      }
       if (args[0] !== "-C") return answer([], 0)
       const folder = args[1] ?? ""
       const rest = args.slice(2).join(" ")
@@ -2296,14 +2319,17 @@ describe("a clone", () => {
           Effect.gen(function* () {
             yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
             expect((yield* s.ask("c", "use"))._tag).toBe("Started")
-            return [yield* s.wait("c"), (yield* s.view("c")).log?.lines.at(-1)?.text] as const
+            const end = yield* s.wait("c")
+            const lines = (yield* s.view("c")).log?.lines.map((line) => line.text) ?? []
+            return [end, lines.find((line) => /^(On|No) branch/.test(line))] as const
           }),
         {
           ...REMOTE,
           checkouts: { infra: { files: ["main.tf"], remotes: { origin: REPO_URL }, ...checkout } },
         },
       )
-      expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+      const outcome = checkout.changes === "fails" ? "warning" : "success"
+      expect(ended).toEqual({ _tag: "Done", outcome })
       logs.push(log)
     }
     expect(logs).toEqual([
@@ -3579,6 +3605,159 @@ describe("the branch a GitClone checked out", () => {
       )
     }
     expect(used).toEqual([Option.some("feature/vpc"), Option.none()])
+  })
+})
+
+describe("the files that already had uncommitted changes", () => {
+  const READS = '\n\n<Reads id="r" repository="c" />'
+  const LOCAL = `<GitClone id="c" title="Use it" prefilledRepoDir="infra" />${READS}`
+  const URL = `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />${READS}`
+  const CHANGES = ["?? notes.txt", " M main.tf", " D gone.tf", "A  .env"]
+  const RECORDED = [
+    { path: ".env", change: "created" },
+    { path: "notes.txt", change: "created" },
+    { path: "main.tf", change: "modified" },
+    { path: "gone.tf", change: "deleted" },
+  ] as const
+  const SAID = [
+    "4 files already had uncommitted changes. Set them aside now if they shouldn't go into a pull request.",
+    "  .env (added)",
+    "  notes.txt (added)",
+    "  main.tf (modified)",
+    "  gone.tf (deleted)",
+  ]
+  const UNKNOWN =
+    "Runbooks couldn't tell which files here already had uncommitted changes, so a pull request won't ask before it takes them in."
+  const there = (changes: Checkout["changes"] = CHANGES, commits = true): Checkout => ({
+    commits,
+    remotes: { origin: REPO_URL },
+    ...(changes === undefined ? {} : { changes }),
+  })
+  const made = (s: Session) => s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+  const madeEmptyClone = (s: Session) =>
+    Effect.gen(function* () {
+      yield* s.fs.mkdir(`${s.working}/infra/.git`, { recursive: true })
+      yield* s.fs.writeFile(`${s.working}/infra/.git/HEAD`, "ref: refs/heads/main\n")
+      yield* s.fs.writeFile(
+        `${s.working}/infra/.git/config`,
+        `[remote "origin"]\n\turl = ${REPO_URL}\n`,
+      )
+    })
+  const ran = (s: Session, choice?: "seed" | "delete" | "use") =>
+    Effect.gen(function* () {
+      const path = choice === "delete" || choice === "seed" ? `${s.working}/infra` : undefined
+      if (path !== undefined) yield* s.ask("c")
+      if (choice === undefined) yield* s.start("c")
+      else expect((yield* s.ask("c", choice, path))._tag).toBe("Started")
+      const end = yield* s.wait("c")
+      earlierRead.length = 0
+      yield* s.run("r")
+      const view = yield* s.view("c")
+      return {
+        end,
+        recorded: earlierRead[0],
+        lines: view.log?.lines.map((line) => line.text) ?? [],
+        found: view.findings as { readonly earlier?: number } | undefined,
+      }
+    })
+  const said = (lines: ReadonlyArray<string>) => {
+    const at = lines.findIndex((line) => line.includes("already had uncommitted"))
+    return at < 0 ? [] : lines.slice(at, at + SAID.length)
+  }
+
+  it("records them the first time a folder that was there is used, by each way, logs each, and counts them on the card of the ways that have one", async () => {
+    for (const [runbook, choice, commits, earlier] of [
+      [URL, "use", true, undefined],
+      [LOCAL, undefined, true, 4],
+      [URL, "seed", false, 4],
+    ] as const) {
+      const used = await withSession(
+        runbook,
+        (s) => Effect.andThen(commits ? made(s) : madeEmptyClone(s), ran(s, choice)),
+        { ...REMOTE, checkouts: { infra: there(CHANGES, commits) } },
+      )
+      expect(used.end).toEqual({ _tag: "Done", outcome: "success" })
+      expect(used.recorded).toEqual(RECORDED)
+      expect(said(used.lines)).toEqual(SAID)
+      expect(used.found?.earlier).toBe(earlier)
+    }
+  })
+
+  it("keeps, on a run again or after a Reset, those of them still uncommitted, and adds none", async () => {
+    for (const reset of [false, true]) {
+      const checkout = there()
+      const used = await withSession(
+        LOCAL,
+        (s) =>
+          Effect.gen(function* () {
+            yield* made(s)
+            yield* ran(s)
+            Object.assign(checkout, { changes: [" M notes.txt", " M main.tf", "?? later.txt"] })
+            if (reset) yield* s.client.ResetBlock({ session: s.session, block: blockId("c") })
+            return yield* ran(s)
+          }),
+        { checkouts: { infra: checkout } },
+      )
+      expect(used.recorded).toEqual([
+        { path: "main.tf", change: "modified" },
+        { path: "notes.txt", change: "modified" },
+      ])
+      expect(used.found?.earlier).toBe(2)
+    }
+  })
+
+  it("records none for a clone it made, fresh or in place of a folder, nor for Use existing over it", async () => {
+    for (const first of [undefined, "delete"] as const) {
+      const [fresh, used] = await withSession(
+        URL,
+        (s) =>
+          Effect.gen(function* () {
+            if (first === "delete") yield* made(s)
+            const clone = yield* ran(s, first)
+            return [clone, yield* ran(s, "use")] as const
+          }),
+        { ...REMOTE, checkouts: { infra: there() } },
+      )
+      for (const each of [fresh, used]) {
+        expect(each.end).toEqual({ _tag: "Done", outcome: "success" })
+        expect(each.recorded).toEqual([])
+        expect(said(each.lines)).toEqual([])
+      }
+    }
+  })
+
+  it("says and counts nothing when a folder that was there has none", async () => {
+    const used = await withSession(LOCAL, (s) => Effect.andThen(made(s), ran(s)), {
+      checkouts: { infra: there([]) },
+    })
+    expect(used.recorded).toEqual([])
+    expect(said(used.lines)).toEqual([])
+    expect(used.found).not.toHaveProperty("earlier")
+  })
+
+  it("warns and records nothing when git can't say at the first use, and keeps what is recorded when it can't later", async () => {
+    const unread = await withSession(LOCAL, (s) => Effect.andThen(made(s), ran(s)), {
+      checkouts: { infra: there("fails") },
+    })
+    expect(unread.end).toEqual({ _tag: "Done", outcome: "warning" })
+    expect(unread.recorded).toBeUndefined()
+    expect(unread.lines).toContain(UNKNOWN)
+
+    const checkout = there()
+    const later = await withSession(
+      LOCAL,
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          yield* ran(s)
+          Object.assign(checkout, { changes: "fails" })
+          return yield* ran(s)
+        }),
+      { checkouts: { infra: checkout } },
+    )
+    expect(later.end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(later.recorded).toEqual(RECORDED)
+    expect(later.lines).not.toContain(UNKNOWN)
   })
 })
 
@@ -5693,7 +5872,12 @@ describe("a forge's token among the run's variables", () => {
       { checkouts: { "infra-live": { remotes: { origin: REPO_URL } } } },
     )
     expect(spawns.length).toBeGreaterThanOrEqual(5)
-    for (const seen of tokensIn(spawns)) expect(seen).toEqual({ ...seen, tokens: [], kept: "kept" })
+    const seen = tokensIn(spawns)
+    expect(seen.flatMap(({ tokens }) => tokens)).toEqual([])
+    // GitClient's own git, such as status, runs with the app's environment, not the run's.
+    const own = seen.filter(({ git }) => git.startsWith("-C "))
+    expect(own.length).toBeGreaterThan(0)
+    for (const git of own) expect(git.kept).toBe("kept")
   })
 })
 

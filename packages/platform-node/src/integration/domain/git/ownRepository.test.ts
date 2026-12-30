@@ -149,6 +149,7 @@ const METHODS: Record<
   diff: (c, repo) => c.diff(repo),
   diffCounts: (c, repo) => c.diffCounts(repo, ["main.tf"]),
   status: (c, repo) => c.status(repo),
+  statusOf: (c, repo) => c.statusOf(repo, ["main.tf"]),
   hasCommitsNotIn: (c, repo) => c.hasCommitsNotIn(repo, "HEAD"),
   countCommitsNotIn: (c, repo) => c.countCommitsNotIn(repo, "HEAD"),
   hasCommitsNotOnRemote: (c, repo) => c.hasCommitsNotOnRemote(repo, "origin"),

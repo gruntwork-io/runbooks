@@ -167,6 +167,8 @@ A user may already have the repository: a long-lived `infrastructure-live` check
 - It must be the checkout's top folder, the one that holds `.git`. A folder inside a checkout fails the run, and the message names the top folder.
 - It needs the [minimum Git version](/security/execution-model/#the-git-version-runbooks-needs), as every git Runbooks runs does: an older Git fails the run, naming the version it found, before any git looks at the folder.
 
+The first time the runbook uses a folder that was already there, here or with [**Use existing**](#where-the-clone-goes), the block notes which files in it have uncommitted changes, and names them in its log. A clone the block makes has none. A [GitPullRequest](/authoring/blocks/gitpullrequest/) asks before it commits one of them: see [Changes made before the runbook](/authoring/blocks/gitpullrequest/#changes-made-before-the-runbook). When git can't list them, the block warns and notes none.
+
 Setting `prefilledRepoDir` starts the block on the local source. `source` chooses the starting source, and `hideSourceSelect` hides the choice, so the block stays on that source:
 
 ```mdx

@@ -217,6 +217,14 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
         exitCode: 1,
       }),
     ),
+  statusOf: (_repoPath, _paths) =>
+    Effect.fail(
+      new GitError({
+        command: "status",
+        stderr: notConfigured("GitClient", "statusOf"),
+        exitCode: 1,
+      }),
+    ),
   hasCommitsNotIn: (_repoPath, _ref) =>
     Effect.fail(
       new GitError({

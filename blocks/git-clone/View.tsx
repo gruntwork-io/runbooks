@@ -9,7 +9,7 @@ import { CopyPath } from "@runbooks/ui/copy-path"
 import type { Lookup } from "@runbooks/ui/lookup"
 import { Destination } from "./Destination.tsx"
 import { previewOf } from "./cloneFolder.ts"
-import type { CloneFindings } from "./findings.ts"
+import { type CloneFindings, earlierChangesSaid } from "./findings.ts"
 import { RepositoryBrowser } from "./RepositoryBrowser.tsx"
 import { gitCloneShape } from "./shape.ts"
 import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
@@ -194,6 +194,12 @@ function RunSummary({
         <p className="m-0 flex items-center gap-2 text-success-muted-foreground">
           <FolderOpen aria-hidden="true" className="size-4" />
           {filesSaid(found.files, checkout !== undefined)}
+        </p>
+      )}
+      {found.earlier === undefined ? null : (
+        <p className="m-0 flex items-center gap-2 text-success-muted-foreground">
+          <FolderOpen aria-hidden="true" className="size-4 shrink-0" />
+          {earlierChangesSaid(found.earlier)}
         </p>
       )}
       {remote === undefined ? null : (

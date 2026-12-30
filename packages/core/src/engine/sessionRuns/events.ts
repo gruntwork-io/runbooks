@@ -95,6 +95,7 @@ export function keptFindings(
 interface RunEventsHost
   extends
     Pick<RunsHost, "runAt" | "update" | "updateRunning" | "finishBy" | "repositoryRunOf">,
+    Pick<RunsHost, "keepEarlierChanges">,
     Pick<RunRecords, "isCurrent" | "holderOf" | "postNotice"> {}
 
 export interface RunEvents {
@@ -113,7 +114,7 @@ export interface RunEvents {
 
 export const makeRunEvents = (host: RunEventsHost): RunEvents => {
   const { runAt, update, updateRunning, finishBy, repositoryRunOf } = host
-  const { isCurrent, holderOf, postNotice } = host
+  const { isCurrent, holderOf, postNotice, keepEarlierChanges } = host
 
   const sayPathNotRead = (run: Run, why: PathNotRead) =>
     update((emit, at) => {
@@ -231,6 +232,10 @@ export const makeRunEvents = (host: RunEventsHost): RunEvents => {
           case "CheckedOut":
             if (runnable.node.block.repository !== undefined)
               state.branch = Option.some(event.branch)
+            break
+          case "EarlierChanges":
+            if (run.repositoryFolder !== undefined)
+              keepEarlierChanges(run.repositoryFolder, event.files)
             break
         }
       }
