@@ -33,6 +33,11 @@ export interface NewWaits {
     approval?: ApprovalId,
   ) => Effect.Effect<WaitingRun, never, Scope.Scope>
   readonly beginWait: (wait: WaitingRun) => Effect.Effect<Effect.Effect<void> | undefined>
+  readonly pressedSubmit: (
+    form: BlockId,
+    origin: Origin,
+    name: SubmitName | undefined,
+  ) => PressedSubmit
 }
 
 export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
@@ -167,7 +172,7 @@ export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
           submit:
             ifClass(slot.node, "form") === undefined
               ? undefined
-              : pressedSubmit(slot.id, origin, order.submit),
+              : (order.pressed ?? pressedSubmit(slot.id, origin, order.submit)),
           follows,
           behindSubmit: follows.some(
             ({ submit }) => submit !== undefined && !Deferred.isDoneUnsafe(submit.ended),
@@ -191,5 +196,5 @@ export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
         ),
     )
 
-  return { waitingRun, beginWait }
+  return { waitingRun, beginWait, pressedSubmit }
 }

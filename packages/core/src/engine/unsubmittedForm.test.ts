@@ -2043,7 +2043,7 @@ describe("a run that waits, while a form nobody submitted is typed in", () => {
           expect(second.pollUnsafe()?._tag).toBe("Success")
           if (stops) yield* rb.engine.cancelBlock(rb.target("deploy"))
           else {
-            yield* rb.set("a", { Name: "other" })
+            yield* asAgent(rb.set("a", { Name: "other" }))
             yield* rendered
           }
           yield* Fiber.join(running)

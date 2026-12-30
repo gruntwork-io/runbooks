@@ -1820,6 +1820,7 @@ export interface RequestOrder {
   readonly submit?: SubmitName | undefined
   readonly follows?: Follows | undefined
   readonly values?: Readonly<Record<string, FieldValue>> | undefined
+  readonly pressed?: PressedSubmit | undefined
 }
 
 export interface WaitingRun {
@@ -1904,7 +1905,10 @@ export interface Session {
   readonly suggest: (
     block: BlockId,
     ask: { readonly field: string; readonly query: string; readonly refresh?: true },
-  ) => Effect.Effect<SuggestReply, UnknownBlock | InstructionModeOn | SuggestRefused>
+  ) => Effect.Effect<
+    SuggestReply,
+    UnknownBlock | UnknownSession | InstructionModeOn | SuggestRefused
+  >
   readonly lookup: (
     block: BlockId,
     request: Schema.Json,
@@ -3398,6 +3402,8 @@ const openSession = Effect.fnUntraced(function* (
     credentials,
     trustedRunner,
     update,
+    startingOver,
+    changed,
     rendersEnd,
     readMissing,
     propsKeyOf,
@@ -3467,7 +3473,7 @@ const openSession = Effect.fnUntraced(function* (
     sessionReload
   const { letThrough, fromDisk, reloadFiles } = sessionReload
 
-  const session: Session = {
+  const session: Session = sessionRequests.ordered({
     id,
     name: () => sessionName,
     rename: (next) =>
@@ -3971,7 +3977,7 @@ const openSession = Effect.fnUntraced(function* (
         }),
       ),
     ),
-  }
+  })
 
   yield* update((emit) => {
     for (const slot of runbook().slots) {
