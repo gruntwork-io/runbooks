@@ -124,9 +124,22 @@ function measured({ article, scroller, section, landmarks }: Shown): At {
   return last?.at ?? (section === null ? TOP : PAGE_START)
 }
 
-function standing({ landmarks }: Shown, jumped: Element | undefined): At | undefined {
-  const found = landmarks.find((each) => each.element === jumped)
-  return found && isDrawn(found.element) ? found.at : undefined
+interface Jumped {
+  readonly element: Element
+  arrived: boolean
+}
+
+/** Whether it is in view, which also ends its way there. */
+function arrives(scroller: HTMLElement, jumped: Jumped): boolean {
+  const here = inView(scroller, [jumped.element])
+  jumped.arrived ||= here
+  return here
+}
+
+function standing({ scroller, landmarks }: Shown, jumped: Jumped | undefined): At | undefined {
+  const found = landmarks.find((each) => each.element === jumped?.element)
+  if (jumped === undefined || found === undefined || !isDrawn(found.element)) return
+  return arrives(scroller, jumped) || !jumped.arrived ? found.at : undefined
 }
 
 function matches(one: At, other: Landmark["at"], paged: boolean): boolean {
@@ -241,10 +254,10 @@ function openOnStep(
   })
 }
 
-function useJumped(article: RefObject<HTMLElement | null>): RefObject<Element | undefined> {
-  const jumped = useRef<Element>(undefined)
+function useJumped(article: RefObject<HTMLElement | null>): RefObject<Jumped | undefined> {
+  const jumped = useRef<Jumped>(undefined)
   useEffect(() => {
-    if (jumped.current?.closest("[hidden]")) jumped.current = undefined
+    if (jumped.current?.element.closest("[hidden]")) jumped.current = undefined
     const box = article.current
     const scroller = box === null ? null : scrollParent(box)
     if (scroller === null) return
@@ -252,13 +265,18 @@ function useJumped(article: RefObject<HTMLElement | null>): RefObject<Element | 
       jumped.current = undefined
     }
     const pressed = (event: KeyboardEvent) => {
-      if (scrollsByKey(event)) drop()
+      if (event.key === "Tab" || scrollsByKey(event)) drop()
     }
+    const scrolled = () => {
+      if (jumped.current !== undefined) arrives(scroller, jumped.current)
+    }
+    scroller.addEventListener("scroll", scrolled)
     window.addEventListener("keydown", pressed, true)
     scroller.addEventListener("wheel", drop, { capture: true, passive: true })
     scroller.addEventListener("pointerdown", drop, true)
     const unfollow = onJumped((landed) => {
-      jumped.current = landed
+      jumped.current = { element: landed, arrived: false }
+      scrolled()
     })
     const unwait = onWaiting(drop)
     const unfind = onFindCommand(drop)
@@ -267,6 +285,7 @@ function useJumped(article: RefObject<HTMLElement | null>): RefObject<Element | 
       window.removeEventListener("keydown", pressed, true)
       scroller.removeEventListener("wheel", drop, true)
       scroller.removeEventListener("pointerdown", drop, true)
+      scroller.removeEventListener("scroll", scrolled)
       unfollow()
       unwait()
       unfind()

@@ -1344,6 +1344,37 @@ describe("a page left after a jump", () => {
     expect(leave()?.at).toEqual(titled("Notes"))
   })
 
+  it("measures the page once Tab has gone on from the step jumped to", () => {
+    offsets.set("runbook-block-second", 620)
+    open()
+    scroll(under(600))
+    act(() => tellJumped(globalThis.document.getElementById("runbook-block-first")!))
+    press({ key: "Tab" })
+    scroll(under(620))
+    expect(leave()?.at).toEqual(step("second"))
+  })
+
+  it("measures the page once the step jumped to is out of view with no key or wheel", () => {
+    stepJumpedTo()
+    offsets.set("runbook-block-second", 2500)
+    expect(leave()?.at).toEqual(titled("Notes"))
+  })
+
+  it("keeps a step the page is still on its way to", () => {
+    open()
+    act(() => tellJumped(globalThis.document.getElementById("runbook-block-second")!))
+    scroll(300)
+    expect(leave()?.at).toEqual(step("second"))
+  })
+
+  it("measures the page once it has scrolled to the step jumped to and past it", () => {
+    open()
+    act(() => tellJumped(globalThis.document.getElementById("runbook-block-second")!))
+    scroll(under(1200))
+    scroll(0)
+    expect(leave()?.at).toEqual(TOP)
+  })
+
   it("drops the step once the chapter changes, though its own shows again", () => {
     const change = stepJumpedTo()
     const asks = (block: string) =>
