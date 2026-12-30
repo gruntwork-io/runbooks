@@ -113,7 +113,7 @@ index 0000000000000000000000000000000000000000..0b999e90f49a0fbd122710e83bf514d5
 +ToyAuth shared title text
 diff --git a/blocks/toy-auth/docs.mdx b/blocks/toy-auth/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..18bb2db119fa520435ee71be3eb601e45c76f8fe
+index 0000000000000000000000000000000000000000..fefba46049c12cdb9fcabd7a35d05834c7c27584
 --- /dev/null
 +++ b/blocks/toy-auth/docs.mdx
 @@ -0,0 +1,35 @@
