@@ -275,6 +275,89 @@ set -euo pipefail
     ])
   })
 
+  test("after a desktop start, Check again finds the new version the login shell gives while the old one is still installed, and a Command after it runs that file", async ({
+    launch,
+  }, testInfo) => {
+    const tool = "runbooks-e2e-versioned-tool"
+    const home = testInfo.outputPath("home")
+    fs.mkdirSync(home, { recursive: true })
+    const install = (version: string) => {
+      const folder = testInfo.outputPath(`tool-${version}`)
+      fs.mkdirSync(folder)
+      const script = `#!/bin/sh\necho '${tool} version ${version}'\n`
+      fs.writeFileSync(path.join(folder, tool), script, { mode: 0o755 })
+      return folder
+    }
+    const old = install("1.0.0")
+    const next = install("2.0.0")
+    const given = testInfo.outputPath("login-shell-folder")
+    /** By a rename: a focus of the window reads the login shell too. */
+    const loginShellGives = (folder: string) => {
+      fs.writeFileSync(`${given}.next`, folder)
+      fs.renameSync(`${given}.next`, given)
+    }
+    loginShellGives(old)
+    const shell = testInfo.outputPath("login-shell")
+    fs.writeFileSync(
+      shell,
+      `#!/bin/sh\nPATH="$(cat '${given}'):/usr/bin:/bin"\nexport PATH\neval "$2"\n`,
+      { mode: 0o755 },
+    )
+    const observed = testInfo.outputPath("observed.txt")
+    const runbookDir = writeRunbook(
+      testInfo,
+      "changed-version",
+      `# Changed version
+
+<Prerequisites id="tools" title="Tools this runbook needs">
+
+\`\`\`yaml
+tools:
+  - name: ${tool}
+    version: ">= 2"
+\`\`\`
+
+</Prerequisites>
+
+<Command id="which" title="Which tool" path="which.sh" dependsOn="tools" />
+`,
+      { "which.sh": `#!/bin/sh\n{ command -v ${tool}; ${tool} --version; } > '${observed}'\n` },
+    )
+    const { page } = await launch({
+      args: [runbookDir],
+      env: {
+        HOME: home,
+        SHELL: shell,
+        PATH: `${old}:/usr/bin:/bin`,
+        TERM: "",
+        TERM_PROGRAM: "",
+        ITERM_SESSION_ID: "",
+      },
+    })
+    await expectRunbook(page, "Changed version")
+    await trust(page)
+    const block = page.locator("#runbook-block-tools")
+    const found = block.getByTestId(`tool-${tool}`)
+    await block.getByRole("button", { name: "Check the tools", exact: true }).click()
+    await expect(found).toHaveAttribute("data-status", "wrongVersion", { timeout: 30_000 })
+    await expect(found).toContainText(`1.0.0 at ${path.join(old, tool)} doesn't meet >= 2.`)
+
+    loginShellGives(next)
+    await block.getByRole("button", { name: "Check again", exact: true }).click()
+    await expect(found).toHaveAttribute("data-status", "found", { timeout: 30_000 })
+    await expect(found).toContainText(`2.0.0 at ${path.join(next, tool)}`)
+    await expect(block).toHaveAttribute("data-status", "Done")
+
+    const which = page.locator("#runbook-block-which")
+    await which.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(which).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+    await expect(which).toHaveAttribute("data-outcome", "success")
+    expect(fs.readFileSync(observed, "utf8").trimEnd().split("\n")).toEqual([
+      path.join(next, tool),
+      `${tool} version 2.0.0`,
+    ])
+  })
+
   test("a folder the profile puts on PATH after launch reaches the scripts started once the window comes to the front", async ({
     launch,
   }, testInfo) => {
@@ -324,12 +407,12 @@ set -euo pipefail
       },
       undefined,
     )
-    const added = () =>
+    const readFolders = () =>
       output()
         .split("\n")
-        .filter((line) => line.startsWith("shell-env: Added to PATH from /bin/bash: "))
-        .flatMap((line) => line.slice(line.lastIndexOf(": ") + 2).split(", "))
-    await expect.poll(added).toContain(bin)
+        .filter((line) => line.startsWith("shell-env: PATH changed by a read from /bin/bash: "))
+        .flatMap((line) => line.slice(line.lastIndexOf(": ") + 2).split(path.delimiter))
+    await expect.poll(readFolders).toContain(bin)
     await run("after")
     expect(fs.readFileSync(after, "utf8")).toContain("tool=ran")
   })

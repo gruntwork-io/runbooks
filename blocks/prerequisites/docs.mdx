@@ -124,7 +124,7 @@ fi`}
 
 When the user clicks **Check the tools**, Runbooks:
 
-1. Reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of PATH: see [Tools a runbook installs](#tools-a-runbook-installs).
+1. Reads PATH again from your login shell, on macOS and Linux, and joins it with the PATH scripts start with: see [When PATH is read again](/security/shell-execution-context/#when-path-is-read-again).
 2. Looks for each tool on PATH, with the check's environment and working directory, the way a script finds a command (`type -P` in bash). Only an executable file counts, not a shell function or alias.
 3. Runs each tool it found that has a `version` or `versionArgs`, with its version arguments, at most four at once. Each tool gets 15 seconds. A tool whose version command exits with a non-zero code, or doesn't finish, is broken, whatever it printed. A version manager's shim, such as mise's, can be on PATH and still fail to run a tool, and its error can name a version.
 4. Reads the first version number in what each tool that ran printed, on stdout or stderr. A version number is two or more numbers joined by dots, such as `1.8.2`.
@@ -178,7 +178,7 @@ The block succeeds when every tool is found, counting an `anyOf` list as found w
 
 The check looks on the PATH it runs with: the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`.
 
-Before each check, **Check again** too, Runbooks reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of the PATH every script starts with. It does the same each time its window comes to the front. So a tool you install yourself, in a terminal, is found when you check again, even into a folder your shell profile only now puts on PATH. One read runs at a time: a check that starts while one runs waits for the next, which starts when that one ends, so it sees what changed before you clicked. A check can wait up to about 20 seconds for a slow login shell.
+Before each check, **Check again** too, Runbooks reads PATH again from your login shell, on macOS and Linux, and joins it with the PATH every script starts with, in an order that [depends on how you started Runbooks](/security/shell-execution-context/#when-path-is-read-again). It does the same each time its window comes to the front. So a tool you install yourself, in a terminal, is found when you check again, even into a folder your shell profile only now puts on PATH. One read runs at a time: a check that starts while one runs waits for the next, which starts when that one ends, so it sees what changed before you clicked. A check can wait up to about 20 seconds for a slow login shell.
 
 A login shell that hasn't finished within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. When PATH can't be read again, the check looks on the PATH from before, and the block says so under its description as the check starts: **The run used the PATH from before**, and why, such as "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds." Its log says so too. The tools still decide whether the check passes. The block's note goes when it runs again or is reset, and a resumed session doesn't show it. The window shows a notice too, until a read ends well or you dismiss it: see [When PATH is read again](/security/shell-execution-context/#when-path-is-read-again).
 
