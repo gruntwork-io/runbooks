@@ -1287,8 +1287,12 @@ describe("Git Push, which enters its values and then runs", () => {
     }
     await clickOf("Git Push", 1)
     await engine.answer("Lookup", { _tag: "State", state: "merged", branchLocal: true })
-    await clickOf("Create another PR", 2)
+    const row = screen.getByRole("group", { name: "open" })
+    expect(screen.queryByRole("button", { name: "Create another PR" })).toBeNull()
+    fireEvent.click(row, { detail: 2 })
+    await turns()
     expect(sent()).toEqual([])
+    await wait(1000)
     await clickOf("Create another PR", 1)
     expect(sent()).toEqual(["SetValues", "ResetBlock"])
   })

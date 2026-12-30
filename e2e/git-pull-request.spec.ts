@@ -66,12 +66,55 @@ function githubStandIn(request: { state: RequestState } = { state: "open" }) {
   })
 }
 
+const running = (pid: number) => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, {
     cwd,
     encoding: "utf8",
     env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
   }).trim()
+
+/** A push goes to `origin` through `ssh`, which waits while the file `hold` is there, for a minute at most, and writes its process id to `held` before it waits. */
+function pushingOverSsh(folder: string, github: Awaited<ReturnType<typeof forgeStandIn>>) {
+  const origin = path.join(folder, "origin.git")
+  const hold = path.join(folder, "hold-push")
+  const held = path.join(folder, "push-held")
+  const ssh = path.join(folder, "ssh")
+  fs.writeFileSync(
+    ssh,
+    [
+      "#!/bin/sh",
+      "for last; do :; done",
+      "tries=600",
+      `if [ -e '${hold}' ]; then echo $$ > '${held}'; fi`,
+      `while [ -e '${hold}' ] && [ $tries -gt 0 ]; do sleep 0.1; tries=$((tries - 1)); done`,
+      'exec sh -c "git ${last#git-}"',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  )
+  const gitconfig = path.join(folder, "gitconfig")
+  fs.writeFileSync(
+    gitconfig,
+    `[url "ssh://runbooks.test${origin}"]\n\tpushInsteadOf = ${github.web}/acme/infra.git\n`,
+  )
+  const env = {
+    ORIGIN_REPO: origin,
+    FORGE: github.host,
+    GIT_CONFIG_GLOBAL: gitconfig,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_SSH_COMMAND: ssh,
+    NODE_EXTRA_CA_CERTS: github.ca,
+  }
+  return { origin, hold, held, env }
+}
 
 test.describe("GitPullRequest in the window", () => {
   test("runs end-to-end: commits the change, pushes it, opens the pull request with the token, then adds a second commit to it", async ({
@@ -82,27 +125,8 @@ test.describe("GitPullRequest in the window", () => {
     const request: { state: RequestState } = { state: "open" }
     const github = await githubStandIn(request)
     try {
-      const origin = path.join(folder, "origin.git")
-      const ssh = path.join(folder, "ssh")
-      fs.writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
-        mode: 0o755,
-      })
-      const gitconfig = path.join(folder, "gitconfig")
-      fs.writeFileSync(
-        gitconfig,
-        `[url "ssh://runbooks.test${origin}"]\n\tpushInsteadOf = ${github.web}/acme/infra.git\n`,
-      )
-      const { page, output } = await launch({
-        args: [testdata("end-to-end")],
-        env: {
-          ORIGIN_REPO: origin,
-          FORGE: github.host,
-          GIT_CONFIG_GLOBAL: gitconfig,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_SSH_COMMAND: ssh,
-          NODE_EXTRA_CA_CERTS: github.ca,
-        },
-      })
+      const { origin, env } = pushingOverSsh(folder, github)
+      const { page, output } = await launch({ args: [testdata("end-to-end")], env })
       await expectCleanRunbook(page)
       const block = (id: string) => page.locator(`#runbook-block-${id}`)
       const pr = block("pr")
@@ -305,27 +329,10 @@ test.describe("GitPullRequest in the window", () => {
     fs.mkdirSync(folder, { recursive: true })
     const github = await githubStandIn()
     try {
-      const origin = path.join(folder, "origin.git")
-      const ssh = path.join(folder, "ssh")
-      fs.writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
-        mode: 0o755,
-      })
-      const gitconfig = path.join(folder, "gitconfig")
-      fs.writeFileSync(
-        gitconfig,
-        `[url "ssh://runbooks.test${origin}"]\n\tpushInsteadOf = ${github.web}/acme/infra.git\n`,
-      )
+      const { origin, env } = pushingOverSsh(folder, github)
       const options = {
         args: [testdata("end-to-end")],
-        env: {
-          ...INSECURE_SESSION_KEY,
-          ORIGIN_REPO: origin,
-          FORGE: github.host,
-          GIT_CONFIG_GLOBAL: gitconfig,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_SSH_COMMAND: ssh,
-          NODE_EXTRA_CA_CERTS: github.ca,
-        },
+        env: { ...INSECURE_SESSION_KEY, ...env },
       }
       const blockIn = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
       const done = async (page: Page, id: string, button = "Run") => {
@@ -379,6 +386,77 @@ test.describe("GitPullRequest in the window", () => {
         "When last saved, this session had checked out add-vpc. Run git checkout add-vpc in the repository, or clone again.",
       )
       await third.app.close()
+    } finally {
+      await github.close()
+    }
+  })
+
+  test("stops a push that hasn't reached origin: Stop stands right of the greyed Git Push, then the form is back with the request's branch", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("forge")
+    fs.mkdirSync(folder, { recursive: true })
+    const github = await githubStandIn()
+    try {
+      const { origin, hold, held, env } = pushingOverSsh(folder, github)
+      const { page } = await launch({ args: [testdata("end-to-end")], env })
+      const pr = blockOf(page, "pr")
+      const run = async (id: string, button = "Run") => {
+        await blockOf(page, id).getByRole("button", { name: button, exact: true }).click()
+        await expect(blockOf(page, id)).toHaveAttribute("data-outcome", "success")
+      }
+      const customize = pr.getByRole("button", { name: "Customize commit" })
+      const branch = pr.getByRole("textbox", { name: "Branch Name" })
+
+      await expectCleanRunbook(page)
+      await trust(page)
+      await run("origin")
+      await blockOf(page, "infra")
+        .getByRole("textbox", { name: "Git URL" })
+        .fill(`${github.web}/acme/infra.git`)
+      await run("infra", "Clone")
+      await run("change")
+      await run("github")
+      await customize.click()
+      await branch.fill("add-vpc-subnets")
+      await run("pr", "Create Pull Request")
+      await run("more")
+
+      fs.writeFileSync(hold, "")
+      const gitPush = pr.getByRole("button", { name: "Git Push", exact: true })
+      await gitPush.click()
+      const written = () => (fs.existsSync(held) ? fs.readFileSync(held, "utf8").trim() : "")
+      await expect.poll(written, { timeout: POLLED }).not.toBe("")
+      const ssh = Number(written())
+      expect(running(ssh)).toBe(true)
+      await expect(pr.getByTestId("block-actions").getByRole("button")).toHaveText([
+        "Git Push",
+        "Stop",
+      ])
+      await expect(gitPush).toHaveAttribute("aria-disabled", "true")
+      await expect(pr.locator(".block-result-line")).toContainText("Pushing…")
+
+      await pr.getByRole("button", { name: "Stop", exact: true }).click()
+      await expect(
+        pr.getByRole("button", { name: "Create Pull Request", exact: true }),
+      ).toBeVisible()
+      await expect(pr.locator(".block-result-line")).toContainText(
+        "Stopped. It may already have changed things.",
+      )
+      if ((await customize.getAttribute("aria-expanded")) === "false") await customize.click()
+      await expect(branch).toHaveValue("add-vpc-subnets")
+      await expect.poll(() => running(ssh), { timeout: POLLED }).toBe(false)
+      expect(git(origin, "log", "--format=%s", "add-vpc-subnets").split("\n")).toEqual([
+        "Changes from runbook",
+        "First commit",
+      ])
+      const sessions = path.join(userDataDir, "v1", "sessions", "dirs")
+      const [session = ""] = fs.readdirSync(sessions)
+      const checkout = path.join(sessions, session, "infra")
+      expect(git(checkout, "log", "--format=%s", "add-vpc-subnets").split("\n")).toHaveLength(3)
+      expect(git(checkout, "status", "--porcelain")).toBe("")
+      expect(fs.existsSync(path.join(checkout, ".git", "index.lock"))).toBe(false)
     } finally {
       await github.close()
     }

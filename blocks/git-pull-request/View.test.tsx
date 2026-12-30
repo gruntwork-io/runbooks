@@ -66,6 +66,7 @@ interface Drawn {
   readonly base: string | undefined
   readonly provider: "github" | "gitlab" | undefined
   readonly findings: PullRequestFindings | undefined
+  readonly locked: boolean
 }
 
 const draw = (
@@ -96,9 +97,33 @@ const draw = (
         </div>
       )}
       sectionSlot={(section, { node }) => <div data-section-slot={section}>{node}</div>}
+      locked={now.locked}
+      resultLine={(words, busy) => (
+        <p data-testid="line" data-busy={busy}>
+          {words}
+        </p>
+      )}
+      belowLine={(content) => <div data-below>{content}</div>}
+      rowButton={({ does, label, off, press }) => (
+        <button
+          type="button"
+          data-row={does}
+          aria-disabled={off || undefined}
+          onClick={off ? undefined : press}
+        >
+          {label}
+        </button>
+      )}
     />
   )
-  let now: Drawn = { status: shown, instructionMode, base: undefined, provider, findings }
+  let now: Drawn = {
+    status: shown,
+    instructionMode,
+    base: undefined,
+    provider,
+    findings,
+    locked: false,
+  }
   const view = render(element(now))
   return {
     acted,
@@ -115,6 +140,10 @@ const draw = (
     },
     again: (current: BlockStatus | undefined, instructed = false) => {
       now = { ...now, status: current, instructionMode: instructed }
+      view.rerender(element(now))
+    },
+    locks: (locked: boolean) => {
+      now = { ...now, locked }
       view.rerender(element(now))
     },
     types: (base: string | undefined) => {
@@ -877,43 +906,134 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
   }
   const UNAVAILABLE = { unavailable: true, disabled: false }
 
-  it("keeps the card through the run Git Push started, both buttons unavailable and sending nothing and Git Push saying Pushing..., with no disclosure, and gives the form back once the block is reset", () => {
+  const line = () => screen.queryByTestId("line")
+  const inRow = () => [...document.querySelectorAll("[data-row]")].map((found) => found.textContent)
+  const wait = (millis: number) =>
+    act(() => {
+      jest.advanceTimersByTime(millis)
+    })
+  const pressPush = (view: ReturnType<typeof draw>, look: ReturnType<typeof makeLookup>) => {
+    clickPush(look, undefined)
+    view.locks(true)
+  }
+
+  it("keeps the card through the run Git Push started, saying Pushing… with no or create another and no disclosure, and gives the form back once the block is reset", () => {
     const look = makeLookup()
     const view = draw(look, DONE, false, undefined, OPENED)
     view.finds(OPENED, RUNNING)
     expect(card()?.textContent).toContain("PR #42 opened successfully")
-    for (const name of [/Pushing\.\.\./, "or create another PR"]) {
-      expect(offered(name)).toEqual(UNAVAILABLE)
-      fireEvent.click(screen.getByRole("button", { name }))
-    }
-    expect(view.acted).toEqual([])
+    expect(line()?.textContent).toBe("Pushing…")
+    expect(inRow()).toEqual(["Git Push"])
     expect(button(PUSH_NAME)).toBeNull()
     expect(withoutState(look)).toEqual([])
     view.finds(undefined, IDLE)
     expect(card()).toBeNull()
+    expect(line()).toBeNull()
     expect(document.querySelector("[data-section-slot]")).not.toBeNull()
   })
 
-  it("while Git Push asks the request's state, both buttons are unavailable and a press on either sends nothing", () => {
+  it("keeps Git Push off, sending nothing more, with no or create another, from its press until the run shows", () => {
     const look = makeLookup()
     const view = draw(look, DONE, false, undefined, OPENED)
-    clickPush(look, undefined)
+    pressPush(view, look)
     const asked = look.asked.length
-    for (const name of [/Checking\.\.\./, "or create another PR"]) {
+    const heldOff = () => {
+      expect(offered("Git Push")).toEqual(UNAVAILABLE)
+      expect(inRow()).toEqual(["Git Push"])
+      fireEvent.click(screen.getByRole("button", { name: "Git Push" }))
+      expect(look.asked).toHaveLength(asked)
+    }
+    heldOff()
+    expect(view.acted).toEqual([])
+    act(() => look.asked.at(-1)?.done(stateReply("open")))
+    heldOff()
+    expect(view.acted).toEqual(PUSHED)
+  })
+
+  it("gives Git Push and or create another back when the run Git Push asked for doesn't start", () => {
+    const look = makeLookup()
+    const view = draw(look, DONE, false, undefined, OPENED)
+    pressPush(view, look)
+    act(() => look.asked.at(-1)?.done(stateReply("open")))
+    view.locks(false)
+    expect(offered("Git Push").unavailable).toBe(false)
+    expect(inRow()).toEqual(["Git Push", "or create another PR"])
+  })
+
+  it("says it is checking the request only once the check has taken 500 ms, and goes from that to Pushing…, in a merge request's words on GitLab", () => {
+    for (const [found, words] of [
+      [OPENED, "Checking the pull request…"],
+      [GITLAB_OPENED, "Checking the merge request…"],
+    ] as const) {
+      cleanup()
+      const look = makeLookup()
+      const view = draw(look, DONE, false, undefined, found)
+      pressPush(view, look)
+      wait(499)
+      expect(line()).toBeNull()
+      wait(1)
+      expect(line()?.textContent).toBe(words)
+      expect(line()?.getAttribute("data-busy")).toBe("true")
+      act(() => look.asked.at(-1)?.done(stateReply("open")))
+      expect(line()?.textContent).toBe(words)
+      view.again(RUNNING)
+      view.locks(false)
+      expect(line()?.textContent).toBe("Pushing…")
+      expect(line()?.hasAttribute("data-busy")).toBe(false)
+    }
+  })
+
+  it("says nothing of a check that answered before 500 ms, however long the run takes to show", () => {
+    const look = makeLookup()
+    const view = draw(look, DONE, false, undefined, OPENED)
+    pressPush(view, look)
+    wait(450)
+    act(() => look.asked.at(-1)?.done(stateReply("open")))
+    wait(5000)
+    expect(line()).toBeNull()
+  })
+
+  it("puts What will Git Push commit? below the line, outside the card, and not while it pushes", () => {
+    const view = draw(makeLookup(), DONE, false, undefined, OPENED)
+    const below = () => document.querySelector("[data-below]")
+    expect(below()?.textContent).toBe(PUSH_NAME)
+    expect(card()?.parentElement?.textContent).not.toContain(PUSH_NAME)
+    view.finds(OPENED, RUNNING)
+    expect(below()?.textContent).toBe("")
+    expect(button(PUSH_NAME)).toBeNull()
+  })
+
+  it("keeps the card's own buttons after a failed run, off while Git Push checks, and hands the row and the space below the line nothing", () => {
+    const look = makeLookup()
+    const view = draw(look, REFUSED, false, undefined, OPENED)
+    const handed = () => {
+      expect(inRow()).toEqual([])
+      expect(document.querySelector("[data-below]")).toBeNull()
+    }
+    handed()
+    expect(button("Git Push")).not.toBeNull()
+    expect(button("or create another PR")).not.toBeNull()
+    expect(button(PUSH_NAME)).not.toBeNull()
+    pressPush(view, look)
+    const asked = look.asked.length
+    for (const name of ["Git Push", "or create another PR"]) {
       expect(offered(name)).toEqual(UNAVAILABLE)
       fireEvent.click(screen.getByRole("button", { name }))
     }
-    expect(look.asked.length).toBe(asked)
+    expect(look.asked).toHaveLength(asked)
     expect(view.acted).toEqual([])
+    handed()
+    wait(500)
+    expect(line()?.textContent).toBe("Checking the pull request…")
   })
 
-  it("Create another is unavailable while the block runs, and a press on it sends nothing", () => {
+  it("hands no Create another to the row while the block runs", () => {
     const merged: PullRequestFindings = { ...OPENED, ended: "merged" }
     const view = draw(makeLookup(), DONE, false, undefined, merged)
+    expect(inRow()).toEqual(["Create another PR"])
     view.finds(merged, RUNNING)
-    expect(offered("Create another PR")).toEqual(UNAVAILABLE)
-    fireEvent.click(screen.getByRole("button", { name: "Create another PR" }))
-    expect(view.acted).toEqual([])
+    expect(inRow()).toEqual([])
+    expect(button("Create another PR")).toBeNull()
   })
 
   it("draws no card for a run that ended with a warning, before its status is known, or in instruction mode", () => {
