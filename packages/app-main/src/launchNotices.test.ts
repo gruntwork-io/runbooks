@@ -210,6 +210,9 @@ describe("the launch notice main keeps", () => {
     expect(notice()).toBeNull()
     notices.opened(launch("d"), "/work/d/runbook.mdx", undefined)
     expect(told()).toBe(0)
+    notices.failed(launch("e"), failure("e"))
+    notices.close()
+    expect(notice()).toBeNull()
   })
 
   it("says that it opened the first of several files dropped, but not on a retry", () => {

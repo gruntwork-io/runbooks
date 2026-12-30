@@ -62,6 +62,16 @@ describe("writing a file over one there", () => {
   })
 })
 
+describe("writing a file in a folder", () => {
+  it("gives the one file, and logs nothing of the folder", async () => {
+    nodeFs.mkdirSync(at("render", "sub"))
+    nodeFs.writeFileSync(at("render", "sub", "new.txt"), "new\n")
+    expect(await run([])).toEqual([
+      { _tag: "File", path: at("out", "sub", "new.txt"), change: "created" },
+    ])
+  })
+})
+
 describe("removing a file a run's render no longer gives", () => {
   it("removes it", async () => {
     nodeFs.writeFileSync(at("render", "new.txt"), "new\n")

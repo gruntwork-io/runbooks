@@ -1861,7 +1861,7 @@ describe("the common auth view", () => {
     ).toBe("")
   })
 
-  it("names each field of a oneOf group by its label", () => {
+  it("names each field of a oneOf group by its label, and draws a secret field as a password box, optional or not", () => {
     const servicePrincipal = {
       name: "service_principal",
       label: "Service Principal",
@@ -1875,6 +1875,7 @@ describe("the common auth view", () => {
           secret: false,
         },
         { name: "federatedToken", label: "Federated Token", required: false, secret: true },
+        { name: "otherSecret", label: "Other Secret", required: false, secret: true },
       ],
       oneOf: [["clientSecret", "clientCertificatePath", "federatedToken"]],
       defaults: {},
@@ -1884,6 +1885,7 @@ describe("the common auth view", () => {
       "Give one of: Client Secret, Certificate (PEM file path), Federated Token.",
     )
     expect(screen.getByLabelText(/^Client Secret/)).toHaveProperty("type", "password")
+    expect(screen.getByLabelText(/^Other Secret/)).toHaveProperty("type", "password")
   })
 
   it("names each role it lacks at its scope, and a role with no scope by its name", () => {

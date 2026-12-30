@@ -13,6 +13,7 @@ import { makePendingStore } from "./pendingStore.ts"
 
 const V1 = Schema.decodeSync(NextFilesVersion)("1".repeat(32))
 const V2 = Schema.decodeSync(NextFilesVersion)("2".repeat(32))
+const V3 = Schema.decodeSync(NextFilesVersion)("3".repeat(32))
 const FOLDER = "/work/s1/generated"
 
 const BLOCK = {
@@ -83,14 +84,18 @@ afterEach(() => {
 const started = () => {
   const live = makeLiveStore()
   const answers = new Map<string, NextFilesShown>()
+  const opened = new Set<NextFilesVersion>()
   const listeners = new Set<() => void>()
   const nextFiles: NextFilesStore = {
-    get: (block, version) => answers.get(`${block} ${version}`),
+    get: (block, version) => (opened.has(version) ? answers.get(`${block} ${version}`) : undefined),
     subscribe: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    open: () => () => {},
+    open: (_, version) => {
+      opened.add(version)
+      return () => opened.delete(version)
+    },
   }
   const store = makePendingStore(live, nextFiles)
   stops.push(store.start())
@@ -180,7 +185,7 @@ describe("the count of a block's files kept as the person changed them", () => {
 })
 
 describe("a block's groups as the Files button counts them", () => {
-  it("hold while the block renders again, runs with no next files, or renders a version not yet read, and take the next read's", () => {
+  it("hold while the block renders again, runs with no next files, or renders a version not yet read, and take the next read's, then those of a newer version that comes with no render between", () => {
     const rb = started()
     rb.answer(V1, readOf(V1, 2))
     rb.show({ _tag: "Rendered", version: V1 })
@@ -193,12 +198,16 @@ describe("a block's groups as the Files button counts them", () => {
     seen.push(rb.groups())
     rb.answer(V2, readOf(V2, 1))
     seen.push(rb.groups())
+    rb.answer(V3, readOf(V3, 0))
+    rb.show({ _tag: "Rendered", version: V3 })
+    seen.push(rb.groups())
     expect(seen).toEqual([
       [[3], 1],
       [[3], 0],
       [[3], 0],
       [[3], 0],
       [[2], 1],
+      [[1], 1],
     ])
   })
 

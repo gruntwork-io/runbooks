@@ -1082,18 +1082,26 @@ describe("AwsAuth against the fake", () => {
       expect((await signIn(url))?._tag).toBe("ChoosingTarget")
   })
 
-  it("asks to confirm a login it finds in the environment, and needs none when it pins what the login reaches", async () => {
+  it("asks to confirm a login it finds in the environment, and needs none when it pins what the login reaches, and takes no login set without the prefix it names", async () => {
     const states = await trusted(
       [
         '<AwsAuth title="Sign in to AWS" id="aws" />',
         '<AwsAuth title="Sign in to AWS" id="prod" detectCredentials={[{ env: { prefix: "PROD_" } }]} ssoAccountId="111111111111" ssoRoleName="Admin" />',
         '<AwsAuth title="Sign in to AWS" id="other" detectCredentials={[{ env: { prefix: "PROD_" } }]} ssoAccountId="222222222222" ssoRoleName="Admin" />',
+        '<AwsAuth title="Sign in to AWS" id="none" detectCredentials={[{ env: { prefix: "NONE_" } }]} />',
       ].join("\n\n"),
       (s) =>
         Effect.gen(function* () {
           const found = yield* once(s, "aws", "Found")
           const prod = yield* once(s, "prod", "Ready")
           const other = asCredential(yield* s.view("other"))
+          const none = yield* viewWhen(
+            s,
+            "none",
+            asCredential,
+            (seen) => seen.credential?._tag !== "Detecting",
+          )
+          expect(none.credential).toMatchObject({ _tag: "SignedOut", nothingFound: true })
           return { found, prod, other }
         }),
       {

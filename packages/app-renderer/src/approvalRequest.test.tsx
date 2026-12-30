@@ -80,9 +80,10 @@ function page(
   })
   const following = fakeFollowing({
     live,
-    resolve: (asked, approval, approve) =>
+    resolve: (asked, approval, approve, stopped) =>
       Effect.suspend(() => {
         answered.push({ block: asked, approval, approve })
+        if (approve) stopped?.("It didn't run.")
         return answer()
       }),
   })
@@ -104,13 +105,14 @@ function page(
 const request = () => screen.queryByRole("region", { name: "An agent's request" })
 
 describe("an agent's request in its block's frame", () => {
-  it("shows a run an agent asked for, with Approve and Deny, which answer it as the person, until the engine no longer holds it", async () => {
+  it("shows a run an agent asked for, with Approve and Deny, which answer it as the person, until the engine no longer holds it, and says why an approved run didn't start", async () => {
     const user = userEvent.setup()
     const { answered, live } = page(viewOf(RUN))
     expect(request()?.textContent).toContain("An AI agent asks to run this block.")
     await user.click(screen.getByRole("button", { name: "Approve" }))
     expect(secondClickArrives()).toBe(false)
     expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: true }])
+    expect(screen.getAllByText("It didn't run.")).not.toEqual([])
     expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true)
     expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", true)
     act(() => live.set({ blocks: new Map([["deploy", viewOf(undefined)]]) }))

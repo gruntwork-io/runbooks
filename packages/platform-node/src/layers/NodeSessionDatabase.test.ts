@@ -376,8 +376,10 @@ describe("the sessions database with a second Runbooks", () => {
 })
 
 describe("a sessions database that refuses a delete", () => {
-  it("fails it with its own error and keeps the row, and deletes it once the refusal is gone", async () => {
+  it("fails it with its own error and keeps the row and its events, and deletes it once the refusal is gone", async () => {
     await run((db) => db.putSession(session))
+    const ran = { session: "s1", block: "deploy", kind: "run", version: 1, at: 1, runbookHash: "h" }
+    await run((db) => db.putEvent({ ...ran, fileHashes: {}, payload: Uint8Array.of(1) }))
     const exec = (sql: string) => {
       const other = new DatabaseSync(file)
       other.exec(sql)
@@ -388,6 +390,7 @@ describe("a sessions database that refuses a delete", () => {
       _tag: "SessionDatabaseError",
     })
     expect(inFile(file)).toHaveLength(1)
+    expect(await run((db) => db.events("s1"))).toHaveLength(1)
     exec("DROP TRIGGER keep")
     await run((db) => db.deleteSession("s1"))
     expect(inFile(file)).toEqual([])
