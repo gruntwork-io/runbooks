@@ -4,6 +4,7 @@ import { elementOf, frameId } from "./blockLink.tsx"
 import { FIELDS, scrollsByKey } from "./files/userScrolls.ts"
 import { onFindCommand } from "./find/commands.ts"
 import { isDrawn } from "./find/matches.ts"
+import { onRunbookShown } from "./find/opening.ts"
 import {
   FollowingContext,
   OpeningContext,
@@ -181,28 +182,26 @@ interface Hold {
   readonly place: Place | undefined
 }
 
-function toChapter({ article, scroller, section }: Shown, before?: string): Landing | undefined {
+type Tell = (landed: Element) => void
+
+const tellNobody: Tell = () => {}
+
+function toChapter({ article, scroller, section }: Shown, tell: Tell): Landing | undefined {
   if (section === null) {
     placeAtOnce(() => (scroller.scrollTop = 0))
     return
   }
   placeAtOnce(() => section.scrollIntoView({ block: "start" }))
   if (focusIsFree()) section.focus({ preventScroll: true })
-  tellJumped(section, before)
+  tell(section)
   const bar = barIn(article)?.height ?? 0
   return { element: section, height: bar + GAP, place: undefined }
 }
 
-/** A landing tells a jump, with `before` ahead of it; no landing tells nothing. */
-function returnTo(
-  shown: Shown,
-  place: Place,
-  current: number,
-  before?: string,
-): Landing | undefined {
+function returnTo(shown: Shown, place: Place, current: number, tell: Tell): Landing | undefined {
   const { article, scroller, section, landmarks } = shown
   const { page, at } = place
-  if (page > current) return toChapter(shown, before)
+  if (page > current) return toChapter(shown, tell)
   if (at._tag === "Top") {
     placeAtOnce(() => (scroller.scrollTop = 0))
     return
@@ -210,7 +209,7 @@ function returnTo(
   const found = landmarks.find((landmark) => matches(at, landmark.at, section !== null))
   if (found !== undefined) openAround(found.element)
   if (found === undefined || !isDrawn(found.element)) {
-    const chapter = toChapter(shown, before)
+    const chapter = toChapter(shown, tell)
     return chapter && at._tag === "PageStart" ? { ...chapter, place } : chapter
   }
   const { element } = found
@@ -221,7 +220,7 @@ function returnTo(
     scroller.scrollTop += element.getBoundingClientRect().top - line - GAP
   })
   if (focusIsFree()) lendFocus(element)
-  tellJumped(element, before)
+  tell(element)
   return { element, height: bar + GAP, place }
 }
 
@@ -362,8 +361,7 @@ export function useReturning({
     keptAtNotice.current = current
   }
 
-  /** Gives whether it announced a landing, with `before` ahead of it. */
-  const comeBack = (before?: string): boolean => {
+  const comeBack = (tell: Tell = tellJumped): boolean => {
     const returning = kept.current
     if (returning === undefined) return false
     if (moved && keptAtNotice.current === undefined) {
@@ -385,7 +383,7 @@ export function useReturning({
       remembered.current = undefined
       return false
     }
-    const landing = returnTo(now, returning, current, before)
+    const landing = returnTo(now, returning, current, tell)
     if (landing === undefined) return false
     letGo()
     hold.current = {
@@ -449,7 +447,7 @@ export function useReturning({
 
   const trustGiven = (box: HTMLElement) => {
     if (goToStepLeft()) return opening.trusted(false)
-    const went = comeBack(TRUSTED)
+    const went = comeBack((landed) => tellJumped(landed, TRUSTED))
     unsaid.current = !went
     opening.trusted(!went && noticeSeen.current && !typing())
     if (noticeFocused.current && focusIsFree())
@@ -552,6 +550,8 @@ export function useReturning({
       moveOn()
     }
     const unfind = onFindCommand(letGo)
+    const unshown = onRunbookShown(() => void comeBack(tellNobody))
+    const unfound = onFound(letGo)
     const resized =
       kept.current === undefined ? undefined : new ResizeObserver(() => void comeBack())
     resized?.observe(scroller)
@@ -587,6 +587,8 @@ export function useReturning({
       window.removeEventListener("pointerdown", letGo, true)
       if (!box.isConnected) letGo()
       unfind()
+      unshown()
+      unfound()
       scroller.removeEventListener("wheel", moveOn, true)
       scroller.removeEventListener("pointerdown", moveOn, true)
       resized?.disconnect()
