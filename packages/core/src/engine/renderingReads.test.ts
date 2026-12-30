@@ -2433,7 +2433,7 @@ describe("what changes while a run waits for a value that renders", () => {
       BY_OUTPUT.runbook(),
       Effect.gen(function* () {
         const { rb, running } = yield* waitingRun
-        yield* rb.set("src", { Name: "bot" })
+        yield* asAgent(rb.set("src", { Name: "bot" }))
         yield* open
         expect(yield* Fiber.join(running)).toMatchObject({
           success: { _tag: "Refused", reason: { _tag: "ValueChanged" } },
@@ -2451,7 +2451,7 @@ describe("what changes while a run waits for a value that renders", () => {
         for (const name of ["b", "c", "d"]) {
           yield* TestClock.adjust(LIMITS.maxRenderWaitMillis / 4)
           yield* Effect.forkChild(
-            rb.engine.setValues({ ...rb.target("src"), values: { Name: name } }),
+            asAgent(rb.engine.setValues({ ...rb.target("src"), values: { Name: name } })),
           )
           yield* turns
           expect(late.pollUnsafe()).toBeUndefined()

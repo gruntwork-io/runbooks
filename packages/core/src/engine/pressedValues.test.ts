@@ -274,7 +274,8 @@ const pressing = (seed: number) => {
             engine.setValues({ ...at(form), values: { [field]: value } }),
             Caller,
             {
-              origin: asksFirst || random() < 0.7 ? "person" : "agent",
+              // A person's entry behind their own held one enters late.
+              origin: (asksFirst || random() < 0.7) && !slowRenders ? "person" : "agent",
             },
           ),
         ),

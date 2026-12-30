@@ -476,7 +476,8 @@ describe("a run pressed behind a Submit whose form still renders", () => {
               }
               if (rb.has("mid")) yield* rb.submit("mid")
               yield* world.renders.hold("api")
-              yield* rb.set("src", { Name: "api" })
+              const enter = newer.between === undefined ? rb.set : rb.agentSets
+              yield* enter("src", { Name: "api" })
               const submit = yield* rb.submit("src", 1)
               if (newer.between !== undefined) yield* newer.between(rb)
               const running = yield* rb.run([["src", 1]])
@@ -584,8 +585,8 @@ describe("a step that reads two waiting forms", () => {
     Effect.gen(function* () {
       yield* world.renders.hold("api")
       yield* world.renders.hold("bee")
-      yield* rb.set("a", { Name: "api" })
-      yield* rb.set("b", { Name: "bee" })
+      yield* rb.agentSets("a", { Name: "api" })
+      yield* rb.agentSets("b", { Name: "bee" })
       if (empty !== undefined) yield* rb.set(empty, { Req: "" })
       const first = yield* rb.submit("a", 1)
       const second = yield* rb.submit("b", 2)
@@ -663,7 +664,8 @@ describe("a run behind a Submit that doesn't go through", () => {
             yield* rb.give("g0")
             if (before) yield* rb.submit("src")
             yield* world.renders.hold("api")
-            yield* rb.set("src", { Name: "api" })
+            const enter = way.press === undefined ? rb.set : rb.agentSets
+            yield* enter("src", { Name: "api" })
             if (way.press !== undefined) yield* way.press(rb)
             const submit = yield* rb.submit("src", 1)
             const running = yield* rb.run([["src", 1]])
@@ -1043,7 +1045,7 @@ describe("the values a Submit submits", () => {
       (rb) =>
         Effect.gen(function* () {
           yield* world.renders.hold("api")
-          yield* rb.set("src", { Name: "api", Zone: "z1" })
+          yield* rb.agentSets("src", { Name: "api", Zone: "z1" })
           const submit = yield* rb.submit("src", 1)
           yield* rb.set("src", { Zone: "z2" })
           waiting(submit)
@@ -1070,7 +1072,7 @@ describe("the values a Submit submits", () => {
       (rb) =>
         Effect.gen(function* () {
           yield* world.renders.hold("west")
-          yield* rb.set("src", { Name: "west" })
+          yield* rb.agentSets("src", { Name: "west" })
           const submit = yield* rb.submit("src", 1)
           yield* rb.set("src", { Name: "east" })
           waiting(submit)
@@ -1096,7 +1098,7 @@ describe("the values a Submit submits", () => {
   const pressedWith = (rb: Rb, code: string, later: string) =>
     Effect.gen(function* () {
       yield* world.renders.hold("api")
-      yield* rb.set("src", { Name: "api", Code: code })
+      yield* rb.agentSets("src", { Name: "api", Code: code })
       const submit = yield* rb.submit("src", 1)
       yield* rb.set("src", { Code: later })
       yield* world.renders.release("api")
@@ -1273,7 +1275,7 @@ describe("two Submits of one form, the second ending first", () => {
   const twice = (rb: Rb) =>
     Effect.gen(function* () {
       yield* world.renders.hold("api")
-      yield* rb.set("src", { Name: "api" })
+      yield* rb.agentSets("src", { Name: "api" })
       const first = yield* rb.submit("src", 1)
       const running = yield* rb.run([["src", 1]])
       yield* rb.set("src", { Name: "web" })
@@ -1308,7 +1310,7 @@ describe("two Submits of one form, the second ending first", () => {
       (rb) =>
         Effect.gen(function* () {
           yield* world.renders.hold("api")
-          yield* rb.set("src", { Name: "api" })
+          yield* rb.agentSets("src", { Name: "api" })
           const first = yield* rb.submit("src", 1)
           const asked = yield* asAgent(rb.engine.resetBlock(rb.target("src")))
           expect(asked).toMatchObject({ _tag: "AwaitingApproval" })
@@ -1391,7 +1393,7 @@ describe("a form whose Submit went through and that holds a value which isn't va
     test(page(src, gen), (rb) =>
       Effect.gen(function* () {
         yield* world.renders.hold("api")
-        yield* rb.set("src", { Name: "api" })
+        yield* rb.agentSets("src", { Name: "api" })
         const submit = yield* rb.submit("src", 1)
         const running = yield* rb.run([["src", 1]])
         yield* rb.set("src", { Code: "bad" })
