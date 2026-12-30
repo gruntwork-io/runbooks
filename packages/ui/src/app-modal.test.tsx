@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import type { ReactNode } from "react"
 import { installDom } from "./test-utils/test-dom.ts"
 
@@ -244,7 +244,7 @@ describe("the window's dialog", () => {
 })
 
 /** An animation as it closes keeps it on the page, as the fade does. */
-function Fading({ anew }: { readonly anew: boolean }) {
+function Fading({ anew = false }: { readonly anew?: boolean }) {
   const [shown, setShown] = useState({ open: false, openings: 0, fades: true })
   const again = (fades: boolean) => setShown({ open: true, openings: shown.openings + 1, fades })
   return (
@@ -256,6 +256,7 @@ function Fading({ anew }: { readonly anew: boolean }) {
         key={anew ? shown.openings : 0}
         open={shown.open}
         onClose={() => setShown({ ...shown, open: false })}
+        backdrop={BACKDROP}
         aria-describedby={undefined}
         showCloseButton={false}
         style={{ animationName: shown.open ? "enter" : shown.fades ? "exit" : "none" }}
@@ -286,6 +287,53 @@ describe("a dialog opened again while the last one fades out", () => {
     await settle()
     expect(dialog()).toBeNull()
     expect(document.activeElement).toBe(button("Open"))
+  })
+})
+
+describe("a dialog's backdrop while the dialog fades out", () => {
+  const computed = getComputedStyle
+  beforeEach(() =>
+    Reflect.set(globalThis, "getComputedStyle", (element: Element) => {
+      const style = computed(element)
+      if (element.getAttribute("data-testid") !== BACKDROP) return style
+      return new Proxy(style, {
+        get: (target, key) => {
+          if (key !== "animationName") return Reflect.get(target, key)
+          const state = element.getAttribute("data-state")
+          return state === null ? "none" : state === "closed" ? "exit" : "enter"
+        },
+      })
+    }),
+  )
+  afterEach(() => Reflect.set(globalThis, "getComputedStyle", computed))
+
+  const durations = (element: Element) =>
+    [...element.classList].filter((name) => name.startsWith("duration-"))
+
+  it("lies under the dialog when that is opened again before it has gone", async () => {
+    const user = await opened(<Fading />)
+    const closing = dialog()!
+    await user.keyboard("{Escape}")
+    act(() => within(closing).getByRole("button", { name: "Again", hidden: true }).click())
+    const backdrop = screen.getByTestId(BACKDROP)
+    expect(backdrop.compareDocumentPosition(dialog()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+  })
+
+  it("fades as long as the dialog does, takes no press meanwhile, and then goes", async () => {
+    const user = await opened(<Fading />)
+    await user.keyboard("{Escape}")
+    const backdrop = screen.getByTestId(BACKDROP)
+    expect(backdrop.getAttribute("data-state")).toBe("closed")
+    expect(backdrop.classList).toContain("data-[state=closed]:animate-out")
+    expect(backdrop.classList).toContain("data-[state=closed]:fade-out-0")
+    expect(backdrop.classList).toContain("data-[state=closed]:pointer-events-none")
+    expect(durations(backdrop)).toEqual(durations(dialog()!))
+    const end = new Event("animationend")
+    Object.defineProperty(end, "animationName", { value: "exit" })
+    act(() => void backdrop.dispatchEvent(end))
+    expect(screen.queryByTestId(BACKDROP)).toBeNull()
   })
 })
 

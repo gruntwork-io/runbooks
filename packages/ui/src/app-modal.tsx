@@ -86,7 +86,8 @@ function AppModal({
         <div
           aria-hidden
           data-testid={backdrop}
-          className="fixed inset-0 z-50 bg-black/50"
+          data-state={open ? "open" : "closed"}
+          className="data-[state=closed]:animate-out data-[state=closed]:fade-out-0 fixed inset-0 z-50 bg-black/50 duration-200 data-[state=closed]:pointer-events-none"
           {...(onTop ? { ...OVER_OTHERS, onMouseDown: keepFocusWhereItIs } : {})}
         />
       </DialogPortal>
