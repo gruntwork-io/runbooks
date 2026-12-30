@@ -1127,7 +1127,7 @@ describe("the saved state's schemas", () => {
       markedDone: "1ff7f89240b7ae65",
       run: "36cdcd1cf58cc381",
       owned: "5f578dc48c3ebbc2",
-      credential: "135eab362c0ea5ee",
+      credential: "433cc53705507ce9",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
       overview: "2dab718181cf804d",

@@ -151,7 +151,10 @@ export interface SavingHost {
     "document" | "slots" | "blockIndices" | "credentialSlotAt" | "fileHashes"
   >
   readonly recordOf: (index: number) => SavedRecord | undefined
-  readonly credentials: Pick<Credentials, "stateOf" | "sourceSecrets" | "actedAt" | "signingOut">
+  readonly credentials: Pick<
+    Credentials,
+    "stateOf" | "sourceSecrets" | "madeWith" | "actedAt" | "signingOut"
+  >
   readonly store: Pick<CredentialStore, "get">
   readonly sessionName: () => SessionName
   readonly ticks: () => ReadonlyMap<TickKey, boolean>
@@ -213,7 +216,7 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
               slot.id,
               {
                 kind: "credential",
-                payload: savedLoginOf(slot, state, env, credentials.sourceSecrets(slot.index)),
+                payload: savedLoginOf(slot, state, env, credentials.madeWith(slot.index)),
               },
               files,
             )

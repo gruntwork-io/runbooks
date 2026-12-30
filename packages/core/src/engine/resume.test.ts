@@ -5061,6 +5061,134 @@ describe("resuming a credential", () => {
     }
   })
 
+  const UNPINNED =
+    "The saved sign-in could not be checked, and it was not saved under what the block pins now. Sign in again."
+
+  const savedLogin = (on: Machine) => {
+    const row = on.database.events().find(({ kind }) => kind === "credential")
+    if (row === undefined) throw new Error("The login was not saved.")
+    const payload = JSON.parse(Option.getOrThrow(testPlaintext(row.payload))) as object
+    return { row, payload }
+  }
+
+  const reopenedOffline = (on: Machine) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        const state = yield* Effect.race(rb.until("cloud", "Ready"), rb.until("cloud", "SignedOut"))
+        return state._tag === "SignedOut" ? state.lastError?.message : state._tag
+      }),
+      { providers: { cloud: failsToCheck("network") } },
+    )
+
+  it.each([
+    ["another account", '<CloudLogin id="cloud" account="222" role="Admin" />'],
+    ["no pin", '<CloudLogin id="cloud" />'],
+  ])(
+    "signs out a saved login it could not check when the block now pins %s, and drops the row",
+    async (_, block) => {
+      const on = machine(PINNED)
+      await start(on, signedIn, { providers: { cloud: inEnvironment } })
+      expect(savedLogin(on).payload).toHaveProperty("pins", { account: "111", role: "Admin" })
+      on.files[RUNBOOK] = block
+      expect(await reopenedOffline(on)).toBe(UNPINNED)
+      expect(on.database.events().filter(({ kind }) => kind === "credential")).toEqual([])
+    },
+  )
+
+  it("keeps a saved login it could not check when the row holds the block's pins in another order", async () => {
+    const on = machine(PINNED)
+    await start(on, signedIn, { providers: { cloud: inEnvironment } })
+    const { row, payload } = savedLogin(on)
+    on.database.put({
+      ...row,
+      payload: testCiphertext(
+        JSON.stringify({ ...payload, pins: { role: "Admin", account: "111" } }),
+      ),
+    })
+    expect(await reopenedOffline(on)).toBe("Ready")
+  })
+
+  const confirmedLogin = Effect.gen(function* () {
+    const rb = yield* open
+    yield* rb.trust
+    yield* rb.until("cloud", "Found")
+    yield* rb.act("cloud", { _tag: "Confirm" })
+    yield* rb.until("cloud", "Ready")
+  })
+
+  it.each([
+    ["signs out", "pins a target", PINNED, UNPINNED],
+    ["keeps", "pins nothing", '<CloudLogin id="cloud" />', "Ready"],
+  ])(
+    "%s a login saved without pins that it could not check when the block %s",
+    async (_, __, block, expected) => {
+      const on = machine(block)
+      await start(on, block === PINNED ? signedIn : confirmedLogin, {
+        providers: { cloud: inEnvironment },
+      })
+      const { row, payload } = savedLogin(on)
+      on.database.put({
+        ...row,
+        payload: testCiphertext(JSON.stringify({ ...payload, pins: undefined })),
+      })
+      expect(await reopenedOffline(on)).toBe(expected)
+    },
+  )
+
+  it("signs out when a form changes the pinned account and the login cannot be checked", async () => {
+    const on = machine(
+      `${FORM}\n\n<CloudLogin id="cloud" account="{{ .outputs.form.region }}" role="Admin" />`,
+    )
+    const said = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "111", token: "form-SECRET" })
+        yield* rb.run("form")
+        yield* rb.until("cloud", "Ready")
+        yield* rb.set("form", { region: "222" })
+        yield* rb.run("form")
+        const state = yield* rb.until("cloud", "SignedOut")
+        return state._tag === "SignedOut" ? state.lastError?.message : state._tag
+      }),
+      {
+        providers: {
+          cloud: (): ScriptedProvider => ({
+            ...inEnvironment(),
+            detect: (sources, constraints) =>
+              sources.some((source) => source.kind === "values")
+                ? Effect.fail(new CredentialError({ kind: "network", message: "Offline." }))
+                : inEnvironment().detect!(sources, constraints),
+          }),
+        },
+      },
+    )
+    expect(said).toBe(UNPINNED)
+  })
+
+  it("saves no pins with a login made under a sensitive pin, and signs out when it could not check it", async () => {
+    const on = machine(
+      `${FORM}\n\n<CloudLogin id="cloud" account="{{ .outputs.form.token }}" role="Admin" />`,
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "eu-west-1", token: "111" })
+        yield* rb.run("form")
+        yield* rb.until("cloud", "Ready")
+      }),
+      { providers: { cloud: inEnvironment } },
+    )
+    expect(savedLogin(on).payload).not.toHaveProperty("pins")
+    expect(await reopenedOffline(on)).toBe(UNPINNED)
+  })
+
   it("detects anew, and forgets the saved login, when the provider refuses it or fails in a way that says nothing of the check", async () => {
     expect(REFUSED).toContain("notSignedIn")
     expect(REFUSED).toContain("accessDenied")
