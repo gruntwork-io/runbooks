@@ -1,5 +1,5 @@
 import { describe, it, expect, spyOn } from "bun:test"
-import { Deferred, Effect, Result, Fiber, Layer } from "effect"
+import { Deferred, Effect, Result, Fiber, Layer, Option } from "effect"
 import { FileWriteError, RenderError, WasmError } from "@runbooks/core/errors"
 import { LIMITS } from "@runbooks/core/protocol"
 import {
@@ -99,6 +99,21 @@ describe("wasmBoilerplate's renderTemplate", () => {
       await stopped
       expect(made).toEqual([expect.stringContaining(NAME)])
       expect(await left()).toEqual([])
+    })
+
+    it("holds the values in a file only its owner can read", async () => {
+      const modes: Option.Option<number>[] = []
+      const { renderer } = await rendererOver(({ writeFile, stat }) => ({
+        writeFile: (path, content, options) =>
+          writeFile(path, content, options).pipe(
+            Effect.andThen(Effect.orDie(stat(path))),
+            Effect.andThen(({ mode }) => Effect.sync(() => void modes.push(mode))),
+          ),
+      }))
+      const render = Effect.runFork(renderer.renderTemplate("/tpl", "/out", { Name: "a" }))
+      await until(() => modes.length === 1)
+      await Effect.runPromise(Fiber.interrupt(render))
+      expect(modes).toEqual([Option.some(0o600)])
     })
 
     it("goes when the values can't be written", async () => {
