@@ -20,6 +20,7 @@ import {
 } from "effect"
 import { cutText } from "../../cut-text.ts"
 import { said, saidPath } from "../../domain/boilerplate/said.ts"
+import { bugInRunbooksError } from "../../errors/bug.ts"
 import type { PathNotRead } from "../env.ts"
 import { hold, outputsView } from "../held.ts"
 import { type EngineEvent, type FileChange, LIMITS, type LogLine } from "../protocol.ts"
@@ -47,6 +48,13 @@ export const RUN_LOG: WindowBounds<LogLine> = {
   chars: LIMITS.maxRunLogChars,
   charsOf: (line) => line.text.length,
 }
+
+const exitCodeNotWhole = (exitCode: number): TaskFailed =>
+  new TaskFailed({
+    message: bugInRunbooksError(
+      `a block ended its run with the exit code ${exitCode}, which is not a whole number`,
+    ).message,
+  })
 
 type Running = Extract<RunState, { readonly _tag: "Running" }>
 
@@ -276,7 +284,13 @@ export const makeRunEvents = (host: RunEventsHost): RunEvents => {
       const state = run.state
       if (state._tag !== "Running") return
       flush(run, emit)
-      if (Exit.isSuccess(exit)) {
+      const ended =
+        Exit.isSuccess(exit) &&
+        state.exitCode !== undefined &&
+        !Number.isSafeInteger(state.exitCode)
+          ? Exit.fail(exitCodeNotWhole(state.exitCode))
+          : exit
+      if (Exit.isSuccess(ended)) {
         const outcome = state.warned ? "warning" : "success"
         if (finishesSessionWith(outcome)) finishBy(run.slot, at)
         run.state = {
@@ -302,7 +316,7 @@ export const makeRunEvents = (host: RunEventsHost): RunEvents => {
             outputs: outputsView(state.outputs),
           })
       } else {
-        const error = taskErrorOf(exit.cause)
+        const error = taskErrorOf(ended.cause)
         const kept = error._tag === "TaskCancelled" ? state.kept : Option.none()
         run.state = { _tag: "Failed", error, kept }
         run.fromEarlierRun &&= Option.isSome(kept)

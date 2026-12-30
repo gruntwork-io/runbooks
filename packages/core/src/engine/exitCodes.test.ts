@@ -1,10 +1,11 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Schema } from "effect"
-import { BlockId } from "@runbooks/blocks-core/contract"
+import { Effect, Schema, Stream } from "effect"
+import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestSpawner } from "../test-utils/TestSpawner.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask } from "../test-utils/views.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -99,6 +100,36 @@ describe("the exit-code table, in a session", () => {
         expect((yield* rb.run("w"))?._tag).toBe("Failed")
         yield* expectWithdrawn(rb)
       }),
+    )
+  })
+})
+
+describe("an exit warning whose code is not a whole number", () => {
+  it.each([Number.NaN, 1.5])("fails the run at once as a bug in Runbooks: %p", async (exitCode) => {
+    const Run = defineTask({
+      ...TOY_REGISTRY.Run,
+      run: () => Stream.make({ _tag: "ExitWarning", exitCode } as const),
+    })
+    await withEnvSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        processEnvironment: {},
+        fileSystem: makeTestFileSystem({ [RUNBOOK]: '<Run id="w" command="w" />' }),
+        spawner: makeTestSpawner(),
+        blocks: { Run },
+        testClock: true,
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("w")).toMatchObject({
+            _tag: "Failed",
+            error: {
+              _tag: "TaskFailed",
+              message: `This is a bug in Runbooks, not in the runbook: a block ended its run with the exit code ${exitCode}, which is not a whole number.`,
+            },
+          })
+        }),
     )
   })
 })
