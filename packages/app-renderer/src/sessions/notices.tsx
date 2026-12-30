@@ -277,9 +277,18 @@ const movedOn = (before: Seen, now: Seen): boolean =>
   now.failed > before.failed ||
   now.running.some((step) => !before.running.includes(step))
 
-/** Where the focus goes from a notice that is gone, and not only drawn elsewhere: nothing scrolls. */
-function focusInView(column: Element, of: NoticeOf): void {
-  if (!column.isConnected || column.querySelector(`[data-notice="${of}"]`) !== null) return
+const nameOfControl = (control: Element | null): string | null | undefined =>
+  control?.getAttribute("aria-label") ?? control?.textContent
+
+/** Where the focus goes from a notice that was taken away, drawn elsewhere or not: nothing scrolls. */
+function focusInView(column: Element, of: NoticeOf, held: string | null | undefined): void {
+  if (!column.isConnected) return
+  const drawn = column.querySelector(`[data-notice="${of}"]`)
+  if (drawn !== null) {
+    const controls = [...drawn.querySelectorAll<HTMLElement>("button, a[href]")]
+    controls.find((each) => nameOfControl(each) === held)?.focus({ preventScroll: true })
+    return
+  }
   const scroller = column.querySelector<HTMLElement>(":scope > .app-main")
   const body = scroller?.querySelector<HTMLElement>(".runbook-body")
   if (!scroller || !body) return
@@ -335,9 +344,11 @@ export function SessionNotice({
   useLayoutEffect(() => {
     const notice = box.current
     return () => {
-      if (!notice?.contains(globalThis.document.activeElement)) return
+      const active = globalThis.document.activeElement
+      if (!notice?.contains(active)) return
       const column = notice.closest(".runbook-column")
-      if (column !== null) queueMicrotask(() => focusInView(column, of))
+      const held = nameOfControl(active)
+      if (column !== null) queueMicrotask(() => focusInView(column, of, held))
     }
   }, [of])
   return (

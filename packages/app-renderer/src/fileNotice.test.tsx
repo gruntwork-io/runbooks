@@ -13,6 +13,8 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { RunbookFileNotice } = await import("./fileNotice.tsx")
 const { SessionNotice } = await import("./sessions/notices.tsx")
+const { RunbookColumn } = await import("./runbookColumn.tsx")
+const { makeStore } = await import("./store.ts")
 const { WindowCommandsContext, makeWindowCommands } = await import("./palette/windowCommands.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
@@ -102,11 +104,13 @@ function show(
     remote,
     resumed = false,
     body = <div data-block-index={0}>step 0</div>,
+    inRunbookColumn = false,
   }: {
     readonly path?: string
     readonly remote?: true
     readonly resumed?: boolean
     readonly body?: ReactNode
+    readonly inRunbookColumn?: boolean
   } = {},
 ) {
   const store = makeLiveStore()
@@ -132,34 +136,40 @@ function show(
     openedBy: "person",
     ...(remote === undefined ? {} : { remote }),
   })
+  const words = makeStore("")
+  const page = <div className="runbook-body">{body}</div>
   render(
     <WindowCommandsContext value={commands}>
       <FollowingContext value={following}>
         <RunbookFileNotice document={document} session={session}>
-          {(notice) => (
-            <div className="runbook-column">
-              <div data-testid="above">
-                {notice ??
-                  (!resumed ? (
-                    <p data-notice="opened">Resumed</p>
-                  ) : (
-                    <SessionNotice
-                      of="opened"
-                      icon={History}
-                      title="Resumed"
-                      text="Next: step 0."
-                      action={{ label: "Start new session", run: () => behind.push("started") }}
-                      onDismiss={() => behind.push("dismissed")}
-                    >
-                      {null}
-                    </SessionNotice>
-                  ))}
+          {(notice) =>
+            inRunbookColumn ? (
+              <RunbookColumn findWords={words} notice={notice}>
+                {page}
+              </RunbookColumn>
+            ) : (
+              <div className="runbook-column">
+                <div data-testid="above">
+                  {notice ??
+                    (!resumed ? (
+                      <p data-notice="opened">Resumed</p>
+                    ) : (
+                      <SessionNotice
+                        of="opened"
+                        icon={History}
+                        title="Resumed"
+                        text="Next: step 0."
+                        action={{ label: "Start new session", run: () => behind.push("started") }}
+                        onDismiss={() => behind.push("dismissed")}
+                      >
+                        {null}
+                      </SessionNotice>
+                    ))}
+                </div>
+                <main className="app-main">{page}</main>
               </div>
-              <main className="app-main">
-                <div className="runbook-body">{body}</div>
-              </main>
-            </div>
-          )}
+            )
+          }
         </RunbookFileNotice>
       </FollowingContext>
     </WindowCommandsContext>,
@@ -439,6 +449,36 @@ describe("the keyboard in the notice", () => {
     dismiss()
     await waitFor(() => expect(focused()).toBe("Heading"))
   })
+
+  it.each(["Reload", "Dismiss"])(
+    "stays on %s as a low window draws the notice in the page",
+    async (name) => {
+      const own = window.matchMedia
+      let low = false
+      const followers = new Set<() => void>()
+      Reflect.set(window, "matchMedia", () => ({
+        get matches() {
+          return low
+        },
+        addEventListener: (_: string, listener: () => void) => followers.add(listener),
+        removeEventListener: (_: string, listener: () => void) => followers.delete(listener),
+      }))
+      try {
+        show({ runbookOnDisk: changed(1) }, { inRunbookColumn: true })
+        const before = screen.getByRole("button", { name })
+        before.focus()
+        await act(async () => {
+          low = true
+          for (const listener of followers) listener()
+        })
+        const after = within(screen.getByRole("main")).getByRole("button", { name })
+        expect(after).not.toBe(before)
+        await waitFor(() => expect(globalThis.document.activeElement).toBe(after))
+      } finally {
+        Reflect.set(window, "matchMedia", own)
+      }
+    },
+  )
 
   it("goes to the × when only the button with the focus goes", async () => {
     const { becomes } = show({ runbookOnDisk: changed(1) })
