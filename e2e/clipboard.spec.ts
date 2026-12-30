@@ -7,6 +7,13 @@ import { expect, type Launched, test, trust, WIDE_WINDOW } from "./fixtures.ts"
 const RUNBOOK = `# Copy
 
 <Template id="hello" path="templates/hello" />
+
+${"A line that makes the runbook scroll.\n\n".repeat(60)}
+<TemplateInline outputPath="service.env">
+\`\`\`text
+SERVICE_NAME=api
+\`\`\`
+</TemplateInline>
 `
 
 let folder = ""
@@ -56,7 +63,7 @@ async function generatedHello(launch: (options: { args: string[] }) => Promise<L
 }
 
 test.describe("the window's clipboard", () => {
-  test("a click on the Files panel's Copy folder path puts the generated folder's path on the clipboard", async ({
+  test("a click on the Files panel's Copy folder path puts the generated folder's path on the clipboard, and a copy button's menu in the scrolled text opens at the button", async ({
     launch,
   }) => {
     const { page, panel, folderCopy, generated, readClipboard } = await generatedHello(launch)
@@ -71,5 +78,22 @@ test.describe("the window's clipboard", () => {
     await page.getByRole("menuitem", { name: "Copy path", exact: true }).click()
     await expect.poll(readClipboard).toBe(full)
     expect(fs.readFileSync(await readClipboard(), "utf8")).toBe("hello alpha\n")
+
+    const inText = page.getByRole("button", { name: "Copy local path", exact: true })
+    await inText.scrollIntoViewIfNeeded()
+    // A scroll closes the menu, and its event comes with the next frame.
+    await page.evaluate(
+      () =>
+        new Promise((drawn) => {
+          requestAnimationFrame(() => requestAnimationFrame(drawn))
+        }),
+    )
+    const button = await inText.boundingBox()
+    await inText.click({ button: "right" })
+    const menu = page.getByRole("menu", { name: "Copy path" })
+    await expect(menu).toBeVisible()
+    const offered = await menu.boundingBox()
+    expect(Math.abs(offered!.x - button!.x)).toBeLessThan(4)
+    expect(Math.abs(offered!.y - (button!.y + button!.height + 4))).toBeLessThan(4)
   })
 })

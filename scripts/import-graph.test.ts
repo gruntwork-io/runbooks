@@ -225,6 +225,7 @@ const CORE_MAY_LOAD: Readonly<Record<string, string>> = {
 const VIEWS_MAY_LOAD: Readonly<Record<string, string>> = {
   react: "draws the view in the page",
   "react/jsx-dev-runtime": "the JSX runtime the transpiler names in a .tsx file",
+  "react-dom": "draws React's tree into the page",
   "lucide-react": "icons, drawn in the page",
   "@radix-ui/react-popover":
     "the kit's popover, which opens a list over the page: positions and focuses in the page",
@@ -242,7 +243,6 @@ const WINDOW_MAY_LOAD: Readonly<Record<string, string>> = {
   effect: "data types, schemas and the runtime, in the page",
   "effect/rpc": "the protocol's schemas and the window's client of the engine",
   ...VIEWS_MAY_LOAD,
-  "react-dom": "draws React's tree into the page",
   "react-dom/client": "starts the window's React tree in the page",
   "@radix-ui/react-dropdown-menu": "the kit's menu, which opens a list over the page",
   "@radix-ui/react-tooltip": "the kit's tooltip, which shows a note beside an element in the page",

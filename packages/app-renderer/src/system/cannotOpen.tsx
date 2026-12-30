@@ -165,7 +165,7 @@ export function CannotOpenDialog({
   const shown = notice ?? last
   const retries = shown?._tag === "NotOpened" && shown.retry !== "none"
   const open = notice !== null
-  // A new dialog each time, as the palette is: one still fading out would get the backdrop over it.
+  // A new dialog each time, as the palette is.
   const [openings, setOpenings] = useState({ open, count: 0 })
   if (openings.open !== open) setOpenings({ open, count: openings.count + (open ? 1 : 0) })
   if (notice !== null && notice !== last) {

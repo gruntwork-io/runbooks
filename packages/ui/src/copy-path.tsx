@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { createPortal } from "react-dom"
 import { useCopyToClipboard } from "./clipboard.ts"
 import { cn } from "./cn.ts"
 import { ignoreHeldKey } from "./held-key.ts"
@@ -160,18 +161,17 @@ export function CopyPath({
   const { result, copy, notCopied } = useCopyToClipboard(FEEDBACK)
   const [menu, setMenu] = useState<Place | undefined>(undefined)
   const button = useRef<HTMLButtonElement>(null)
+  const drawn = useRef<HTMLDivElement>(null)
   const form = shellForm(path)
-  const copyForShell = () => {
-    setMenu(undefined)
-    copyShellForm(form, (word) => void copy(word), notCopied)
-  }
-  const copyAsWritten = () => {
-    setMenu(undefined)
-    void copy(path)
-  }
+  const copyForShell = () => copyShellForm(form, (word) => void copy(word), notCopied)
   const close = (refocus: boolean) => {
+    if (refocus || drawn.current?.contains(document.activeElement) === true)
+      button.current?.focus({ preventScroll: true })
     setMenu(undefined)
-    if (refocus) button.current?.focus()
+  }
+  const chosen = () => {
+    ignoreHeldKey()
+    close(true)
   }
   const openMenu = (event: MouseEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>) => {
     event.preventDefault()
@@ -205,15 +205,26 @@ export function CopyPath({
           <Icon aria-hidden className={iconClassName} />
         )}
       </button>
-      {menu === undefined ? null : (
-        <PathMenu
-          place={menu}
-          openers={() => (button.current === null ? [] : openersOf(button.current))}
-          onAsWritten={copyAsWritten}
-          onForShell={copyForShell}
-          onClose={close}
-        />
-      )}
+      {menu === undefined
+        ? null
+        : createPortal(
+            <div ref={drawn}>
+              <PathMenu
+                place={menu}
+                openers={() => (button.current === null ? [] : openersOf(button.current))}
+                onAsWritten={() => {
+                  chosen()
+                  void copy(path)
+                }}
+                onForShell={() => {
+                  chosen()
+                  copyForShell()
+                }}
+                onClose={close}
+              />
+            </div>,
+            document.body,
+          )}
       {result === undefined ? null : copied ? (
         <span role="status" className="sr-only">
           Copied
