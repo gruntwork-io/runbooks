@@ -54,7 +54,7 @@ just test
 
 # Unit tests (Bun test runner): every test file but docs/'s and the Playwright specs.
 # Fetches the boilerplate CLI first, which the template tests run.
-# Runs four files at a time. Arguments go to `bun test`: CI runs the files in parts, such as `just test-unit --shard=1/4`.
+# Runs four files at a time. Arguments go to `bun test`: CI runs the files in parts, such as `just test-unit --shard=1/4 --timings=scripts/unit-times.json`.
 just test-unit
 
 # End-to-end tests (Playwright, e2e/). Builds the app first.
@@ -77,6 +77,8 @@ just test-docs
 # `RUNBOOKS_REAL_CREDENTIALS=1 just test-runbooks` runs it anyway.
 just test-runbooks
 ```
+
+CI runs the unit tests in four parts. bun cuts them by the milliseconds `scripts/unit-times.json` gives each test file, so `just test-unit --shard=2/4 --timings=scripts/unit-times.json` runs CI's part 2 on your machine when you are on the commit CI ran, which for a pull request is its merge with `main`; without `--timings` it runs other files. A test file the times don't name still runs, in one part, and is taken to last as long as the middle one. An entry for a file that is gone does no harm, so leave the times alone when you add, rename or delete a test. When the parts have grown uneven, `just unit-times <run id>` renews the times from the reports of a CI run that passed, which CI keeps for 30 days. With several ids it takes the mean, which evens out slow and fast runners. It needs `gh`, signed in. CI Summary (`scripts/unit-parts.ts`) fails for each test file that ran in no part or in two, or that git doesn't list. A test file with no test in it counts as one that ran in no part.
 
 CI runs the specs in four parts. `e2e/partReporter.ts` deals the tests out to them in turn, in list order, there and back (1 2 3 4 4 3 2 1 and again), so `just test-e2e-run --shard=2/4` runs CI's part 2 on your machine. To add a reporter, use `--add-reporter`: `--reporter` takes `partReporter.ts` away, and Playwright then cuts the parts its own way. CI Summary compares what the parts ran with a list of all the tests. `Ran in no part` there means that no part's report has a result for a listed test: it never ran, or its part's report is missing.
 

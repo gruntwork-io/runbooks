@@ -168,11 +168,12 @@ jobs:
         wait: shells
 
       # Numbered from the matrix itself, so every shard runs however long its list is.
+      # bun reads both files of times and writes this shard's own to the first.
       - name: Run unit tests
         env:
           JOB_INDEX: ${{ strategy.job-index }}
           JOB_TOTAL: ${{ strategy.job-total }}
-        run: just test-unit --shard="$((JOB_INDEX + 1))/$JOB_TOTAL" --timings="$RUNNER_TEMP/unit-times.json" --update-timings --reporter=junit --reporter-outfile="$RUNNER_TEMP/unit-tests.xml"
+        run: just test-unit --shard="$((JOB_INDEX + 1))/$JOB_TOTAL" --timings="$RUNNER_TEMP/unit-times.json" --timings=scripts/unit-times.json --update-timings --reporter=junit --reporter-outfile="$RUNNER_TEMP/unit-tests.xml"
 
       - name: Check what the tests skipped
         run: bun scripts/check-unit-skips.ts "$RUNNER_TEMP/unit-tests.xml"
