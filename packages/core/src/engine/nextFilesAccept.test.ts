@@ -822,6 +822,62 @@ it("lets go of a render that ends overtaken by a change that is still being save
   )
 })
 
+/** Changes `main` while a sign-in's renewal is between its steps; `shown` is the version then. */
+const overlapped = (rb: Changed) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(RENEWS_AT - BEFORE_IT)
+    const first = makeHold()
+    const second = makeHold()
+    RENEWS.end()
+    database.holding.set("putEvent", first)
+    yield* TestClock.adjust(BEFORE_IT)
+    yield* settle
+    yield* Deferred.await(first.reached)
+    const setting = yield* Effect.forkChild(rb.set({ main: "m3" }))
+    yield* settle
+    database.holding.set("putEvent", second)
+    yield* Deferred.succeed(first.release, undefined)
+    yield* settle
+    yield* Deferred.await(second.reached)
+    const shown = yield* rb.engine.getNextFiles(rb.target("gen"))
+    database.holding.delete("putEvent")
+    yield* Deferred.succeed(second.release, undefined)
+    yield* Fiber.join(setting)
+    yield* settle
+    return shown
+  })
+
+it("renders the request that is asked once when two changes of a block overlap, and takes a press on it", async () => {
+  await withEngine(
+    Effect.gen(function* () {
+      const rb = yield* changed
+      const made = renderedInto.length
+      const shown = yield* overlapped(rb)
+      expect(renderedInto.length - made).toBe(1)
+      expect(yield* rb.renders).toHaveLength(1)
+      yield* rb.engine.acceptNextFiles({
+        ...rb.target("gen"),
+        nextFilesVersion: shown.version,
+        files: ["main.txt"],
+      })
+      yield* settle
+      expect(yield* rb.onDisk).toEqual(["m3", "e1", "one"])
+    }),
+  )
+})
+
+it("writes the person's last change by itself when two changes of a block overlap", async () => {
+  await withEngine(
+    Effect.gen(function* () {
+      const rb = yield* changed
+      yield* rb.change({ autoAccept: true })
+      expect(yield* rb.onDisk).toEqual(ALL)
+      yield* overlapped(rb)
+      expect(yield* rb.onDisk).toEqual(["m3", "e2", "two"])
+    }),
+  )
+})
+
 describe("a command sent while an accept reads the folder", () => {
   it("waits for auto-accept, which writes the person's change before an agent's", async () => {
     await withEngine(

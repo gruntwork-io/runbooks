@@ -100,9 +100,11 @@ export const makeNextRenders = (host: NextRendersHost): NextRenders => {
 
   const renderNextFilesFor = (index: number): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const asked = records.get(index)?.nextFiles?.asked
+      const { asked, kept } = records.get(index)?.nextFiles ?? {}
       const runner = trustedRunner()
       if (asked === undefined || runner === undefined) return Effect.void
+      if (kept !== undefined)
+        return Effect.asVoid(Effect.forkIn(autoAccept(index, kept.version), scope))
       return Effect.gen(function* () {
         const last = records.get(index)?.nextFilesStarted
         const wait =
