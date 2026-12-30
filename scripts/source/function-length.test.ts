@@ -28,7 +28,7 @@ const LONGER: Readonly<Record<string, number>> = {
   "packages/core/src/engine/credentials.ts makeCredentials": 2803,
   "packages/core/src/engine/engine.ts Engine > layer": 1349,
   "packages/core/src/engine/engine.ts Engine > layer > Effect.gen": 1334,
-  "packages/core/src/engine/saving.ts makeSaving": 349,
+  "packages/core/src/engine/saving.ts makeSaving": 315,
   "packages/core/src/engine/session.ts openSession": 1942,
   "packages/core/src/engine/sessionStore.ts make": 371,
   "packages/platform-node/src/layers/NodePluginProcess.ts start": 408,

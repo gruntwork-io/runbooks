@@ -217,6 +217,7 @@ import {
   renderingFieldsOf,
   viewValuesOf,
   makeForm,
+  resumeLast,
   resumeValues,
   unreviewedOf,
 } from "./form.ts"
@@ -674,6 +675,20 @@ const readBlocks = Effect.fnUntraced(function* (
     ),
   }
 })
+
+function lookupSignInRefusal(block: BlockId, { credential }: TaskFailed): LookupRefused {
+  return credential?.kind === "timedOut"
+    ? new LookupRefused({
+        block,
+        reason: "tookTooLong",
+        message: "The credential provider did not answer.",
+      })
+    : new LookupRefused({
+        block,
+        reason: "notSignedIn",
+        message: `${credential?.block ?? "The sign-in"} can't give its git credential now. Sign in there, then try again.`,
+      })
+}
 
 const namedAs = (reference: Reference): string =>
   reference._tag === "Input"
@@ -2349,10 +2364,10 @@ const openSession = Effect.fnUntraced(function* (
     if (configuredAs(slot.node, "form") !== undefined && form !== undefined)
       switch (saved._tag) {
         case "Submitted":
-          form.submit = { state: "submitted", last: form.now, by: saved.startedBy }
+          form.submit = { state: "submitted", last: resumeLast(form, values), by: saved.startedBy }
           break
         case "ResetAfterSubmit":
-          form.submit = { state: "reset", last: form.now }
+          form.submit = { state: "reset", last: resumeLast(form, values) }
           break
         case "Reset":
         case "Running":
@@ -3008,7 +3023,7 @@ const openSession = Effect.fnUntraced(function* (
         const rerenderFiles = nextFilesToRender()
         events.push(
           ...inOnePass(() => [
-            ...approvalChanges(),
+            ...approvalChanges(credentials.requestOf),
             ...askingChanges(),
             ...laterRounds.flat(),
             // In a circle the status asked first decides the others, so they are asked in page order.
@@ -3699,12 +3714,7 @@ const openSession = Effect.fnUntraced(function* (
         const { runner } = trust
         const answer = Effect.gen(function* () {
           const gitCredential = yield* gitCredentialFor(slot).pipe(
-            Effect.mapError((failed) =>
-              refuse(
-                "notSignedIn",
-                `${failed.credential?.block ?? "The sign-in"} can't give its git credential now. Sign in there, then try again.`,
-              ),
-            ),
+            Effect.mapError((failed) => lookupSignInRefusal(block, failed)),
           )
           return yield* runner
             .lookup(

@@ -1,11 +1,38 @@
 import { Effect } from "effect"
-import { ApprovalId, type EngineEvent, type QuestionView } from "../protocol.ts"
+import { type HeldRequest, sensitiveValuesOf } from "../../credential/heldRequest.ts"
+import { MASK } from "../../domain/exec/outputValues.ts"
+import { redactor } from "../../domain/vcs/redact.ts"
+import type { Credentials } from "../credentials.ts"
+import {
+  type Approval,
+  ApprovalId,
+  type ApprovalTarget,
+  type EngineEvent,
+  type QuestionView,
+} from "../protocol.ts"
 import type { Pending, PersonRequest, Slot, WaitingRun } from "../session.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
 import { type Asked, sameForm, sameFormEntered } from "./asked.ts"
 import { movesReadyTarget } from "./refusals.ts"
 import { approvalIn, askingIn, type OpenRequests } from "./requests.ts"
 import type { Waits } from "./waits.ts"
+
+const namesHidden = (target: ApprovalTarget, request: HeldRequest | undefined): boolean => {
+  if (request === undefined) return false
+  const hide = redactor(sensitiveValuesOf(request), { mark: MASK, valuesOnly: true })
+  return Object.values(target).some((text) => text !== null && hide(text) !== text)
+}
+
+const makeHiddenSince = () => {
+  const drawnWith = new WeakMap<Approval, HeldRequest | undefined>()
+  return ({ approval, slot }: Pending, requestOf: Credentials["requestOf"]): boolean => {
+    if (!("target" in approval) || approval.target === undefined) return false
+    const now = requestOf(slot.index)
+    const then = drawnWith.get(approval) ?? now
+    drawnWith.set(approval, then)
+    return namesHidden(approval.target, now) && !namesHidden(approval.target, then)
+  }
+}
 
 interface RequestChangesHost
   extends
@@ -22,7 +49,7 @@ export interface RequestChanges {
   readonly withdrawAtReload: () => void
   readonly askingChanges: () => ReadonlyArray<EngineEvent>
   readonly withdrawApproval: (held: Pending) => ReadonlyArray<EngineEvent>
-  readonly approvalChanges: () => ReadonlyArray<EngineEvent>
+  readonly approvalChanges: (requestOf: Credentials["requestOf"]) => ReadonlyArray<EngineEvent>
   readonly renewedApprovals: () => ReadonlyArray<EngineEvent>
   readonly withdraw: (slot: Slot, keepsQuestion: boolean) => Effect.Effect<boolean>
   readonly denyAll: (emit: (event: EngineEvent) => void) => void
@@ -107,7 +134,9 @@ export const makeRequestChanges = (host: RequestChangesHost): RequestChanges => 
     return [resolved, { _tag: "QuestionChanged", block: held.slot.id, question }]
   }
 
-  const approvalChanges = (): ReadonlyArray<EngineEvent> => {
+  const hiddenSince = makeHiddenSince()
+
+  const approvalChanges = (requestOf: Credentials["requestOf"]): ReadonlyArray<EngineEvent> => {
     const dropped = withdrawnByReload.flatMap(approvalIn)
     withdrawnByReload = withdrawnByReload.filter((request) => {
       switch (request._tag) {
@@ -119,7 +148,9 @@ export const makeRequestChanges = (host: RequestChangesHost): RequestChanges => 
     })
     return [
       ...dropped.map(endApproval),
-      ...approvalsAsked().flatMap((held) => (holds(held) ? [] : withdrawApproval(held))),
+      ...approvalsAsked().flatMap((held) =>
+        holds(held) && !hiddenSince(held, requestOf) ? [] : withdrawApproval(held),
+      ),
     ]
   }
 

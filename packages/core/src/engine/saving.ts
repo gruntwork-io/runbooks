@@ -29,6 +29,7 @@ import {
   notSavedOf,
   problemOf,
   type Resume,
+  MAX_SAVED_PAYLOAD_CHARS,
   type Saved,
   type SavedEntered,
   type SavedKind,
@@ -36,6 +37,7 @@ import {
   type SavedOwned,
   type SavedReview,
   type SavedRun,
+  type SavedValues,
   savedEarlierChangesOf,
   savedTicksOf,
   type SaveOutcome,
@@ -57,6 +59,7 @@ type SubmitState = "never" | "submitted" | "reset"
 
 interface SavedBlock {
   readonly form: Form | undefined
+  readonly submittedForm: Form | undefined
   readonly confirmations: number | undefined
   readonly submitted: SubmitState | undefined
   readonly submittedBy: Origin | undefined
@@ -84,6 +87,7 @@ const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = [
 
 const NOTHING_SAVED: SavedBlock = {
   form: undefined,
+  submittedForm: undefined,
   confirmations: undefined,
   submittedBy: undefined,
   submitted: undefined,
@@ -104,6 +108,18 @@ const sameSavedValues = (a: Form, b: Form | undefined): boolean =>
   a === b ||
   (b !== undefined && JSON.stringify(savedValuesOf(a)) === JSON.stringify(savedValuesOf(b)))
 
+const submittedFormOf = (form: BlockRecord["form"]): Form | undefined =>
+  form === undefined || form.submit.state === "never" || form.submit.last === form.now
+    ? undefined
+    : form.submit.last
+
+const savedForm = (form: Form, submitted: Form | undefined): SavedValues => {
+  const saved = savedValuesOf(form)
+  if (submitted === undefined || sameSavedValues(submitted, form)) return saved
+  const both = { ...saved, submitted: savedValuesOf(submitted) }
+  return JSON.stringify(both).length > MAX_SAVED_PAYLOAD_CHARS ? saved : both
+}
+
 /** Another block's checkout gives a done run a new state that holds the same outputs. */
 const sameRun = (a: RunState | null | undefined, b: RunState | null | undefined): boolean =>
   (a ?? null) === (b ?? null) ||
@@ -117,7 +133,9 @@ const formChanged = (last: SavedBlock, now: SavedBlock): boolean => {
     now.form.every(({ field }) => field.setBy === "view")
   if (byView) return now.submitted !== last.submitted && now.submitted === "reset"
   return (
-    (last.form !== undefined && !sameSavedValues(last.form, now.form)) ||
+    (last.form !== undefined &&
+      (!sameSavedValues(last.form, now.form) ||
+        !sameSavedValues(last.submittedForm ?? last.form, now.submittedForm ?? now.form))) ||
     now.confirmations !== last.confirmations ||
     (now.submitted ?? "never") !== (last.submitted ?? "never")
   )
@@ -201,8 +219,51 @@ const changesOfState = <A>(
   }
 }
 
+const savedNow = (
+  {
+    recordOf,
+    runbook,
+    credentials,
+    store,
+  }: Pick<SavingHost, "recordOf" | "runbook" | "credentials" | "store">,
+  slot: Slot,
+): SavedBlock => {
+  const blockRecord = recordOf(slot.index)
+  const run = blockRecord?.run
+  const task = ifClass(slot.node, "task") !== undefined
+  const credential = runbook().credentialSlotAt.has(slot.index)
+  const login = credential ? credentials.stateOf(slot.index) : undefined
+  return {
+    form: blockRecord?.form?.now,
+    submittedForm: submittedFormOf(blockRecord?.form),
+    confirmations: blockRecord?.form?.confirmations,
+    submitted:
+      ifClass(slot.node, "form") === undefined
+        ? undefined
+        : (blockRecord?.form?.submit.state ?? "never"),
+    submittedBy: submitterOf(blockRecord),
+    run: task ? (run?.state ?? null) : undefined,
+    wrote: task && run === undefined ? blockRecord?.wrote : undefined,
+    written: task
+      ? ((run === undefined ? blockRecord?.wrote?.written : run.written) ?? null)
+      : undefined,
+    agentChange: task ? blockRecord?.readsChanged?.by.has("agent") === true : undefined,
+    credential: login,
+    env: credential ? store.get(slot.id) : undefined,
+    // A value newly kept masked changes what a login saves, not its state.
+    kept:
+      login?._tag === "Ready"
+        ? JSON.stringify(Array.from(credentials.sourceSecrets(slot.index)))
+        : undefined,
+    signingOut: credential && credentials.signingOut(slot.index),
+    actedAt: credential ? credentials.actedAt(slot.index) : undefined,
+    entered: blockRecord?.entered,
+    markedDone: blockRecord?.markedDone === true,
+  }
+}
+
 export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
-  const { rows, saver, resume, runbook, recordOf, credentials, store, sessionName, ticks } = host
+  const { rows, saver, resume, runbook, recordOf, credentials, sessionName, ticks } = host
   const { earlierChanges, overviewToSave, finished, trustChosen, closing, updateRunning } = host
   let notSaved: NotSaved | undefined = saver.locked() ? UNENCRYPTED_NOT_SAVED : undefined
   let saved: {
@@ -268,40 +329,6 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
   }
 
   const forsaken = new Map<string, ReadonlyArray<SavedKind>>()
-
-  const savedNow = (slot: Slot): SavedBlock => {
-    const blockRecord = recordOf(slot.index)
-    const run = blockRecord?.run
-    const task = ifClass(slot.node, "task") !== undefined
-    const credential = runbook().credentialSlotAt.has(slot.index)
-    const login = credential ? credentials.stateOf(slot.index) : undefined
-    return {
-      form: blockRecord?.form?.now,
-      confirmations: blockRecord?.form?.confirmations,
-      submitted:
-        ifClass(slot.node, "form") === undefined
-          ? undefined
-          : (blockRecord?.form?.submit.state ?? "never"),
-      submittedBy: submitterOf(blockRecord),
-      run: task ? (run?.state ?? null) : undefined,
-      wrote: task && run === undefined ? blockRecord?.wrote : undefined,
-      written: task
-        ? ((run === undefined ? blockRecord?.wrote?.written : run.written) ?? null)
-        : undefined,
-      agentChange: task ? blockRecord?.readsChanged?.by.has("agent") === true : undefined,
-      credential: login,
-      env: credential ? store.get(slot.id) : undefined,
-      // A value newly kept masked changes what a login saves, not its state.
-      kept:
-        login?._tag === "Ready"
-          ? JSON.stringify(Array.from(credentials.sourceSecrets(slot.index)))
-          : undefined,
-      signingOut: credential && credentials.signingOut(slot.index),
-      actedAt: credential ? credentials.actedAt(slot.index) : undefined,
-      entered: blockRecord?.entered,
-      markedDone: blockRecord?.markedDone === true,
-    }
-  }
 
   const forsakeState = (kind: SavedKind) => {
     forsaken.set("", Array.from(new Set([...(forsaken.get("") ?? []), kind])))
@@ -373,7 +400,7 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
       for (const slot of runbook().slots) {
         if (runbook().blockIndices.get(slot.id) !== slot.index) continue
         const last = record.blocks.get(slot.index)
-        const now = savedNow(slot)
+        const now = savedNow(host, slot)
         if (last !== undefined && somebodyChanged(last, now)) forsaken.set(slot.id, FORSAKEN_KINDS)
         record.blocks.set(slot.index, now)
       }
@@ -404,7 +431,7 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
       for (const slot of runbook().slots) {
         if (runbook().blockIndices.get(slot.id) !== slot.index) continue
         const last = record.blocks.get(slot.index) ?? NOTHING_SAVED
-        const now = savedNow(slot)
+        const now = savedNow(host, slot)
         const mark = (part: Partial<SavedBlock>) => () => {
           record.blocks.set(slot.index, {
             ...(record.blocks.get(slot.index) ?? NOTHING_SAVED),
@@ -412,12 +439,12 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
           })
         }
         const files = runbook().fileHashes.get(slot.id) ?? {}
-        const { form, confirmations, submitted, submittedBy: by } = now
+        const { form, submittedForm, confirmations, submitted, submittedBy: by } = now
         const { run: state, wrote, written, agentChange } = now
-        if (form !== undefined && form !== last.form)
+        if (form !== undefined && (form !== last.form || submittedForm !== last.submittedForm))
           writeState(
-            saver.put(slot.id, { kind: "values", payload: savedValuesOf(form) }, files),
-            mark({ form, confirmations }),
+            saver.put(slot.id, { kind: "values", payload: savedForm(form, submittedForm) }, files),
+            mark({ form, confirmations, submittedForm }),
           )
         if (submitted !== undefined && (submitted !== last.submitted || by !== last.submittedBy))
           writeState(
