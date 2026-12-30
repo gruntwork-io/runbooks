@@ -1224,13 +1224,68 @@ describe("what it keeps of what a tool printed", () => {
   })
 })
 
+describe("a check that names a repository", () => {
+  const gone = "The repository's folder is no longer there."
+  const noBash = "Runbooks could not look for the tools on PATH: bash couldn't run: ENOENT."
+
+  it("waits for the block that gives it, runs in its folder, and says the folder in its findings", async () => {
+    const [waiting, ended, view, spawns] = await withSession(
+      [
+        '<Clone id="clone" url="https://example.com/infra.git" />',
+        block('id="tools" title="Tools" repository="clone"', "tools:\n  - git"),
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const before = statusOf(yield* s.block("tools"))
+          yield* s.run("clone")
+          const after = yield* s.run("tools")
+          return [before, after, yield* s.block("tools"), s.computer.spawns] as const
+        }),
+    )
+    expect(waiting).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("clone"), capability: "repository" }],
+    })
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    const folder = spawns[0]?.cwd
+    expect(folder).toEndWith("/infra")
+    expect(asTask(view).findings).toMatchObject({ folder })
+  })
+
+  it.each([
+    { is: "gone", folders: [], message: gone },
+    { is: "there and bash can't run", folders: ["/work/s/infra"], message: noBash },
+  ])("fails when the repository's folder is $is", async ({ folders, message }) => {
+    const list = Schema.decodeUnknownSync(ToolListYaml)({ tools: ["git"] })
+    const repository = {
+      block: blockId("clone"),
+      path: "/work/s/infra",
+      remoteUrl: Option.none(),
+      branch: Option.none(),
+    }
+    const input = { cwd: repository.path, env: {}, repository }
+    const exit = await Effect.runPromise(
+      Stream.runCollect(runCheck(list, input)).pipe(
+        Effect.provideService(ProcessSpawner, computer({}, { bash: false }).spawner),
+        Effect.provideService(FileSystem, testFileSystem({}, folders)),
+        Effect.exit,
+      ),
+    )
+    expect(exit).toEqual(Exit.fail(new TaskFailed({ message })))
+  })
+})
+
 describe("its time limits", () => {
   const input = {
     cwd: "/work/s",
     env: { PATH: Redacted.make("/usr/bin") },
     envSources: new Map(),
   }
-  const timed = <A, E>(run: Effect.Effect<A, E, ProcessSpawner>, on: Computer, after: number) =>
+  const timed = <A, E>(
+    run: Effect.Effect<A, E, FileSystem | ProcessSpawner>,
+    on: Computer,
+    after: number,
+  ) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(run)
@@ -1238,6 +1293,7 @@ describe("its time limits", () => {
         return yield* Fiber.await(fiber)
       }).pipe(
         Effect.provide(Layer.succeed(ProcessSpawner, on.spawner)),
+        Effect.provide(Layer.succeed(FileSystem, testFileSystem())),
         Effect.provide(TestClock.layer()),
       ),
     )

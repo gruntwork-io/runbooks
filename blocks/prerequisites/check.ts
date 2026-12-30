@@ -1,5 +1,6 @@
 import { Clock, Effect, Option, Predicate, Redacted, Result, Stream } from "effect"
 import {
+  type RepositoryRef,
   type RunEnv,
   type TaskEvent,
   TaskFailed,
@@ -7,6 +8,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { tagLogLine } from "@runbooks/core/domain/exec/logChannels"
 import { LIMITS } from "@runbooks/core/protocol"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { type CutLine, linesCut, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import {
   type CheckFindings,
@@ -141,10 +143,25 @@ function lookupFailed(run: Exclude<ProbeOutcome, { readonly _tag: "Ran" }>): Tas
   return new TaskFailed({ message: `Runbooks could not look for the tools on PATH: ${why}` })
 }
 
+type CheckInput = Pick<TaskInput, "cwd" | "env"> & { readonly repository?: RepositoryRef }
+
+const lookupStopped = (
+  run: Exclude<ProbeOutcome, { readonly _tag: "Ran" }>,
+  { cwd, repository }: CheckInput,
+): Effect.Effect<never, TaskFailed, FileSystem> =>
+  Effect.gen(function* () {
+    if (run._tag === "CouldNotRun" && repository !== undefined) {
+      const fs = yield* FileSystem
+      if (!(yield* fs.exists(cwd)))
+        return yield* new TaskFailed({ message: "The repository's folder is no longer there." })
+    }
+    return yield* lookupFailed(run)
+  })
+
 export const runCheck = (
   list: ToolList,
-  input: Pick<TaskInput, "cwd" | "env">,
-): Stream.Stream<TaskEvent<string, CheckFindings>, TaskFailed, ProcessSpawner> =>
+  input: CheckInput,
+): Stream.Stream<TaskEvent<string, CheckFindings>, TaskFailed, FileSystem | ProcessSpawner> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const tools = allTools(list)
@@ -154,7 +171,7 @@ export const runCheck = (
         LOOKUP_TIMEOUT_MS,
         { lines: tools.length, stdoutOnly: true },
       )
-      if (lookup._tag !== "Ran") return yield* lookupFailed(lookup)
+      if (lookup._tag !== "Ran") return yield* lookupStopped(lookup, input)
       const paths = parseLookupOutput(lookup.lines.map(({ line }) => line))
       const checked = yield* Effect.forEach(
         tools,
@@ -183,7 +200,8 @@ export const runCheck = (
           line: tagLogLine(text, level, at),
         }),
       )
-      const fitted = fittedResults(results)
+      const folder = input.repository === undefined ? undefined : input.cwd
+      const fitted = fittedResults(results, folder)
       const outputs = checkOutputs(fitted).map(
         ([key, value]): TaskEvent<string, CheckFindings> => ({
           _tag: "Output",
@@ -191,7 +209,7 @@ export const runCheck = (
           value,
         }),
       )
-      const found = { _tag: "Findings", findings: checkFindings(fitted) } as const
+      const found = { _tag: "Findings", findings: checkFindings(fitted, folder) } as const
       return Stream.concat(
         Stream.fromIterable([...log, found]),
         outcome === "fail"

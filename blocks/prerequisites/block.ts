@@ -1,5 +1,10 @@
 import { Schema } from "effect"
-import { defineTask, type Instruction, requiredTitle } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineTask,
+  type Instruction,
+  requiredTitle,
+} from "@runbooks/blocks-core/contract"
 import { runCheck } from "./check.ts"
 import { CheckFindings } from "./results.ts"
 import { prerequisitesShape } from "./shape.ts"
@@ -15,6 +20,12 @@ import {
 const PrerequisitesProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Tools this runbook needs"'),
   ...prerequisitesShape.props.fields,
+  repository: Schema.optionalKey(
+    BlockId.annotate({
+      description:
+        "ID of a block that gives a repository, such as a GitClone. The check runs in that repository, so a version manager such as mise or asdf uses the versions set there. The check can't run until that block is done, and if that block is done but made no repository, it fails without checking a tool.",
+    }),
+  ),
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -72,7 +83,7 @@ export const prerequisites = defineTask({
   class: "task",
   props: PrerequisitesProps,
   children: { kind: "yaml", prop: "yaml" },
-  references: {},
+  references: { repository: "repository" },
   effects: ["process"],
   icon: "package-check",
   freshPath: true,

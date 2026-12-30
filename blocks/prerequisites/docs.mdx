@@ -40,6 +40,7 @@ A [Check](/authoring/blocks/check/) can test anything, but you write the script,
 | --- | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The check runs in that repository, so a version manager such as mise or asdf uses the versions set there. The check can't run until that block is done, and if that block is done but made no repository, it fails without checking a tool. |
 | `successMessage` | `string` | No |  | Yes | What the line above the tools says once every tool is found, in place of "The tools this runbook needs are installed.". Inline markdown. |
 | `warnMessage` | `string` | No |  | Yes | What the line above the tools says once only optional tools are missing or out of date, in place of "The required tools are installed. Some optional ones are missing or out of date.". Inline markdown. |
 | `failMessage` | `string` | No |  | Yes | What the line above the tools says once a required tool fails the check, such as one that is missing or the wrong version, in place of "Install or update the tools marked below, then check again.". It doesn't show when the check is stopped or can't run. Inline markdown. |
@@ -238,6 +239,24 @@ Other blocks can name a Prerequisites block in `dependsOn`, so they can't run un
 ```
 
 The check runs commands, so it can't start while an `exclusive` block runs, and an `exclusive` block can't start while the check runs. With `exclusive` on the Prerequisites block, no other block that runs commands can start while the check runs. See [Run order](/authoring/blocks/command/#run-order).
+
+## In a repository
+
+`repository` names a block that gives a repository, such as a `<GitClone>`. The check then runs in that repository's folder, so a tool from a version manager is checked in the version that the repository sets, as a [`<Command>`](/authoring/blocks/command/) with the same `repository` gets it:
+
+````mdx
+<GitClone id="infra" title="Clone the infrastructure repository" />
+
+<Prerequisites id="tools" title="Tools this runbook needs" repository="infra">
+
+```yaml
+tools:
+  - name: tofu
+    version: ">= 1.6"
+```
+
+</Prerequisites>
+````
 
 ## Instruction mode
 
