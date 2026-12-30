@@ -201,8 +201,50 @@ const changesOfState = <A>(
   }
 }
 
+const savedNow = (
+  {
+    recordOf,
+    runbook,
+    credentials,
+    store,
+  }: Pick<SavingHost, "recordOf" | "runbook" | "credentials" | "store">,
+  slot: Slot,
+): SavedBlock => {
+  const blockRecord = recordOf(slot.index)
+  const run = blockRecord?.run
+  const task = ifClass(slot.node, "task") !== undefined
+  const credential = runbook().credentialSlotAt.has(slot.index)
+  const login = credential ? credentials.stateOf(slot.index) : undefined
+  return {
+    form: blockRecord?.form?.now,
+    confirmations: blockRecord?.form?.confirmations,
+    submitted:
+      ifClass(slot.node, "form") === undefined
+        ? undefined
+        : (blockRecord?.form?.submit.state ?? "never"),
+    submittedBy: submitterOf(blockRecord),
+    run: task ? (run?.state ?? null) : undefined,
+    wrote: task && run === undefined ? blockRecord?.wrote : undefined,
+    written: task
+      ? ((run === undefined ? blockRecord?.wrote?.written : run.written) ?? null)
+      : undefined,
+    agentChange: task ? blockRecord?.readsChanged?.by.has("agent") === true : undefined,
+    credential: login,
+    env: credential ? store.get(slot.id) : undefined,
+    // A value newly kept masked changes what a login saves, not its state.
+    kept:
+      login?._tag === "Ready"
+        ? JSON.stringify(Array.from(credentials.sourceSecrets(slot.index)))
+        : undefined,
+    signingOut: credential && credentials.signingOut(slot.index),
+    actedAt: credential ? credentials.actedAt(slot.index) : undefined,
+    entered: blockRecord?.entered,
+    markedDone: blockRecord?.markedDone === true,
+  }
+}
+
 export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
-  const { rows, saver, resume, runbook, recordOf, credentials, store, sessionName, ticks } = host
+  const { rows, saver, resume, runbook, recordOf, credentials, sessionName, ticks } = host
   const { earlierChanges, overviewToSave, finished, trustChosen, closing, updateRunning } = host
   let notSaved: NotSaved | undefined = saver.locked() ? UNENCRYPTED_NOT_SAVED : undefined
   let saved: {
@@ -268,40 +310,6 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
   }
 
   const forsaken = new Map<string, ReadonlyArray<SavedKind>>()
-
-  const savedNow = (slot: Slot): SavedBlock => {
-    const blockRecord = recordOf(slot.index)
-    const run = blockRecord?.run
-    const task = ifClass(slot.node, "task") !== undefined
-    const credential = runbook().credentialSlotAt.has(slot.index)
-    const login = credential ? credentials.stateOf(slot.index) : undefined
-    return {
-      form: blockRecord?.form?.now,
-      confirmations: blockRecord?.form?.confirmations,
-      submitted:
-        ifClass(slot.node, "form") === undefined
-          ? undefined
-          : (blockRecord?.form?.submit.state ?? "never"),
-      submittedBy: submitterOf(blockRecord),
-      run: task ? (run?.state ?? null) : undefined,
-      wrote: task && run === undefined ? blockRecord?.wrote : undefined,
-      written: task
-        ? ((run === undefined ? blockRecord?.wrote?.written : run.written) ?? null)
-        : undefined,
-      agentChange: task ? blockRecord?.readsChanged?.by.has("agent") === true : undefined,
-      credential: login,
-      env: credential ? store.get(slot.id) : undefined,
-      // A value newly kept masked changes what a login saves, not its state.
-      kept:
-        login?._tag === "Ready"
-          ? JSON.stringify(Array.from(credentials.sourceSecrets(slot.index)))
-          : undefined,
-      signingOut: credential && credentials.signingOut(slot.index),
-      actedAt: credential ? credentials.actedAt(slot.index) : undefined,
-      entered: blockRecord?.entered,
-      markedDone: blockRecord?.markedDone === true,
-    }
-  }
 
   const forsakeState = (kind: SavedKind) => {
     forsaken.set("", Array.from(new Set([...(forsaken.get("") ?? []), kind])))
@@ -373,7 +381,7 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
       for (const slot of runbook().slots) {
         if (runbook().blockIndices.get(slot.id) !== slot.index) continue
         const last = record.blocks.get(slot.index)
-        const now = savedNow(slot)
+        const now = savedNow(host, slot)
         if (last !== undefined && somebodyChanged(last, now)) forsaken.set(slot.id, FORSAKEN_KINDS)
         record.blocks.set(slot.index, now)
       }
@@ -404,7 +412,7 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
       for (const slot of runbook().slots) {
         if (runbook().blockIndices.get(slot.id) !== slot.index) continue
         const last = record.blocks.get(slot.index) ?? NOTHING_SAVED
-        const now = savedNow(slot)
+        const now = savedNow(host, slot)
         const mark = (part: Partial<SavedBlock>) => () => {
           record.blocks.set(slot.index, {
             ...(record.blocks.get(slot.index) ?? NOTHING_SAVED),
