@@ -92,3 +92,38 @@ describe("removing a file a run's render no longer gives", () => {
     expect(nodeFs.readFileSync(at("out", "b.txt"), "utf8")).toBe("new\n")
   })
 })
+
+const renderOnly = (file: string) => {
+  nodeFs.rmSync(at("render"), { recursive: true, force: true })
+  nodeFs.mkdirSync(nodePath.dirname(at("render", file)), { recursive: true })
+  nodeFs.writeFileSync(at("render", file), `${file}\n`)
+}
+
+describe("writing a file where an earlier run's render made a folder", () => {
+  it.each(["app/main.tf", "app/a/b.tf"])(
+    "writes app, then %s, then app again",
+    async (inFolder) => {
+      renderOnly("app")
+      await run([])
+      renderOnly(inFolder)
+      await run(["app"])
+      expect(nodeFs.readFileSync(at("out", inFolder), "utf8")).toBe(`${inFolder}\n`)
+      renderOnly("app")
+      expect(changes(await run([inFolder]))).toEqual([
+        [nodePath.basename(inFolder), "deleted"],
+        ["app", "created"],
+      ])
+      expect(nodeFs.readFileSync(at("out", "app"), "utf8")).toBe("app\n")
+    },
+  )
+
+  it("follows and removes no link that stands in the file's place", async () => {
+    nodeFs.mkdirSync(at("out", "real"))
+    nodeFs.writeFileSync(at("out", "real", "main.tf"), "old\n")
+    nodeFs.symlinkSync(at("out", "real"), at("out", "app"), "junction")
+    renderOnly("app")
+    expect(await run(["app/main.tf"]).catch(String)).toContain("Runbooks could not write app.")
+    expect(nodeFs.lstatSync(at("out", "app")).isSymbolicLink()).toBe(true)
+    expect(nodeFs.readFileSync(at("out", "real", "main.tf"), "utf8")).toBe("old\n")
+  })
+})

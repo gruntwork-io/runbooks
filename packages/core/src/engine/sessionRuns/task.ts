@@ -271,12 +271,12 @@ export const makeRunTask = (host: RunTaskHost): RunTask => {
         owned,
         wasCut(rendering.written, output),
       )
+      const files = [...new Set([...read.rendered.keys(), ...read.writes])]
+      const keeps = (at: string) =>
+        read.edited.includes(at) &&
+        files.some((file) => file.startsWith(`${at}/`) || at.startsWith(`${file}/`))
       return {
-        rendered: {
-          folder,
-          files: [...new Set([...read.rendered.keys(), ...read.writes])],
-          removed: read.removed,
-        },
+        rendered: { folder, files, removed: read.removed.filter((at) => !keeps(at)) },
         written: { output, files: ownedAfter(owned, read, new Set()), kept: NOTHING_KEPT },
       }
     })

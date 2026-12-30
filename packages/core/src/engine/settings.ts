@@ -242,13 +242,15 @@ const make = <R>(
             const decoded = yield* Schema.decodeUnknownEffect(SettingsChange)(changes).pipe(
               Effect.catch(() => bugInRunbooks("a settings change does not match its schema")),
             )
-            return yield* lock.withPermit(
-              Effect.gen(function* () {
-                if (Option.isSome(held.readOnly))
-                  return { _tag: "ReadOnly", problem: held.readOnly.value } as const
-                yield* Effect.uninterruptible(save(decoded))
-                return { _tag: "Changed", settings: view() } as const
-              }),
+            return yield* Effect.uninterruptible(
+              lock.withPermit(
+                Effect.gen(function* () {
+                  if (Option.isSome(held.readOnly))
+                    return { _tag: "ReadOnly", problem: held.readOnly.value } as const
+                  yield* save(decoded)
+                  return { _tag: "Changed", settings: view() } as const
+                }),
+              ),
             )
           }),
 
@@ -262,18 +264,20 @@ const make = <R>(
             const decoded = yield* Schema.decodeUnknownEffect(HiddenKey)(key).pipe(
               Effect.catch(() => bugInRunbooks("a hidden key does not match its schema")),
             )
-            return yield* lock.withPermit(
-              Effect.gen(function* () {
-                if (Option.isSome(held.readOnly))
-                  return { _tag: "ReadOnly", problem: held.readOnly.value } as const
-                const now = view().settings.hiddenInRunbooks
-                let next = withHidden(now, runbook, decoded)
-                if (next === now) return { _tag: "Changed", settings: view() } as const
-                while (next.length > 1 && !fits(textWith({ hiddenInRunbooks: next })))
-                  next = next.slice(0, -1)
-                yield* Effect.uninterruptible(save({ hiddenInRunbooks: next }))
-                return { _tag: "Changed", settings: view() } as const
-              }),
+            return yield* Effect.uninterruptible(
+              lock.withPermit(
+                Effect.gen(function* () {
+                  if (Option.isSome(held.readOnly))
+                    return { _tag: "ReadOnly", problem: held.readOnly.value } as const
+                  const now = view().settings.hiddenInRunbooks
+                  let next = withHidden(now, runbook, decoded)
+                  if (next === now) return { _tag: "Changed", settings: view() } as const
+                  while (next.length > 1 && !fits(textWith({ hiddenInRunbooks: next })))
+                    next = next.slice(0, -1)
+                  yield* save({ hiddenInRunbooks: next })
+                  return { _tag: "Changed", settings: view() } as const
+                }),
+              ),
             )
           }),
 
