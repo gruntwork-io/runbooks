@@ -86,6 +86,7 @@ import {
   notSent,
   type Refused,
   useBlockView,
+  useBlockViews,
   useFormLocked,
   useHeldRun,
   useHidden,
@@ -1203,9 +1204,11 @@ function Blockers({
 }) {
   const asked = useContext(TrustAskedContext)
   const commands = useContext(WindowCommandsContext)
+  const blockViews = useBlockViews()
   let untrusted = false
   const waiting: Waiting[] = []
   const values: Waiting[] = []
+  const formWaits = new Set<BlockId>()
   const unsubmitted: Array<BlockView["block"]> = []
   for (const blocker of by)
     switch (blocker._tag) {
@@ -1214,13 +1217,16 @@ function Blockers({
         break
       case "WaitingFor": {
         const { block, capability } = blocker
-        if (capability === "values")
-          values.push({
-            key: `${block} ${capability}`,
-            block,
-            reason: <ValuesWaited block={block} onPage={onPage} />,
-          })
-        else waiting.push({ key: `${block} ${capability}`, block, reason: need(capability) })
+        if (capability === "values") {
+          const waited = waitedByForm(blockViews.get(block))
+          if (waited === undefined)
+            values.push({
+              key: `${block} ${capability}`,
+              block,
+              reason: <ValuesWaited block={block} onPage={onPage} />,
+            })
+          else for (const each of waited) formWaits.add(each)
+        } else waiting.push({ key: `${block} ${capability}`, block, reason: need(capability) })
         break
       }
       case "Unsubmitted":
@@ -1263,6 +1269,9 @@ function Blockers({
         throw new Error(`The frame has no words for the blocker ${JSON.stringify(unhandled)}.`)
       }
     }
+  const named = new Set([...waiting.map(({ block }) => block), ...checking])
+  for (const block of formWaits)
+    if (!named.has(block)) waiting.push({ key: `${block} run`, block, reason: need("run") })
   const asksForTrust = untrusted && asked
   const waits = waiting.length > 0 || checking.length > 0
   if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && !waits) return null
@@ -1345,6 +1354,26 @@ function Blockers({
       {strip}
     </>
   )
+}
+
+function waitedByForm(view: BlockView | undefined): ReadonlyArray<BlockId> | undefined {
+  const fields = (ifClass(view, "task") ?? ifClass(view, "form"))?.fields ?? []
+  const waited = new Set<BlockId>()
+  for (const field of fields) {
+    const states = (field.parts ?? []).flatMap(({ key = [], value }) =>
+      [...key, ...value].flatMap((piece) => (piece._tag === "Part" ? [piece.state] : [])),
+    )
+    if (field.error !== undefined || states.some(({ _tag }) => _tag === "Rendering"))
+      return undefined
+    if (field.unresolved.length === 0) continue
+    const parts = states.flatMap((state) => (state._tag === "Waiting" ? [state] : []))
+    const options = field.optionsWaitFor ?? []
+    const shown =
+      new Set(parts.map(({ block: source, key }) => `${source} ${key}`)).size + options.length
+    if (field.unresolved.length > shown) return undefined
+    for (const source of [...parts.map((part) => part.block), ...options]) waited.add(source)
+  }
+  return waited.size === 0 ? undefined : Array.from(waited)
 }
 
 function ValuesWaited({
