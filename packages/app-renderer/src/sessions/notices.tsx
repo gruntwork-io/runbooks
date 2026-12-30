@@ -23,7 +23,13 @@ import { type Said, StatusRegion } from "../announced.tsx"
 import { FIND_IGNORE, isDrawn } from "../find/matches.ts"
 import type { Opened } from "../live.ts"
 import { ago } from "./ago.ts"
-import { useDocument, useNotSaved, useOpening, useShownViews } from "../following.ts"
+import {
+  useDocument,
+  useInstructionMode,
+  useNotSaved,
+  useOpening,
+  useShownViews,
+} from "../following.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
 import { lendFocus } from "../lendFocus.ts"
 import { progressText, useProgress } from "../progress.tsx"
@@ -140,6 +146,7 @@ export function OpenedNotice({
   const document = useDocument() ?? openedDocument
   const shown = useShownViews()
   const unencrypted = useNotSaved()?.unencrypted === true
+  const instructionMode = useInstructionMode()
   const [dismissed, setDismissed] = useState(false)
   const [now] = useState(() => Date.now())
   const { at } = useOpening()
@@ -181,7 +188,7 @@ export function OpenedNotice({
   const resumed = opened?.resumed
   const listsSteps = resumed?.problems.some((problem) => problem.blocks.length > 0) === true
   if (resumed !== undefined && at._tag !== "Unknown" && !dismissed) {
-    const newlyLost = seen === undefined ? [] : lostSince(seen, progress)
+    const newlyLost = seen === undefined || instructionMode ? [] : lostSince(seen, progress)
     const allLost = [...lost, ...newlyLost]
     const current = seenOf(progress, allLost, atNext)
     const stays = !atNext || listsSteps || seen?.atNext !== true

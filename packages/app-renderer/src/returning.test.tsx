@@ -1715,7 +1715,8 @@ describe("a started runbook", () => {
   })
 
   it("goes there at once in instruction mode, which asks for no trust", async () => {
-    await opened({ trust: untrusted, blocks: BEFORE_TRUST, instructionMode: true })
+    const marked = statesOf({ first: { ...done, markedDone: true }, second: waitingFor })
+    await opened({ trust: untrusted, blocks: marked, instructionMode: true })
     expect(focused()).toBe("runbook-block-second")
     expect(screen.queryByRole("region", { name: "Trust this runbook" })).toBeNull()
   })

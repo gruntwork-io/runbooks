@@ -512,7 +512,7 @@ describe("a runbook's pages", () => {
     cleanup()
     const instructed = page(THREE, views, fourthHidden)
     act(() => instructed.set({ ...instructed.get(), instructionMode: true }))
-    expect(await third()).toBe("3Three1/2")
+    expect(await third()).toBe("3Three0/2")
   })
 
   it("counts a step the person marked done in Contents, in instruction mode only, as the title bar does", async () => {

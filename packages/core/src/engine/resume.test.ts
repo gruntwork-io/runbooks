@@ -10596,6 +10596,27 @@ describe("what a list of saved sessions shows of each", () => {
     ])
   })
 
+  it("gives no count to an unmarked step while instruction mode is on, and counts it again once off", async () => {
+    const on = machine(TITLED)
+    const counts = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.run("other")
+        yield* settle
+        const done = Effect.map(listed(true), (sessions) => sessions[0]?.progress?.done)
+        const turned = (instructionMode: boolean) =>
+          Effect.gen(function* () {
+            yield* (yield* SettingsStore).change({ instructionMode })
+            yield* settle
+            return yield* done
+          })
+        return [yield* done, yield* turned(true), yield* turned(false)]
+      }),
+    )
+    expect(counts).toEqual([1, 0, 1])
+  })
+
   it("has no title for a runbook that gives none or a blank one, and no progress for one with no step", async () => {
     const bare = machine(STEPS)
     await start(bare, opened)

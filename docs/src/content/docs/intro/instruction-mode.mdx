@@ -71,8 +71,8 @@ Some work waits until you turn the mode off, and then starts by itself:
 
 Whatever was already going goes on. A run that started before you turned the
 mode on finishes: its step shows no **Stop** until you turn the mode off. While
-it goes on, the count beside the runbook's name has a spinner, and its step
-looks like any other. Closing the runbook, or
+it goes on, the count beside the runbook's name has a spinner and Contents shows
+its step as running, though on the page the step looks like any other. Closing the runbook, or
 [starting a new session](/commands/sessions/#resetting-a-session), still stops a
 run that is going. A sign-in block that was signed in stays
 signed in, and its login still refreshes before it expires. A preview of next
@@ -164,6 +164,11 @@ name, and Contents show how many of the steps are done. **Next step** goes to
 the first step that isn't marked as done and can run, whether or not it waits
 for another block.
 
+Only marked steps count as done, there and in a chapter's count. A successful
+run, a submitted form, a signed-in sign-in block and a saved sign-in still to be
+checked don't, so the count can fall when you turn the mode on. No step shows as
+failed, stopped or done with a warning, in Contents, the count or its own frame.
+
 An `<Inputs>` form counts as done once you mark it, like any other step. It has
 no **Submit** in instruction mode: the steps that read it get its values as you
 type them, whether or not you have marked it as done. See
@@ -175,7 +180,8 @@ for each block whose ID it still has. Resetting a block takes its mark off, and
 a new session, after you [start one](/commands/sessions/#resetting-a-session)
 or finish the runbook, starts with none. Turning instruction mode off keeps your
 marks, but only instruction mode shows them or counts them. Each step then looks
-as its last run left it. An
+as its last run left it and counts as its block shows, so a count that fell comes
+back. An
 [AI agent](/commands/mcp/) sees each mark as `markedDone`, and can't make one.
 
 Marking a `<Finish>` block as done finishes the runbook, as its **Finish**

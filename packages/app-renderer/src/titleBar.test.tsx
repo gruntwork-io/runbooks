@@ -1295,7 +1295,7 @@ describe("the step count and the progress bar", () => {
     )
     expect(count()).toBe("0 of 6 steps done")
     act(() => store.set({ ...store.get(), instructionMode: true }))
-    expect(count()).toBe("1 of 7 steps done")
+    expect(count()).toBe("0 of 7 steps done")
     act(() => store.set({ ...store.get(), instructionMode: false, shown: new Map() }))
     expect(count()).toBe("1 of 7 steps done")
   })
@@ -1368,6 +1368,23 @@ describe("the step count and the progress bar", () => {
       expect(failedButton()).toBeNull()
     },
   )
+
+  it("counts an unmarked step that ran or failed as neither done nor failed in instruction mode, and both again once it is off", async () => {
+    const { store } = await barOf(
+      renaming(),
+      { blocks: viewsOf({ check: FAILED, inputs: DONE }) },
+      { document: RUNBOOK },
+    )
+    const both = "1 of 7 steps done, 1 failed, 1 can't run"
+    expect(bar()?.text).toBe(both)
+    act(() => store.set({ ...store.get(), instructionMode: true }))
+    expect([bar()?.text, failedButton()?.textContent]).toEqual([
+      "0 of 7 steps done, 1 can't run",
+      undefined,
+    ])
+    act(() => store.set({ ...store.get(), instructionMode: false }))
+    expect(bar()?.text).toBe(both)
+  })
 
   it("shows a spinner and says how many steps run, in any chapter", async () => {
     const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
@@ -1450,6 +1467,29 @@ describe("the step count and the progress bar", () => {
       expect(drawn()).toEqual(before)
     },
   )
+
+  it("counts a mark made during a run that started by itself before the run ends, in instruction mode", async () => {
+    const idle = { _tag: "Idle" }
+    const goes = viewAt("template", { _tag: "Running" }, { byItself: true })
+    const { store } = await barOf(
+      renaming(),
+      { ...LIVE, blocks: writtenOf(viewAt("template", DONE), idle), instructionMode: true },
+      { document: WRITTEN },
+    )
+    act(() => store.set({ ...store.get(), blocks: writtenOf(goes, idle) }))
+    expect(count()).toBe("0 of 2 steps done")
+    const marked = viewAt("apply", idle, { markedDone: true })
+    act(() =>
+      store.set({
+        ...store.get(),
+        blocks: new Map([
+          ["template", goes],
+          ["apply", marked],
+        ]),
+      }),
+    )
+    expect(count()).toBe("1 of 2 steps done")
+  })
 
   it("counts a step that waits for a run somebody started", async () => {
     const done = writtenOf(viewAt("template", DONE), DONE)
