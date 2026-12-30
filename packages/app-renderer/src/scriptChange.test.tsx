@@ -325,7 +325,7 @@ describe("the notice's Reload script button", () => {
     expect(shown).toBe(
       `<div>${BUTTON}</div>` +
         "<div><p>The script didn't reload: nothing reloads while a block runs. Reload it once these stop:</p>" +
-        '<ul><li><a href="#runbook-block-deploy">deploy</a></li><li><code>cleanup</code></li></ul></div>',
+        '<ul><li><a href="#runbook-block-deploy">deploy</a></li><li><span>cleanup</span></li></ul></div>',
     )
   })
 

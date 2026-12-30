@@ -4,7 +4,7 @@ import { lendFocus } from "./lendFocus.ts"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { bringIntoView } from "./scrolling.ts"
 import { ScriptText } from "./scriptText.tsx"
-import { useStepNames } from "./stepName.ts"
+import { useStepNames } from "./following.ts"
 
 /** An element, its id, or the index of a step's or a chapter's block. */
 export type Target = string | number | HTMLElement

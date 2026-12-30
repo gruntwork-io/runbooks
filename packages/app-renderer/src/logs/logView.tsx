@@ -32,7 +32,7 @@ import {
 import type { BlockStatus } from "@runbooks/core/protocol"
 import { CopyButton } from "./copyButton.tsx"
 import { download, type LogFormat, logFile, logFileName } from "./download.ts"
-import { useStepNames } from "../stepName.ts"
+import { useStepNames } from "../following.ts"
 import { llmPrompt } from "./llmPrompt.ts"
 import { type FindAction, takeFindCommands } from "../find/commands.ts"
 import { FIND_IGNORE } from "../find/matches.ts"

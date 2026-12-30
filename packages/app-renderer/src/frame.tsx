@@ -93,6 +93,7 @@ import {
   useSessionFolder,
   useShown,
   type Asking,
+  useStepNames,
 } from "./following.ts"
 import { FieldSlot, FieldSlots, SectionSlot } from "./fieldSlots.tsx"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
@@ -111,7 +112,7 @@ import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
-import { heardName, sameStep, useStepNames } from "./stepName.ts"
+import { heardName, sameStep } from "./stepName.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { messageOf, type OwnLine, ResultLine, useOwnLine } from "./resultLine.tsx"
 import { focusUnlessTypingElsewhere } from "./lendFocus.ts"

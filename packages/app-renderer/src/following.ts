@@ -286,6 +286,9 @@ export function useShownViews(): ReadonlyMap<number, ShownView> | undefined {
   return useSyncExternalStore(live.subscribe, select, select)
 }
 
+export const useStepNames = (): NameOf =>
+  stepNamesIn({ document: useDocument(), shown: useShownViews() })
+
 export function useTicks(): ReadonlyMap<TickKey, boolean> | undefined {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().ticks

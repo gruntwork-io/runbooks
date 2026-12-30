@@ -10,9 +10,9 @@ import {
   type ValuePart,
 } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
-import { tooLongToEnter } from "./following.ts"
+import { tooLongToEnter, useStepNames } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
-import { heardName, type NameOf, useStepNames } from "./stepName.ts"
+import { heardName, type NameOf } from "./stepName.ts"
 import { ValueNote } from "./valueNote.tsx"
 
 type FieldValue = NonNullable<FieldView["default"]>

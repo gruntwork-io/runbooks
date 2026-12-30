@@ -12,8 +12,8 @@ import { BlockLink } from "./blockLink.tsx"
 import type { BlockStatus } from "@runbooks/core/protocol"
 import { ScriptCode, ScriptText, undrawnCharacters } from "./scriptText.tsx"
 import { ScriptFacts } from "./sourceView.tsx"
-import { heardName, useStepNames } from "./stepName.ts"
-import { tooLongToEnter } from "./following.ts"
+import { heardName } from "./stepName.ts"
+import { tooLongToEnter, useStepNames } from "./following.ts"
 import { type Chip, ValueChip } from "./templateValue.tsx"
 
 type Blocker = Extract<BlockStatus, { readonly _tag: "Blocked" }>["by"][number]

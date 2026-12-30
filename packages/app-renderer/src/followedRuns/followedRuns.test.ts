@@ -642,7 +642,7 @@ describe("a step whose run waits behind a sign-out", () => {
 
         expect(states.length).toBeGreaterThan(3)
         for (const state of states) {
-          expect(state.waits).toEqual(["azure to run successfully"])
+          expect(state.waits).toEqual(["Waiting for Azure to be done."])
           expect(state.offered).not.toContain(run)
         }
         expect(window.pressed.held.get().size).toBe(0)

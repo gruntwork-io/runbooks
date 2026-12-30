@@ -5,7 +5,6 @@ import {
   type ShownView,
   stepNameOf,
 } from "@runbooks/core/protocol"
-import { useDocument, useShownViews } from "./following.ts"
 
 export type NameOf = (id: string) => string
 
@@ -32,8 +31,5 @@ export const stepNamesIn =
     const step = stepIn(document?.blocks ?? [], id)
     return step === undefined ? id : stepNameOf(step, shown?.get(step.index))
   }
-
-export const useStepNames = (): NameOf =>
-  stepNamesIn({ document: useDocument(), shown: useShownViews() })
 
 export const heardName = (name: string): string => markedOneLineWithin(name, MAX_HEARD)

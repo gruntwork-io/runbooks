@@ -25,12 +25,11 @@ import { AwayContext } from "./announced.tsx"
 import { BlockLink } from "./blockLink.tsx"
 import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import { noticeOf } from "./files/pendingText.ts"
-import { useEditedFiles, usePresses } from "./following.ts"
+import { useEditedFiles, usePresses, useStepNames } from "./following.ts"
 import { type Look, SIGN_OF } from "./look.ts"
 import { InlineMarkdown } from "./markdown.tsx"
 import type { NextFilesShown } from "./nextFiles.ts"
 import { ScriptText } from "./scriptText.tsx"
-import { useStepNames } from "./stepName.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type Task = Extract<BlockView, { readonly class: "task" }>
