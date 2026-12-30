@@ -10,7 +10,7 @@ import {
   BlockId,
   defineTask,
   TaskFailed,
-  type UncommittedFile,
+  type EarlierChanges,
 } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
@@ -69,7 +69,7 @@ import { emptyClone, QUERY_TIMEOUT_MS, runGitClone } from "./run.ts"
 const RUNBOOK = "/rb/runbook.mdx"
 
 const branchesRead: Array<Option.Option<string>> = []
-const earlierRead: Array<ReadonlyArray<UncommittedFile> | undefined> = []
+const earlierRead: Array<EarlierChanges | undefined> = []
 
 const reads = defineTask({
   name: "Reads",
@@ -3677,13 +3677,13 @@ describe("the files that already had uncommitted changes", () => {
         { ...REMOTE, checkouts: { infra: there(CHANGES, commits) } },
       )
       expect(used.end).toEqual({ _tag: "Done", outcome: "success" })
-      expect(used.recorded).toEqual(RECORDED)
+      expect(used.recorded).toEqual({ files: RECORDED })
       expect(said(used.lines)).toEqual(SAID)
       expect(used.found?.earlier).toBe(earlier)
     }
   })
 
-  it("keeps, on a run again or after a Reset, those of them still uncommitted, and adds none", async () => {
+  it("keeps the record whole on a run again or after a Reset, counting and naming only those still uncommitted, and adds none", async () => {
     for (const reset of [false, true]) {
       const checkout = there()
       const used = await withSession(
@@ -3698,12 +3698,37 @@ describe("the files that already had uncommitted changes", () => {
           }),
         { checkouts: { infra: checkout } },
       )
-      expect(used.recorded).toEqual([
-        { path: "main.tf", change: "modified" },
-        { path: "notes.txt", change: "modified" },
+      expect(used.recorded).toEqual({ files: RECORDED })
+      expect(said(used.lines)).toEqual([
+        "2 files already had uncommitted changes. Set them aside now if they shouldn't go into a pull request.",
+        "  main.tf (modified)",
+        "  notes.txt (modified)",
       ])
       expect(used.found?.earlier).toBe(2)
     }
+  })
+
+  it("keeps in the record the files git no longer lists, such as stashed ones, and counts none", async () => {
+    const checkout = there([" M main.tf", "?? notes.txt"])
+    const used = await withSession(
+      LOCAL,
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          yield* ran(s)
+          Object.assign(checkout, { changes: [] })
+          return yield* ran(s)
+        }),
+      { checkouts: { infra: checkout } },
+    )
+    expect(used.recorded).toEqual({
+      files: [
+        { path: "notes.txt", change: "created" },
+        { path: "main.tf", change: "modified" },
+      ],
+    })
+    expect(said(used.lines)).toEqual([])
+    expect(used.found).not.toHaveProperty("earlier")
   })
 
   it("records none for a clone it made, fresh or in place of a folder, nor for Use existing over it", async () => {
@@ -3720,7 +3745,7 @@ describe("the files that already had uncommitted changes", () => {
       )
       for (const each of [fresh, used]) {
         expect(each.end).toEqual({ _tag: "Done", outcome: "success" })
-        expect(each.recorded).toEqual([])
+        expect(each.recorded).toEqual({ files: [] })
         expect(said(each.lines)).toEqual([])
       }
     }
@@ -3730,7 +3755,7 @@ describe("the files that already had uncommitted changes", () => {
     const used = await withSession(LOCAL, (s) => Effect.andThen(made(s), ran(s)), {
       checkouts: { infra: there([]) },
     })
-    expect(used.recorded).toEqual([])
+    expect(used.recorded).toEqual({ files: [] })
     expect(said(used.lines)).toEqual([])
     expect(used.found).not.toHaveProperty("earlier")
   })
@@ -3756,7 +3781,7 @@ describe("the files that already had uncommitted changes", () => {
       { checkouts: { infra: checkout } },
     )
     expect(later.end).toEqual({ _tag: "Done", outcome: "success" })
-    expect(later.recorded).toEqual(RECORDED)
+    expect(later.recorded).toEqual({ files: RECORDED })
     expect(later.lines).not.toContain(UNKNOWN)
   })
 })

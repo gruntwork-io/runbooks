@@ -375,22 +375,25 @@ const earlierChangesIn = (input: CloneInput, folder: string) =>
   Effect.gen(function* () {
     const recorded = input.earlierChanges
     const none: ReadonlyArray<Event> = []
-    if (recorded?.length === 0) return { events: none, found: {} }
+    if (recorded?.files.length === 0) return { events: none, found: {} }
     const git = yield* GitClient
     const read = yield* Effect.result(
       recorded === undefined
         ? uncommittedFiles(folder)
-        : Effect.map(git.status(folder), (entries) => stillUncommitted(recorded, entries)),
+        : Effect.map(git.status(folder), (entries) => ({
+            files: stillUncommitted(recorded.files, entries),
+          })),
     )
     if (Result.isFailure(read)) {
       const warning: Event = { _tag: "Warning", message: EARLIER_UNKNOWN }
       return { events: recorded === undefined ? [warning] : none, found: {} }
     }
-    const files = read.success
-    const kept: Event = { _tag: "EarlierChanges", files }
-    if (files.length === 0) return { events: [kept], found: {} }
+    const { files } = read.success
+    const kept: ReadonlyArray<Event> =
+      recorded === undefined ? [{ _tag: "EarlierChanges", ...read.success }] : none
+    if (files.length === 0) return { events: kept, found: {} }
     const events: ReadonlyArray<Event> = [
-      kept,
+      ...kept,
       log(earlierChangesSaid(files.length)),
       ...files.map(({ path, change }) => log(`  ${namedPath(path)} (${changeWord(change)})`)),
     ]

@@ -1,4 +1,5 @@
 import {
+  type EarlierChanges,
   type GitCredentialRef,
   type RenderedOutput,
   type RepositoryRef,
@@ -6,7 +7,6 @@ import {
   TaskFailed,
   type TaskInput,
   type TaskReads,
-  type UncommittedFile,
 } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import { Cause, type Duration, Effect, Exit, Option, Schema, Scope, Stream } from "effect"
@@ -51,7 +51,7 @@ const taskInput = (
   answer: string | undefined,
   rendered: RenderedOutput | undefined,
   earlierFindings: Schema.Json | undefined,
-  earlierChanges: ReadonlyArray<UncommittedFile> | undefined,
+  earlierChanges: EarlierChanges | undefined,
 ): TaskInput<string, string, Referenced> => ({
   ...reads,
   env,

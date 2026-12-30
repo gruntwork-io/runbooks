@@ -235,7 +235,10 @@ export const makeRunEvents = (host: RunEventsHost): RunEvents => {
             break
           case "EarlierChanges":
             if (run.repositoryFolder !== undefined)
-              keepEarlierChanges(run.repositoryFolder, event.files)
+              keepEarlierChanges(run.repositoryFolder, {
+                files: event.files,
+                ...(event.more && { more: event.more }),
+              })
             break
         }
       }

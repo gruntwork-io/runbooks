@@ -19,7 +19,7 @@ import {
   isNoRepository,
   lastLineOf,
 } from "@runbooks/core/domain/git/failure"
-import { stillUncommitted } from "@runbooks/core/domain/git/earlierChanges"
+import { earlierChangesNow, withoutCommitted } from "@runbooks/core/domain/git/earlierChanges"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import {
   deleteBranch,
@@ -465,12 +465,27 @@ const pullRequest = (
       .status(repo)
       .pipe(Effect.catch((error) => failedInRepository(repo, error, credential.token, held)))
     yield* refuseLinksIntoGit(repo, changes)
-    const earlier = input.earlierChanges ?? []
-    if (!Option.contains(input.answer, "include")) {
-      const { length } = stillUncommitted(earlier, changes)
+    const record = input.earlierChanges
+    if (record !== undefined && !Option.contains(input.answer, "include")) {
+      const { files, toldApart } = yield* earlierChangesNow(repo, record, changes).pipe(
+        Effect.catch((error) => failedInRepository(repo, error, credential.token, held)),
+      )
+      const { length } = files
+      const [counted, them] = record.more
+        ? [
+            `More than ${record.files.length.toLocaleString("en-US")} ${record.files.length === 1 ? "file was" : "files were"}`,
+            "them",
+          ]
+        : length === 1
+          ? ["1 file was", "it"]
+          : [`${length} files were`, "them"]
       if (length > 0)
         return yield* failed(
-          `${length === 1 ? "1 file was" : `${length} files were`} changed before this runbook used the repository, and nobody has chosen to include ${length === 1 ? "it" : "them"}. Nothing was committed. Run this again to be asked.`,
+          `${
+            toldApart
+              ? `${counted} changed before this runbook used the repository, and nobody has chosen to include ${them}.`
+              : "This repository had more changed files than Runbooks can keep track of before this runbook used it, and nobody has chosen to include what is uncommitted now."
+          } Nothing was committed. Run this again to be asked.`,
         )
     }
 
@@ -530,8 +545,9 @@ const pullRequest = (
     const trust = yield* Effect.serviceOption(SystemTrust)
     const unsecret = (text: string) => redactSecrets(text, [credential.token, ...held])
     const progress = (line: string) => say(unsecret(line))
-    const opened = openRequest(provider, credential.token, params, progress, () => {
-      if (earlier.length > 0) emit({ _tag: "EarlierChanges", files: [] })
+    const opened = openRequest(provider, credential.token, params, progress, (committed) => {
+      if (record !== undefined && (record.files.length > 0 || record.more))
+        emit({ _tag: "EarlierChanges", ...withoutCommitted(record, committed) })
     })
     return yield* opened.pipe(
       Effect.map((request): ReadonlyArray<Event> => {

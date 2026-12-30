@@ -10,7 +10,7 @@ import {
   SchemaGetter,
   Semaphore,
 } from "effect"
-import { type BlockId, TaskError, type UncommittedFile } from "@runbooks/blocks-core/contract"
+import { type BlockId, type EarlierChanges, TaskError } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import { Outcome } from "@runbooks/blocks-core/status"
 import { Identity } from "../credential/provider.ts"
@@ -146,12 +146,15 @@ export type SavedTicks = typeof SavedTicks.Type
 
 export const SavedEarlierChanges = Schema.Record(
   Schema.String,
-  Schema.Array(
-    Schema.Struct({
-      path: Schema.String,
-      change: Schema.Literals(["created", "modified", "deleted"]),
-    }),
-  ),
+  Schema.Struct({
+    files: Schema.Array(
+      Schema.Struct({
+        path: Schema.String,
+        change: Schema.Literals(["created", "modified", "deleted"]),
+      }),
+    ),
+    more: Schema.optionalKey(Schema.Literal(true)),
+  }),
 )
 export type SavedEarlierChanges = typeof SavedEarlierChanges.Type
 
@@ -485,9 +488,7 @@ export function savedTicksIn(saved: SavedSession): ReadonlyMap<TickKey, boolean>
   return new Map()
 }
 
-function savedEarlierChangesIn(
-  saved: SavedSession,
-): ReadonlyMap<string, ReadonlyArray<UncommittedFile>> {
+function savedEarlierChangesIn(saved: SavedSession): ReadonlyMap<string, EarlierChanges> {
   for (const { block, content } of saved.events)
     if (
       block === SESSION_STATES &&
@@ -510,7 +511,7 @@ export function savedTicksOf(ticks: ReadonlyMap<TickKey, boolean>): SavedTicks {
 }
 
 export function savedEarlierChangesOf(
-  earlierChanges: ReadonlyMap<string, ReadonlyArray<UncommittedFile>>,
+  earlierChanges: ReadonlyMap<string, EarlierChanges>,
 ): SavedEarlierChanges {
   return Object.fromEntries(earlierChanges)
 }
@@ -523,7 +524,7 @@ export interface Resume {
   readonly owned: ReadonlyMap<BlockId, SavedOwned>
   readonly credentials: ReadonlyMap<BlockId, SavedCredential>
   readonly ticks: ReadonlyMap<TickKey, boolean>
-  readonly earlierChanges: ReadonlyMap<string, ReadonlyArray<UncommittedFile>>
+  readonly earlierChanges: ReadonlyMap<string, EarlierChanges>
   readonly overview: SavedOverview
   readonly ownedAlone: ReadonlyMap<BlockId, SavedOwned>
   readonly resumed: Resumed

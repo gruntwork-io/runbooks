@@ -4,6 +4,7 @@ import {
   BlockId,
   defineTask,
   TaskFailed,
+  type EarlierChanges,
   type TaskEvent,
   type UncommittedFile,
 } from "@runbooks/blocks-core/contract"
@@ -33,16 +34,19 @@ const RUNBOOK_TEXT = [
 ].join("\n\n")
 
 const FILE: UncommittedFile = { path: "secret-plan.tf", change: "modified" }
+const LISTED: EarlierChanges = { files: [FILE] }
+const NONE: EarlierChanges = { files: [] }
+const CUT: EarlierChanges = { files: [FILE], more: true }
 
 interface Next {
-  records?: ReadonlyArray<UncommittedFile> | undefined
+  records?: EarlierChanges | undefined
   fails?: boolean
 }
 
 interface Given {
   readonly by: "ask" | "run"
   readonly folder?: string | undefined
-  readonly earlierChanges?: ReadonlyArray<UncommittedFile> | undefined
+  readonly earlierChanges?: EarlierChanges | undefined
 }
 
 const blocksFor = (next: Next, given: Given[]) => {
@@ -50,7 +54,7 @@ const blocksFor = (next: Next, given: Given[]) => {
     const recorded: Stream.Stream<TaskEvent<never>> =
       next.records === undefined
         ? Stream.empty
-        : Stream.make({ _tag: "EarlierChanges", files: next.records })
+        : Stream.make({ _tag: "EarlierChanges", ...next.records })
     return next.fails === true
       ? Stream.concat(recorded, Stream.fail(new TaskFailed({ message: "It failed." })))
       : recorded
@@ -183,12 +187,12 @@ describe("the files a session records for a repository folder", () => {
     const database = memorySessionDatabase()
     const working = await opened(database)((rb) =>
       Effect.gen(function* () {
-        yield* rb.run("a", { records: [FILE] })
-        yield* rb.run("b", { records: [] })
+        yield* rb.run("a", { records: LISTED })
+        yield* rb.run("b", { records: NONE })
         return rb.working
       }),
     )
-    expect(savedRow(database)).toEqual([{ [`${working}/a`]: [FILE], [`${working}/b`]: [] }])
+    expect(savedRow(database)).toEqual([{ [`${working}/a`]: LISTED, [`${working}/b`]: NONE }])
     const given = await opened(database)((rb) =>
       Effect.gen(function* () {
         yield* rb.run("publish-a")
@@ -197,11 +201,35 @@ describe("the files a session records for a repository folder", () => {
       }),
     )
     expect(given).toStrictEqual([
-      { by: "ask", folder: `${working}/a`, earlierChanges: [FILE] },
-      { by: "run", earlierChanges: [FILE] },
-      { by: "ask", folder: `${working}/b`, earlierChanges: [] },
-      { by: "run", earlierChanges: [] },
+      { by: "ask", folder: `${working}/a`, earlierChanges: LISTED },
+      { by: "run", earlierChanges: LISTED },
+      { by: "ask", folder: `${working}/b`, earlierChanges: NONE },
+      { by: "run", earlierChanges: NONE },
     ])
+  })
+
+  it("keeps the mark that there were more, for ask and run, also when the session is opened again", async () => {
+    const database = memorySessionDatabase()
+    const first = await opened(database)((rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("a", { records: CUT })
+        yield* rb.run("publish-a")
+        return rb
+      }),
+    )
+    const toldBoth = [
+      { by: "ask", folder: `${first.working}/a`, earlierChanges: CUT },
+      { by: "run", earlierChanges: CUT },
+    ] as const
+    expect(first.given).toStrictEqual(toldBoth)
+    expect(savedRow(database)).toEqual([{ [`${first.working}/a`]: CUT }])
+    const again = await opened(database)((rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("publish-a")
+        return rb.given
+      }),
+    )
+    expect(again).toStrictEqual(toldBoth)
   })
 
   it.each<[string, (rb: Session) => Effect.Effect<unknown, unknown, Engine | Caller>]>([
@@ -212,34 +240,34 @@ describe("the files a session records for a repository folder", () => {
     const database = memorySessionDatabase()
     const working = await opened(database)((rb) =>
       Effect.gen(function* () {
-        yield* rb.run("a", { records: [FILE] })
+        yield* rb.run("a", { records: LISTED })
         yield* then(rb)
         return rb.working
       }),
     )
-    expect(savedRow(database)).toEqual([{ [`${working}/a`]: [FILE] }])
+    expect(savedRow(database)).toEqual([{ [`${working}/a`]: LISTED }])
   })
 
   it("is set by a block that names the repository, in place of what the folder had", async () => {
     const database = memorySessionDatabase()
     const { working, given } = await opened(database)((rb) =>
       Effect.gen(function* () {
-        yield* rb.run("a", { records: [FILE] })
-        yield* rb.run("publish-a", { records: [] })
+        yield* rb.run("a", { records: LISTED })
+        yield* rb.run("publish-a", { records: NONE })
         yield* rb.run("publish-a")
         return rb
       }),
     )
-    expect(given.at(-1)).toStrictEqual({ by: "run", earlierChanges: [] })
-    expect(savedRow(database)).toEqual([{ [`${working}/a`]: [] }])
+    expect(given.at(-1)).toStrictEqual({ by: "run", earlierChanges: NONE })
+    expect(savedRow(database)).toEqual([{ [`${working}/a`]: NONE }])
   })
 
   it("is in no view and no event a client reads", async () => {
     const database = memorySessionDatabase()
     const seen = await opened(database)((rb) =>
       Effect.gen(function* () {
-        yield* rb.run("a", { records: [FILE] })
-        yield* rb.run("publish-a", { records: [FILE] })
+        yield* rb.run("a", { records: LISTED })
+        yield* rb.run("publish-a", { records: LISTED })
         return yield* rb.seen
       }),
     )
@@ -260,7 +288,7 @@ describe("a session saved with no row of earlier changes", () => {
     )
     expect(savedRow(database)).toEqual([])
     await opened(database)((rb) => rb.reset("a"))
-    expect(savedRow(database)).toEqual([{ [`${working}/a`]: [] }])
+    expect(savedRow(database)).toEqual([{ [`${working}/a`]: NONE }])
     const given = await opened(database)((rb) =>
       Effect.gen(function* () {
         yield* rb.run("a")
@@ -268,6 +296,6 @@ describe("a session saved with no row of earlier changes", () => {
         return rb.given
       }),
     )
-    expect(given.at(-1)).toStrictEqual({ by: "run", earlierChanges: [] })
+    expect(given.at(-1)).toStrictEqual({ by: "run", earlierChanges: NONE })
   })
 })

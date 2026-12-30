@@ -1,4 +1,4 @@
-import type { UncommittedFile } from "@runbooks/blocks-core/contract"
+import type { EarlierChanges, UncommittedFile } from "@runbooks/blocks-core/contract"
 import { Effect, Order } from "effect"
 import { GitClient, type StatusEntry } from "../../services/GitClient.ts"
 import { isInEmbedded, listedOf } from "../files/changes.ts"
@@ -13,12 +13,19 @@ type Change = UncommittedFile["change"]
 
 const RANK: Record<Change, number> = { created: 0, modified: 1, deleted: 2 }
 
+const KEEP_RANK: Record<Change, number> = { modified: 0, deleted: 1, created: 2 }
+
 const WORDS: Record<Change, string> = { created: "added", modified: "modified", deleted: "deleted" }
 
 export const changeWord = (change: Change): string => WORDS[change]
 
 const byChangeThenPath = Order.combine(
   Order.mapInput(Order.Number, (file: UncommittedFile) => RANK[file.change]),
+  Order.mapInput(Order.String, (file: UncommittedFile) => file.path),
+)
+
+const byKeepThenPath = Order.combine(
+  Order.mapInput(Order.Number, (file: UncommittedFile) => KEEP_RANK[file.change]),
   Order.mapInput(Order.String, (file: UncommittedFile) => file.path),
 )
 
@@ -44,15 +51,24 @@ const firstThatFit = (files: ReadonlyArray<UncommittedFile>): ReadonlyArray<Unco
   return over === -1 ? files : files.slice(0, over)
 }
 
+const cutToFit = (files: ReadonlyArray<UncommittedFile>): EarlierChanges => {
+  const kept = firstThatFit([...files].sort(byKeepThenPath))
+  return kept.length === files.length ? { files } : { files: inOrder(kept), more: true }
+}
+
+const committableAmong = (repoPath: string, entries: ReadonlyArray<StatusEntry>) =>
+  Effect.gen(function* () {
+    const embedded = yield* embeddedAmong(repoPath, entries)
+    const committable = listedOf(entries).filter((file) => !isInEmbedded(file, embedded))
+    return inOrder(Array.from(changesByPath(committable), ([path, change]) => ({ path, change })))
+  })
+
 /** The uncommitted files that a commit of the runbook would take in. */
 export const uncommittedFiles = (repoPath: string) =>
   Effect.gen(function* () {
     const git = yield* GitClient
     const entries = yield* git.status(repoPath)
-    const embedded = yield* embeddedAmong(repoPath, entries)
-    const committable = listedOf(entries).filter((file) => !isInEmbedded(file, embedded))
-    const files = Array.from(changesByPath(committable), ([path, change]) => ({ path, change }))
-    return firstThatFit(inOrder(files))
+    return cutToFit(yield* committableAmong(repoPath, entries))
   })
 
 export const stillUncommitted = (
@@ -66,4 +82,23 @@ export const stillUncommitted = (
       return change === undefined ? [] : [{ path, change }]
     }),
   )
+}
+
+export const earlierChangesNow = (
+  repoPath: string,
+  recorded: EarlierChanges,
+  entries: ReadonlyArray<StatusEntry>,
+) =>
+  Effect.gen(function* () {
+    const left = stillUncommitted(recorded.files, entries)
+    if (left.length > 0 || recorded.more === undefined) return { files: left, toldApart: true }
+    return { files: yield* committableAmong(repoPath, entries), toldApart: false }
+  })
+
+export const withoutCommitted = (
+  recorded: EarlierChanges,
+  committed: ReadonlyArray<StatusEntry>,
+): EarlierChanges => {
+  const held = new Set(listedOf(committed).map((file) => file.path))
+  return { ...recorded, files: recorded.files.filter((file) => !held.has(file.path)) }
 }

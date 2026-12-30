@@ -1132,7 +1132,7 @@ describe("the saved state's schemas", () => {
       credential: "135eab362c0ea5ee",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
-      earlierChanges: "c806fec6a15f46a4",
+      earlierChanges: "daa343304781a09d",
       overview: "2dab718181cf804d",
     },
   }
@@ -1480,10 +1480,14 @@ describe("the rows version 2 saved", () => {
       },
     ],
     earlierChanges: [
-      { title: "a folder with no files", json: '{"/work/repo":[]}' },
+      { title: "a folder with no files", json: '{"/work/repo":{"files":[]}}' },
       {
         title: "each kind of change",
-        json: '{"/work/repo":[{"path":"a.tf","change":"created"},{"path":"b.tf","change":"modified"},{"path":"c.tf","change":"deleted"}],"/work/other":[]}',
+        json: '{"/work/repo":{"files":[{"path":"a.tf","change":"created"},{"path":"b.tf","change":"modified"},{"path":"c.tf","change":"deleted"}]},"/work/other":{"files":[]}}',
+      },
+      {
+        title: "a list that was cut, beside one that wasn't",
+        json: '{"/work/repo":{"files":[{"path":"a.tf","change":"modified"}],"more":true},"/work/other":{"files":[]}}',
       },
     ],
     overview: [

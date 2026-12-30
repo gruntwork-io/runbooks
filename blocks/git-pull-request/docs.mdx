@@ -130,7 +130,7 @@ When the provider's certificate fails as the request is opened, the branch is pu
 
 ## Changes made before the runbook
 
-A [GitClone](/authoring/blocks/gitclone/) that uses a folder that was already there, with **Use existing** or as a local checkout, notes the files in it with uncommitted changes. While one of them still has uncommitted changes, this block and its **Git Push** ask before they commit it, under the heading **This repository already had uncommitted changes**. **Include earlier changes** commits and pushes those files with the runbook's own changes. Only you can choose it. Once a file is committed, the block doesn't ask about it again.
+A [GitClone](/authoring/blocks/gitclone/) that uses a folder that was already there, with **Use existing** or as a local checkout, notes the files in it with uncommitted changes. While one of them still has uncommitted changes, this block and its **Git Push** ask before they commit it, under the heading **This repository already had uncommitted changes**. **Include earlier changes** commits and pushes those files with the runbook's own changes. Only you can choose it. Once the block has committed a file, it doesn't ask about it again. A file you put in a stash stays noted, so the question comes once it is back. In a repository with more changed files than Runbooks can keep track of (some 2,500), the question comes whenever anything is uncommitted.
 
 To keep the files out:
 

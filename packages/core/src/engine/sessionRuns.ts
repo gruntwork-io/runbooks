@@ -1,4 +1,4 @@
-import type { Roots, UncommittedFile } from "@runbooks/blocks-core/contract"
+import type { EarlierChanges, Roots } from "@runbooks/blocks-core/contract"
 import type { DateTime, Effect, Option, Scope } from "effect"
 import type { Credentials } from "./credentials.ts"
 import type { BaseEnvironment, PathNotRead } from "./env.ts"
@@ -32,8 +32,8 @@ export interface RunsHost
     readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
   }
   readonly rendersFolder: string
-  readonly earlierChangesOf: (folder: string) => ReadonlyArray<UncommittedFile> | undefined
-  readonly keepEarlierChanges: (folder: string, files: ReadonlyArray<UncommittedFile>) => void
+  readonly earlierChangesOf: (folder: string) => EarlierChanges | undefined
+  readonly keepEarlierChanges: (folder: string, recorded: EarlierChanges) => void
   readonly scope: Scope.Scope
   readonly runbook: () => Pick<
     HeldRunbook,

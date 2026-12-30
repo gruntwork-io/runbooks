@@ -10,13 +10,14 @@ export const makeEarlierChanges = (
 ): Pick<SavingHost, "earlierChanges"> &
   Pick<RunsHost, "earlierChangesOf" | "keepEarlierChanges"> => {
   let earlierChanges: Resume["earlierChanges"] = resumed ?? new Map()
-  const keepEarlierChanges: RunsHost["keepEarlierChanges"] = (folder, files) => {
-    earlierChanges = new Map(earlierChanges).set(folder, files)
+  const keepEarlierChanges: RunsHost["keepEarlierChanges"] = (folder, recorded) => {
+    earlierChanges = new Map(earlierChanges).set(folder, recorded)
   }
   for (const { run } of records) {
     if (run?.state._tag !== "Done") continue
     const folder = Option.getOrUndefined(run.state.repository)?.path
-    if (folder !== undefined && !earlierChanges.has(folder)) keepEarlierChanges(folder, [])
+    if (folder !== undefined && !earlierChanges.has(folder))
+      keepEarlierChanges(folder, { files: [] })
   }
   return {
     earlierChanges: () => earlierChanges,

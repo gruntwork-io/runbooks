@@ -1,4 +1,4 @@
-import { type BlockId, ifClass, type UncommittedFile } from "@runbooks/blocks-core/contract"
+import { type BlockId, ifClass } from "@runbooks/blocks-core/contract"
 import { DateTime, Effect, Option, Schema, Semaphore } from "effect"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
@@ -156,7 +156,7 @@ export interface SavingHost {
   readonly store: Pick<CredentialStore, "get">
   readonly sessionName: () => SessionName
   readonly ticks: () => ReadonlyMap<TickKey, boolean>
-  readonly earlierChanges: () => ReadonlyMap<string, ReadonlyArray<UncommittedFile>>
+  readonly earlierChanges: () => Resume["earlierChanges"]
   readonly overviewToSave: () => SavedOverview
   readonly finished: () => Finished | undefined
   readonly trustChosen: () => boolean

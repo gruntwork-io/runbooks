@@ -1,7 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, defineTask, type UncommittedFile } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineTask,
+  type EarlierChanges,
+  type UncommittedFile,
+} from "@runbooks/blocks-core/contract"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { GitError } from "@runbooks/core/errors"
@@ -33,7 +38,7 @@ const changed = (path: string): UncommittedFile => ({ path, change: "modified" }
 const untracked = (path: string): StatusEntry => ({ path, status: "??" })
 const edited = (path: string): StatusEntry => ({ path, status: "M" })
 
-const ask = (earlierChanges: ReadonlyArray<UncommittedFile>, git: Partial<GitClientShape>) =>
+const ask = (earlierChanges: EarlierChanges, git: Partial<GitClientShape>) =>
   askAboutEarlierChanges(undefined, {
     values: new Map(),
     paths: {},
@@ -45,14 +50,17 @@ const ask = (earlierChanges: ReadonlyArray<UncommittedFile>, git: Partial<GitCli
       branch: Option.none(),
     }),
     earlierChanges,
-  }).pipe(Effect.provide(makeTestGitClient(git)))
+  }).pipe(
+    Effect.provide(makeTestGitClient(git)),
+    Effect.provide(Layer.succeed(FileSystem, testFileSystem({}, []))),
+  )
 
 const messageFor = async (
   recorded: ReadonlyArray<UncommittedFile>,
   now: ReadonlyArray<StatusEntry>,
 ) => {
   const question = await Effect.runPromise(
-    ask(recorded, { statusOf: () => Effect.succeed([...now]) }),
+    ask({ files: recorded }, { statusOf: () => Effect.succeed([...now]) }),
   )
   return Option.getOrUndefined(question)?.message.split("\n")
 }
@@ -68,7 +76,7 @@ const several = (count: number) =>
 describe("the question about changes made before the runbook used the repository", () => {
   it("names the repository's folder as its subject", async () => {
     const question = await Effect.runPromise(
-      ask([added(".env")], { statusOf: () => Effect.succeed([untracked(".env")]) }),
+      ask({ files: [added(".env")] }, { statusOf: () => Effect.succeed([untracked(".env")]) }),
     )
     expect(Option.getOrUndefined(question)).toEqual({
       subject: REPO,
@@ -129,22 +137,25 @@ describe("the question about changes made before the runbook used the repository
 
   it("comes with the whole recorded list when git fails", async () => {
     const question = await Effect.runPromise(
-      ask(recorded, {
-        statusOf: () =>
-          Effect.fail(new GitError({ command: "git status", stderr: "fatal", exitCode: 128 })),
-      }),
+      ask(
+        { files: recorded },
+        {
+          statusOf: () =>
+            Effect.fail(new GitError({ command: "git status", stderr: "fatal", exitCode: 128 })),
+        },
+      ),
     )
     expect(Option.getOrUndefined(question)?.message).toBe(whole)
   })
 
-  it("comes with the whole recorded list after 1 second of a slow git, without waiting for git to stop", async () => {
-    await Effect.runPromise(
+  const afterOneSecond = (record: EarlierChanges, call: "status" | "statusOf", message: string) =>
+    Effect.runPromise(
       Effect.gen(function* () {
         const stopped = yield* Deferred.make<void>()
         const release = yield* Deferred.make<void>()
         const asking = yield* Effect.forkChild(
-          ask(recorded, {
-            statusOf: () =>
+          ask(record, {
+            [call]: () =>
               Effect.never.pipe(
                 Effect.onInterrupt(() =>
                   Effect.andThen(Deferred.succeed(stopped, undefined), Deferred.await(release)),
@@ -156,9 +167,82 @@ describe("the question about changes made before the runbook used the repository
         const answer = asking.pollUnsafe()
         yield* Deferred.succeed(release, undefined)
         expect(answer).toBeDefined()
-        expect(Option.getOrUndefined(yield* Fiber.join(asking))?.message).toBe(whole)
+        expect(Option.getOrUndefined(yield* Fiber.join(asking))?.message).toBe(message)
         yield* Deferred.await(stopped)
       }).pipe(Effect.provide(TestClock.layer())),
+    )
+
+  it("comes with the whole recorded list after 1 second of a slow git, without waiting for git to stop", async () => {
+    await afterOneSecond({ files: recorded }, "statusOf", whole)
+  })
+
+  const rest =
+    "If you go on, they are committed and pushed with the runbook's own changes. To keep them out, choose Cancel and set them aside first."
+  const moreThan = (count: string) =>
+    `More than ${count} files were changed before this runbook used the repository. ${rest}`
+  const notToldApart = `This repository had more changed files than Runbooks can keep track of, so it can't tell which of these are the runbook's own. ${rest}`
+
+  const messageWithMore = async (
+    files: ReadonlyArray<UncommittedFile>,
+    now: ReadonlyArray<StatusEntry>,
+  ) => {
+    const question = await Effect.runPromise(
+      ask({ files, more: true }, { status: () => Effect.succeed([...now]) }),
+    )
+    return Option.getOrUndefined(question)?.message.split("\n")
+  }
+
+  it("says more than the recorded number of files were changed when the list was cut", async () => {
+    const paths = many(2500)
+    expect(await messageWithMore(paths.map(changed), paths.map(edited))).toEqual([
+      moreThan("2,500"),
+      "",
+      ...paths.slice(0, 10).map((path) => `${path} (modified)`),
+      "and 2490 more",
+    ])
+  })
+
+  it("says more than 1 file was changed when a cut list holds one file", async () => {
+    const [first] = (await messageWithMore([changed("main.tf")], [edited("main.tf")])) ?? []
+    expect(first).toBe(
+      `More than 1 file was changed before this runbook used the repository. ${rest}`,
+    )
+  })
+
+  it("lists only the recorded files that are still uncommitted, when some of a cut list are", async () => {
+    const lines = await messageWithMore(recorded, [edited("main.tf"), edited("other.tf")])
+    expect(lines).toEqual([moreThan("2"), "", "main.tf (modified)"])
+  })
+
+  it.each([
+    { left: "none of the recorded files is left", files: [changed("main.tf")] },
+    { left: "a cut list has no file left in it", files: [] },
+  ])("lists what is uncommitted now when $left", async ({ files }) => {
+    expect(await messageWithMore(files, [untracked("new.tf"), edited("other.tf")])).toEqual([
+      notToldApart,
+      "",
+      "new.tf (added)",
+      "other.tf (modified)",
+    ])
+  })
+
+  it("asks nothing when the list was cut and nothing is uncommitted", async () => {
+    expect(await messageWithMore(recorded, [])).toBeUndefined()
+  })
+
+  it("says more files were changed, with the recorded list, after 1 second of a slow git", async () => {
+    await afterOneSecond(
+      { files: recorded, more: true },
+      "status",
+      `${moreThan("2")}\n\n.env (added)\nmain.tf (modified)`,
+    )
+  })
+
+  it("still asks, with no list, after 1 second of a slow git when a cut list has no file left in it", async () => {
+    await afterOneSecond(
+      { files: [], more: true },
+      "status",
+      `This repository had more changed files than Runbooks can keep track of, so it can't tell which of its uncommitted changes are the runbook's own. ${rest}`,
     )
   })
 })

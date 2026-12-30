@@ -266,7 +266,7 @@ const runGitSteps = (
   params: CreatePullRequestParams,
   author: GitIdentity | undefined,
   onProgress?: (line: string) => void,
-  onCommitted?: () => void,
+  onCommitted?: (committed: ReadonlyArray<StatusEntry>) => void,
 ) =>
   Effect.gen(function* () {
     const gitClient = yield* GitClient
@@ -307,7 +307,8 @@ const runGitSteps = (
     yield* report("Staging changes…")
     yield* gitClient.stageAll(params.repoPath, embedded)
 
-    const hasStaged = (yield* gitClient.status(params.repoPath)).some((e) => e.status !== "??")
+    const staged = (yield* gitClient.status(params.repoPath)).filter((e) => e.status !== "??")
+    const hasStaged = staged.length > 0
     if (!hasStaged) {
       const onBase = yield* againstBase(params.repoPath, params.baseBranch, false, (git, ref) =>
         git.hasCommitsNotIn(params.repoPath, ref),
@@ -358,7 +359,7 @@ const runGitSteps = (
     if (hasStaged) {
       yield* report("Committing changes…")
       yield* gitClient.commit(params.repoPath, params.commitMessage, { author })
-      yield* Effect.sync(() => onCommitted?.())
+      yield* Effect.sync(() => onCommitted?.(staged))
     } else {
       yield* report(
         changed
@@ -380,7 +381,7 @@ export const openRequest = (
   token: string,
   params: CreatePullRequestParams,
   onProgress?: (line: string) => void,
-  onCommitted?: () => void,
+  onCommitted?: (committed: ReadonlyArray<StatusEntry>) => void,
 ) =>
   Effect.gen(function* () {
     const facts = GIT_PROVIDER_FACTS[provider]
