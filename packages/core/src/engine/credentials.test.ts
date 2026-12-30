@@ -21,6 +21,7 @@ import {
   BlockId,
   CredentialError,
   defineCredential,
+  defineLookup,
   defineTask,
   ReachRole,
 } from "@runbooks/blocks-core/contract"
@@ -87,6 +88,8 @@ import {
   MAX_UNMET_NAMES,
 } from "./credentials.ts"
 import { Engine, type LiveEnvironment } from "./engine.ts"
+import { EngineHandlers } from "./handlers.ts"
+import { makeInProcessClient } from "./inProcess.ts"
 import {
   type ActResult,
   type ApprovalId,
@@ -9459,6 +9462,195 @@ describe("Check again on a Ready block", () => {
             lastError: { kind: "notSignedIn" },
           })
         }),
+    )
+  })
+})
+
+describe("a provider whose env stops answering", () => {
+  const UNANSWERED = "The credential provider did not answer."
+  const hangsUntil = (answers: () => boolean) => {
+    let envs = 0
+    return cloud({
+      detect: () => found(who("111")),
+      env: Effect.suspend(() =>
+        envs++ === 0 || answers() ? Effect.succeed(cloudEnv("tok-SECRET")) : Effect.never,
+      ),
+    })
+  }
+  const BLOCK = '<CloudLogin id="cloud" account="111" />'
+  const STEPS = ["one", "two", "three"]
+  const stepsOf = (names: ReadonlyArray<string>) =>
+    runbookOf(
+      BLOCK,
+      ...names.map((name) => `<Run id="${name}" command="${name}" envFrom={["cloud"]} />`),
+    )
+  const statuses = (rb: EnvSession) =>
+    Effect.forEach(STEPS, (step) => Effect.map(rb.status(step), (status) => status?._tag))
+
+  it("fails each step that waits for its turn after a minute, and the one asking after its own limit", async () => {
+    let answers = false
+    await withCloud(
+      stepsOf([...STEPS, "later"]),
+      { cloud: hangsUntil(() => answers) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          for (const step of STEPS) yield* rb.start(step)
+          yield* TestClock.adjust(59_999)
+          expect(yield* statuses(rb)).toEqual(["Running", "Running", "Running"])
+          yield* TestClock.adjust(1)
+          expect(yield* statuses(rb)).toEqual(["Running", "Failed", "Failed"])
+          for (const step of ["two", "three"])
+            expect(yield* rb.wait(step)).toMatchObject({
+              error: {
+                message: `cloud could not give the run its credentials: ${UNANSWERED}`,
+                credential: { block: "cloud", kind: "timedOut" },
+              },
+            })
+          yield* TestClock.adjust(PROVIDER_CALL_TIMEOUT_MILLIS - 60_000)
+          expect(yield* rb.wait("one")).toMatchObject({ _tag: "Failed" })
+          answers = true
+          expect(yield* rb.run("later")).toEqual(done)
+        }),
+      { testClock: true },
+    )
+  })
+
+  it("answers a Check again that waits for its turn after a minute, saying why, and stays Ready", async () => {
+    let answers = false
+    await withCloud(
+      stepsOf(["one", "later"]),
+      { cloud: hangsUntil(() => answers) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.start("one")
+          const left = yield* Effect.forkChild(rb.act("cloud", { _tag: "CheckAgain" }))
+          yield* TestClock.adjust(1)
+          yield* Fiber.interrupt(left)
+          const checking = yield* Effect.forkChild(rb.act("cloud", { _tag: "CheckAgain" }))
+          yield* TestClock.adjust(60_000)
+          expect(checking.pollUnsafe()).toBeDefined()
+          expect(yield* Fiber.join(checking)).toMatchObject({
+            _tag: "NotOffered",
+            message: UNANSWERED,
+          })
+          expect(yield* rb.status("one")).toEqual({ _tag: "Running" })
+          expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("Ready")
+          yield* TestClock.adjust(PROVIDER_CALL_TIMEOUT_MILLIS)
+          yield* rb.wait("one")
+          answers = true
+          expect(yield* rb.run("later")).toEqual(done)
+        }),
+      { testClock: true },
+    )
+  })
+
+  it("refuses a lookup that has waited a minute for its turn", async () => {
+    let answers = false
+    let envs = 0
+    const git = (_config: ProviderConfig) => ({
+      info: {
+        methods: [{ name: "token", label: "Token", fields: [] }],
+        levels: [],
+        sources: [],
+        requirements: [],
+        names: ["GITHUB_TOKEN"],
+      },
+      signIn: () =>
+        Stream.make(signedIn({ principal: "ada", kind: "user", method: "token", targets: {} })),
+      env: Effect.suspend(() => {
+        const hangs = envs++ > 1 && !answers
+        const token = {
+          name: "GITHUB_TOKEN",
+          value: Redacted.make("ghp-SECRET"),
+          sensitive: true,
+          to: ["env" as const],
+          file: false,
+        }
+        return hangs ? Effect.never : Effect.succeed({ values: [token], expiresAt: Option.none() })
+      }),
+    })
+    const find = defineTask({
+      name: "Find",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ gitAuthId: Schema.optional(BlockId) }),
+      children: { kind: "none" },
+      references: { gitAuthId: "git-credential" },
+      effects: ["network"],
+      outputs: () => ({}),
+      paths: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+      lookup: defineLookup({
+        does: "say nothing",
+        request: Schema.Struct({}),
+        reply: Schema.Struct({}),
+        answer: () => Effect.succeed({}),
+      }),
+    })
+    const program = Effect.gen(function* () {
+      const person = yield* makeInProcessClient("person")
+      const opened = yield* person.OpenSession({ path: RUNBOOK })
+      if (opened._tag !== "Opened") return yield* Effect.die(opened)
+      const { session, trust } = opened.session
+      yield* person.TrustSession({ session, hash: trust.hash })
+      yield* settle
+      yield* person.ActOnCredential({
+        session,
+        block: blockId("git"),
+        action: { _tag: "SignIn", method: "token", fields: {} },
+      })
+      const asks = person.Lookup({ session, block: blockId("find"), request: {} as never })
+      yield* settle
+      expect(yield* asks).toEqual({})
+      const holding = yield* Effect.forkChild(asks)
+      yield* TestClock.adjust(1)
+      const waiting = yield* Effect.forkChild(Effect.flip(asks))
+      yield* TestClock.adjust(60_000)
+      expect(waiting.pollUnsafe()).toBeDefined()
+      expect(holding.pollUnsafe()).toBeUndefined()
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        _tag: "LookupRefused",
+        reason: "notSignedIn",
+      })
+      yield* Fiber.interrupt(holding)
+      answers = true
+      expect(yield* asks).toEqual({})
+    })
+    await Effect.runPromise(
+      Effect.scoped(
+        program.pipe(
+          Effect.provide(
+            EngineHandlers.pipe(
+              Layer.provideMerge(
+                Engine.layer({
+                  registry: { ...TOY_REGISTRY, Find: find },
+                  appVersion: "0.31.0",
+                  workingFolders: "/work",
+                  stateFolders: "/state",
+                  processEnvironment: {},
+                }),
+              ),
+              Layer.provideMerge(testSettingsStore({})),
+              Layer.provideMerge(makeTestBoilerplate()),
+              Layer.provideMerge(makeTestGitClient()),
+              Layer.provide(testCredentialProviders({ git }, [])),
+              Layer.provide(testSessionStore({})),
+              Layer.provide(
+                makeTestFileSystem({
+                  [RUNBOOK]: runbookOf(
+                    '<GitLogin id="git" />',
+                    '<Find id="find" gitAuthId="git" />',
+                  ),
+                }),
+              ),
+              Layer.provideMerge(TestClock.layer()),
+            ),
+          ),
+        ),
+      ),
     )
   })
 })

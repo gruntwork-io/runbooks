@@ -1099,6 +1099,22 @@ const bounded = <A, R>(
     }),
   )
 
+const TURN_TIMEOUT_MILLIS = 60_000
+
+const inTurn = <A, R>(turns: Semaphore.Semaphore, call: Effect.Effect<A, CredentialError, R>) =>
+  Effect.scoped(Effect.andThen(bounded(turns.takeScoped(1), TURN_TIMEOUT_MILLIS), call))
+
+const checkedAgain = <R>(
+  read: Effect.Effect<unknown, CredentialError, R>,
+): Effect.Effect<ActResult, never, R> =>
+  Effect.match(read, {
+    onFailure: ({ kind, message }) =>
+      kind === "timedOut"
+        ? { _tag: "NotOffered", field: "id", value: null, offered: [], message }
+        : { _tag: "Accepted" },
+    onSuccess: () => ({ _tag: "Accepted" }),
+  })
+
 const expiryOf = (identity: Identity, env: CredentialEnv): Option.Option<DateTime.Utc> =>
   Option.orElse(env.expiresAt, () => Option.fromUndefinedOr(identity.expiresAt))
 
@@ -3614,7 +3630,7 @@ export function makeCredentials(
       host.update(() => {
         credential.askAll = credential.slot.block.reach !== undefined
       }),
-      Effect.as(Effect.ignore(host.unlocked(readEnv(credential))), accepted),
+      checkedAgain(host.unlocked(readEnv(credential))),
     )
 
   const retire = (credential: Credential, goesOn: boolean): Effect.Effect<void> => {
@@ -3655,7 +3671,7 @@ export function makeCredentials(
     Effect.suspend(() => {
       const read = readInTurn(credential, credential.turn)
       return credential.state?._tag === "Ready" && !signingOut.has(credential.slot.id)
-        ? credential.reads.withPermit(read)
+        ? inTurn(credential.reads, read)
         : read
     })
 
