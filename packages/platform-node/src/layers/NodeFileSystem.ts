@@ -45,6 +45,7 @@ const tellOtherWatches = (own: () => void) => {
   for (const tell of liveWatches) if (tell !== own) tell()
 }
 
+/** Linux fails a watch past fs.inotify.max_user_watches with ENOSPC. */
 export const watchErrorOf = (err: unknown): FileWatchError | FileWatchLimitError =>
   Predicate.hasProperty(err, "code") && err.code === "ENOSPC"
     ? new FileWatchLimitError({ cause: err })

@@ -325,7 +325,8 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           }
           readable.closeUnsafe()
           yield* readable.await
-          // A data handler resumes this: yield, or output starves timers, signals and backpressure.
+          // The latch opens inside a data handler, which this resumes in: without a turn of the
+          // event loop, output that never pauses starves timers, signals and backpressure.
           yield* Effect.yieldNow
         }
       })
