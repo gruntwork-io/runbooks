@@ -1862,12 +1862,17 @@ interface ButtonLook {
 
 const isRun = ({ request }: Action): boolean => request._tag === "RunBlock"
 
-/** The run button a run began with stays until Stop has gone, so that nothing in the row moves. */
-function useRunButton(now: Action | undefined, stays: boolean, asks: boolean): Action | undefined {
+/** The run button a run began with stays until Stop has gone, so that nothing in the row moves. Where it began with none, one comes when Reset would, so that a late press on Stop starts nothing. */
+function useRunButton(
+  now: Action | undefined,
+  stays: boolean,
+  resets: boolean,
+  asks: boolean,
+): Action | undefined {
   const [kept, setKept] = useState<{ readonly button: Action | undefined }>()
   if (asks) return undefined
-  if (stays && kept !== undefined)
-    return kept.button === undefined ? undefined : { ...kept.button, off: now?.off ?? true }
+  if (kept !== undefined && kept.button === undefined && (stays || !resets)) return undefined
+  if (kept?.button !== undefined && stays) return { ...kept.button, off: now?.off ?? true }
   if (kept === undefined || kept.button?.label !== now?.label) setKept({ button: now })
   return now
 }
@@ -1909,10 +1914,18 @@ function TaskView({
     view?.status._tag === "Done" &&
     view.labels?.reset !== undefined
   const stays = runUnderWay(view?.canRun) || timing.stop !== "none" || startsOverLater
-  const runKept = useRunButton(runNow, stays, view === undefined || view.question !== undefined)
+  const runKept = useRunButton(
+    runNow,
+    stays,
+    timing.resets,
+    view === undefined || view.question !== undefined,
+  )
   const buttons = [...(runKept === undefined ? [] : [runKept]), ...now.filter((one) => !isRun(one))]
   const keptForStop = runKept !== undefined && runNow === undefined
-  const given = keptForStop ? undefined : givenButtons(timing, view?.canRun)
+  const comesLater = runNow !== undefined && runKept === undefined
+  const given = keptForStop
+    ? undefined
+    : (givenButtons(timing, view?.canRun) ?? (comesLater ? [] : undefined))
   const offersRun = runNow !== undefined || timing.row.given.run !== undefined
   return (
     <>
