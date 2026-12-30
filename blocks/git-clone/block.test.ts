@@ -1289,7 +1289,7 @@ const expectNamed = (message: string) => {
   expect(message.length).toBeLessThan(MAX_SHELL_WORD + 1_000)
 }
 
-const OWN_REPOSITORY = ["rev-parse", "--resolve-git-dir", ".git"]
+const OWN_REPOSITORY = ["rev-parse", "--resolve-git-dir", ".git", "--show-cdup"]
 
 describe("a clone", () => {
   it("clones the URL into a folder named for the repository, and gives its outputs, with no GitHub ids without a token", async () => {

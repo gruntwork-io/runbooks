@@ -440,3 +440,49 @@ describe("acts on the repository of the folder it is given (real git)", () => {
     })
   })
 })
+
+describe("a clone whose core.worktree names the folder above (real git)", () => {
+  const widened = () => {
+    const clone = cloneAt("sub", "clone")
+    git(clone, "config", "core.worktree", at("outer"))
+    return clone
+  }
+  const held = (clone: string) => ({
+    head: git(clone, "rev-parse", "HEAD"),
+    index: git(clone, "ls-files", "-s"),
+    originRefs: git(ownOrigin(), "for-each-ref"),
+    outer: outerPicture(),
+  })
+
+  it.each(["checkOwnRepository", "stageAll", "commit", "push"] as const)(
+    "%s is refused, naming core.worktree",
+    async (method) => {
+      const clone = widened()
+      const before = held(clone)
+
+      expect(await answerOf(method, clone)).toMatchObject({
+        _tag: "GitError",
+        stoppedByRunbooks: true,
+        stderr: expect.stringContaining("git config --unset core.worktree"),
+      })
+      expect(held(clone)).toEqual(before)
+    },
+  )
+
+  it("is committed to once core.worktree is unset as the message says", async () => {
+    const clone = widened()
+    git(clone, "config", "--unset", "core.worktree")
+
+    expect(await answerOf("commit", clone)).toEqual({ succeeded: undefined })
+  })
+})
+
+it("fails with git's own words where git can't read the repository's config (real git)", async () => {
+  const clone = cloneAt("sub", "clone")
+  fs.appendFileSync(path.join(clone, ".git", "config"), "[bad\n")
+
+  expect(await answerOf("checkOwnRepository", clone)).toMatchObject({
+    _tag: "GitError",
+    stderr: expect.stringContaining("bad config"),
+  })
+})

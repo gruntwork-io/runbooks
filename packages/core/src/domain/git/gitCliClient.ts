@@ -284,10 +284,20 @@ const checkRepository = (cwd: string, env: GitEnvironment) =>
         GIT_READ_DEADLINE_MS,
       )
     const command = "git rev-parse --resolve-git-dir .git"
-    const { exitCode, stderr } = yield* ask(["rev-parse", "--resolve-git-dir", ".git"], command)
-    if (exitCode === 0) return
+    const { exitCode, stdout, stderr } = yield* ask(
+      ["rev-parse", "--resolve-git-dir", ".git", "--show-cdup"],
+      command,
+    )
+    if (exitCode === 0) {
+      if (stdout.split("\n").slice(1).join("") === "") return
+      return yield* stopped(
+        command,
+        `The git config of ${namedWord(cwd, NAMED_PATH_CHARS)} keeps its files in another folder (core.worktree). A commit there would take that folder's files, so Runbooks runs no git there. Run git config --unset core.worktree in ${namedWord(cwd, NAMED_PATH_CHARS)}, or open the folder it names if that has a .git of its own.`,
+      )
+    }
     const gitWorks =
       exitCode === 128 &&
+      stdout === "" &&
       (yield* checkGitVersion(env).pipe(
         Effect.as(true),
         Effect.orElseSucceed(() => false),
