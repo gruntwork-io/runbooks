@@ -2996,6 +2996,69 @@ describe("the saved sessions", () => {
       expect(found.open).toEqual([found.reset])
     })
 
+  for (const [kind, first] of [
+    ["reset", "the new one has opened"],
+    ["switch", "the new one has opened"],
+    ["reset", "the old one's script has stopped"],
+    ["switch", "the old one's script has stopped"],
+  ] as const)
+    it(`leaves one session open when a ${kind} is interrupted after ${first}`, async () => {
+      const on = machine(`${FORM}\n\n<Run id="deploy" command="deploy" />`)
+      const stopping = makeHold()
+      const slowToStop = defineTask({
+        ...run,
+        run: () =>
+          Stream.concat(Stream.make(line("started")), Stream.never).pipe(
+            Stream.ensuring(
+              Effect.andThen(
+                Deferred.succeed(stopping.reached, undefined),
+                Deferred.await(stopping.release),
+              ),
+            ),
+          ),
+      })
+      const found = await start(
+        on,
+        Effect.gen(function* () {
+          const saved = (yield* open).view.session
+          const rb = yield* open
+          const shown = rb.view.session
+          yield* engineDo((engine) => engine.closeSession({ session: saved }))
+          yield* rb.trust
+          yield* rb.start("deploy")
+          yield* eventually(rb.task("deploy"), (task) => (task.log?.lines.length ?? 0) > 0)
+          const cancelling = yield* Effect.forkChild(
+            engineDo((engine) => engine.cancelBlock({ session: shown, block: blockId("deploy") })),
+          )
+          yield* Deferred.await(stopping.reached)
+          const stopped = Effect.andThen(
+            Deferred.succeed(stopping.release, undefined),
+            Fiber.join(cancelling),
+          )
+          const opening = makeHold()
+          if (first !== "the new one has opened") on.database.holding.set("putSession", opening)
+          const replacing = yield* Effect.forkChild(replacements[kind](shown, saved))
+          if (first === "the new one has opened") {
+            yield* eventually(opens, (sessions) => sessions.length === 2)
+            yield* settle
+          } else {
+            yield* Deferred.await(opening.reached)
+            on.database.holding.delete("putSession")
+            yield* stopped
+          }
+          const interrupting = yield* Effect.forkChild(Fiber.interrupt(replacing), {
+            startImmediately: true,
+          })
+          yield* stopped
+          yield* Fiber.join(interrupting)
+          return { shown, open: (yield* opens).map(({ session }): string => session) }
+        }),
+        { registry: { ...REGISTRY, Run: slowToStop } },
+      )
+      expect(found.open).toHaveLength(1)
+      expect(found.open[0] === found.shown).toBe(first !== "the new one has opened")
+    })
+
   for (const kind of ["reset", "switch"] as const)
     it(`lets a session be replaced once a ${kind} of it died reading the runbook`, async () => {
       const on = machine(FORM)
