@@ -1288,6 +1288,8 @@ const expectNamed = (message: string) => {
   expect(message.length).toBeLessThan(MAX_SHELL_WORD + 1_000)
 }
 
+const OWN_REPOSITORY = ["rev-parse", "--resolve-git-dir", ".git"]
+
 describe("a clone", () => {
   it("clones the URL into a folder named for the repository, and gives its outputs, with no GitHub ids without a token", async () => {
     const [ended, outputs, spawns, working] = await withSession(
@@ -1305,6 +1307,7 @@ describe("a clone", () => {
       ["--version"],
       LIST_CONFIG,
       ["clone", "--progress", "--", REPO_URL, `${working}/infra`],
+      OWN_REPOSITORY,
       ["-C", `${working}/infra`, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
       ["-C", `${working}/infra`, "ls-files"],
       ["-C", `${working}/infra`, "branch", "--show-current"],
@@ -1379,7 +1382,7 @@ describe("a clone", () => {
     )
     const dest = `${working}/repos/vpc`
     expect(spawns.map((g) => g.args).slice(0, 2)).toEqual([["--version"], LIST_CONFIG])
-    expect(spawns.map((g) => g.args).slice(2, 5)).toEqual([
+    expect(spawns.map((g) => g.args).slice(2, 7)).toEqual([
       [
         "clone",
         "--progress",
@@ -1391,10 +1394,12 @@ describe("a clone", () => {
         REPO_URL,
         dest,
       ],
+      OWN_REPOSITORY,
       ["-C", dest, "sparse-checkout", "set", "--cone", "--", "modules/vpc"],
       ["-C", dest, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+      OWN_REPOSITORY,
     ])
-    expect(spawns.map((g) => g.args)[5]).toEqual(["-C", dest, "checkout"])
+    expect(spawns.map((g) => g.args)[7]).toEqual(["-C", dest, "checkout"])
     expect(outputs).toMatchObject({ clone_path: { value: dest } })
   })
 
