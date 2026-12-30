@@ -10,6 +10,7 @@ import {
 } from "@runbooks/core/protocol"
 import type { LiveStore } from "../live.ts"
 import type { NextFilesStore } from "../nextFiles.ts"
+import { stepNamesIn } from "../stepName.ts"
 import { makeStore, type Store } from "../store.ts"
 import { type BlockId, type KeptCount, noticeOf, type PendingGroup } from "./pendingText.ts"
 
@@ -52,6 +53,7 @@ const keyOf = ({ block, version }: Wanted) => `${block}\u0000${version}`
 
 const wantedBy = (live: LiveStore): ReadonlyArray<Wanted> => {
   const { document, shown } = live.get()
+  const nameOf = stepNamesIn({ document, shown })
   return (document?.blocks ?? []).flatMap((block) => {
     const view = shown?.get(block.index)
     return block.id === undefined || view?.nextFiles?._tag !== "Rendered" || view.hidden === true
@@ -60,7 +62,7 @@ const wantedBy = (live: LiveStore): ReadonlyArray<Wanted> => {
           {
             block: block.id,
             version: view.nextFiles.version,
-            title: view.title ?? block.title ?? block.id,
+            title: nameOf(block.id),
           },
         ]
   })

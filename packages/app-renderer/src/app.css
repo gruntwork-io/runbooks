@@ -894,7 +894,8 @@
     @apply mb-3 flex items-start gap-2 text-sm text-warning-foreground;
   }
   .block-blockers > svg {
-    @apply mt-0.5 size-4 shrink-0;
+    @apply size-4 shrink-0;
+    margin-top: calc((1lh - 1rem) / 2);
   }
   .block-blockers > div {
     @apply min-w-0 space-y-1;
@@ -909,10 +910,12 @@
     @apply text-xs font-normal;
   }
   .block-link {
-    @apply rounded bg-warning-muted px-1 font-mono text-xs;
+    overflow-wrap: anywhere;
   }
-  .block-frame a.block-link {
-    @apply cursor-pointer bg-warning-muted text-warning-foreground underline underline-offset-2;
+  .block-frame a.block-link,
+  .block-blockers a.block-link,
+  .session-notice a.block-link {
+    @apply cursor-pointer text-inherit underline underline-offset-2;
   }
   .block-frame:focus,
   .block-bare:focus {
@@ -925,7 +928,7 @@
     outline: 2px solid var(--ring);
     outline-offset: -2px;
   }
-  .block-frame .block-blockers code:not(.block-link) {
+  .block-frame .block-blockers code {
     @apply rounded bg-warning-muted px-1 text-xs;
   }
   .block-blockers[data-quiet] {
@@ -937,8 +940,20 @@
   .block-blockers[data-quiet] p {
     @apply font-normal;
   }
-  .block-frame .block-blockers[data-quiet] :is(.block-link, code) {
+  .block-frame .block-blockers[data-quiet] code {
     @apply bg-muted text-muted-foreground;
+  }
+  .block-frame .block-blockers ul[role="presentation"] {
+    @apply font-semibold;
+  }
+  .block-frame .block-blockers[data-quiet] ul[role="presentation"] {
+    @apply font-normal;
+  }
+  .block-blockers:has(ul[role="presentation"] button) {
+    @apply leading-6;
+  }
+  .block-blockers ul[role="presentation"] button {
+    @apply -my-1 align-middle;
   }
 
   .block-actions {

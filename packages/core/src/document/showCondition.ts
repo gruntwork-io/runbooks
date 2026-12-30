@@ -85,10 +85,13 @@ const either = (values: ReadonlyArray<string>, quote: boolean): string => {
   return words.length === 0 ? last : `${words.join(", ")} or ${last}`
 }
 
-export function describeShowCondition(condition: ShowCondition): string {
+export function describeShowCondition(
+  condition: ShowCondition,
+  nameOf: (block: string) => string = (block) => block,
+): string {
   switch (condition._tag) {
     case "Result":
-      return `${condition.block} ${either(
+      return `${nameOf(condition.block)} ${either(
         condition.endings.map((ending) => VERBS[ending]),
         false,
       )}`

@@ -192,6 +192,13 @@ describe("Next step", () => {
     await waitFor(() => expect(said()).toEqual(["At step 2 of 3: Second[U+200B]"]))
   })
 
+  it("cuts a long step name at 80 characters where it is heard", async () => {
+    const encoded = Schema.encodeSync(DocumentView)(DOCUMENT)
+    const blocks = [step(0, "one", "a".repeat(300)), ...encoded.blocks.slice(1)]
+    await page(READ, false, Schema.decodeUnknownSync(DocumentView)({ ...encoded, blocks }))
+    expect(next()!.getAttribute("aria-label")).toBe(`Go to next step: ${"a".repeat(79)}…`)
+  })
+
   it("names and goes to a step that stands in a closed <details>, not past it", async () => {
     const encoded = Schema.encodeSync(DocumentView)(DOCUMENT)
     const [first, second, third] = encoded.tree.children!

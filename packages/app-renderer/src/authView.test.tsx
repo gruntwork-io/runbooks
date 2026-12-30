@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { readFileSync } from "node:fs"
 import { Effect, Redacted, Schema } from "effect"
+import { DocumentView } from "@runbooks/core/protocol"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   APPROVED_CREDENTIAL_ACTIONS,
@@ -12,6 +13,8 @@ import {
   providerWords,
 } from "@runbooks/core/protocol"
 import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
+import { makeLiveStore } from "./live.ts"
+import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
 import { quickTimers, realTimers } from "./test-utils/quickTimers.ts"
 import { secondClickArrives } from "./test-utils/secondClick.ts"
@@ -29,6 +32,7 @@ const {
 } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { AuthView } = await import("./authView.tsx")
+const { FollowingContext } = await import("./following.ts")
 quickTimers()
 afterEach(cleanup)
 
@@ -264,6 +268,63 @@ describe("the common auth view", () => {
       links: 0,
     })
     expect(said("cli")).toEqual({ text: "Found a login in the cli source. Use it?", links: 0 })
+  })
+
+  it("names by its title the step whose outputs held a login, on the page or not", () => {
+    const titled = [
+      ["keys", "Make the keys"],
+      ["apart", "Read the keys"],
+    ] as const
+    const live = makeLiveStore()
+    const document = Schema.decodeUnknownSync(DocumentView)({
+      hash: `sha256:${"0".repeat(64)}`,
+      tree: {
+        type: "root",
+        children: titled.map((_, index) => ({ type: "block", index, children: [] })),
+      },
+      blocks: titled.map(([id, title], index) => ({
+        _tag: "Configured",
+        props: {},
+        index,
+        tag: "Step",
+        block: "Step",
+        class: "task",
+        id,
+        title,
+        step: true,
+        effects: [],
+        span: { start: { line: 1, column: 1 }, end: { line: 2, column: 1 } },
+      })),
+      warnings: [],
+    })
+    live.set({ blocks: new Map(), document, shown: new Map() })
+    const said = (source: string) => {
+      render(
+        <FollowingContext value={fakeFollowing({ live })}>
+          <AuthView
+            state={state({ _tag: "Found", identity: IDENTITY, source })}
+            takes={EVERY_ACTION}
+            act={() => Effect.void}
+            ask={() => Effect.succeed(undefined)}
+            pickPath={() => Effect.succeed({ _tag: "Cancelled" })}
+            block="aws"
+            onPage={ON_PAGE}
+          />
+        </FollowingContext>,
+      )
+      const line = screen.getByTestId("block-status")
+      const words = { text: line.textContent, links: line.querySelectorAll("a").length }
+      cleanup()
+      return words
+    }
+    expect(said("keys")).toEqual({
+      text: "Found a login in the outputs of Make the keys. Use it?",
+      links: 1,
+    })
+    expect(said("apart")).toEqual({
+      text: "Found a login in the Read the keys source. Use it?",
+      links: 0,
+    })
   })
 
   it("draws a tab per method, the chosen one's fields with their defaults, and why one can't be used", async () => {

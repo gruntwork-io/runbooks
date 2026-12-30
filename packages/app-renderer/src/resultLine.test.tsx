@@ -121,6 +121,7 @@ interface Options {
   readonly blocks?: ReadonlyArray<DocumentBlock>
   readonly view?: View<Schema.Json, Schema.Json, Schema.Json>
   readonly following?: Partial<Following>
+  readonly named?: boolean
 }
 
 type Shown = Partial<Omit<ShownView, "index">>
@@ -145,10 +146,13 @@ function drawn(first: BlockView | undefined, options: Options = {}) {
   const blocks = options.blocks ?? [options.block ?? placed()]
   const index = blocks.findIndex((block) => block.id === "setup")
   const live = makeLiveStore()
+  let named: DocumentView | undefined
+  let retitled: ReadonlyArray<readonly [number, ShownView]> = []
   const put = (next: BlockView | undefined, shown: Shown = {}, instructionMode = false) =>
     live.set({
       blocks: new Map(next === undefined ? [] : [[next.block, next]]),
-      shown: new Map([[index, { index, ...shown }]]),
+      shown: new Map([[index, { index, ...shown }], ...retitled]),
+      ...(named === undefined ? {} : { document: named }),
       instructionMode,
     })
   put(first)
@@ -167,6 +171,10 @@ function drawn(first: BlockView | undefined, options: Options = {}) {
     blocks: blocks.map((block, at) => Schema.encodeSync(DocumentBlock)({ ...block, index: at })),
     warnings: [],
   })
+  if (options.named === true) {
+    named = drawnDocument
+    put(first)
+  }
   const markdown = chaptered ? (
     <Runbook session={summary} document={drawnDocument} />
   ) : (
@@ -187,6 +195,11 @@ function drawn(first: BlockView | undefined, options: Options = {}) {
     page,
     render: () => render(page),
     set: (...args: Parameters<typeof put>) => inReact(() => put(...args)),
+    retitle: (at: number, title: string, next: BlockView) =>
+      inReact(() => {
+        retitled = [[at, { index: at, title }]]
+        put(next)
+      }),
     box,
     region,
     heard: () => region()?.textContent,
@@ -802,6 +815,42 @@ describe("the step's result line", () => {
     t.set("r-2", DONE, {}, { hidden: true, ...NEXT })
     t.reads("r-2", NOTHING)
     expect(t.tells()).toEqual([])
+  })
+
+  describe.each([
+    [
+      "a failure that relies on a sign-in",
+      { _tag: "TaskFailed", message: "no", credential: { block: "sign-in", kind: "expired" } },
+      (name: string) => `Failed: no It relies on ${name}.`,
+    ],
+    [
+      "a run another step blocked",
+      { _tag: "TaskBlocked", by: ["sign-in", "gone"] },
+      (name: string) => `Failed: it was blocked by ${name}, gone`,
+    ],
+  ])("naming a step in %s", (_case, error, says) => {
+    const failed = view({ _tag: "Failed", error })
+    const options = {
+      named: true,
+      blocks: [placed(), placed({ id: "sign-in", title: "Sign in to AWS" })],
+    }
+
+    it("keeps the name while it is read out, however the title changes", () => {
+      const page = shownPage(view(IDLE), options)
+      const tells = listenTo(page)
+      page.set(failed)
+      expect(tells()).toEqual([says("Sign in to AWS")])
+      page.retitle(1, "Sign in to prod", failed)
+      expect(tells()).toEqual([])
+      expect(page.seen()).toBe(says("Sign in to AWS"))
+    })
+
+    it("follows the title while it is not read out", () => {
+      const page = shownPage(failed, options)
+      expect([page.seen(), page.heard()]).toEqual([says("Sign in to AWS"), ""])
+      page.retitle(1, "Sign in to prod", failed)
+      expect([page.seen(), page.heard()]).toEqual([says("Sign in to prod"), ""])
+    })
   })
 
   it("draws the frame's own line with no DOM", () => {

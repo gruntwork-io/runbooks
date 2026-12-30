@@ -33,6 +33,7 @@ import {
 import { ignoreHeldKey } from "../heldKey.ts"
 import { lendFocus } from "../lendFocus.ts"
 import { progressText, useProgress } from "../progress.tsx"
+import { stepNamesIn } from "../stepName.ts"
 import { ignoreRepeatedClicks, isRepeatedClick } from "@runbooks/ui/repeated-clicks"
 import { lastReached } from "../scrolling.ts"
 import { readPage, writePage } from "../system/pageStorage.ts"
@@ -200,10 +201,8 @@ export function OpenedNotice({
     }
   }
 
-  const nameOf = (id: string) => {
-    const block = document.blocks.find((each) => each.id === id)
-    return markedOneLine(block === undefined ? id : stepNameOf(block, shown?.get(block.index)))
-  }
+  const names = stepNamesIn({ document, shown })
+  const nameOf = (id: string) => markedOneLine(names(id))
   const card =
     words === undefined || !heard || dismissed ? undefined : (
       <SessionNotice

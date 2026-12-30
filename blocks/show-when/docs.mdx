@@ -116,7 +116,7 @@ A `showWhenBlock` shows a configuration error on its block when it names the blo
 
 ## Instruction mode
 
-In [instruction mode](/intro/instruction-mode/), nothing runs, so no output or result decides. Every `<ShowWhen>` shows its content, under a line that gives its condition, such as `Only when git_auth.GIT_PROVIDER is "gitlab":`, and every block with `showWhenBlock` shows, with a line under its title such as `Only when check_plan fails:`. The line writes each block ID with underscores, as templates do.
+In [instruction mode](/intro/instruction-mode/), nothing runs, so no output or result decides. Every `<ShowWhen>` shows its content, under a line that gives its condition, such as `Only when git_auth.GIT_PROVIDER is "gitlab":`, and every block with `showWhenBlock` shows, with a line under its title such as `Only when Wait for the plan fails:`. A `<ShowWhen>`'s line writes each block ID with underscores, as templates do. A `showWhenBlock` line names the other block by its title, or its ID where it has none.
 
 ## Testing
 
@@ -142,8 +142,8 @@ A step can name a `<ShowWhen>` by its `id`. It expects `success` when the block 
 - A block hidden by `showWhenBlock` or a `<ShowWhen>` can't be started by an agent either. Earlier versions let an agent run it.
 - In a runbook test, only a block that runs, such as a Command, Check or Finish, is `hidden` inside a `<ShowWhen>` that hides it. A sign-in block, such as `<AwsAuth>`, or a `<DirPicker>` inside one runs as its step says. Earlier versions reported every block in it but `<Inputs>` as `hidden`, and didn't run it.
 - A `<ShowWhen>` can't read an output its block declares sensitive, and a value held as a secret compares as `<redacted>`. Earlier versions compared the secret itself.
-- In instruction mode, a `<ShowWhen>`'s line writes the block ID with underscores, as the block's other words do: `Only when git_auth.GIT_PROVIDER is "gitlab":` for `output="git-auth.GIT_PROVIDER"`. Earlier versions wrote the ID as `output` has it (`git-auth.GIT_PROVIDER`).
-- In instruction mode, a block with `showWhenBlock` gives its condition in a line under its title, ending in a colon, with the block ID written with underscores (`Only when check_plan fails:`). Earlier versions put `Only when "check-plan" fails.` in front of its description.
+- In instruction mode, a `<ShowWhen>`'s line writes the block ID with underscores: `Only when git_auth.GIT_PROVIDER is "gitlab":` for `output="git-auth.GIT_PROVIDER"`. Earlier versions wrote the ID as `output` has it (`git-auth.GIT_PROVIDER`).
+- In instruction mode, a block with `showWhenBlock` gives its condition in a line under its title, ending in a colon, naming the other block by its title, or its ID where it has none (`Only when Wait for the plan fails:`). Earlier versions put `Only when "check-plan" fails.` in front of its description.
 - `showWhenBlock` can name any block that runs, and every such block takes it. Earlier versions took it on Command, Check and Finish, naming a Command, Check, Finish or Prerequisites.
 
 :::tip[See it in action]

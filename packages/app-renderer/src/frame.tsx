@@ -59,6 +59,7 @@ import {
   type ShownView,
   describeShowCondition,
   statusOf,
+  stepNameOf,
   takenInInstructionMode,
   viewDataDoesOf,
   foldedFindings,
@@ -84,6 +85,7 @@ import {
   type Refused,
   useBlockView,
   useBlockViews,
+  useDocument,
   useFormLocked,
   useHidden,
   useInstructionMode,
@@ -91,6 +93,7 @@ import {
   useSessionFolder,
   useShown,
   type Asking,
+  useStepNames,
 } from "./following.ts"
 import { FieldSlot, FieldSlots, SectionSlot } from "./fieldSlots.tsx"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
@@ -109,6 +112,7 @@ import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
+import { heardName, sameStep } from "./stepName.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { messageOf, type OwnLine, ResultLine, useOwnLine } from "./resultLine.tsx"
 import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
@@ -131,7 +135,7 @@ import {
 import { useSlow } from "./useSlow.ts"
 import { useQuietRun } from "./quietRun.ts"
 import type { NextFilesShown } from "./nextFiles.ts"
-import { need } from "./waitingWords.ts"
+import { BEING_CHECKED, TO_BE_DONE, waitWords, WHY_ALONE } from "./waitingWords.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
@@ -587,7 +591,7 @@ export function BlockFrame({
         <>
           <header className="block-header">
             <StatusIcon kind={block.class} icon={ifClass(block, "task")?.icon} look={look} />
-            {block.title === undefined ? null : (
+            {!block.title?.trim() ? null : (
               <span className="block-title" data-testid="block-title">
                 {oneLine(block.title)}
               </span>
@@ -597,7 +601,7 @@ export function BlockFrame({
             {marks && block.id !== undefined ? (
               <MarkDoneButton
                 marked={marked}
-                name={block.title ?? block.idAsWritten ?? block.id}
+                name={stepNameOf(block, shown)}
                 onToggle={toggleMark(block.id)}
               />
             ) : null}
@@ -615,9 +619,7 @@ export function BlockFrame({
           </div>
         </>
       )}
-      {condition === undefined ? null : (
-        <p className="block-condition">{`Only when ${markedOneLine(describeShowCondition(condition))}:`}</p>
-      )}
+      {condition === undefined ? null : <ConditionLine condition={condition} />}
       {view === undefined || approval === undefined ? null : (
         <ApprovalRequest
           key={approval.approval}
@@ -818,7 +820,7 @@ function CannotRun({
     case "Blocked": {
       const line = waitingLineOf(view)
       return showsBlockersAtActions(view.class) || line.length === 0 ? null : (
-        <Blockers by={line} onPage={onPage} cancel={cancel} />
+        <Blockers by={line} of={view.block} onPage={onPage} cancel={cancel} />
       )
     }
     case "Misconfigured":
@@ -835,25 +837,19 @@ function CannotRun({
   }
 }
 
+function ConditionLine({ condition }: { readonly condition: ShowCondition }) {
+  const nameOf = useStepNames()
+  return (
+    <p className="block-condition">{`Only when ${markedOneLine(describeShowCondition(condition, nameOf))}:`}</p>
+  )
+}
+
 function Mistake() {
   return (
     <p className="block-status" data-testid="block-status">
       This step can't run: the runbook has a mistake in it.
     </p>
   )
-}
-
-function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runsAlone"]): string {
-  switch (runsAlone) {
-    case "running":
-      return "it"
-    case "waiting":
-      return "this block"
-    default: {
-      const unhandled: never = runsAlone
-      throw new Error(`The frame has no words for ${String(unhandled)} running alone.`)
-    }
-  }
 }
 
 function BlockNotice({
@@ -878,10 +874,10 @@ function BlockNotice({
   )
 }
 
-interface Waiting {
-  readonly key: string
-  readonly block: BlockView["block"]
-  readonly reason: ReactNode
+interface Wait {
+  readonly block: BlockId
+  readonly words: string
+  readonly why?: string
 }
 
 type Cancel = (block: BlockView["block"]) => void
@@ -944,18 +940,14 @@ function TaskWaits({
   const by = waitingLineOf(view).filter(
     ({ _tag }) => !quiet || (_tag !== "Exclusive" && _tag !== "Untrusted"),
   )
-  const added = heldBy
-    .filter(
-      (signIn) =>
-        !by.some(
-          (one) => one._tag === "WaitingFor" && one.block === signIn && one.capability === "env",
-        ),
-    )
-    .map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "env" }))
   return (
     <>
       <Blockers
-        by={[...by, ...added]}
+        by={[
+          ...by,
+          ...heldBy.map((block): Blocker => ({ _tag: "WaitingFor", block, capability: "env" })),
+        ]}
+        of={view.block}
         quiet={quiet}
         checking={slow ? checking : undefined}
         onPage={onPage}
@@ -977,11 +969,14 @@ function AgentCheckLine({
   readonly checking: ReadonlyArray<BlockId>
   readonly onPage: ReadonlySet<string>
 }) {
-  const [heard] = useState(checking)
+  const nameOf = useStepNames()
+  const [heard] = useState(() =>
+    signInList.format(checking.map((block) => markedOneLine(nameOf(block)))),
+  )
   return (
     <>
       <Announced>
-        <p>{`${AGENT_ASKS_TO_RUN} Checking ${signInList.format(heard)} first.`}</p>
+        <p>{`${AGENT_ASKS_TO_RUN} Checking ${heard} first.`}</p>
       </Announced>
       <div className="block-blockers" data-testid="block-blockers">
         <AlertTriangle aria-hidden="true" />
@@ -1005,13 +1000,14 @@ function AgentCheckLine({
   )
 }
 
-/** Says the sign-ins checked when it appears: the list getting shorter isn't news. */
+/** Says the sign-ins checked when it appears: neither a shorter list nor a new title is news. */
 function CheckHeard({ checking }: { readonly checking: ReadonlyArray<BlockId> }) {
-  const [heard] = useState(checking)
+  const nameOf = useStepNames()
+  const [heard] = useState(() => checking.map((block) => markedOneLine(nameOf(block))))
   return (
     <Announced>
-      {heard.map((block) => (
-        <p key={block}>{`Waiting for ${block}, which is being checked.`}</p>
+      {heard.map((name, index) => (
+        <p key={index}>{`Waiting for ${name}${BEING_CHECKED}.`}</p>
       ))}
     </Announced>
   )
@@ -1019,6 +1015,7 @@ function CheckHeard({ checking }: { readonly checking: ReadonlyArray<BlockId> })
 
 function Blockers({
   by,
+  of,
   quiet = false,
   checking = [],
   onPage,
@@ -1026,6 +1023,7 @@ function Blockers({
 }: {
   readonly checking?: ReadonlyArray<BlockId> | undefined
   readonly by: ReadonlyArray<Blocker>
+  readonly of: string
   readonly quiet?: boolean
   readonly onPage: ReadonlySet<string>
   readonly cancel?: Cancel | undefined
@@ -1033,10 +1031,13 @@ function Blockers({
   const asked = useContext(TrustAskedContext)
   const commands = useContext(WindowCommandsContext)
   const blockViews = useBlockViews()
+  const blocks = useDocument()?.blocks ?? []
   let untrusted = false
-  const waiting: Waiting[] = []
-  const values: Waiting[] = []
-  const formWaits = new Set<BlockId>()
+  const waits = new Map<string, Wait>()
+  const waitFor = (key: string, wait: Wait) => {
+    if (!waits.has(key)) waits.set(key, wait)
+  }
+  const values: Array<{ readonly key: string; readonly reason: ReactNode }> = []
   const unsubmitted: Array<BlockView["block"]> = []
   for (const blocker of by)
     switch (blocker._tag) {
@@ -1045,16 +1046,19 @@ function Blockers({
         break
       case "WaitingFor": {
         const { block, capability } = blocker
-        if (capability === "values") {
-          const waited = waitedByForm(blockViews.get(block))
-          if (waited === undefined)
-            values.push({
-              key: `${block} ${capability}`,
-              block,
-              reason: <ValuesWaited block={block} onPage={onPage} />,
-            })
-          else for (const each of waited) formWaits.add(each)
-        } else waiting.push({ key: `${block} ${capability}`, block, reason: need(capability) })
+        if (capability !== "values") {
+          waitFor(block, { block, words: waitWords(blocker) })
+          break
+        }
+        const waited = waitedByForm(blockViews.get(block))
+        if (waited === undefined)
+          values.push({
+            key: `${block} ${capability}`,
+            reason: (
+              <ValuesWaited block={block} own={sameStep(blocks, block, of)} onPage={onPage} />
+            ),
+          })
+        else for (const each of waited) waitFor(each, { block: each, words: TO_BE_DONE })
         break
       }
       case "Unsubmitted":
@@ -1064,32 +1068,29 @@ function Blockers({
         const { block, input } = blocker
         values.push({
           key: `${block} input ${input}`,
-          block,
           reason: (
             <>
-              <code>{oneLine(fieldLabel(input))}</code> in{" "}
-              <BlockLink block={block} onPage={onPage} />
+              <code>{oneLine(fieldLabel(input))}</code>
+              {sameStep(blocks, block, of) ? null : (
+                <>
+                  {" in "}
+                  <BlockLink block={block} onPage={onPage} />
+                </>
+              )}
             </>
           ),
         })
         break
       }
-      case "TargetUnreachable": {
-        const { block, role } = blocker
-        waiting.push({
-          key: `${block} target ${role}`,
-          block,
-          reason: <TargetWaited blocker={blocker} />,
+      case "TargetUnreachable":
+        waitFor(`${blocker.block} target ${blocker.role}`, {
+          block: blocker.block,
+          words: waitWords(blocker),
         })
         break
-      }
       case "Exclusive": {
         const { block, runsAlone } = blocker
-        waiting.push({
-          key: `${block} running`,
-          block,
-          reason: `to finish: ${alone(runsAlone)} runs alone`,
-        })
+        waitFor(block, { block, words: waitWords(blocker), why: WHY_ALONE[runsAlone] })
         break
       }
       default: {
@@ -1097,12 +1098,11 @@ function Blockers({
         throw new Error(`The frame has no words for the blocker ${JSON.stringify(unhandled)}.`)
       }
     }
-  const named = new Set([...waiting.map(({ block }) => block), ...checking])
-  for (const block of formWaits)
-    if (!named.has(block)) waiting.push({ key: `${block} run`, block, reason: need("run") })
+  for (const block of checking) waits.set(block, { block, words: BEING_CHECKED })
+  const one = waits.size === 1
   const asksForTrust = untrusted && asked
-  const waits = waiting.length > 0 || checking.length > 0
-  if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && !waits) return null
+  if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && waits.size === 0)
+    return null
   const strip = (
     <div className="block-blockers" data-testid="block-blockers" data-quiet={quiet || undefined}>
       <AlertTriangle aria-hidden="true" />
@@ -1127,13 +1127,12 @@ function Blockers({
         ) : null}
         {values.length === 0 ? null : (
           <>
-            <p>Waiting for input values:</p>
+            <p>Fill these in first:</p>
             <ul>
               {values.map(({ key, reason }) => (
                 <li key={key}>{reason}</li>
               ))}
             </ul>
-            <p className="block-blockers-hint">Fill them in to run this block.</p>
           </>
         )}
         {unsubmitted.length === 0 ? null : unsubmitted.length === 1 ? (
@@ -1154,20 +1153,17 @@ function Blockers({
             <p className="block-blockers-hint">Submit them first, or change them back.</p>
           </>
         )}
-        {!waits ? null : (
+        {waits.size === 0 ? null : (
           <>
-            <p>Waiting for:</p>
-            <ul>
-              {waiting.map(({ key, block, reason }) => (
+            {one ? null : <p>Waiting for:</p>}
+            {/* One wait keeps its place in the list, so that its link keeps the focus. */}
+            <ul role={one ? "presentation" : undefined}>
+              {Array.from(waits, ([key, { block, words, why }]) => (
                 <li key={key}>
-                  <BlockLink block={block} onPage={onPage} /> {reason}
-                  {cancel === undefined ? null : <StopWaited block={block} cancel={cancel} />}
-                </li>
-              ))}
-              {checking.map((block) => (
-                <li key={`${block} checked`}>
+                  {one ? "Waiting for " : null}
                   <BlockLink block={block} onPage={onPage} />
-                  {", which is being checked"}
+                  {one ? `${words}.${why === undefined ? "" : ` ${why}`}` : words}
+                  {cancel === undefined ? null : <StopWaited block={block} cancel={cancel} />}
                 </li>
               ))}
             </ul>
@@ -1206,9 +1202,11 @@ function waitedByForm(view: BlockView | undefined): ReadonlyArray<BlockId> | und
 
 function ValuesWaited({
   block,
+  own,
   onPage,
 }: {
   readonly block: BlockView["block"]
+  readonly own: boolean
   readonly onPage: ReadonlySet<string>
 }) {
   const status = statusOf(useBlockView(block))
@@ -1223,18 +1221,14 @@ function ValuesWaited({
           <code>{oneLine(fieldLabel(field))}</code>
         </Fragment>
       ))}
-      {" in "}
-      {link}
+      {own ? null : (
+        <>
+          {" in "}
+          {link}
+        </>
+      )}
     </>
   )
-}
-
-function TargetWaited({
-  blocker: { role, label, noun, why },
-}: {
-  readonly blocker: Extract<Blocker, { readonly _tag: "TargetUnreachable" }>
-}) {
-  return `to reach the ${label ?? role} ${noun ?? "target"}${why === undefined ? "" : `, ${why}`}`
 }
 
 function StopWaited({
@@ -1245,12 +1239,17 @@ function StopWaited({
   readonly cancel: Cancel
 }) {
   const view = useBlockView(block)
+  const nameOf = useStepNames()
   if (!runUnderWay(canRunOf(view))) return null
   return (
     <>
       {" "}
-      <StepButton {...OUTLINE} className={RED} onPress={() => cancel(block)}>
-        {`Stop ${block}`}
+      <StepButton
+        {...OUTLINE}
+        className={`${RED} h-auto min-h-8 max-w-full py-1 text-left whitespace-normal wrap-anywhere`}
+        onPress={() => cancel(block)}
+      >
+        {`Stop ${heardName(nameOf(block))}`}
       </StepButton>
     </>
   )
@@ -1292,7 +1291,6 @@ function Foot({
         <LogView
           ref={logs}
           block={task.block}
-          idAsWritten={block.idAsWritten}
           page={task.log}
           status={status}
           runbook={runbook}
@@ -1433,7 +1431,7 @@ function Body({
   const name = markedOneLine(block.title ?? block.idAsWritten ?? block.id ?? `<${block.tag}> block`)
   const assetOf = (url: string) => assetUrl(url, session)
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
-    <Blockers by={by} onPage={onPage} cancel={cancel} />
+    <Blockers by={by} of={block.id ?? ""} onPage={onPage} cancel={cancel} />
   )
   const slotOf: ViewProps<Schema.Json>["slot"] = (field, { node, placeholder, options }) => (
     <FieldSlot
@@ -2276,7 +2274,9 @@ function InstructedView({
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const sessionFolder = useSessionFolder()
   if (Own === undefined) return null
-  const blockersOf = (by: ReadonlyArray<Blocker>) => <Blockers by={by} onPage={onPage} />
+  const blockersOf = (by: ReadonlyArray<Blocker>) => (
+    <Blockers by={by} of={block.id ?? ""} onPage={onPage} />
+  )
   return (
     <Own
       props={block.props ?? {}}

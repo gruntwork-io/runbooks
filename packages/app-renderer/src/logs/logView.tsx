@@ -32,6 +32,7 @@ import {
 import type { BlockStatus } from "@runbooks/core/protocol"
 import { CopyButton } from "./copyButton.tsx"
 import { download, type LogFormat, logFile, logFileName } from "./download.ts"
+import { useStepNames } from "../following.ts"
 import { llmPrompt } from "./llmPrompt.ts"
 import { type FindAction, takeFindCommands } from "../find/commands.ts"
 import { FIND_IGNORE } from "../find/matches.ts"
@@ -98,7 +99,6 @@ function visibleLines(el: HTMLElement | null): LineSpan | null {
 
 export function LogView({
   block,
-  idAsWritten,
   page,
   status,
   runbook,
@@ -108,11 +108,11 @@ export function LogView({
   readonly ref?: Ref<LogViewHandle> | undefined
   readonly stayClosed?: boolean
   readonly block: BlockView["block"]
-  readonly idAsWritten?: string | undefined
   readonly page: LogPage | undefined
   readonly status: BlockStatus | undefined
   readonly runbook: string
 }) {
+  const named = useStepNames()(block)
   const running = status?._tag === "Running"
   const [open, setOpen] = useState(running && !stayClosed)
   const [seen, setSeen] = useState({ run: page?.run, running })
@@ -129,7 +129,7 @@ export function LogView({
   ) : (
     <RunLog
       block={block}
-      named={idAsWritten ?? block}
+      named={named}
       page={page}
       status={status}
       running={running}

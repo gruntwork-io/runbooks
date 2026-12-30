@@ -1,14 +1,16 @@
 import { Effect } from "effect"
-import type {
-  EngineClient,
-  Repository,
-  RepositoryChanges,
-  RepositoryInfo,
-  SessionId,
+import {
+  type EngineClient,
+  markedOneLine,
+  type Repository,
+  type RepositoryChanges,
+  type RepositoryInfo,
+  type SessionId,
 } from "@runbooks/core/protocol"
 import { POLL_MILLIS } from "@runbooks/ui/lookup"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import type { LiveStore } from "../live.ts"
+import { stepNamesIn } from "../stepName.ts"
 import { makeRereadStore, type RereadStore } from "./reread.ts"
 
 export type ChangesRead =
@@ -34,8 +36,8 @@ const NOT_LISTED = failureLines(", so the panel can't show the repositories")
 const NOT_READ = failureLines(", so the panel can't show what changed in the repository")
 const NO_INFO = failureLines(", so the panel can't show what the repository has checked out")
 
-const gone = (block: Repository["block"]) =>
-  `${block} has no repository now: it was reset, or runs again.`
+export const goneLine = (live: LiveStore, block: Repository["block"]): string =>
+  `${markedOneLine(stepNamesIn(live.get())(block))} has no repository now: it was reset, or runs again.`
 
 const listRepositories = (engine: EngineClient, session: SessionId) =>
   engine.GetRepositories({ session }).pipe(
@@ -56,6 +58,7 @@ export const readChanges = (
   engine: EngineClient,
   session: SessionId,
   block: Repository["block"],
+  live: LiveStore,
 ): Effect.Effect<ChangesRead> =>
   engine.GetRepositoryChanges({ session, block }).pipe(
     Effect.map((changes): ChangesRead => ({ _tag: "Read", changes })),
@@ -69,7 +72,8 @@ export const readChanges = (
           _tag: "Failed",
           message: NOT_READ.refused(error.command),
         }),
-      NoRepository: () => Effect.succeed<ChangesRead>({ _tag: "Failed", message: gone(block) }),
+      NoRepository: () =>
+        Effect.succeed<ChangesRead>({ _tag: "Failed", message: goneLine(live, block) }),
       RepositoryUnreadable: (error) =>
         Effect.succeed<ChangesRead>({ _tag: "Failed", message: error.message }),
     }),
@@ -79,6 +83,7 @@ export const readInfo = (
   engine: EngineClient,
   session: SessionId,
   block: Repository["block"],
+  live: LiveStore,
 ): Effect.Effect<InfoRead> =>
   engine.GetRepositoryInfo({ session, block }).pipe(
     Effect.map((info): InfoRead => ({ _tag: "Read", info })),
@@ -91,7 +96,8 @@ export const readInfo = (
           _tag: "Failed",
           message: NO_INFO.refused(error.command),
         }),
-      NoRepository: () => Effect.succeed<InfoRead>({ _tag: "Failed", message: gone(block) }),
+      NoRepository: () =>
+        Effect.succeed<InfoRead>({ _tag: "Failed", message: goneLine(live, block) }),
       RepositoryUnreadable: (error) =>
         Effect.succeed<InfoRead>({ _tag: "Failed", message: error.message }),
     }),
@@ -102,6 +108,7 @@ const INFO_READS = 4
 export const readRepositories = (
   engine: EngineClient,
   session: SessionId,
+  live: LiveStore,
   chosen?: string,
 ): Effect.Effect<RepositoriesRead> =>
   Effect.gen(function* (): Effect.fn.Return<RepositoriesRead> {
@@ -111,12 +118,13 @@ export const readRepositories = (
     const repository = repositories.find(({ block }) => block === chosen) ?? repositories[0]
     const infos = Effect.forEach(
       repositories,
-      ({ block }) => Effect.map(readInfo(engine, session, block), (info) => [block, info] as const),
+      ({ block }) =>
+        Effect.map(readInfo(engine, session, block, live), (info) => [block, info] as const),
       { concurrency: INFO_READS },
     )
     if (repository === undefined) return { _tag: "Read", repositories, infos: new Map() }
     const [read, changes] = yield* Effect.all(
-      [infos, readChanges(engine, session, repository.block)],
+      [infos, readChanges(engine, session, repository.block, live)],
       { concurrency: "unbounded" },
     )
     return { _tag: "Read", repositories, infos: new Map(read), shown: { repository, changes } }
@@ -139,7 +147,7 @@ export const makeRepositoriesStore = (
   let chosen: Repository["block"] | undefined
   const store = makeRereadStore<RepositoriesRead>(
     { _tag: "Reading" },
-    Effect.suspend(() => readRepositories(engine, session, chosen)),
+    Effect.suspend(() => readRepositories(engine, session, live, chosen)),
     live,
     { everyMillis, when: (last) => last._tag === "Read" && last.repositories.length > 0 },
   )

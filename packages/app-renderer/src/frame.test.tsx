@@ -1470,9 +1470,11 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain(
       '<p>Nothing runs until you trust this runbook. <button type="button">Go to the trust notice</button></p>',
     )
-    expect(shown).toContain("Waiting for:")
-    expect(shown).toContain('<a href="#runbook-block-build">build</a> to run successfully')
-    expect(shown).toContain("Waiting for input values:")
+    expect(shown).not.toContain("Waiting for:")
+    expect(shown).toContain(
+      '<ul role="presentation"><li>Waiting for <a href="#runbook-block-build">build</a> to be done.</li></ul>',
+    )
+    expect(shown).toContain("Fill these in first:")
     expect(shown).toContain('<li><a href="#runbook-block-config">config</a></li>')
   })
 
@@ -1543,9 +1545,8 @@ describe("a block's frame, as the engine has the block", () => {
       said([{ _tag: "WaitingFor", block: "owner", capability: "values" }, unsubmitted("config")]),
     ).toEqual({
       lines: [
-        "Waiting for input values:",
+        "Fill these in first:",
         "owner",
-        "Fill them in to run this block.",
         "config has changes that aren't submitted. Submit it first, or change it back.",
       ],
       links: ["#runbook-block-owner", "#runbook-block-config"],
@@ -1623,11 +1624,10 @@ describe("a block's frame, as the engine has the block", () => {
     expect(
       Array.from(waiting?.querySelectorAll("p, li") ?? [], (line) => line.textContent),
     ).toEqual([
-      "Waiting for input values:",
+      "Fill these in first:",
       "Project Name, Author in project",
       "ID in config",
       "Tags.env in config",
-      "Fill them in to run this block.",
     ])
     expect(shown).toContain(
       '<code>Project Name</code>, <code>Author</code> in <a href="#runbook-block-project">project</a>',
@@ -1681,7 +1681,7 @@ describe("a block's frame, as the engine has the block", () => {
       waitingField("account", "aws", "account_id"),
       waitingField("region", "aws", "region"),
     ])
-    const named = ["Waiting for:", "aws to run successfully Stop aws"]
+    const named = ["Waiting for aws to be done. Stop aws"]
     expect(waitedIn([values("config")], full)).toEqual(named)
     expect(
       waitedIn([values("config"), { _tag: "WaitingFor", block: "aws", capability: "env" }], full),
@@ -1698,9 +1698,8 @@ describe("a block's frame, as the engine has the block", () => {
       "region",
     )
     expect(waitedIn([values("config")], short)).toEqual([
-      "Waiting for input values:",
+      "Fill these in first:",
       "Region in config",
-      "Fill them in to run this block.",
     ])
   })
 
@@ -1708,11 +1707,9 @@ describe("a block's frame, as the engine has the block", () => {
     const full = formOf("config", [waitingField("account", "aws", "account_id")])
     const empty = formOf("size", [{ ...REGION, error: "This field is required" }], "region")
     expect(waitedIn([values("config"), values("size")], full, empty)).toEqual([
-      "Waiting for input values:",
+      "Fill these in first:",
       "Region in size",
-      "Fill them in to run this block.",
-      "Waiting for:",
-      "aws to run successfully Stop aws",
+      "Waiting for aws to be done. Stop aws",
     ])
   })
 
@@ -1781,25 +1778,25 @@ describe("a block's frame, as the engine has the block", () => {
     ])
   })
 
-  it("names each running block it waits for, and says which of the two runs alone", () => {
-    const shown = page(
-      followingViews(
-        view("deploy", {
-          _tag: "Blocked",
-          by: [
-            { _tag: "Exclusive", block: "migrate", runsAlone: "running" },
-            { _tag: "Exclusive", block: "build", runsAlone: "waiting" },
-          ],
-        }),
-      ),
-      placed({ id: "deploy" }),
-      placed({ id: "migrate" }),
-      placed({ id: "build" }),
+  it("names each running block it waits for, and says which runs alone when it waits for one", () => {
+    const migrate = { _tag: "Exclusive", block: "migrate", runsAlone: "running" }
+    const build = { _tag: "Exclusive", block: "build", runsAlone: "waiting" }
+    const waitingFor = (...by: ReadonlyArray<typeof migrate>) =>
+      page(
+        followingViews(view("deploy", { _tag: "Blocked", by })),
+        placed({ id: "deploy" }),
+        placed({ id: "migrate" }),
+        placed({ id: "build" }),
+      )
+    const both = waitingFor(migrate, build)
+    expect(both).toContain("Waiting for:")
+    expect(both).toContain('<li><a href="#runbook-block-migrate">migrate</a> to finish</li>')
+    expect(both).toContain('<li><a href="#runbook-block-build">build</a> to finish</li>')
+    expect(waitingFor(migrate)).toContain(
+      '<li>Waiting for <a href="#runbook-block-migrate">migrate</a> to finish. Nothing else can run at the same time.</li>',
     )
-    expect(shown).toContain("Waiting for:")
-    expect(shown).toContain('<a href="#runbook-block-migrate">migrate</a> to finish: it runs alone')
-    expect(shown).toContain(
-      '<a href="#runbook-block-build">build</a> to finish: this block runs alone',
+    expect(waitingFor(build)).toContain(
+      '<li>Waiting for <a href="#runbook-block-build">build</a> to finish. This step can&#x27;t run at the same time as another.</li>',
     )
   })
 
@@ -2036,7 +2033,9 @@ describe("a block's frame, as the engine has the block", () => {
     const blocks = [placed({ id: "config", class: "form" }), placed({ id: "producer" })]
     expect(page(waiting, ...blocks)).toContain("Stop producer")
     const shown = page(inInstructionMode(waiting), ...blocks)
-    expect(shown).toContain('<a href="#runbook-block-producer">producer</a> to run successfully')
+    expect(shown).toContain(
+      '<li>Waiting for <a href="#runbook-block-producer">producer</a> to be done.</li>',
+    )
     expect(shown).not.toContain("Stop producer")
   })
 
@@ -2091,7 +2090,7 @@ describe("a block's frame, as the engine has the block", () => {
       ),
       placed({ id: "deploy" }),
     )
-    expect(shown).toContain("<code>gone</code> to run successfully")
+    expect(shown).toContain("<li>Waiting for <span>gone</span> to be done.</li>")
   })
 
   it("scrolls a block's frame to the middle of the window", () => {
@@ -2104,7 +2103,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(scrolled).toEqual([["runbook-block-build", { behavior: "smooth", block: "center" }]])
   })
 
-  it("goes to the block a link names, clicked or by Enter: scrolls its frame to the middle, and leaves focus on the link", async () => {
+  it("goes to the block a link names, clicked or by Enter: scrolls its frame to the middle, and focuses it", async () => {
     const user = userEvent.setup()
     // Each on the prototype that has it, so that putting it back leaves no copy that hides it.
     const element = globalThis.window.Element.prototype
@@ -2145,25 +2144,30 @@ describe("a block's frame, as the engine has the block", () => {
       )
       const frame = globalThis.document.getElementById("runbook-block-producer")
       const link = screen.getByRole("link", { name: "producer" })
+      const focused = ["focus", "runbook-block-producer", { preventScroll: true }] as const
+      // Focused twice: refused without a tabindex, then taken with the one lent.
       const went: Array<readonly [string, string, unknown]> = [
         ["scroll", "runbook-block-producer", { behavior: "smooth", block: "center" }],
+        focused,
+        focused,
       ]
       await user.click(link)
       expect(secondClickArrives()).toBe(false)
       expect(moves).toEqual(went)
-      expect(globalThis.document.activeElement).toBe(link)
+      expect(globalThis.document.activeElement).toBe(frame)
+      inReact(() => link.focus())
       expect(frame?.hasAttribute("tabindex")).toBe(false)
       moves.length = 0
       await user.keyboard("{Enter}")
       expect(moves).toEqual(went)
-      expect(globalThis.document.activeElement).toBe(link)
+      expect(globalThis.document.activeElement).toBe(frame)
     } finally {
       element.scrollIntoView = ownScroll
       html.focus = ownFocus
     }
   })
 
-  it("focuses the frame a link asked to focus goes to, which takes focus from a script alone until focus leaves it", async () => {
+  it("focuses the frame a link goes to, which takes focus from a script alone until focus leaves it", async () => {
     const user = userEvent.setup()
     const frame = globalThis.document.createElement("section")
     frame.id = "runbook-block-producer"
@@ -2177,8 +2181,8 @@ describe("a block's frame, as the engine has the block", () => {
     try {
       render(
         <>
-          <BlockLink block="producer" onPage={new Set(["producer"])} focus />
-          <BlockLink block="own" onPage={new Set(["own"])} focus />
+          <BlockLink block="producer" onPage={new Set(["producer"])} />
+          <BlockLink block="own" onPage={new Set(["own"])} />
           <button type="button">Elsewhere</button>
         </>,
       )
@@ -2218,7 +2222,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(drawn(new Set(["producer"]))).toBe(
       '<a href="#runbook-block-producer" class="chip" title="Go to it." aria-label="Waits"><b>out</b></a>',
     )
-    expect(drawn(new Set())).toBe('<code class="chip" title="Go to it."><b>out</b></code>')
+    expect(drawn(new Set())).toBe('<span class="chip" title="Go to it."><b>out</b></span>')
   })
 
   it("folds a done task or credential block that asks to, to its header", () => {
@@ -2696,9 +2700,9 @@ describe("a block's frame, as the engine has the block", () => {
     expect(times('<div data-testid="toy">none</div>')).toBe(0)
     expect(times("Waiting for:")).toBe(2)
     expect(times('<code>ID</code> in <a href="#runbook-block-config">config</a>')).toBe(2)
-    expect(times('<a href="#runbook-block-build">build</a> to run successfully')).toBe(2)
+    expect(times('<a href="#runbook-block-build">build</a> to be done')).toBe(2)
     expect(times(">Stop build</button>")).toBe(2)
-    expect(times("<code>gone</code> to run successfully")).toBe(2)
+    expect(times("<li><span>gone</span> to be done</li>")).toBe(2)
   })
 
   it("gives a display block's view each of its markdown props drawn inline: the engine's filled trees, the written ones where it filled none, and none where its shown props have none", () => {
@@ -3255,7 +3259,7 @@ describe("a task's default view", () => {
       placed({ id: "producer" }),
     )
     expect(shown).toMatch(
-      /<a href="#runbook-block-producer" class="[^"]*bg-warning-muted[^"]*" title="producer\.id: Waiting for producer to run\. Click to go to it\." aria-label="producer\.id: Waiting for producer to run\.">/,
+      /<a href="#runbook-block-producer" class="[^"]*bg-warning-muted[^"]*" title="producer\.id: Waiting for producer to be done\. Click to go to it\." aria-label="producer\.id: Waiting for producer to be done\.">/,
     )
   })
 
@@ -3921,19 +3925,16 @@ describe("a task's default view", () => {
       total: 1,
       lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
     }
+    const document = documentOf([
+      placed({ id: "set_up", idAsWritten: "set-up", effects: ["process"] }),
+    ])
     live.set({
+      document,
       blocks: new Map([["set_up", view("set_up", { _tag: "Done", outcome: "success" }, { log })]]),
     })
     render(
       <FollowingContext value={{ ...followingViews(), live }}>
-        <Markdown
-          document={{
-            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-            blocks: [placed({ id: "set_up", idAsWritten: "set-up", effects: ["process"] })],
-          }}
-          runbook={RUNBOOK}
-          session={SESSION}
-        />
+        <Markdown document={document} runbook={RUNBOOK} session={SESSION} />
       </FollowingContext>,
     )
     await userEvent.setup().click(screen.getByRole("button", { name: "Maximize logs" }))
@@ -4070,8 +4071,14 @@ describe("a task's default view", () => {
       expect(toneOf(status)).toBe("none")
   })
 
-  it("gives every link to a block, a Waiting-for chip as an earlier run's, the chip's background over the prose's", () => {
-    expect(appliedBy(".block-frame a.block-link")).toContain(" bg-warning-muted")
+  it("gives every link to a block its line's colour over the prose's, an underline and no background", () => {
+    let applied = ""
+    postcss.parse(readFileSync(new URL("./app.css", import.meta.url), "utf8")).walkRules((rule) => {
+      if (rule.selectors.includes(".block-frame a.block-link")) applied += String(rule.nodes)
+    })
+    expect(applied).toContain(" text-inherit ")
+    expect(applied).toContain(" underline ")
+    expect(applied).not.toContain("bg-")
   })
 
   it("draws a task's buttons under a rule", () => {
@@ -4893,17 +4900,17 @@ describe("a block's show condition", () => {
     const { rerender } = render(drawn({ ...views, live }))
     const named = () =>
       Array.from(
-        screen.getByTestId("block-blockers").querySelectorAll("li > :is(a, code)"),
+        screen.getByTestId("block-blockers").querySelectorAll("li > :is(a, span)"),
         (link) => `${link.tagName.toLowerCase()} ${link.textContent}`,
       )
     const linked = () => screen.getByRole("status").textContent
-    expect(named()).toEqual(["code producer", "code inner"])
+    expect(named()).toEqual(["span producer", "span inner"])
     expect(linked()).toBe("config")
     inReact(() => hiding(false))
     expect(named()).toEqual(["a producer", "a inner"])
     expect(linked()).toBe("config producer inner")
     inReact(() => hiding(true))
-    expect(named()).toEqual(["code producer", "code inner"])
+    expect(named()).toEqual(["span producer", "span inner"])
     rerender(drawn(inInstructionMode({ ...views, live })))
     expect(linked()).toBe("config producer inner")
   })
@@ -6094,7 +6101,7 @@ describe("instruction mode", () => {
     const waiting = instructedTask(Previews, {
       viewData: waitingOn([{ _tag: "WaitingFor", block: "gone", capability: "run" }]),
     })
-    expect(waiting).toContain("<code>gone</code> to run successfully")
+    expect(waiting).toContain("<li>Waiting for <span>gone</span> to be done.</li>")
   })
 
   it("sends nothing the view of a task with view data asks for but a form's values: no run, reset or cancel", () => {
@@ -6276,13 +6283,7 @@ describe("instruction mode", () => {
           box.querySelectorAll('#runbook-block-config [data-testid="block-blockers"] :is(p, li)'),
           (line) => line.textContent,
         ),
-      ).toEqual([
-        "Waiting for input values:",
-        "ID in other",
-        "Fill them in to run this block.",
-        "Waiting for:",
-        "build to run successfully",
-      ])
+      ).toEqual(["Fill these in first:", "ID in other", "Waiting for build to be done."])
     })
 
     it("says it waits for trust again as soon as the mode is turned off", () => {

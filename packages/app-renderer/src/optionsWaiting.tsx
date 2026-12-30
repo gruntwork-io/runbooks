@@ -16,10 +16,10 @@ export function OptionsWaiting({
       {blocks.map((block, index) => (
         <Fragment key={block}>
           {index === 0 ? null : ", "}
-          <BlockLink block={block} onPage={onPage} focus />
+          <BlockLink block={block} onPage={onPage} />
         </Fragment>
       ))}{" "}
-      to run. The options come from its output.
+      to be done. The options come from its output.
     </p>
   )
 }

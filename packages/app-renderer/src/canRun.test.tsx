@@ -42,8 +42,8 @@ const UNSUBMITTED = { _tag: "Unsubmitted", block: "config" } as const
 const NEEDS = { _tag: "NeedsInput", fields: ["region"] } as const
 const BLOCKED = { _tag: "Blocked", by: [WAITS] } as const
 
-const WAITS_LINE = "Waiting for:other to run successfully"
-const CHECKED_LINE = "Waiting for:azure, which is being checked"
+const WAITS_LINE = "Waiting for other to be done."
+const CHECKED_LINE = "Waiting for azure, which is being checked."
 const AGAIN_LINE = "It can't run again yet."
 const AGENT_LINE = "An AI agent asks to run this block. Checking azure first."
 const UNSUBMITTED_LINE =
@@ -128,7 +128,7 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
       canRun: { _tag: "Starting", checking: ["azure"], by: [WAITS] },
       status: BLOCKED,
       button: "off",
-      line: `${WAITS_LINE}azure, which is being checked`,
+      line: "Waiting for:other to be doneazure, which is being checked",
       stop: true,
     },
   ],
@@ -171,7 +171,7 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
       canRun: { _tag: "Blocked", by: [EXCLUSIVE] },
       status: FAILED,
       button: "off",
-      line: "Waiting for:migrate to finish: it runs alone",
+      line: "Waiting for migrate to finish. Nothing else can run at the same time.",
     },
   ],
   [
@@ -181,7 +181,7 @@ const MORE_ROWS: ReadonlyArray<readonly [string, "task", Row]> = [
       canRun: { _tag: "Starting", checking: ["azure"], by: [EXCLUSIVE, WAITS] },
       status: DONE,
       button: "off",
-      line: "Waiting for:migrate to finish: it runs aloneother to run successfullyazure, which is being checked",
+      line: "Waiting for:migrate to finishother to be doneazure, which is being checked",
       stop: true,
     },
   ],

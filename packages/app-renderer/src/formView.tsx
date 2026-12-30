@@ -53,6 +53,7 @@ import type { Previewed } from "./previewMarkdown.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { operableAt } from "./stepFocus.ts"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
+import { useStepNames } from "./following.ts"
 import { SuggestInput, type Suggesting } from "./suggestInput.tsx"
 import { useSlow } from "./useSlow.ts"
 import { ValueNote } from "./valueNote.tsx"
@@ -554,6 +555,7 @@ function FormField({
   const field =
     written.type === "string" && placeholder !== undefined ? { ...written, placeholder } : written
   const options = useOptions(written.name)
+  const nameOf = useStepNames()
   const named = markedOneLine(fieldLabel(field.name))
   const [picking, setPicking] = useState(false)
   const [notPicked, setNotPicked] = useState<string | undefined>(undefined)
@@ -595,6 +597,7 @@ function FormField({
           signIn: suggested.block,
           ask: (query: string, refresh: boolean) => suggest({ field: field.name, query, refresh }),
           onPage,
+          nameOf,
         }
   const box = waiting ?? (
     <Control

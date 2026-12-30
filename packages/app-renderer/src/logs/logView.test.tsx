@@ -4,6 +4,7 @@ import {
   BlockId,
   BlockStatus,
   BlockView,
+  DocumentView,
   LIMITS,
   LogPage,
   SessionId,
@@ -23,6 +24,8 @@ afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { LogView } = await import("./logView.tsx")
+const { FollowingContext } = await import("../following.ts")
+const { fakeFollowing } = await import("../test-utils/fakeFollowing.ts")
 const { createRef } = await import("react")
 const { find: findCommand, onFindCommand } = await import("../find/commands.ts")
 const { RunLogContext } = await import("./runLog.ts")
@@ -580,6 +583,45 @@ describe("a task's maximized log", () => {
       const title = screen.getByRole("heading", { name: `Logs \u2013 ${BLOCK}` })
       expect(title.previousElementSibling?.classList.contains("lucide-square-terminal")).toBe(true)
     }))
+
+  it("is titled by the step's name, with a character a reader can't see marked", async () => {
+    const title = "Apply\u200bthe VPC"
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(),
+      document: Schema.decodeUnknownSync(DocumentView)({
+        hash: `sha256:${"0".repeat(64)}`,
+        tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+        blocks: [
+          {
+            _tag: "Configured",
+            index: 0,
+            id: BLOCK,
+            title,
+            tag: "Example",
+            block: "Example",
+            class: "task",
+            span: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } },
+            step: true,
+            effects: ["process"],
+          },
+        ],
+        warnings: [],
+      }),
+    })
+    render(
+      <FollowingContext value={fakeFollowing({ live })}>
+        <LogView
+          block={BLOCK}
+          page={pageOf({ run: "run-1", texts: APPLY }, 0, 200)}
+          status={decodeStatus({ _tag: "Idle" })}
+          runbook={RUNBOOK}
+        />
+      </FollowingContext>,
+    )
+    await userEvent.setup().click(button("Maximize logs"))
+    expect(screen.getByRole("heading").textContent).toBe("Logs \u2013 Apply[U+200B]the VPC")
+  })
 
   describe("names in its header how the run ended", () => {
     const CHIP_CASES: ReadonlyArray<readonly [string, unknown, string | undefined]> = [

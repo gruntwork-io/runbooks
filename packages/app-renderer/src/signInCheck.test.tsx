@@ -228,7 +228,7 @@ describe("a step whose sign-in is being checked", () => {
     const [region] = heard("being checked")
     expect(region?.textContent).toBe(whole)
     await show(task({ ...CHECKING, checkingSignIns: ["other"] }))
-    expect(lines()).toEqual(["other, which is being checked"])
+    expect(lines()).toEqual(["Waiting for other, which is being checked."])
     expect(region?.textContent).toBe(whole)
     await show(task(RUNNING))
     expect(strips()).toEqual([])
@@ -244,7 +244,7 @@ describe("a step whose sign-in is being checked", () => {
     await wait(299)
     expect(strips()).toEqual([])
     await wait(1)
-    expect(lines()).toEqual(["azure, which is being checked"])
+    expect(lines()).toEqual(["Waiting for azure, which is being checked."])
   })
 
   it("draws the check in the strip of a step that is also blocked", async () => {
@@ -256,10 +256,10 @@ describe("a step whose sign-in is being checked", () => {
     }
     const { show } = await page(task(blocked))
     await show(task({ ...blocked, ...CHECKING }))
-    expect(lines()).toEqual(["other to run successfully"])
+    expect(lines()).toEqual(["Waiting for other to be done."])
     await wait(300)
     expect(strips()).toHaveLength(1)
-    expect(lines()).toEqual(["other to run successfully", "azure, which is being checked"])
+    expect(lines()).toEqual(["other to be done", "azure, which is being checked"])
   })
 
   it("shows nothing in instruction mode", async () => {
@@ -341,7 +341,7 @@ describe("a step whose sign-in is being checked for an agent's run", () => {
     expect(asked()).toEqual(["RunBlock"])
     await show(task(CHECKING))
     expect(stateOf(button("Run"))).toBe("off")
-    expect(lines()).toEqual(["azure, which is being checked"])
+    expect(lines()).toEqual(["Waiting for azure, which is being checked."])
     expect(heard("first")).toEqual([])
     await wait(100)
     expect(heard("being checked").map((region) => region.textContent)).toEqual([
@@ -390,7 +390,7 @@ describe("a step stopped while its sign-in was checked", () => {
     await show(task(CHECKING))
     expect(strips()).toEqual([])
     await wait(300)
-    expect(lines()).toEqual(["azure, which is being checked"])
+    expect(lines()).toEqual(["Waiting for azure, which is being checked."])
     await press("Stop")
     expect(asked()).toEqual(["RunBlock", "CancelBlock", "RunBlock", "CancelBlock"])
     await answer("CancelBlock", "cancelled")
@@ -554,8 +554,8 @@ describe("a step whose run waits behind a sign-in's action", () => {
     expect(lines()).toEqual([])
     await wait(30)
     expect(strips().length).toBe(1)
-    expect(strips()[0]?.textContent).toStartWith("Waiting for:")
-    expect(lines()).toEqual(["azure to run successfully"])
+    expect(strips()[0]?.textContent).toStartWith("Waiting for azure to be done.")
+    expect(lines()).toEqual(["Waiting for azure to be done."])
     expect([stateOf(button("Run")), stateOf(button("Stop"))]).toEqual(["off", "on"])
   })
 
@@ -565,7 +565,7 @@ describe("a step whose run waits behind a sign-in's action", () => {
     })
     await held(waiting)
     await wait(300)
-    expect(lines()).toEqual(["azure to run successfully"])
+    expect(lines()).toEqual(["Waiting for azure to be done."])
   })
 
   it.each(["instruction", "title", "viewData", "log"] as const)(
@@ -575,7 +575,7 @@ describe("a step whose run waits behind a sign-in's action", () => {
       await wait(300)
       await press("Stop")
       expect(asked()).toEqual(["SetValues", "ActOnCredential", "RunBlock", "CancelBlock"])
-      expect(lines()).toEqual(["azure to run successfully"])
+      expect(lines()).toEqual(["Waiting for azure to be done."])
       expect(said()).toEqual([])
       expect(formLocked(following, { id: blockId("deploy") })).toBe(true)
       await answer("RunBlock", stoppedBy("cancel"))
@@ -598,7 +598,7 @@ describe("a step whose run waits behind a sign-in's action", () => {
     await wait(300)
     await press("Approve")
     await answer("ResolveApproval", value)
-    expect(lines()).toEqual(["azure to run successfully"])
+    expect(lines()).toEqual(["Waiting for azure to be done."])
   })
 
   it("keeps the box, with the failure's line, when a Stop fails", async () => {
@@ -614,7 +614,7 @@ describe("a step whose run waits behind a sign-in's action", () => {
       }),
     )
     expect(said()).toHaveLength(1)
-    expect(lines()).toEqual(["azure to run successfully"])
+    expect(lines()).toEqual(["Waiting for azure to be done."])
   })
 
   it.each(["instruction", "title", "viewData"] as const)(
@@ -629,7 +629,7 @@ describe("a step whose run waits behind a sign-in's action", () => {
       await press("Reset")
       await wait(300)
       await answer("ResetBlock", "reset")
-      expect(lines()).toEqual(["azure to run successfully"])
+      expect(lines()).toEqual(["Waiting for azure to be done."])
       await answer("RunBlock", stoppedBy("reset"))
       await answer("GetBlock", task({ ...done, ...reading(field, "us-east", 5) }))
       await answer("GetBlock", task({ ...done, ...reading(field, "us-east", 5) }))
@@ -641,7 +641,7 @@ describe("a step whose run waits behind a sign-in's action", () => {
 
   it.each([
     ["Running", RUNNING, []],
-    ["being checked", CHECKING, ["azure, which is being checked"]],
+    ["being checked", CHECKING, ["Waiting for azure, which is being checked."]],
   ])("never shows its box when the run is sent within 0.3 s and is %s", async (_, next, own) => {
     const { answer, show, asked } = await held()
     expect(asked()).toEqual(["SetValues", "ActOnCredential", "RunBlock"])
@@ -682,7 +682,7 @@ describe("a held run that was sent", () => {
     const { answer, show } = await answeredRun()
     await answer("GetBlock", at(5, RUNNING))
     await show(at(4))
-    expect(lines()).toEqual(["azure to run successfully"])
+    expect(lines()).toEqual(["Waiting for azure to be done."])
     await show(at(5, { actions: ["run", "reset"] }))
     expect(lines()).toEqual([])
     expect(stateOf(button("Run"))).toBe("on")
@@ -735,7 +735,7 @@ describe("a held run that was sent", () => {
         actions: [],
       }),
     )
-    expect(lines()).toEqual(["azure to run successfully"])
+    expect(lines()).toEqual(["Waiting for azure to be done."])
     expect(stateOf(button("Run"))).toBe("off")
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull()
   })

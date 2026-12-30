@@ -6,6 +6,7 @@ import {
   BlockId,
   BlockView,
   DocumentBlock,
+  DocumentView,
   FieldView,
   LIMITS,
   MAX_MARKS,
@@ -190,8 +191,17 @@ function lateEngine(
       })
       return close
     },
-    page: (asked = false, container?: HTMLElement) =>
-      render(<Page asked={asked} />, container === undefined ? undefined : { container }),
+    page: (asked = false, container?: HTMLElement, live?: ReturnType<typeof makeLiveStore>) => {
+      const form = <Page asked={asked} />
+      return render(
+        live === undefined ? (
+          form
+        ) : (
+          <FollowingContext value={fakeFollowing({ live })}>{form}</FollowingContext>
+        ),
+        container === undefined ? undefined : { container },
+      )
+    },
     lock: (locked: boolean) =>
       act(() => {
         view = { ...view, locked }
@@ -1019,7 +1029,7 @@ describe("FormView's read-only tabs", () => {
 describe("FormView's options from a block's output that has not run", () => {
   const blocks = (...ids: ReadonlyArray<string>) =>
     ids.map((id) => Schema.decodeSync(BlockId)(id)) as [BlockId, ...Array<BlockId>]
-  const WORDS = "Waiting for list_regions to run. The options come from its output."
+  const WORDS = "Waiting for list_regions to be done. The options come from its output."
   const waits = (name: string) => screen.queryByTestId(`options-waiting-${name}`)
 
   it("draws the line in place of a drop-down, linking the block, and the drop-down once the block has run", async () => {
@@ -1091,7 +1101,7 @@ describe("FormView's options from a block's output that has not run", () => {
       new Set(["list_regions"]),
     ).page()
     expect(waits("Region")?.textContent).toBe(
-      "Waiting for list_regions, list_zones to run. The options come from its output.",
+      "Waiting for list_regions, list_zones to be done. The options come from its output.",
     )
     expect(
       inside(waits("Region")!)
@@ -2357,12 +2367,12 @@ describe("FormView's labels", () => {
     ]).toEqual([
       drawn("Project"),
       `${said("Project")}: It has no value: the field's error says why. Click to enter a value.`,
-      `${said("make_id.account")}: Waiting for make_id to run. Its block is hidden.`,
+      `${said("make_id.account")}: Waiting for make_id to be done. Its block is hidden.`,
       `Enter a value in place of ${said("make_id.account")}`,
       said("Owner"),
       `Use ${said("Owner")} again`,
-      `${said("deploy.url")}: Waiting for deploy to run. Click to go to it.`,
-      `${said("deploy.url")}: Waiting for deploy to run.`,
+      `${said("deploy.url")}: Waiting for deploy to be done. Click to go to it.`,
+      `${said("deploy.url")}: Waiting for deploy to be done.`,
       `${said("Region")}: The value of ${said("Region")}.`,
     ])
     const several = "one per line[U+202E]a[U+200B]b\tc\nd"
@@ -2521,8 +2531,61 @@ describe("FormView's templates as chips", () => {
   const WAITING = { _tag: "Waiting", block: "make_id", key: "account_id" }
   const goTo = () =>
     inside(group("Account Alias")).getByRole("link", {
-      name: "make_id.account_id: Waiting for make_id to run.",
+      name: "make_id.account_id: Waiting for make_id to be done.",
     })
+
+  it("names the step by its title in a linked value's descriptions and where options wait for it", () => {
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(),
+      document: Schema.decodeUnknownSync(DocumentView)({
+        hash: `sha256:${"0".repeat(64)}`,
+        tree: { type: "root", children: [] },
+        blocks: [
+          {
+            _tag: "Configured",
+            index: 0,
+            id: "make_id",
+            tag: "Example",
+            block: "Example",
+            class: "task",
+            title: "Make the ID",
+            step: true,
+            effects: [],
+            span: { start: { line: 1, column: 1 }, end: { line: 2, column: 1 } },
+          },
+        ],
+        warnings: [],
+      }),
+    })
+    const region = field("Region", "enum", {
+      optionsWaitFor: [Schema.decodeSync(BlockId)("make_id")],
+    })
+    lateEngine(
+      [alias(WAITING), alias(ready("1"), {}, "Read"), alias(typedIn("2"), {}, "Typed"), region],
+      [],
+      new Set(["make_id"]),
+    ).page(false, undefined, live)
+    const link = inside(group("Account Alias")).getByRole("link", {
+      name: "make_id.account_id: Waiting for Make the ID to be done.",
+    })
+    expect(link.title).toBe(
+      "make_id.account_id: Waiting for Make the ID to be done. Click to go to it.",
+    )
+    expect(inside(group("Read")).getByRole("button", { name: "make_id.account_id: 1" }).title).toBe(
+      "make_id.account_id: The output of Make the ID. Click to enter a value.",
+    )
+    expect([
+      inside(group("Typed")).getByRole("textbox").title,
+      inside(group("Typed")).getByRole("button", { name: "Reset make_id.account_id" }).title,
+    ]).toEqual([
+      "make_id.account_id: Entered by hand in place of the output of Make the ID.",
+      "Use the output of Make the ID again",
+    ])
+    expect(screen.getByTestId("options-waiting-Region").textContent).toBe(
+      "Waiting for Make the ID to be done. The options come from its output.",
+    )
+  })
 
   it("draws a part that waits as a yellow chip naming the output it reads, a link to its block, then grey with its value", async () => {
     const engine = lateEngine([alias(WAITING)], [], new Set(["make_id"]))
@@ -2531,7 +2594,9 @@ describe("FormView's templates as chips", () => {
     expect(chips("Account Alias")).toEqual([["waiting", "make_id.account_id"]])
     const link = goTo()
     expect(link.getAttribute("href")).toBe("#runbook-block-make_id")
-    expect(link.title).toBe("make_id.account_id: Waiting for make_id to run. Click to go to it.")
+    expect(link.title).toBe(
+      "make_id.account_id: Waiting for make_id to be done. Click to go to it.",
+    )
     expect(link.className).toContain("bg-warning-muted")
     expect(link.className).toContain("font-mono")
     expect(link.className).toContain("cursor-pointer")
@@ -2594,9 +2659,11 @@ describe("FormView's templates as chips", () => {
 
   it("draws a waiting chip as text where the page has no frame for its block, and a locked field's with no pencil", () => {
     lateEngine([alias(WAITING), alias(WAITING, { readOnly: "locked" }, "LockedAlias")]).page()
-    const chip = group("Account Alias").querySelector("code")
+    const chip = group("Account Alias").querySelector<HTMLElement>("span[title]")
     expect(chip?.textContent).toBe("make_id.account_id")
-    expect(chip?.title).toBe("make_id.account_id: Waiting for make_id to run. Its block is hidden.")
+    expect(chip?.title).toBe(
+      "make_id.account_id: Waiting for make_id to be done. Its block is hidden.",
+    )
     expect(chip?.className).toContain("bg-warning-muted")
     expect(chip?.className).not.toContain("cursor-pointer")
     expect(inside(group("Account Alias")).queryByRole("link")).toBeNull()
@@ -4041,7 +4108,9 @@ describe("FormView while its step runs", () => {
       )
       engine.page()
       engine.lock(true)
-      await user.click(screen.getByRole("link", { name: "Project: Waiting for make_id to run." }))
+      await user.click(
+        screen.getByRole("link", { name: "Project: Waiting for make_id to be done." }),
+      )
       expect(document.activeElement).toBe(block)
     } finally {
       block.remove()

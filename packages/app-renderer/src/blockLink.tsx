@@ -3,6 +3,8 @@ import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { bringIntoView } from "./scrolling.ts"
+import { ScriptText } from "./scriptText.tsx"
+import { useStepNames } from "./following.ts"
 
 /** An element, its id, or the index of a step's or a chapter's block. */
 export type Target = string | number | HTMLElement
@@ -47,7 +49,6 @@ export function goToBlock(
 export function BlockLink({
   block,
   onPage,
-  focus = false,
   children,
   className = "block-link",
   title,
@@ -55,18 +56,19 @@ export function BlockLink({
 }: {
   readonly block: string
   readonly onPage: ReadonlySet<string>
-  readonly focus?: boolean
   readonly children?: ReactNode
   readonly className?: string
   readonly title?: string
   readonly label?: string
 }) {
   const pages = useContext(PagesContext)
+  const name = useStepNames()(block)
+  const text = children ?? <ScriptText text={name} oneLine />
   if (!onPage.has(block))
     return (
-      <code className={className} title={title}>
-        {children ?? block}
-      </code>
+      <span className={className} title={title}>
+        {text}
+      </span>
     )
   return (
     <a
@@ -76,15 +78,10 @@ export function BlockLink({
       aria-label={label}
       onClick={(event) => {
         event.preventDefault()
-        goToBlock(
-          pages.show,
-          event.currentTarget.ownerDocument,
-          block,
-          focus ? "always" : "across-pages",
-        )
+        goToBlock(pages.show, event.currentTarget.ownerDocument, block, "always")
       }}
     >
-      {children ?? block}
+      {text}
     </a>
   )
 }

@@ -81,7 +81,8 @@ import {
   type Trusting,
   type TrustingStore,
 } from "./trust.ts"
-import { waitedFor } from "./waitingWords.ts"
+import { type Asker, waitedFor } from "./waitingWords.ts"
+import { type NameOf, stepNamesIn } from "./stepName.ts"
 
 /** A line for each value that wasn't entered, by field name. */
 export type Refused = Readonly<Record<string, string>>
@@ -285,6 +286,9 @@ export function useShownViews(): ReadonlyMap<number, ShownView> | undefined {
   return useSyncExternalStore(live.subscribe, select, select)
 }
 
+export const useStepNames = (): NameOf =>
+  stepNamesIn({ document: useDocument(), shown: useShownViews() })
+
 export function useTicks(): ReadonlyMap<TickKey, boolean> | undefined {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().ticks
@@ -423,6 +427,10 @@ export function followingOf(
   const { listed, stopping } = pressed.held
   const blocksNow = () => (live.get().document ?? opened.document).blocks
   const classOf = (block: BlockId) => blocksNow().find(({ id }) => id === block)?.class
+  const askerOf = (of: BlockId) => (): Asker => {
+    const { document = opened.document, shown } = live.get()
+    return { document, shown, of }
+  }
   const enter: Following["enter"] = (block, values, parts) => {
     const long = valuesTooLong(values, parts)
     return long === undefined
@@ -459,7 +467,7 @@ export function followingOf(
           block,
           request,
           kind === "submit" ? "submit" : "run",
-          blocksNow,
+          askerOf(block),
           rejected,
         ),
       )
@@ -504,7 +512,7 @@ export function followingOf(
         Effect.map(engine.ResolveApproval({ session, approval, approve }), (result) =>
           result === undefined
             ? undefined
-            : tellStopped(refused(result.reason, "run", blocksNow())),
+            : tellStopped(refused(result.reason, "run", askerOf(block)())),
         ),
         block,
         (said) => said,
@@ -636,9 +644,9 @@ type Subject = "run" | "submit"
 
 const DIDNT: Record<Subject, string> = { run: "It didn't run", submit: "It wasn't submitted" }
 
-const unsubmittedLine = (forms: ReadonlyArray<BlockId>, subject: Subject) => {
+const unsubmittedLine = (forms: ReadonlyArray<BlockId>, subject: Subject, nameOf: NameOf) => {
   const many = forms.length > 1
-  const named = forms.map(markedOneLine).join(", ")
+  const named = forms.map((form) => markedOneLine(nameOf(form))).join(", ")
   const why = many ? "The forms say why." : "The form says why."
   return `${DIDNT[subject]}: ${named} ${many ? "weren't" : "wasn't"} submitted. ${why} Submit ${many ? "them" : "it"}, then try again.`
 }
@@ -649,7 +657,7 @@ const ask = (
   block: BlockId,
   request: Command,
   subject: Subject,
-  blocks: () => ReadonlyArray<DocumentBlock>,
+  asker: () => Asker,
   rejected?: (lines: Refused) => void,
 ): Effect.Effect<string | undefined> => {
   const asked = (() => {
@@ -674,7 +682,7 @@ const ask = (
           (result) => {
             if (result._tag === "Refused" && result.reason._tag === "ValuesRejected")
               rejected?.(linesByField(Object.entries(result.reason.rejected)))
-            return ran(result, reply !== undefined, subject, blocks())
+            return ran(result, reply !== undefined, subject, asker())
           },
         )
       }
@@ -692,7 +700,7 @@ const ask = (
       case "ActOnCredential":
         return Effect.map(
           engine.ActOnCredential({ session, block, action: request.action }),
-          (result) => acted(result, request.action._tag, blocks()),
+          (result) => acted(result, request.action._tag, asker()),
         )
       case "AcceptNextFiles":
         return Effect.map(
@@ -702,7 +710,7 @@ const ask = (
             nextFilesVersion: request.nextFilesVersion,
             files: request.files,
           }),
-          (result) => accepted(result, blocks()),
+          (result) => accepted(result, asker()),
         )
       case "KeepNextFiles":
         return Effect.map(
@@ -712,7 +720,7 @@ const ask = (
             nextFilesVersion: request.nextFilesVersion,
             files: request.files,
           }),
-          (result) => keptFiles(result, blocks()),
+          (result) => keptFiles(result, asker()),
         )
       default: {
         const unhandled: never = request
@@ -775,7 +783,7 @@ function ran(
   result: RunResult,
   naming: boolean,
   subject: Subject,
-  blocks: ReadonlyArray<DocumentBlock>,
+  asker: Asker,
 ): string | undefined {
   switch (result._tag) {
     case "Started":
@@ -784,7 +792,7 @@ function ran(
     case "AwaitingApproval":
       return "It runs once you approve it."
     case "Refused":
-      return refused(result.reason, subject, blocks)
+      return refused(result.reason, subject, asker)
     case "Asked":
       return naming
         ? "It didn't run: the question you answered had changed or gone by then, so it asks again."
@@ -800,20 +808,17 @@ export const STOPPED_LINE = "It didn't run: it was stopped before it started."
 
 const named = (field: string): string => markedOneLine(fieldLabel(field))
 
-function refused(
-  reason: Refusal,
-  subject: Subject,
-  blocks: ReadonlyArray<DocumentBlock>,
-): string | undefined {
+function refused(reason: Refusal, subject: Subject, asker: Asker): string | undefined {
+  const nameOf = stepNamesIn(asker)
   switch (reason._tag) {
     case "Blocked":
       return reason.refusedForms === undefined
-        ? `${DIDNT[subject]}: ${waitedFor(reason.by, blocks)}`
-        : unsubmittedLine(reason.refusedForms, subject)
+        ? `${DIDNT[subject]}: ${waitedFor(reason.by, asker)}`
+        : unsubmittedLine(reason.refusedForms, subject, nameOf)
     case "NeedsInput":
       return `It didn't run: it needs ${reason.fields.map(named).join(", ")}.`
     case "NeedsReview":
-      return `It didn't run: ${reason.unreviewed.map(named).join(", ")} in ${reason.form} are not reviewed.`
+      return `It didn't run: ${reason.unreviewed.map(named).join(", ")} in ${markedOneLine(nameOf(reason.form))} are not reviewed.`
     case "AlreadyRunning":
       return "It is already running."
     case "Stopped":
@@ -851,13 +856,13 @@ function refused(
   }
 }
 
-function accepted(result: RunResult, blocks: ReadonlyArray<DocumentBlock>): string | undefined {
+function accepted(result: RunResult, asker: Asker): string | undefined {
   if (result._tag === "Refused" && result.reason._tag === "NotOffered")
     return "It didn't write anything: one of those files isn't among the changes any more. Check them as they are now, then choose again."
-  return ran(result, false, "run", blocks)
+  return ran(result, false, "run", asker)
 }
 
-function keptFiles(result: KeepResult, blocks: ReadonlyArray<DocumentBlock>): string | undefined {
+function keptFiles(result: KeepResult, asker: Asker): string | undefined {
   switch (result._tag) {
     case "Kept":
       return undefined
@@ -866,7 +871,7 @@ function keptFiles(result: KeepResult, blocks: ReadonlyArray<DocumentBlock>): st
         ? "Nothing was kept: a value it reads or a file it writes changed since the changes were shown. Check them as they are now, then choose again."
         : result.reason._tag === "NotOffered"
           ? "Nothing was kept: only a file you changed can be kept."
-          : refused(result.reason, "run", blocks)
+          : refused(result.reason, "run", asker)
     default: {
       const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
@@ -972,11 +977,7 @@ function notAllowed(
     : "It didn't do that: it is signed in now."
 }
 
-function acted(
-  result: ActResult,
-  action: CredentialActionTag,
-  blocks: ReadonlyArray<DocumentBlock>,
-): string | undefined {
+function acted(result: ActResult, action: CredentialActionTag, asker: Asker): string | undefined {
   switch (result._tag) {
     case "Accepted":
       return undefined
@@ -991,11 +992,11 @@ function acted(
     case "ListingFailed":
       return `It couldn't list the targets at the ${result.level} level: ${result.message}`
     case "InUse":
-      return `It can't change this login while ${result.by.join(", ")} ${result.by.length === 1 ? "is" : "are"} running with it. Try again once ${result.by.length === 1 ? "it ends" : "they end"}.`
+      return `It can't change this login while ${result.by.map((block) => markedOneLine(stepNamesIn(asker)(block))).join(", ")} ${result.by.length === 1 ? "is" : "are"} running with it. Try again once ${result.by.length === 1 ? "it ends" : "they end"}.`
     case "Refused":
       return result.reason._tag === "Blocked"
         ? "It didn't go ahead: a form it reads is not Submitted yet."
-        : refused(result.reason, "run", blocks)
+        : refused(result.reason, "run", asker)
     default: {
       const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

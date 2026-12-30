@@ -18,7 +18,7 @@ test.describe("A block's env in the window", () => {
     const field = env.getByLabel("Value for fetch_title.title")
 
     const waiting = env.getByRole("button", {
-      name: "fetch_title.title: Waiting for fetch_title to run.",
+      name: "fetch_title.title: Waiting for Fetch a pull request title to be done.",
     })
     await expect(waiting).toHaveText("fetch_title.title")
     await expect(check).toBeDisabled()
@@ -31,7 +31,7 @@ test.describe("A block's env in the window", () => {
     await expect(field).toHaveAttribute("data-state", "entered")
     await expect(field).toHaveValue("")
     await expect(env.locator("dd")).toHaveText([
-      "hidden: it may be sensitive; typed in place of the output of fetch_title",
+      "hidden: it may be sensitive; typed in place of the output of Fetch a pull request title",
     ])
     await expect(print.locator(".block-blockers")).toHaveCount(0)
     await expect(check).toBeEnabled()
@@ -42,7 +42,9 @@ test.describe("A block's env in the window", () => {
     )
 
     await env.getByRole("button", { name: "Reset fetch_title.title" }).click()
-    await expect(env.locator("dd")).toHaveText(["fetch_title.title waits for fetch_title"])
+    await expect(env.locator("dd")).toHaveText([
+      "fetch_title.title waits for Fetch a pull request title",
+    ])
     await fetch.getByRole("button", { name: "Run", exact: true }).click()
     await expect(fetch.locator(".block-status")).toHaveText("Done")
     const linked = env.getByRole("button", { name: /^fetch_title\.title: Fix typo/ })

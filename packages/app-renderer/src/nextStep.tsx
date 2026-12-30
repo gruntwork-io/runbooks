@@ -3,7 +3,6 @@ import { useContext, useEffect, useEffectEvent } from "react"
 import {
   type CountedStep,
   type DocumentView,
-  markedOneLine,
   type StepCount,
   stepNameOf,
 } from "@runbooks/core/protocol"
@@ -15,6 +14,7 @@ import { shortcutOf, useShortcut } from "./palette/shortcut.ts"
 import { usePublished, WindowCommandsContext } from "./palette/windowCommands.ts"
 import { Tipped } from "./progress.tsx"
 import { landOnStep, landOnTrust } from "./step.ts"
+import { heardName } from "./stepName.ts"
 import { useTrustAsked } from "./trustPrompt.tsx"
 
 const NONE = "No step can be done now"
@@ -113,7 +113,7 @@ function NextButton({ next, run }: { readonly next: Next; readonly run: () => vo
   const button = usePassesFocusOn(".header-next")
   const shown = useShownViews()
   const { name, tip } = wordsOf(next, ({ index, block }) =>
-    markedOneLine(stepNameOf(block, shown?.get(index))),
+    heardName(stepNameOf(block, shown?.get(index))),
   )
   return (
     <Tipped tip={tip}>

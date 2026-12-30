@@ -7,9 +7,12 @@ import {
   RepositoryFile,
   RepositoryFolder,
   SessionId,
+  DocumentView,
+  markedOneLine,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
+import { makeLiveStore } from "../live.ts"
 import { rowsOf } from "./tree.ts"
 import {
   type AllFiles,
@@ -66,6 +69,37 @@ const once = <A>(
     ),
   )
 
+const titledClone = (title: string) => {
+  const live = makeLiveStore()
+  const show = (...ids: ReadonlyArray<string>) =>
+    live.set({
+      blocks: new Map(),
+      document: Schema.decodeUnknownSync(DocumentView)({
+        hash: `sha256:${"0".repeat(64)}`,
+        tree: {
+          type: "root",
+          children: ids.map(() => ({ type: "block", index: 0, children: [] })),
+        },
+        blocks: ids.map((id) => ({
+          _tag: "Configured",
+          props: {},
+          index: 0,
+          tag: "Example",
+          block: "Example",
+          class: "task",
+          id,
+          title,
+          step: true,
+          effects: [],
+          span: { start: { line: 1, column: 1 }, end: { line: 2, column: 1 } },
+        })),
+        warnings: [],
+      }),
+    })
+  show("repo")
+  return { live, show }
+}
+
 describe("one read of a repository's folder or file", () => {
   it("asks for the top with no path, and a folder in it by its path", async () => {
     const asked: unknown[] = []
@@ -75,11 +109,17 @@ describe("one read of a repository's folder or file", () => {
         ? TOP
         : listing("modules", [folder("vpc")])
     }
-    expect(await once(answer, (engine) => readFolder(engine, SESSION, BLOCK, ""))).toEqual({
+    expect(
+      await once(answer, (engine) => readFolder(engine, SESSION, BLOCK, "", makeLiveStore())),
+    ).toEqual({
       _tag: "Read",
       folder: TOP,
     })
-    expect(await once(answer, (engine) => readFolder(engine, SESSION, BLOCK, "modules"))).toEqual({
+    expect(
+      await once(answer, (engine) =>
+        readFolder(engine, SESSION, BLOCK, "modules", makeLiveStore()),
+      ),
+    ).toEqual({
       _tag: "Read",
       folder: listing("modules", [folder("vpc")]),
     })
@@ -110,7 +150,7 @@ describe("one read of a repository's folder or file", () => {
     expect(
       await once(
         () => fails(error),
-        (engine) => readFolder(engine, SESSION, BLOCK, "modules"),
+        (engine) => readFolder(engine, SESSION, BLOCK, "modules", makeLiveStore()),
       ),
     ).toEqual({
       _tag: "Failed",
@@ -118,17 +158,33 @@ describe("one read of a repository's folder or file", () => {
     })
   })
 
+  it("names the step that has no repository by its title, and by its id once the step is gone", async () => {
+    const { live, show } = titledClone("Clone the\u200Binfrastructure")
+    const gone = () => fails({ _tag: "NoRepository", session: SESSION, block: "repo" })
+    const lines = async () => [
+      await once(gone, (engine) => readFolder(engine, SESSION, BLOCK, "", live)),
+      await once(gone, (engine) => readFile(engine, SESSION, BLOCK, "main.tf", live)),
+    ]
+    const saying = (name: string) => {
+      const message = `${name} has no repository now: it was reset, or runs again.`
+      return [{ message }, { message }]
+    }
+    expect(await lines()).toMatchObject(saying(markedOneLine("Clone the\u200Binfrastructure")))
+    show()
+    expect(await lines()).toMatchObject(saying("repo"))
+  })
+
   it("gives a file, and says why it has none", async () => {
     expect(
       await once(
         () => text("main.tf", "# main\n"),
-        (engine) => readFile(engine, SESSION, BLOCK, "main.tf"),
+        (engine) => readFile(engine, SESSION, BLOCK, "main.tf", makeLiveStore()),
       ),
     ).toEqual({ _tag: "Read", file: text("main.tf", "# main\n") })
     expect(
       await once(
         () => fails({ _tag: "NoRepository", session: SESSION, block: "repo" }),
-        (engine) => readFile(engine, SESSION, BLOCK, "main.tf"),
+        (engine) => readFile(engine, SESSION, BLOCK, "main.tf", makeLiveStore()),
       ),
     ).toEqual({
       _tag: "Failed",
@@ -137,7 +193,7 @@ describe("one read of a repository's folder or file", () => {
     })
     const died = await once(
       () => dies({ name: "Error", message: "boom" }),
-      (engine) => readFile(engine, SESSION, BLOCK, "main.tf"),
+      (engine) => readFile(engine, SESSION, BLOCK, "main.tf", makeLiveStore()),
     )
     expect(died._tag === "Failed" ? died.message : "").toStartWith(
       "Something in Runbooks failed, so the panel can't show the file.",
@@ -219,7 +275,7 @@ describe("the window following a repository's All files tab", () => {
   const started = (main: ReturnType<typeof fakeMain>, key = "k0") =>
     Effect.gen(function* () {
       const engine = yield* makeEngineClient(main.bridge)
-      const store = makeAllFilesStore(engine, SESSION, BLOCK, key)
+      const store = makeAllFilesStore(engine, SESSION, BLOCK, key, makeLiveStore())
       const changes = yield* Queue.unbounded<AllFiles>()
       store.subscribe(() => Queue.offerUnsafe(changes, store.get()))
       yield* Effect.acquireRelease(Effect.sync(store.start), (stop) => Effect.sync(stop))
@@ -466,7 +522,7 @@ describe("the window following a repository's All files tab", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const engine = yield* makeEngineClient(bridge)
-          const store = makeAllFilesStore(engine, SESSION, BLOCK, "k0")
+          const store = makeAllFilesStore(engine, SESSION, BLOCK, "k0", makeLiveStore())
           const stop = store.start()
           yield* Effect.sleep("20 millis")
           stop()
@@ -485,7 +541,7 @@ describe("the window following a repository's All files tab", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const engine = yield* makeEngineClient(main.bridge)
-          const store = makeAllFilesStore(engine, SESSION, BLOCK, "k0")
+          const store = makeAllFilesStore(engine, SESSION, BLOCK, "k0", makeLiveStore())
           const stop = store.start()
           yield* Effect.sleep("30 millis")
           stop()

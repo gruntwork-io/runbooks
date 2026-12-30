@@ -8,7 +8,9 @@ import type {
   SessionId,
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
+import type { LiveStore } from "../live.ts"
 import { makeStore, type Store } from "../store.ts"
+import { goneLine } from "./repositories.ts"
 import { byName, type TreeNode } from "./tree.ts"
 
 export type FolderRead =
@@ -33,14 +35,12 @@ export const pickedPath = (read: FileRead): string =>
 const NO_FOLDER = failureLines(", so the panel can't list the repository's files")
 const NO_FILE = failureLines(", so the panel can't show the file")
 
-const gone = (block: Repository["block"]) =>
-  `${block} has no repository now: it was reset, or runs again.`
-
 export const readFolder = (
   engine: EngineClient,
   session: SessionId,
   block: Repository["block"],
   path: string,
+  live: LiveStore,
 ): Effect.Effect<FolderRead> =>
   engine.GetRepositoryFolder({ session, block, ...(path === "" ? {} : { path }) }).pipe(
     Effect.map((folder): FolderRead => ({ _tag: "Read", folder })),
@@ -54,7 +54,8 @@ export const readFolder = (
           _tag: "Failed",
           message: NO_FOLDER.refused(error.command),
         }),
-      NoRepository: () => Effect.succeed<FolderRead>({ _tag: "Failed", message: gone(block) }),
+      NoRepository: () =>
+        Effect.succeed<FolderRead>({ _tag: "Failed", message: goneLine(live, block) }),
       RepositoryUnreadable: (error) =>
         Effect.succeed<FolderRead>({ _tag: "Failed", message: error.message }),
     }),
@@ -68,6 +69,7 @@ export const readFile = (
   session: SessionId,
   block: Repository["block"],
   path: string,
+  live: LiveStore,
 ): Effect.Effect<FileRead> => {
   const failed = (message: string) => Effect.succeed<FileRead>({ _tag: "Failed", path, message })
   return engine.GetRepositoryFile({ session, block, path }).pipe(
@@ -76,7 +78,7 @@ export const readFile = (
       RpcClientError: (error) => failed(NO_FILE.unanswered(error)),
       UnknownSession: () => failed(NO_FILE.closed),
       Forbidden: (error) => failed(NO_FILE.refused(error.command)),
-      NoRepository: () => failed(gone(block)),
+      NoRepository: () => failed(goneLine(live, block)),
     }),
     catchUnlessInterrupted((cause) => failed(NO_FILE.failed(cause))),
   )
@@ -113,6 +115,7 @@ export function makeAllFilesStore(
   session: SessionId,
   block: Repository["block"],
   key: string,
+  live: LiveStore,
 ): AllFilesStore {
   const store = makeStore<AllFiles>({ folders: new Map(), open: new Set() })
   let seen = key
@@ -142,8 +145,10 @@ export function makeAllFilesStore(
   }
   const listFolder = (path: string) => {
     stale.delete(path)
-    run(`folder:${path}`, pool.withPermits(1)(readFolder(engine, session, block, path)), (read) =>
-      setFolder(path, read),
+    run(
+      `folder:${path}`,
+      pool.withPermits(1)(readFolder(engine, session, block, path, live)),
+      (read) => setFolder(path, read),
     )
   }
   const showing = (before: ReadonlySet<string>) => {
@@ -156,7 +161,7 @@ export function makeAllFilesStore(
   }
   const setOpen = (open: ReadonlySet<string>) => store.set({ ...store.get(), open })
   const readPicked = (path: string) =>
-    run(`file`, readFile(engine, session, block, path), (picked) =>
+    run(`file`, readFile(engine, session, block, path, live), (picked) =>
       store.set({ ...store.get(), picked }),
     )
 

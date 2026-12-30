@@ -882,7 +882,7 @@ describe("a runbook's pages", () => {
     expect(globalThis.document.activeElement?.id).toBe("runbook-block-fourth")
   })
 
-  it("scrolls to the frame of a block on the page shown and leaves focus on the link", async () => {
+  it("scrolls to the frame of a block on the page shown and focuses it", async () => {
     const user = userEvent.setup()
     const waiting = {
       status: {
@@ -895,14 +895,14 @@ describe("a runbook's pages", () => {
     const asked = await scrolls(() => user.click(link))
     expect(position()).toBe("Part 1 of 3 · One")
     expect(asked).toEqual([["runbook-block-outside", { behavior: "smooth", block: "center" }]])
-    expect(globalThis.document.activeElement).toBe(link)
+    expect(globalThis.document.activeElement?.id).toBe("runbook-block-outside")
   })
 
-  it("shows the page a link that focuses its block goes to, as a waiting chip's does, then scrolls the frame to the middle and focuses it", async () => {
+  it("shows the page a link goes to, as a waiting chip's does, then scrolls the frame to the middle and focuses it", async () => {
     const user = userEvent.setup()
     const Chip: View<Schema.Json, Schema.Json, Schema.Json> = ({ props }) =>
       (props as { readonly chip?: boolean }).chip === true ? (
-        <BlockLink block="fourth" onPage={new Set(["fourth"])} focus label="Waits for fourth" />
+        <BlockLink block="fourth" onPage={new Set(["fourth"])} label="Waits for fourth" />
       ) : null
     const blocks = BLOCKS.map((block) =>
       block.index === 1 ? { ...block, props: { chip: true } } : block,

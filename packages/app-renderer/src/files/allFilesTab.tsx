@@ -1,5 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useContext, useEffect, useState, useSyncExternalStore } from "react"
 import type { EngineClient, Repository, SessionId } from "@runbooks/core/protocol"
+import { FollowingContext } from "../following.ts"
 import {
   type AllFiles,
   type FileRead,
@@ -29,7 +30,10 @@ export function AllFilesTab({
   readonly repository: Repository
   readonly changed: string
 }) {
-  const [store] = useState(() => makeAllFilesStore(engine, session, repository.block, changed))
+  const { live } = useContext(FollowingContext)
+  const [store] = useState(() =>
+    makeAllFilesStore(engine, session, repository.block, changed, live),
+  )
   useEffect(() => store.start(), [store])
   useEffect(() => store.follow(changed), [store, changed])
   const files = useSyncExternalStore(store.subscribe, store.get, store.get)

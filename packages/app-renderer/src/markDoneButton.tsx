@@ -1,8 +1,6 @@
 import { Square, SquareCheck } from "lucide-react"
-import { markedOneLineWithin } from "@runbooks/core/protocol"
 import { StepButton } from "@runbooks/ui/step-button"
-
-const MAX_NAME = 80
+import { heardName } from "./stepName.ts"
 
 export function MarkDoneButton({
   marked,
@@ -18,7 +16,7 @@ export function MarkDoneButton({
       variant="plain"
       className="block-mark"
       aria-pressed={marked}
-      aria-label={`Mark as done: ${markedOneLineWithin(name, MAX_NAME)}`}
+      aria-label={`Mark as done: ${heardName(name)}`}
       onPress={onToggle}
     >
       {marked ? <SquareCheck aria-hidden /> : <Square aria-hidden />}

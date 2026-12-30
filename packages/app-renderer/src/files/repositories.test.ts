@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import { BlockView, Repository, SessionId } from "@runbooks/core/protocol"
+import { BlockView, DocumentView, Repository, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
@@ -59,12 +59,43 @@ const view = (block: string, fields: Record<string, unknown> = {}) =>
 const blocksOf = (...views: ReadonlyArray<BlockView>) =>
   new Map(views.map((one) => [one.block, one] as const))
 
+const titledClone = (title: string) => {
+  const live = makeLiveStore()
+  const show = (...ids: ReadonlyArray<string>) =>
+    live.set({
+      blocks: new Map(),
+      document: Schema.decodeUnknownSync(DocumentView)({
+        hash: `sha256:${"0".repeat(64)}`,
+        tree: {
+          type: "root",
+          children: ids.map(() => ({ type: "block", index: 0, children: [] })),
+        },
+        blocks: ids.map((id) => ({
+          _tag: "Configured",
+          props: {},
+          index: 0,
+          tag: "Example",
+          block: "Example",
+          class: "task",
+          id,
+          title,
+          step: true,
+          effects: [],
+          span: { start: { line: 1, column: 1 }, end: { line: 2, column: 1 } },
+        })),
+        warnings: [],
+      }),
+    })
+  show("repo")
+  return { live, show }
+}
+
 describe("one read of the session's repositories", () => {
   const once = (answer: (tag: string, payload: unknown) => unknown) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.flatMap(makeEngineClient(fakeMain(answer).bridge), (engine) =>
-          readRepositories(engine, SESSION),
+          readRepositories(engine, SESSION, makeLiveStore()),
         ),
       ).pipe(Effect.timeout("2 seconds")),
     )
@@ -107,7 +138,7 @@ describe("one read of the session's repositories", () => {
       Effect.runPromise(
         Effect.scoped(
           Effect.flatMap(makeEngineClient(fakeMain(answer(listed)).bridge), (engine) =>
-            readRepositories(engine, SESSION, block),
+            readRepositories(engine, SESSION, makeLiveStore(), block),
           ),
         ).pipe(Effect.timeout("2 seconds")),
       )
@@ -142,6 +173,32 @@ describe("one read of the session's repositories", () => {
     })
     expect(shown._tag === "Read" ? shown.infos.size : 0).toBe(10)
     expect(most).toBe(4)
+  })
+
+  it("names the step that has no repository by its title, and by its id once the step is gone", async () => {
+    const { live, show } = titledClone("Clone the infrastructure")
+    const gone = fails({ _tag: "NoRepository", session: SESSION, block: "repo" })
+    const lines = () =>
+      Effect.runPromise(
+        Effect.scoped(
+          Effect.flatMap(
+            makeEngineClient(
+              fakeMain((tag) => (tag === "GetRepositories" ? [INFRA] : gone)).bridge,
+            ),
+            (engine) => readRepositories(engine, SESSION, live),
+          ),
+        ).pipe(Effect.timeout("2 seconds")),
+      )
+    const saying = (name: string) => {
+      const message = `${name} has no repository now: it was reset, or runs again.`
+      return {
+        infos: new Map([["repo", { _tag: "Failed", message }]]),
+        shown: { changes: { _tag: "Failed", message } },
+      }
+    }
+    expect(await lines()).toMatchObject(saying("Clone the infrastructure"))
+    show()
+    expect(await lines()).toMatchObject(saying("repo"))
   })
 
   it("asks for no checkout or changes while the session has no repository", async () => {

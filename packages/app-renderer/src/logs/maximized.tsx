@@ -1,6 +1,6 @@
 import { Minimize2, SquareTerminal } from "lucide-react"
 import type { ReactNode, RefObject } from "react"
-import type { BlockStatus } from "@runbooks/core/protocol"
+import { type BlockStatus, markedOneLine } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
@@ -109,7 +109,7 @@ export function Maximized({
         <div className="flex min-w-0 items-center gap-2">
           <SquareTerminal className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <DialogTitle className="m-0 truncate text-sm leading-normal font-medium">
-            {`Logs \u2013 ${block}`}
+            {`Logs \u2013 ${markedOneLine(block)}`}
           </DialogTitle>
           {words === undefined ? null : (
             <span
