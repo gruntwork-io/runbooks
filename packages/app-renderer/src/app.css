@@ -755,6 +755,7 @@
   }
 
   .page-start:focus,
+  .runbook-column > .app-main:focus,
   .runbook-page:focus {
     outline: none;
   }

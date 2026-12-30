@@ -382,3 +382,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - A screen reader hears the new errors of a runbook that still can't open when only their words changed, where it said nothing unless their number changed.
 - On Linux, Runbooks opens when `XDG_CONFIG_HOME` is a relative path, which it now ignores, as the XDG rules say.
 - Opening a saved session of a file that isn't a runbook no longer adds the file to the system's recent documents.
+- A runbook that was just opened scrolls with Page Down, Page Up, the arrow keys and Space, before you press or focus anything.
+- After **I trust this runbook**, the page goes back to where you were when the trust notice came, if a reload or a change to the file brought it. If you pressed **Next step** or opened Find before the notice was there, the page goes to the next step.
+- A reload right after a jump to a step, from **Contents**, **Next step** or a link, keeps that step.
+- On the notice about a changed file, × focuses the heading or step at the top, not the whole chapter, and the focus stays on its button when the window gets low. A dialog opened from its **Reload** gives the focus to the **Menu** if that button is gone.
