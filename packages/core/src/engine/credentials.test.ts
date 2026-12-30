@@ -13241,6 +13241,105 @@ describe("signing in to a target that needs a sign-in of its own (SignInTo)", ()
     ])
   })
 
+  describe("from a Ready login", () => {
+    const signingInFirst = (
+      refusal: CredentialError["kind"],
+      { lost, finds }: { readonly lost?: CredentialError["kind"]; readonly finds?: Identity } = {},
+    ) => {
+      let signed = false
+      let gone = false
+      return cloud({
+        info: ROLE_AT_ITS_OWN,
+        detect: () => {
+          if (!gone) return found(who("111", "ReadOnly"))
+          if (finds === undefined) return Effect.succeed(Option.none())
+          gone = false
+          return found(finds)
+        },
+        targets: () => Effect.succeed(ROLES),
+        select: () => {
+          if (!signed) {
+            return Effect.fail(
+              credentialError("interactionRequired", "Sign in to Admin first.", {
+                interaction: { level: "role", id: "Admin" },
+              }),
+            )
+          }
+          gone = lost !== undefined
+          return Effect.fail(credentialError(refusal, "Not this one."))
+        },
+        env: Effect.suspend(() =>
+          gone && lost !== undefined
+            ? Effect.fail(credentialError(lost, "Gone."))
+            : Effect.succeed(cloudEnv("tok-SECRET")),
+        ),
+        signInTo: () =>
+          Stream.fromEffectDrain(
+            Effect.sync(() => {
+              signed = true
+            }),
+          ),
+      })
+    }
+    const refusedAtAdmin = (rb: EnvSession) =>
+      Effect.gen(function* () {
+        const wasReady = yield* rb.until("cloud", "Ready")
+        yield* rb.act("cloud", { _tag: "ChangeTarget", level: "role" })
+        yield* rb.until("cloud", "ChoosingTarget")
+        yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Admin" })
+        yield* asked(rb)
+        yield* rb.until("cloud", "SigningInTo")
+        return wasReady
+      })
+    const FROM = '<CloudLogin id="cloud" account="111" />'
+
+    it.each(["notSignedIn", "accessDenied", "network"] as const)(
+      "goes back to the choice when it is refused with %s, and Cancel to the login before",
+      async (kind) => {
+        await withCloud(runbookOf(FROM, DEPLOY), { cloud: signingInFirst(kind) }, (rb) =>
+          Effect.gen(function* () {
+            const wasReady = yield* refusedAtAdmin(rb)
+            const choosing = yield* rb.until("cloud", "ChoosingTarget")
+            expect(choosing).toMatchObject({ lastError: { kind, message: "Not this one." } })
+            expect(choosing).not.toHaveProperty("needsSignIn")
+            expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+            expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
+            expect(yield* rb.run("deploy")).toEqual(done)
+          }),
+        )
+      },
+    )
+
+    it("stays at the choice when the login before cannot be checked", async () => {
+      const provider = signingInFirst("notSignedIn", { lost: "network" })
+      await withCloud(FROM, { cloud: provider }, (rb) =>
+        Effect.gen(function* () {
+          yield* refusedAtAdmin(rb)
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            lastError: { kind: "notSignedIn" },
+          })
+        }),
+      )
+    })
+
+    it.each([
+      ["the login before is gone", "notSignedIn", { lost: "notSignedIn" }],
+      [
+        "the login before is someone else's",
+        "notSignedIn",
+        { lost: "notSignedIn", finds: { ...who("111"), principal: "bob@example.com" } },
+      ],
+      ["the choice times out", "timedOut", {}],
+    ] as const)("shows the sign-in methods when %s", async (_case, kind, after) => {
+      await withCloud(FROM, { cloud: signingInFirst(kind, after) }, (rb) =>
+        Effect.gen(function* () {
+          yield* refusedAtAdmin(rb)
+          expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({ lastError: { kind } })
+        }),
+      )
+    })
+  })
+
   it("asks for the target again, saying why, when it fails", async () => {
     const refused = () => Stream.fail(credentialError("accessDenied", "The page was closed."))
     await withCloud(pinned, { cloud: needingRole(refused) }, (rb) =>

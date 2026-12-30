@@ -2845,6 +2845,24 @@ export function makeCredentials(
       ),
     )
 
+  const acceptChoice = (
+    credential: Credential,
+    opened: Opened,
+    identity: Identity,
+    source: string,
+    chosen: Chosen,
+    from: ToReady | undefined,
+  ) =>
+    accept(credential, opened, identity, source, chosen, from).pipe(
+      Effect.tapError(({ kind }) =>
+        from === undefined || credential.switched || kind !== "notSignedIn"
+          ? Effect.void
+          : checkLogin(credential, opened, from, envFrom(credential, opened), () =>
+              foundFrom(credential, opened, from),
+            ),
+      ),
+    )
+
   const runSignInTo = (
     credential: Credential,
     turn: number,
@@ -2936,14 +2954,14 @@ export function makeCredentials(
   ) =>
     start(credential, (turn) =>
       Effect.gen(function* () {
-        const { identity } = state
+        const { needsSignIn: _, ...choice } = state
         const finished = yield* runSignInTo(
           credential,
           turn,
           opened,
           {
             _tag: "SigningInTo",
-            identity,
+            identity: state.identity,
             source: toward.source,
             purpose: { _tag: "Choice", level: state.level.name, target: needs },
             waiting: false,
@@ -2960,13 +2978,18 @@ export function makeCredentials(
             },
             toward,
           } satisfies Move
-        const next = yield* accept(
+        const next = yield* acceptChoice(
           credential,
           opened,
-          identity,
+          state.identity,
           toward.source,
           { ...state.chosen, [state.level.name]: needs },
           toward.from,
+        ).pipe(
+          Effect.catchIf(
+            () => toward.from !== undefined && !credential.switched,
+            (lastError) => Effect.succeed<Move>({ ...choice, lastError, toward }),
+          ),
         )
         if (
           next._tag !== "ChoosingTarget" ||
@@ -3452,15 +3475,7 @@ export function makeCredentials(
           if (identity === undefined)
             return yield* bugInRunbooks("a block chose a target after sign-in with no identity")
           yield* start(credential, () =>
-            accept(credential, opened, identity, next.source, chosen, from).pipe(
-              Effect.tapError(({ kind }) =>
-                from === undefined || credential.switched || kind !== "notSignedIn"
-                  ? Effect.void
-                  : checkLogin(credential, opened, from, envFrom(credential, opened), () =>
-                      foundFrom(credential, opened, from),
-                    ),
-              ),
-            ),
+            acceptChoice(credential, opened, identity, next.source, chosen, from),
           )
           return accepted
         }

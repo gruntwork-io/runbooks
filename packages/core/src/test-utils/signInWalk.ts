@@ -89,6 +89,7 @@ export class SignIn {
   private runs = 0
   private startedOver = false
   private lost = false
+  private before: Identity | undefined
   private now = "it opens"
 
   constructor(lets: Lets) {
@@ -196,6 +197,12 @@ export class SignIn {
       `provider at ${own === undefined || own.login === 0 ? "no login" : own.account}`,
       ...(asked.length === 0 ? [] : [`asked ${asked.join(", ")}`]),
     ].join("; ")
+  }
+
+  private get loginBefore(): Identity | undefined {
+    const choosing = this.credential && Option.getOrUndefined(this.credential.choosing)
+    const from = choosing?._tag === "Accept" ? choosing.from : this.credential?.returnTo
+    return from?.identity
   }
 
   private get own(): Opened | undefined {
@@ -358,6 +365,7 @@ export class SignIn {
       throw new Error(
         `"${event}" can't happen now. What can: ${[...this.events.keys()].join(", ")}`,
       )
+    this.before = this.loginBefore
     happens()
     this.settle()
   }
@@ -383,6 +391,7 @@ export class SignIn {
       choosing?._tag,
       choosing?._tag === "Accept" ? accountOf(choosing.from?.identity) : undefined,
       accountOf(credential?.returnTo?.identity),
+      this.loginBefore?.principal,
       shownPerson(state),
       this.provider.whose(own?.login ?? 0),
       this.provider.whose(held?.login ?? 0),
@@ -445,6 +454,11 @@ export class SignIn {
       "at rest, no sign-out is under way": asked || !this.credentials.signingOut(0),
       "at rest, no run waits for its login": asked || run !== "asks",
       "at rest, only the block's own provider is open": asked || alive.every((at) => at === own),
+      "a choice that is refused signs out no login that works":
+        state?._tag !== "SignedOut" ||
+        !/^select .*=accessDenied$/.test(this.now) ||
+        this.before === undefined ||
+        !own?.login,
       "at rest, the provider holds the login of the person the block shows":
         asked || !ready || !own?.login || this.provider.whose(own.login) === shownPerson(state),
       "at rest, the provider is at the account the block shows":
