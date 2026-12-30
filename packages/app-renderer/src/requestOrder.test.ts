@@ -202,6 +202,18 @@ describe("what a request of the window waits for", () => {
       }),
     ))
 
+  it("shows no run as held for a sign-in's action that nothing entered is ahead of", () =>
+    withEngine(({ following, sent, ask }) =>
+      Effect.gen(function* () {
+        yield* ask(signIn(following, "c"))
+        yield* ask(enter(following, "config"))
+        yield* ask(run(following, "a"))
+        yield* SETTLE
+        expect(sent()).toEqual(["ActOnCredential c", "SetValues config", "RunBlock a"])
+        expect(heldSignIns(following)).toEqual([])
+      }),
+    ))
+
   it("sends an entry in another form while a Submit and a run behind it are both unanswered", () =>
     withEngine(({ following, sent, ask }) =>
       Effect.gen(function* () {

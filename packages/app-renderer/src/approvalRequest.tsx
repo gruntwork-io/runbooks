@@ -3,6 +3,7 @@ import { type ReactNode, useContext, useId, useState } from "react"
 import type { Approval, ApprovalTarget, BlockView, TargetNoun } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
+import { nextPress } from "./answerLines.ts"
 import { FollowingContext } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { TARGETS } from "./targetWords.ts"
@@ -22,18 +23,27 @@ export function ApprovalRequest({
   readonly switching: boolean
   readonly noun: TargetNoun | undefined
   readonly nextRun: ReactNode
-  readonly say: (line: string | undefined) => void
+  readonly say: (press: number, line: string | undefined, run?: boolean) => void
 }) {
   const following = useContext(FollowingContext)
   const [answering, setAnswering] = useState<Answering>("open")
   const [said, setSaid] = useState<string>()
   const answer = (approve: boolean) => {
+    const press = nextPress()
     ignoreRepeatedClicks()
     setAnswering("asking")
-    if (approve && approval.action === "run") say(undefined)
+    const runs = approve && approval.action === "run"
+    if (runs) say(press, undefined, true)
+    let told = false
+    const stopped = (line: string | undefined) => {
+      told = true
+      say(press, line, runs)
+    }
     Effect.runFork(
-      Effect.flatMap(following.resolve(block, approval.approval, approve, say), (line) =>
+      Effect.flatMap(following.resolve(block, approval.approval, approve, stopped), (line) =>
         Effect.sync(() => {
+          // A run that started is told to no one else.
+          if (runs && !told) say(press, undefined, true)
           setSaid(line)
           setAnswering(line === undefined ? "taken" : "open")
         }),

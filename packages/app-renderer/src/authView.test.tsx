@@ -164,6 +164,31 @@ const lived = (
 
 const drawn = (json: Record<string, unknown>) => lived(json).sent
 
+const askedOf = (json: Record<string, unknown>) => {
+  const answers: Array<(line: string | undefined) => void> = []
+  render(
+    <AuthView
+      state={state(json)}
+      takes={EVERY_ACTION}
+      act={() => Effect.void}
+      ask={() =>
+        Effect.callback<string | undefined>((resume) => {
+          answers.push((line) => resume(Effect.succeed(line)))
+        })
+      }
+      pickPath={() => Effect.succeed({ _tag: "Cancelled" })}
+      block="aws"
+      onPage={ON_PAGE}
+    />,
+  )
+  return (at: number, line: string | undefined) => inReact(async () => answers[at]?.(line))
+}
+
+const OLDER_ANSWERS = [
+  ["is taken", undefined],
+  ["is refused", "The first was refused."],
+] as const
+
 const actions = (sent: ReadonlyArray<ViewRequest>) =>
   sent.map((request) =>
     request._tag === "ActOnCredential" && request.action._tag === "ChooseTarget"
@@ -2441,6 +2466,22 @@ describe("the common auth view", () => {
       ])
     })
 
+    it.each(OLDER_ANSWERS)(
+      "keeps the second host's refusal when the first %s after it",
+      async (_, older) => {
+        const answer = askedOf(HOST)
+        const user = userEvent.setup()
+        await user.click(screen.getByRole("button", { name: "Other instance…" }))
+        const field = screen.getByRole("textbox", { name: "Host" })
+        await user.type(field, "one{Enter}")
+        await user.clear(field)
+        await user.type(field, "two{Enter}")
+        await answer(1, "The second was refused.")
+        await answer(0, older)
+        expect(screen.getByRole("alert").textContent).toBe("The second was refused.")
+      },
+    )
+
     it("submits in place, the page not navigating, and sends nothing for an empty field", async () => {
       const sent = drawn(HOST)
       const user = userEvent.setup()
@@ -3310,6 +3351,22 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     await user.type(field, "x")
     expect(screen.queryByRole("alert")).toBeNull()
   })
+
+  it.each(OLDER_ANSWERS)(
+    "keeps a later sign-in's refusal at the Instance URL when an earlier one %s after it",
+    async (_, older) => {
+      const answer = askedOf(GITLAB)
+      const user = userEvent.setup()
+      await user.type(screen.getByLabelText("GitLab Instance URL"), "one.example")
+      for (const token of ["glpat-one", "glpat-two"]) {
+        await user.type(screen.getByLabelText(/^Token/), token)
+        await click("Authenticate")
+      }
+      await answer(1, "The second was refused.")
+      await answer(0, older)
+      expect(screen.getByRole("alert").textContent).toBe("The second was refused.")
+    },
+  )
 
   it("focuses the Instance URL field on Other instance…, leaving the host picked", async () => {
     lived(GITLAB)

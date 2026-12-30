@@ -44,6 +44,7 @@ import { Button } from "@runbooks/ui/button"
 import { NO_ROW } from "@runbooks/ui/command"
 import { Popover, PopoverTrigger } from "@runbooks/ui/popover"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
+import { numbered, useNewestAnswer } from "./answerLines.ts"
 import {
   anyShown,
   ChoiceFields,
@@ -173,10 +174,10 @@ function StateView({
     setTyped((before) => new Map(before).set(method, new Map(before.get(method)).set(field, text)))
   const formId = useId()
   const [picks, setPicks] = useState<Picks>(() => new Map())
-  const [refused, setRefused] = useState<string>()
+  const { said: refused, say: sayRefused, forget: forgetRefused } = useNewestAnswer()
   const pick = (level: string, picked: Picked) => {
     setPicks((before) => new Map(before).set(level, picked))
-    setRefused(undefined)
+    forgetRefused()
   }
   const typedFields = useRef(new Map<string, HTMLInputElement>())
   const picking = state?._tag === "ChoosingTarget" && state.current !== undefined
@@ -200,7 +201,7 @@ function StateView({
     setSeen(state?._tag)
     if (seen === "Ready" && state?._tag === "Switching") {
       setPicks(new Map())
-      setRefused(undefined)
+      forgetRefused()
     }
   }
   const slow = line !== undefined
@@ -217,7 +218,7 @@ function StateView({
     const form = formTargets(choices, picks)
     const signIn = (action: Action) => {
       if (form.typed === undefined) return send(action)
-      Effect.runFork(Effect.flatMap(say(action), (said) => Effect.sync(() => setRefused(said))))
+      Effect.runFork(numbered(say(action), sayRefused))
     }
     return {
       rows: (
@@ -719,7 +720,7 @@ function Targets({
   const id = useId()
   const opener = useRef<HTMLButtonElement>(null)
   const [typing, setTyping] = useState(false)
-  const [refused, setRefused] = useState<string>()
+  const { said: refused, say: sayRefused, forget: forgetRefused } = useNewestAnswer()
   const [query, setQuery] = useState("")
   const { level } = state
   const matching = state.options.filter((target) => matchesQuery(target, query))
@@ -738,14 +739,12 @@ function Targets({
     event.preventDefault()
     const control = event.currentTarget.elements.namedItem("typed")
     if (control === null || !("value" in control)) return
-    Effect.runFork(
-      Effect.flatMap(ask(choose(control.value)), (said) => Effect.sync(() => setRefused(said))),
-    )
+    Effect.runFork(numbered(ask(choose(control.value)), sayRefused))
   }
   const closeOnEscape = (event: KeyboardEvent<HTMLFormElement>) => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return
     setTyping(false)
-    setRefused(undefined)
+    forgetRefused()
     opener.current?.focus()
   }
   return (
@@ -857,7 +856,7 @@ function Targets({
               placeholder={level.typed.placeholder}
               aria-invalid={refused !== undefined}
               aria-describedby={refused === undefined ? undefined : `${id}-refused`}
-              onChange={() => setRefused(undefined)}
+              onChange={forgetRefused}
             />
             {refused === undefined ? null : (
               <p id={`${id}-refused`} className="form-error" data-testid="form-error" role="alert">
