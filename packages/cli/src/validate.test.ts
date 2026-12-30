@@ -377,6 +377,16 @@ describe("runbooks validate", () => {
     expect(run.stderr).toContain("missing")
   })
 
+  it("says there is nothing at a path below a file", async () => {
+    writeFileSync(path.join(folder.path, "a-file"), "")
+    const run = await validate(["a-file/runbook.mdx", "--output", "json"])
+    expect(run.code).toBe(EXIT.failure)
+    expect(decodeReport(run.stdout).failure).toEqual({
+      _tag: "PathNotFound",
+      path: "a-file/runbook.mdx",
+    })
+  })
+
   it("fails a folder with no runbook in it", async () => {
     mkdirSync(path.join(folder.path, "empty"))
     const folderRun = await validate(["empty", "--output", "json"])

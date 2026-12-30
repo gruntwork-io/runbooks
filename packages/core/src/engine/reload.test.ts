@@ -2070,6 +2070,59 @@ describe("reloading a session's runbook", () => {
       }),
     ))
 
+  it("drops the hold on a runbook it couldn't read once it can be read, also with other text, where nothing reloads it", () =>
+    withEngine(
+      BEFORE,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const files = yield* FileSystem
+        const reloads = yield* RunbookReloads
+        const result = yield* engine.openSession({ path: RUNBOOK, watch: "notice" })
+        if (result._tag !== "Opened") throw new Error("the runbook did not open")
+        const { session } = result.session
+        const view = engine.getSession({ session })
+        yield* Effect.sleep("1 second")
+        yield* files.rm(RUNBOOK)
+        yield* files.writeFile(RUNBOOK, BEFORE, { mode: 0o000 })
+        yield* reloads.reload(session, "read", "watcher")
+        yield* Effect.sleep("1 second")
+        expect((yield* view).reloadHeld).toMatchObject({ _tag: "Unreadable" })
+
+        yield* files.rm(RUNBOOK)
+        yield* files.writeFile(RUNBOOK, AFTER, { mode: 0o644 })
+        yield* Effect.sleep("1 second")
+
+        expect((yield* view).runbookOnDisk).toMatchObject({ _tag: "Changed" })
+        expect((yield* view).reloadHeld).toBeUndefined()
+      }),
+    ))
+
+  it("tells once of a read that keeps failing the same way, and of each save with the same errors", () =>
+    withEngine(
+      BEFORE,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const files = yield* FileSystem
+        const recording = yield* rb.record
+        const { sequence } = yield* rb.session
+        yield* files.rm(RUNBOOK)
+        yield* files.writeFile(RUNBOOK, BEFORE, { mode: 0o000 })
+        expect(yield* rb.reload).toMatchObject({ _tag: "Unreadable" })
+        expect(yield* rb.reload).toMatchObject({ _tag: "Unreadable" })
+        const unread = (yield* rb.session).sequence
+        yield* files.rm(RUNBOOK)
+        yield* files.writeFile(RUNBOOK, "<Nope />", { mode: 0o644 })
+        expect(yield* rb.reload).toMatchObject({ _tag: "Invalid" })
+        expect(yield* rb.reload).toMatchObject({ _tag: "Invalid" })
+        yield* rb.close
+
+        const events = yield* Fiber.join(recording)
+        const told = (since: number | undefined) =>
+          after(events, since).filter((event) => event === "ReloadHeldChanged").length
+        expect([told(sequence) - told(unread), told(unread)]).toEqual([1, 2])
+      }),
+    ))
+
   it("changes nothing when the runbook on disk is the one the session holds", () =>
     withEngine(
       BEFORE,

@@ -47,6 +47,12 @@ export interface HeldReload {
   >
 }
 
+const sameHeld = (a: ReloadHeld | undefined, b: ReloadHeld | undefined): boolean => {
+  if (a?._tag === "Running" && b?._tag === "Running") return a.blocks.join() === b.blocks.join()
+  if (a?._tag === "Unreadable" && b?._tag === "Unreadable") return a.message === b.message
+  return a === b
+}
+
 export const makeHeldReload = (
   host: Pick<ReloadHost, "options" | "runbook" | "inOnePass" | "statusOf">,
 ): HeldReload => {
@@ -74,9 +80,6 @@ export const makeHeldReload = (
     const [first, ...rest] = runningIds()
     return first === undefined ? heldShown : { _tag: "Running", blocks: [first, ...rest] }
   }
-
-  const sameHeld = (a: ReloadHeld | undefined, b: ReloadHeld | undefined): boolean =>
-    a?._tag === "Running" && b?._tag === "Running" ? a.blocks.join() === b.blocks.join() : a === b
 
   const heldChanges = (): ReadonlyArray<EngineEvent> => {
     const now = heldNow()
@@ -122,7 +125,8 @@ export const makeHeldReload = (
     if (seen._tag !== "There" || runbookSeen?._tag !== "Text") runbookSeen = seen
     if (options.reloadsOnSave || reloadHold?._tag !== "Refused") return
     const putBack = isAsHeld(seen) && reloadHold.refusedHash !== runbook().document.hash.runbook
-    if (refusedAsMissing() ? seen._tag !== "Gone" : putBack) reloadHold = undefined
+    const readable = reloadHold.why._tag === "Unreadable" && seen._tag === "Text"
+    if (refusedAsMissing() ? seen._tag !== "Gone" : putBack || readable) reloadHold = undefined
   }
 
   const isGone = () => runbookSeen?._tag === "Gone"

@@ -33,7 +33,8 @@ export interface FileChangeEvent {
   readonly path: string
 }
 
-export type WatchEvent = { readonly type: "ready" } | FileChangeEvent
+/** A second `ready`, with `again`, says that a change may have gone unreported. */
+export type WatchEvent = { readonly type: "ready"; readonly again?: true } | FileChangeEvent
 
 export interface WatchOptions {
   readonly depth?: number

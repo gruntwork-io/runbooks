@@ -6,7 +6,13 @@ import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
 import { runbookHash } from "../document/parse.ts"
 import { type FileWatchError, type FileWatchLimitError, isMissing } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
-import { type FileChangeEvent, FileSystem, type WatchEvent } from "../services/FileSystem.ts"
+import {
+  type FileChangeEvent,
+  type FileStat,
+  FileSystem,
+  type FileSystemShape,
+  type WatchEvent,
+} from "../services/FileSystem.ts"
 import type { EventEnvelope, UnknownSequence, UnknownSession, WatchMode } from "./protocol.ts"
 import type { ReloadFilesFrom, RunbookSeen } from "./session.ts"
 
@@ -131,6 +137,15 @@ const restUnwatchedMessage = (
 export const reloadsRunbook = (mode: WatchMode): boolean =>
   mode === "runbook" || mode === "runbookAndFiles"
 
+/** Which folder the runbook is in and which file its path leads to, or none when that can't be told. A save changes neither. */
+const placeOf = (fs: FileSystemShape, runbook: string) =>
+  Effect.option(
+    Effect.map(
+      Effect.all([fs.stat(path.dirname(runbook)), fs.canonicalPath(runbook)]),
+      ([folder, file]) => JSON.stringify([Option.getOrNull(folder.identity), file]),
+    ),
+  )
+
 export const watchSession = (
   mode: Exclude<WatchMode, "off">,
   watched: Watched,
@@ -140,6 +155,7 @@ export const watchSession = (
     const reloads = reloadsRunbook(mode)
     const batch = { runbook: false, look: false, folder: false, paths: new Set<RunbookPath>() }
     let folderFailed = false
+    const othersMoved = yield* Queue.unbounded<void>()
     const folderWatched = () =>
       mode === "runbookAndFiles" &&
       watched.copied?.() === true &&
@@ -171,6 +187,15 @@ export const watchSession = (
         }),
       ),
     )
+    let place: string | undefined
+    const moved = Effect.suspend(() => placeOf(fs, watched.runbook)).pipe(
+      Effect.map(
+        Option.map((now) => {
+          if (place !== undefined && now !== place) lost = true
+          place = now
+        }),
+      ),
+    )
     const reload = Effect.suspend(() => watched.reload(mode === "runbook" ? "held" : "read"))
 
     const seenNow = (wasMissing: boolean) =>
@@ -180,11 +205,16 @@ export const watchSession = (
         if (reloads) return { _tag: "There" } as const
         const head = yield* Effect.option(fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES))
         unread = Option.isNone(head)
-        return Option.match(head, {
-          onNone: () => ({ _tag: "There" }) as const,
-          onSome: ({ text, truncated }) =>
-            ({ _tag: "Text", hash: runbookHash(text), cut: truncated }) as const,
+        if (Option.isNone(head)) return { _tag: "There" } as const
+        const { text, truncated } = head.value
+        const stat = truncated
+          ? yield* Effect.option(fs.stat(watched.runbook))
+          : Option.none<FileStat>()
+        const beyond = Option.match(stat, {
+          onNone: () => "",
+          onSome: ({ size, mtime }) => `\0${size}\0${mtime.getTime()}`,
         })
+        return { _tag: "Text", hash: runbookHash(`${text}${beyond}`), cut: truncated } as const
       })
 
     const lookAtRunbook = (wasMissing: boolean) =>
@@ -291,7 +321,7 @@ export const watchSession = (
         ),
         Stream.map((wasMissing) => ({ _tag: "look", wasMissing }) as const),
       )
-      const isBack = Effect.map(missing, (gone) => {
+      const isBack = Effect.map(Effect.andThen(moved, missing), (gone) => {
         if (gone ? !watched.isGone() : unread || (!reloads && watched.refusedUnread()))
           lookUnlessLooking()
         return !gone && (lost || watched.isGone() || watched.refusedAsMissing())
@@ -305,6 +335,11 @@ export const watchSession = (
         Stream.filter((found) => found),
         Stream.as({ _tag: "back" } as const),
       )
+      const lookAgain = Stream.fromQueue(othersMoved).pipe(
+        Stream.debounce(WATCH_SETTLES_IN),
+        Stream.mapEffect(() => lookAtAll),
+      )
+      const nothing = { runbook: false, look: false, paths: [], folder: false }
       const reported = Stream.mergeAll(watches, { concurrency: "unbounded" }).pipe(
         Stream.mapEffect(({ event, ofFolder }) => {
           if (event.type !== "ready") {
@@ -317,12 +352,14 @@ export const watchSession = (
               .some((file) => path.resolve(file).toLowerCase() === at)
             return Effect.succeed({ ...news, look: reloads && refused })
           }
+          if (event.again) return Effect.as(Queue.offer(othersMoved, undefined), nothing)
           return --starting === 0
             ? Effect.andThen(Deferred.succeed(ready, undefined), lookAtAll)
-            : Effect.succeed({ runbook: false, look: false, paths: [], folder: false })
+            : Effect.succeed(nothing)
         }),
       )
-      const seen = Stream.merge(reported, Stream.fromEffect(secondLook)).pipe(
+      const looksAtAll = Stream.merge(Stream.fromEffect(secondLook), lookAgain)
+      const seen = Stream.merge(reported, looksAtAll).pipe(
         Stream.filter(
           (news) => (reloads && news.runbook) || news.look || news.paths.length > 0 || news.folder,
         ),

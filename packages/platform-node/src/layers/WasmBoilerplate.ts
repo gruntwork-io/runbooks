@@ -40,7 +40,7 @@ function writeVarFile(variables: Record<string, unknown>) {
       ),
     )
     const varFilePath = path.join(tmpDir, "vars.yml")
-    yield* fs.writeFile(varFilePath, yamlText).pipe(
+    yield* fs.writeFile(varFilePath, yamlText, { mode: 0o600 }).pipe(
       Effect.mapError(
         (err) =>
           new RenderError({

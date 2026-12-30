@@ -78,7 +78,6 @@ packages/core/src/plugin/memory.ts no-unsafe-type-assertion
 packages/core/src/remote-source.ts no-unsafe-type-assertion
 packages/platform-node/src/layers/GitHubHttpClient.ts no-unsafe-type-assertion
 packages/platform-node/src/layers/GitLabHttpClient.ts no-unsafe-type-assertion
-packages/platform-node/src/layers/NodeFileSystem.ts no-unsafe-type-assertion
 packages/platform-node/src/layers/forgeHttp.ts no-unsafe-argument
 packages/platform-node/src/layers/forgeHttp.ts no-unsafe-assignment
 packages/platform-node/src/layers/forgeHttp.ts no-unsafe-member-access

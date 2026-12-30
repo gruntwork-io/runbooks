@@ -83,6 +83,7 @@ const writer = defineTask({
       if (renderGate !== undefined) {
         gatedInto.push(into)
         yield* Deferred.await(renderGate)
+        yield* Effect.orDie(fs.mkdir(into, { recursive: true }))
       }
       rendersInto.push(into)
       if (failNextRender !== undefined) {
@@ -982,6 +983,48 @@ describe("a task's next files", () => {
         expect(yield* rb.folderExists(last ?? "")).toBe(false)
       }),
     )
+  })
+
+  it("leave no rendered file when the session closes while one renders", async () => {
+    const machine = machineOf(RUNBOOK_TEXT)
+    const gate = Deferred.makeUnsafe<void>()
+    gatedInto.length = 0
+    const files = FileSystem.of({
+      ...machine.files,
+      rm: (path, options) =>
+        Effect.tap(machine.files.rm(path, options), () =>
+          path === gatedInto[0]
+            ? Effect.andThen(Deferred.succeed(gate, undefined), Effect.yieldNow)
+            : Effect.void,
+        ),
+    })
+    try {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          renderGate = gate
+          yield* rb.set({ main: "two" })
+          yield* eventually(
+            Effect.sync(() => gatedInto.length),
+            (length) => length === 1,
+          )
+          yield* rb.close
+          const into = gatedInto[0] ?? ""
+          expect([
+            yield* rb.folderExists(into),
+            yield* rb.folderExists(`${into}/main.txt`),
+          ]).toEqual([false, false])
+        }),
+        {},
+        { ...machine, files },
+      )
+    } finally {
+      renderGate = undefined
+    }
   })
 
   it("go on after a reset, from what the block wrote: they list the files it wrote the render no longer gives, and Generate removes them, as Update does", async () => {

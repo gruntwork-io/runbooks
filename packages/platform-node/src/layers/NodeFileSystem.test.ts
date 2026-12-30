@@ -6,13 +6,18 @@ import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Deferred, Effect, Option, Predicate, Result, Stream } from "effect"
 import { passedBound } from "@runbooks/core/domain/git/cloneBounds"
-import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
+import {
+  FileSystem,
+  type FileSystemShape,
+  type WatchEvent,
+} from "@runbooks/core/services/FileSystem"
 import {
   caseFoldingContract,
   fileSystemContract,
   type VolumeFolds,
   WATCH_EVENT_MILLIS,
 } from "@runbooks/core/test-utils/fileSystemContract"
+import { eventually } from "@runbooks/core/test-utils/eventually"
 import {
   type FolderReader,
   folderUse,
@@ -85,6 +90,13 @@ const readUpTo = (path: string, maxBytes: number) =>
   )
 
 describe("readFileUpTo", () => {
+  it("says a path below a file is missing", async () => {
+    const file = nodePath.join(root, "f")
+    nodeFs.writeFileSync(file, "")
+    const below = await readUpTo(nodePath.join(file, "under"), 10)
+    expect(Result.isFailure(below) && below.failure._tag).toBe("FileNotFoundError")
+  })
+
   it("reads a file whole when it fits, and says when it was cut off", async () => {
     const file = nodePath.join(root, "f")
     nodeFs.writeFileSync(file, "0123456789")
@@ -366,6 +378,43 @@ describe("watch", () => {
       expect(events).toEqual([{ type: "ready" }, { type: "add", path: file }])
     },
     BOUND_MILLIS + 5_000,
+  )
+})
+
+describe("watches beside each other", () => {
+  it(
+    "tells a live watch to look again when another opens and when it closes, on macOS only",
+    async () => {
+      const again = { type: "ready", again: true } as const
+      const expected: Array<WatchEvent> = [
+        { type: "ready" },
+        ...(process.platform === "darwin" ? [again, again] : []),
+      ]
+      const told = await Effect.runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          const events: Array<WatchEvent> = []
+          const ready = yield* Deferred.make<void>()
+          yield* Effect.forkChild(
+            Stream.runForEach(fs.watch([root], { depth: 0 }), (event) =>
+              Effect.andThen(
+                Effect.sync(() => events.push(event)),
+                Deferred.succeed(ready, undefined),
+              ),
+            ),
+          )
+          yield* Deferred.await(ready)
+          yield* Stream.runHead(fs.watch([root], { depth: 0 }))
+          yield* eventually(
+            Effect.sync(() => events.length),
+            (count) => count >= expected.length,
+          )
+          return events
+        }).pipe(Effect.provide(NodeFileSystemLive)),
+      )
+      expect(told).toEqual(expected)
+    },
+    WATCH_EVENT_MILLIS,
   )
 })
 
