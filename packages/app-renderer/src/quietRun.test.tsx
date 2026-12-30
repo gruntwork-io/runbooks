@@ -10,6 +10,7 @@ import {
   NextFilesVersion,
   type NextFilesState,
 } from "@runbooks/core/protocol"
+import { makePendingStore, WaitingContext } from "./files/pendingStore.ts"
 import { FilesRevealContext, type Reveal, type RevealStore } from "./files/reveal.ts"
 import { FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
@@ -630,7 +631,9 @@ const page = ({
   read = readOf(1),
   block = { autoCollapse: true },
   reveals = [],
+  waiting = false,
 }: {
+  readonly waiting?: boolean
   readonly reveals?: Reveal[]
   readonly first?: BlockView
   readonly read?: NextFilesShown
@@ -643,11 +646,14 @@ const page = ({
   const show = (view: BlockView, nextFiles?: NextFilesState) =>
     act(() => {
       live.set({
+        ...(waiting ? { document: DOCUMENT(block) } : {}),
         blocks: new Map([[view.block, view]]),
         shown: new Map(nextFiles === undefined ? [] : [[0, { index: 0, nextFiles }]]),
       })
     })
   show(first, rendered(1))
+  const changes = makePendingStore(live, store)
+  if (waiting) changes.start()
   const following = fakeFollowing({
     live,
     nextFiles: store,
@@ -658,21 +664,25 @@ const page = ({
       }),
   })
   const drawings: string[] = []
+  const looks: (string | undefined)[] = []
   const drawn = () => {
     if (document.getElementById("runbook-block-deploy") === null) return
+    looks.push(look())
     drawings.push(`${text()} | ${row().join(", ")}`)
   }
   render(
     <Profiler id="page" onRender={drawn}>
-      <FollowingContext value={following}>
-        <FilesRevealContext value={revealsInto(reveals)}>
-          <Markdown document={DOCUMENT(block)} runbook="/work/runbook.mdx" session="s-1" />
-        </FilesRevealContext>
-      </FollowingContext>
+      <WaitingContext value={changes.waiting}>
+        <FollowingContext value={following}>
+          <FilesRevealContext value={revealsInto(reveals)}>
+            <Markdown document={DOCUMENT(block)} runbook="/work/runbook.mdx" session="s-1" />
+          </FilesRevealContext>
+        </FollowingContext>
+      </WaitingContext>
     </Profiler>,
   )
   const open = () => fireEvent.click(screen.getByRole("button", { name: "Open" }))
-  return { show, answer, sent, open, drawings }
+  return { show, answer, sent, open, drawings, looks }
 }
 
 const revealsInto = (asked: Reveal[]): RevealStore => ({
@@ -868,6 +878,59 @@ describe("the page during a run that started by itself", () => {
     expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe(letters)
     expect([...new Set(drawings.map(alike))]).toEqual([before])
   })
+
+  it.each([
+    ["Auto-accept off", [CHANGE], WAITS, "", false],
+    [
+      "Auto-accept on and a file held",
+      [{ ...CHANGE, state: "held" }],
+      { held: 1, edited: 1 },
+      " · 1 held",
+      true,
+    ],
+  ])(
+    "keeps the step yellow and its line the same while somebody types ten letters with %s",
+    (_, files, more, held, runs) => {
+      const letters = "abcdefghij"
+      const fields = (count: number) => ({ fields: [region(letters.slice(0, count))] })
+      const { show, answer, drawings, looks } = page({
+        first: template("r-1", 3, fields(0)),
+        read: readOf(1, files, more),
+        block: {},
+        waiting: true,
+      })
+      drawings.length = 0
+      looks.length = 0
+      let run = 1
+      for (let letter = 1; letter <= letters.length; letter++) {
+        const typed = fields(letter)
+        show(template(`r-${run}`, 3, typed), RENDERING)
+        wait(150)
+        answer(letter + 1, readOf(letter + 1, files, more))
+        show(template(`r-${run}`, 3, typed), rendered(letter + 1))
+        if (!runs) continue
+        show(template(`r-${run}`, 3, typed))
+        wait(5)
+        show(generating(`r-${++run}`, typed))
+        wait(30)
+        show(template(`r-${run}`, 3, typed), RENDERING)
+        show(template(`r-${run}`, 3, typed), rendered(letter + 1))
+      }
+      wait(2_000)
+      const written = `Last run wrote 3 files${held}Changed files`
+      expect(drawings.length).toBeGreaterThan(letters.length)
+      expect(drawings.filter((one) => !one.includes(written))).toEqual([])
+      expect([...new Set(looks)]).toEqual(["changesWait"])
+
+      show(template(`r-${run}`, 3, fields(0)), RENDERING)
+      answer(20, readOf(20))
+      show(template(`r-${run}`, 3, fields(0)), rendered(20))
+      wait(2_000)
+      expect(look()).toBe("done")
+      expect(text()).toContain("Wrote 3 filesChanged files")
+      expect(text()).not.toContain("Last run")
+    },
+  )
 
   it.each([
     ["held", "Review in Pending", "pending", NOTED[0]![1]],

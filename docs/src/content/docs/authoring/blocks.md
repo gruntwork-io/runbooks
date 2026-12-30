@@ -88,7 +88,7 @@ Each block the user acts on is a step. Outside instruction mode, it is done once
 | `<Prerequisites>` | Its last check found every required tool. A missing optional tool doesn't matter. |
 | `<Finish>` | The runbook is finished. A final check that ends with a warning leaves it unfinished. |
 | `<Inputs>` | Its form was submitted, and is green. |
-| `<Template>` | Its files were generated, and its form is green. |
+| `<Template>` | Its files were generated. It stays done, and turns yellow, while changes wait or a file is held. |
 | `<TemplateInline>` with `generateFile` | **Generate** wrote its file. |
 | `<Iframe>` with `outputs` | Its outputs were submitted. |
 | `<AwsAuth>`, `<GoogleAuth>`, `<GitAuth>`, `<GitHubAuth>` and `<GitLabAuth>` | It is signed in, and green: credentials that expire within five minutes turn it red. |

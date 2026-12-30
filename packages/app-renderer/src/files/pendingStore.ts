@@ -1,21 +1,45 @@
-import { createContext } from "react"
-import { canRunOf, type NextFilesVersion, statusOf } from "@runbooks/core/protocol"
+import { createContext, useContext, useSyncExternalStore } from "react"
+import {
+  canRunOf,
+  ifClass,
+  type NextFiles,
+  type NextFilesVersion,
+  type RunId,
+  statusOf,
+} from "@runbooks/core/protocol"
 import type { LiveStore } from "../live.ts"
 import type { NextFilesStore } from "../nextFiles.ts"
 import { makeStore, type Store } from "../store.ts"
-import type { BlockId, KeptCount, PendingGroup } from "./pendingText.ts"
+import { type BlockId, type KeptCount, noticeOf, type PendingGroup } from "./pendingText.ts"
 
 export type PendingStore = Store<ReadonlyArray<PendingGroup>> & {
   /** The kept counts of the blocks with next files, held through a run or a render of the block. */
   readonly kept: Store<ReadonlyArray<KeptCount>>
   /** The groups, held in the same way. */
   readonly held: Store<ReadonlyArray<PendingGroup>>
+  /** By block, the last read next files of those whose changes wait or are held. */
+  readonly waiting: Store<ReadonlyMap<string, NextFiles>>
   readonly start: () => () => void
 }
 
 export const PendingContext = createContext<ReadonlyArray<PendingGroup>>([])
 
 export const KeptCountContext = createContext<ReadonlyArray<KeptCount>>([])
+
+export const WaitingContext = createContext<PendingStore["waiting"]>(
+  makeStore<ReadonlyMap<string, NextFiles>>(new Map()),
+)
+
+export function useWaiting(id: string | undefined): NextFiles | undefined {
+  const store = useContext(WaitingContext)
+  const one = () => (id === undefined ? undefined : store.get().get(id))
+  return useSyncExternalStore(store.subscribe, one, one)
+}
+
+export function useWaitingBlocks(): ReadonlyMap<string, NextFiles> {
+  const store = useContext(WaitingContext)
+  return useSyncExternalStore(store.subscribe, store.get, store.get)
+}
 
 interface Wanted {
   readonly block: BlockId
@@ -62,6 +86,58 @@ const makingNextFiles = (live: LiveStore): ReadonlySet<BlockId> => {
   )
 }
 
+interface Waits {
+  readonly run: RunId | undefined
+  readonly next: NextFiles
+}
+
+/** Nothing for changes with no note, which Auto-accept writes next. The choice changes a note's words, not its tone. */
+const waitsIn = (next: NextFiles): boolean | undefined => {
+  if (next.total === 0) return false
+  const tone = noticeOf(next, "ask")?.tone
+  return tone === undefined ? undefined : tone !== "kept"
+}
+
+function waitsAfter(
+  last: ReadonlyMap<BlockId, Waits>,
+  live: LiveStore,
+  nextFiles: NextFilesStore,
+): Map<BlockId, Waits> {
+  const { document, shown, blocks, instructionMode } = live.get()
+  const now = new Map<BlockId, Waits>()
+  if (instructionMode === true) return now
+  for (const { id, index } of document?.blocks ?? []) {
+    if (id === undefined) continue
+    const task = ifClass(blocks.get(id), "task")
+    const here = shown?.get(index)
+    if (task === undefined || here?.hidden === true) continue
+    const { status, byItself, log } = task
+    if (
+      status._tag === "Running"
+        ? byItself !== true
+        : status._tag !== "Done" && status._tag !== "Failed"
+    )
+      continue
+    const was = last.get(id)
+    const state = here?.nextFiles
+    const read = state?._tag === "Rendered" ? nextFiles.get(id, state.version) : undefined
+    const next = read?._tag === "Read" ? read.next : undefined
+    const waits = next === undefined ? undefined : waitsIn(next)
+    if (next !== undefined && waits === true)
+      now.set(id, { run: next === was?.next ? was.run : log?.run, next })
+    else if (
+      waits === undefined &&
+      was !== undefined &&
+      (byItself === true || was.run === log?.run || (was.next.held ?? 0) > 0)
+    )
+      now.set(id, { run: log?.run, next: was.next })
+  }
+  return now
+}
+
+const sameWaiting = (a: ReadonlyMap<string, NextFiles>, b: ReadonlyMap<BlockId, Waits>): boolean =>
+  a.size === b.size && Array.from(b).every(([id, { next }]) => a.get(id) === next)
+
 const sameKept = (a: ReadonlyArray<KeptCount>, b: ReadonlyArray<KeptCount>): boolean =>
   a.length === b.length &&
   a.every((one, at) => {
@@ -92,6 +168,8 @@ export function makePendingStore(live: LiveStore, nextFiles: NextFilesStore): Pe
   let lastKept = new Map<BlockId, KeptCount>()
   const heldStore = makeStore<ReadonlyArray<PendingGroup>>([])
   let lastGroups = new Map<BlockId, PendingGroup>()
+  const waitingStore = makeStore<ReadonlyMap<string, NextFiles>>(new Map())
+  let lastWaits = new Map<BlockId, Waits>()
   const opened = new Map<string, () => void>()
   let refreshing = false
   let again = false
@@ -132,6 +210,9 @@ export function makePendingStore(live: LiveStore, nextFiles: NextFilesStore): Pe
       for (const block of makingNextFiles(live)) keepLast(block)
       lastKept = kept
       lastGroups = holding
+      lastWaits = waitsAfter(lastWaits, live, nextFiles)
+      if (!sameWaiting(waitingStore.get(), lastWaits))
+        waitingStore.set(new Map(Array.from(lastWaits, ([id, { next }]) => [id, next])))
       const held = Array.from(holding.values())
       if (!same(heldStore.get(), held)) heldStore.set(held)
       if (!same(store.get(), groups)) store.set(groups)
@@ -145,6 +226,7 @@ export function makePendingStore(live: LiveStore, nextFiles: NextFilesStore): Pe
     subscribe: store.subscribe,
     kept: keptStore,
     held: heldStore,
+    waiting: waitingStore,
     start: () => {
       const stops = [live.subscribe(refresh), nextFiles.subscribe(refresh)]
       refresh()
@@ -154,6 +236,7 @@ export function makePendingStore(live: LiveStore, nextFiles: NextFilesStore): Pe
         opened.clear()
         lastKept = new Map()
         lastGroups = new Map()
+        lastWaits = new Map()
       }
     },
   }

@@ -60,7 +60,12 @@ import {
 import { makeRepositoriesStore, type RepositoriesRead } from "./repositories.ts"
 import { Counted, PendingLabel, RepositoryView, type Tab } from "./repository.tsx"
 import { KeptCards, KeptTree, PendingTab, useKeptCountWithin, useKeptWithin } from "./pending.tsx"
-import { KeptCountContext, makePendingStore, PendingContext } from "./pendingStore.ts"
+import {
+  KeptCountContext,
+  makePendingStore,
+  PendingContext,
+  WaitingContext,
+} from "./pendingStore.ts"
 import { type BlockId, type PendingGroup, summaryOf, within } from "./pendingText.ts"
 import {
   FilesRevealContext,
@@ -310,66 +315,70 @@ export function FilesSplit({
   }
 
   return (
-    <PendingContext value={pending}>
-      <KeptCountContext value={keptCounts}>
-        <FilesRevealContext value={reveals}>
-          <div
-            ref={drawWithPublished}
-            className="app-columns"
-            data-testid="app-columns"
-            data-contents={beside ? "shown" : "hidden"}
-            data-listed={listed ? "" : undefined}
-          >
-            {stands !== "away" && commands !== undefined ? (
-              <ContentsPanel
-                commands={commands}
-                over={over}
-                onHide={() => panelFocus.close("press")}
-                onGoneWithFocus={panelFocus.goneWithFocus}
-              />
-            ) : null}
+    <WaitingContext value={pendingStore.waiting}>
+      <PendingContext value={pending}>
+        <KeptCountContext value={keptCounts}>
+          <FilesRevealContext value={reveals}>
             <div
-              ref={split}
-              className="files-split"
-              data-testid="files-split"
-              data-files={shown ? "shown" : "hidden"}
-              data-narrow={narrow}
-              data-sized={width === null ? undefined : ""}
-              style={
-                width === null ? undefined : ({ "--runbook-width": `${width}px` } as CSSProperties)
-              }
+              ref={drawWithPublished}
+              className="app-columns"
+              data-testid="app-columns"
+              data-contents={beside ? "shown" : "hidden"}
+              data-listed={listed ? "" : undefined}
             >
-              <PanelStandsContext value={listed ? stands : undefined}>
-                {children}
-              </PanelStandsContext>
-              <Divider
-                className="files-divider"
-                label="Resize the runbook"
-                title="Drag to resize. Double-click to reset."
-                width={width}
-                clamp={clampWidth}
-                keyed={keyedWidth}
-                onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
-                onSave={save}
-              />
-              <FilesPanel
-                engine={engine}
-                session={session}
-                read={read}
-                onReview={store.review}
-                repositories={repositories}
-                onChoose={repositoriesStore.choose}
-                onHide={hide}
-                presses={presses}
-                waits={waits}
-                wide={wide}
-                headingRef={heading}
-              />
+              {stands !== "away" && commands !== undefined ? (
+                <ContentsPanel
+                  commands={commands}
+                  over={over}
+                  onHide={() => panelFocus.close("press")}
+                  onGoneWithFocus={panelFocus.goneWithFocus}
+                />
+              ) : null}
+              <div
+                ref={split}
+                className="files-split"
+                data-testid="files-split"
+                data-files={shown ? "shown" : "hidden"}
+                data-narrow={narrow}
+                data-sized={width === null ? undefined : ""}
+                style={
+                  width === null
+                    ? undefined
+                    : ({ "--runbook-width": `${width}px` } as CSSProperties)
+                }
+              >
+                <PanelStandsContext value={listed ? stands : undefined}>
+                  {children}
+                </PanelStandsContext>
+                <Divider
+                  className="files-divider"
+                  label="Resize the runbook"
+                  title="Drag to resize. Double-click to reset."
+                  width={width}
+                  clamp={clampWidth}
+                  keyed={keyedWidth}
+                  onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
+                  onSave={save}
+                />
+                <FilesPanel
+                  engine={engine}
+                  session={session}
+                  read={read}
+                  onReview={store.review}
+                  repositories={repositories}
+                  onChoose={repositoriesStore.choose}
+                  onHide={hide}
+                  presses={presses}
+                  waits={waits}
+                  wide={wide}
+                  headingRef={heading}
+                />
+              </div>
             </div>
-          </div>
-        </FilesRevealContext>
-      </KeptCountContext>
-    </PendingContext>
+          </FilesRevealContext>
+        </KeptCountContext>
+      </PendingContext>
+    </WaitingContext>
   )
 }
 

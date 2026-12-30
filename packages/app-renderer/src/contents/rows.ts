@@ -17,6 +17,7 @@ export type Sign =
   | "waiting"
   | "running"
   | "done"
+  | "changesWait"
   | "warnings"
   | "failed"
   | "stopped"
@@ -88,6 +89,7 @@ export interface RowsSource {
   readonly chapter: number
   readonly next: number | undefined
   readonly instructionMode: boolean
+  readonly waiting: Pick<ReadonlySet<string>, "has">
 }
 
 const viewOf = (views: RowsSource["views"], block: DocumentBlock) =>
@@ -95,14 +97,16 @@ const viewOf = (views: RowsSource["views"], block: DocumentBlock) =>
 
 function signOf(
   { state, running, failed, block }: CountedStep,
-  { views, instructionMode }: RowsSource,
+  { views, instructionMode, waiting }: RowsSource,
 ): Sign {
   if (state === "cantRun") return "cantRun"
   if (running) return "running"
   const look = lookOf(instructionMode ? undefined : statusOf(viewOf(views, block)))
   if (state === "done") {
     const finishes = block._tag === "Configured" && ifClass(block, "task")?.finishesSession === true
-    return look === "warning" && !finishes ? "warnings" : "done"
+    if (look === "warning" && !finishes) return "warnings"
+    const waits = !instructionMode && block.id !== undefined && waiting.has(block.id)
+    return waits ? "changesWait" : "done"
   }
   if (failed) return "failed"
   if (look === "stopped") return "stopped"

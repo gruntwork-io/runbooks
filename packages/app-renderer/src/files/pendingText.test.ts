@@ -388,6 +388,21 @@ describe("the line that says what the block wrote", () => {
     expect(writtenLine(written, undefined)).toBe(line)
   })
 
+  it.each([
+    [{ files: 3, removed: 0, truncated: false }, "Last run wrote 3 files"],
+    [{ files: 1, removed: 0, truncated: false }, "Last run wrote 1 file"],
+    [{ files: 1, removed: 1, truncated: false }, "Last run wrote 1 file · removed 1"],
+    [{ files: 0, removed: 1, truncated: false }, "Last run removed 1 file"],
+    [{ files: 0, removed: 2, truncated: false }, "Last run removed 2 files"],
+    [
+      { files: 2, removed: 1, truncated: true },
+      "Last run wrote at least 2 files · removed at least 1",
+    ],
+    [{ files: 0, removed: 3, truncated: true }, "Last run removed at least 3 files"],
+  ])("writes %j, while changes wait, as %s", (written, line) => {
+    expect(writtenLine(written, undefined, true)).toBe(line)
+  })
+
   it("adds the files held and kept", () => {
     const next = nextOf([
       { edited: "changed", state: "held" },
@@ -396,6 +411,9 @@ describe("the line that says what the block wrote", () => {
     ])
     expect(writtenLine({ files: 3, removed: 0, truncated: false }, next)).toBe(
       "Wrote 3 files · 2 held · kept 1 of yours",
+    )
+    expect(writtenLine({ files: 3, removed: 0, truncated: false }, next, true)).toBe(
+      "Last run wrote 3 files · 2 held · kept 1 of yours",
     )
   })
 
@@ -444,6 +462,7 @@ describe("the line that says what the block wrote", () => {
         { files: 0, removed: 2, truncated: false },
       ].map((written) => writtenLine(written, next)),
     ).toEqual(["2 held", "2 held"])
+    expect(writtenLine({ files: 3, removed: 0, truncated: false }, next, true)).toBe("2 held")
   })
 })
 
