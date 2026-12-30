@@ -195,4 +195,22 @@ describe("the list of presses", () => {
         expect(pressedIn(SESSION)).not.toBe(first)
       }),
     ))
+
+  it("knows a Stop that isn't answered when its session is drawn again", () =>
+    withEngine((engine) =>
+      Effect.gen(function* () {
+        const pressedIn = keepPressed(engine)
+        const first = pressedIn(SESSION)
+        const answered = yield* Deferred.make<void>()
+        const stop = yield* Effect.forkScoped(
+          first.held.listed(DEPLOY, "cancel", Deferred.await(answered)),
+          { startImmediately: true },
+        )
+        pressedIn(OTHER)
+        expect(pressedIn(SESSION).held.stopping(DEPLOY)).toBe(true)
+        yield* Deferred.succeed(answered, undefined)
+        yield* Fiber.join(stop)
+        expect(first.held.stopping(DEPLOY)).toBe(false)
+      }),
+    ))
 })

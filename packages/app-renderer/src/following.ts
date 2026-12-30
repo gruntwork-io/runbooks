@@ -420,7 +420,7 @@ export function followingOf(
   const notKept = makeNotKeptStore()
   const sessionFolder = makeSessionFolderStore()
   const pressed = kept ?? makePressed(engine, session, live)
-  const { listed } = pressed.held
+  const { listed, stopping } = pressed.held
   const blocksNow = () => (live.get().document ?? opened.document).blocks
   const classOf = (block: BlockId) => blocksNow().find(({ id }) => id === block)?.class
   const enter: Following["enter"] = (block, values, parts) => {
@@ -444,6 +444,8 @@ export function followingOf(
     act: (block, request, rejected) => {
       if (request._tag === "SetValues")
         return Effect.map(enter(block, request.values, request.parts), lineOfEntry)
+      if (request._tag === "CancelBlock" && request.subject === undefined && stopping(block))
+        return Effect.succeed(undefined)
       const values = request._tag === "RunBlock" ? request.values : undefined
       const long = values === undefined ? undefined : tooLongToEnter(values)
       if (long !== undefined) return Effect.succeed(long)
