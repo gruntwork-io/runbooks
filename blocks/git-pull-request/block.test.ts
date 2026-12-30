@@ -1898,6 +1898,12 @@ describe("GitPullRequest's run", () => {
     }
   })
 
+  it("quotes an origin without the token in it", async () => {
+    const remote = "https://FAKEfakeFAKEfake0123@github.com/infra"
+    const result = await run({ provider: "github" }, { repo: { ...github(), remote } })
+    expect(result.failure).toContain("this repository's origin, https://github.com/infra.")
+  })
+
   it("keeps what a failure quotes of origin to a few hundred characters each, however long origin is", async () => {
     const long = "a".repeat(1_000_000)
     const failures = await Promise.all(

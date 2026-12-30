@@ -12,7 +12,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { gitHostFromRemoteUrl } from "@runbooks/core/domain/git/gitlab-host"
 import { type GitRemoteOwnerRepo, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
-import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
+import { isPlainHttpRemoteUrl, stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { tokensFor, type VariablesToken } from "@runbooks/core/domain/git/token-host"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { GitPullRequestProps } from "./block.ts"
@@ -199,7 +199,7 @@ export const ownerRepoOf = (
     return Effect.fail(
       new OriginRefused({
         why: "noOwnerRepository",
-        message: `Runbooks couldn't read an owner and a repository from this repository's origin, ${quoted(remoteUrl, undefined)}.`,
+        message: `Runbooks couldn't read an owner and a repository from this repository's origin, ${quoted(stripUrlCredentials(remoteUrl), undefined)}.`,
       }),
     )
   const { name, repositoryProblem } = GIT_PROVIDER_FACTS[provider]
@@ -209,7 +209,7 @@ export const ownerRepoOf = (
     : Effect.fail(
         new OriginRefused({
           why: "noOwnerRepository",
-          message: `This repository's origin, ${quoted(remoteUrl, undefined)}, names no repository on ${name}. ${problem} Point origin at the repository on ${host}, then run this block again.`,
+          message: `This repository's origin, ${quoted(stripUrlCredentials(remoteUrl), undefined)}, names no repository on ${name}. ${problem} Point origin at the repository on ${host}, then run this block again.`,
         }),
       )
 }
