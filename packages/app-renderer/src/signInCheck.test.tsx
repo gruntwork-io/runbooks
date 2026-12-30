@@ -488,6 +488,18 @@ const holdSignOut = async ({ following }: Awaited<ReturnType<typeof opened>>) =>
 
 const ENTERED = { errors: {}, rejected: {}, unreviewed: [] }
 
+const DRIFTING = {
+  instruction: (text: string) => [{ kind: "code", language: "sh", code: text }],
+  title: (text: string) => text,
+  viewData: (text: string) => ({ _tag: "Read", data: text }),
+  log: (text: string) => ({ run: "run-1", offset: text.length, total: 400, lines: [] }),
+}
+
+const reading = (field: keyof typeof DRIFTING, text: string, sequence: number) => ({
+  sequence,
+  [field]: DRIFTING[field](text),
+})
+
 describe("a step whose run waits behind a sign-in's action", () => {
   const held = async (view = task()) => {
     const engine = await page(view, true)
@@ -517,23 +529,26 @@ describe("a step whose run waits behind a sign-in's action", () => {
     expect(lines()).toEqual(["azure to run successfully"])
   })
 
-  it("keeps the box and the locked form after a Stop until the run itself is answered", async () => {
-    const { following, answer, asked } = await held()
-    await wait(300)
-    await press("Stop")
-    expect(asked()).toEqual(["SetValues", "ActOnCredential", "RunBlock", "CancelBlock"])
-    expect(lines()).toEqual(["azure to run successfully"])
-    expect(said()).toEqual([])
-    expect(formLocked(following, { id: blockId("deploy") })).toBe(true)
-    await answer("RunBlock", stoppedBy("cancel"))
-    expect(said()).toEqual([STOPPED])
-    expect(formLocked(following, { id: blockId("deploy") })).toBe(false)
-    await answer("GetBlock", task())
-    expect(lines()).toEqual([])
-    expect(button("Run").disabled).toBe(false)
-    await answer("CancelBlock", "cancelled")
-    expect(said()).toEqual([STOPPED])
-  })
+  it.each(["instruction", "title", "viewData", "log"] as const)(
+    "keeps the box after a Stop until the run is answered, whatever %s is read",
+    async (field) => {
+      const { following, answer, asked } = await held(task(reading(field, "eu", 3)))
+      await wait(300)
+      await press("Stop")
+      expect(asked()).toEqual(["SetValues", "ActOnCredential", "RunBlock", "CancelBlock"])
+      expect(lines()).toEqual(["azure to run successfully"])
+      expect(said()).toEqual([])
+      expect(formLocked(following, { id: blockId("deploy") })).toBe(true)
+      await answer("RunBlock", stoppedBy("cancel"))
+      expect(said()).toEqual([STOPPED])
+      expect(formLocked(following, { id: blockId("deploy") })).toBe(false)
+      await answer("GetBlock", task(reading(field, "us-east", 5)))
+      expect(lines()).toEqual([])
+      expect(button("Run").disabled).toBe(false)
+      await answer("CancelBlock", "cancelled")
+      expect(said()).toEqual([STOPPED])
+    },
+  )
 
   it.each([
     ["finds no such request", fails({ _tag: "UnknownApproval", approval: "a-1" })],
@@ -563,23 +578,27 @@ describe("a step whose run waits behind a sign-in's action", () => {
     expect(lines()).toEqual(["azure to run successfully"])
   })
 
-  it("keeps the box after a Reset until the run is answered, and says no line", async () => {
-    const done = {
-      status: { _tag: "Done", outcome: "success" },
-      labels: { run: "Run", running: "Running", reset: "Reset" },
-      actions: ["run", "reset"],
-    }
-    const { answer } = await held(task(done))
-    await wait(300)
-    await press("Reset")
-    await answer("ResetBlock", "reset")
-    expect(lines()).toEqual(["azure to run successfully"])
-    await answer("RunBlock", stoppedBy("reset"))
-    await answer("GetBlock", task(done))
-    await answer("GetBlock", task(done))
-    expect(lines()).toEqual([])
-    expect(said()).toEqual([])
-  })
+  it.each(["instruction", "title", "viewData"] as const)(
+    "keeps the box after a Reset until the run is answered, whatever %s is read",
+    async (field) => {
+      const done = {
+        status: { _tag: "Done", outcome: "success" },
+        labels: { run: "Run", running: "Running", reset: "Reset" },
+        actions: ["run", "reset"],
+      }
+      const { answer } = await held(task({ ...done, ...reading(field, "eu", 3) }))
+      await wait(300)
+      await press("Reset")
+      await answer("ResetBlock", "reset")
+      expect(lines()).toEqual(["azure to run successfully"])
+      await answer("RunBlock", stoppedBy("reset"))
+      await answer("GetBlock", task({ ...done, ...reading(field, "us-east", 5) }))
+      await answer("GetBlock", task({ ...done, ...reading(field, "us-east", 5) }))
+      expect(lines()).toEqual([])
+      expect(button("Run").disabled).toBe(false)
+      expect(said()).toEqual([])
+    },
+  )
 
   it.each([
     ["Running", RUNNING, []],

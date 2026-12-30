@@ -57,7 +57,15 @@ const liveShows = (drawn: Drawn, block: BlockId, shows: (view: BlockView) => boo
 const asNewAs = (view: BlockView, readAt: number | undefined): boolean =>
   readAt === undefined || view.sequence === undefined || view.sequence >= readAt
 
-const unnumbered = (view: BlockView) => ({ ...view, sequence: undefined })
+const comparable = (view: BlockView) => ({
+  ...view,
+  sequence: undefined,
+  // No event of the block's own follows a change of these.
+  instruction: undefined,
+  log: undefined,
+  title: undefined,
+  viewData: undefined,
+})
 
 /** Until the live view of a block is what reading it now gives, or newer. */
 const untilShown = (engine: EngineClient, session: SessionId, drawn: Drawn, block: BlockId) =>
@@ -65,7 +73,7 @@ const untilShown = (engine: EngineClient, session: SessionId, drawn: Drawn, bloc
     liveShows(
       drawn,
       block,
-      (view) => asNewAs(view, read.sequence) || Equal.equals(unnumbered(view), unnumbered(read)),
+      (view) => asNewAs(view, read.sequence) || Equal.equals(comparable(view), comparable(read)),
     ),
   ).pipe(catchUnlessInterrupted(() => Effect.void))
 
