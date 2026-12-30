@@ -15,7 +15,7 @@ import type { Waits } from "./waits.ts"
 interface RunCommandsHost
   extends
     Pick<RequestsHost, "options" | "lock" | "notClosing" | "takenNow" | "byId" | "formOrTaskSlot">,
-    Pick<RequestsHost, "recordAt" | "trustedRunner" | "update" | "submitForm">,
+    Pick<RequestsHost, "recordAt" | "trustedRunner" | "update" | "submitForm" | "enterValues">,
     Pick<RequestsHost, "nextFilesFor" | "takeKept" | "acceptsOf" | "failedCheck">,
     Pick<RequestsHost, "canRunAs" | "unsubmittedFor" | "reviewFor" | "runReadsOf" | "start">,
     Pick<OpenRequests, "askingOf">,
@@ -33,7 +33,7 @@ export type RunCommands = Pick<Session, "runBlock" | "acceptNextFiles">
 
 export const makeRunCommands = (host: RunCommandsHost): RunCommands => {
   const { options, lock, notClosing, takenNow, byId, formOrTaskSlot } = host
-  const { recordAt, trustedRunner, update, submitForm } = host
+  const { recordAt, trustedRunner, update, submitForm, enterValues } = host
   const { nextFilesFor, takeKept, acceptsOf, failedCheck } = host
   const { canRunAs, unsubmittedFor, reviewFor, runReadsOf, start } = host
   const { askingOf, takenBy, waitingRuns, isLive, stoppedRun, lostRefusal, release } = host
@@ -236,6 +236,17 @@ export const makeRunCommands = (host: RunCommandsHost): RunCommands => {
           yield* forbidsChoice(named)
           if (asks && options.opener === "agent" && Option.isSome(named.runnable))
             return { answered: OPENED_BY_AGENT }
+          if (origin === "person" && order.values !== undefined) {
+            const slot = yield* formOrTaskSlot(block)
+            const { rejected } = (yield* enterValues(slot, order.values, origin)).result
+            if (Object.keys(rejected).length > 0)
+              return {
+                answered: {
+                  _tag: "Refused",
+                  reason: { _tag: "ValuesRejected", rejected },
+                } as const,
+              }
+          }
           const wait = yield* waitingRun(named, origin, !asks, order)
           const waiting = yield* beginWait(wait)
           return waiting === undefined ? { answered: yield* decide(wait) } : { wait, waiting }

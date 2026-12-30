@@ -1336,6 +1336,9 @@ export const Refusal = Schema.Union([
   Schema.TaggedStruct("Hidden", {}),
   Schema.TaggedStruct("NextRunChanged", {}),
   Schema.TaggedStruct("ValueChanged", {}),
+  Schema.TaggedStruct("ValuesRejected", {
+    rejected: Schema.Record(Schema.String, Schema.String),
+  }),
   Schema.TaggedStruct("QuestionGone", {}),
   Schema.TaggedStruct("QuestionUnchecked", {}),
   Schema.TaggedStruct("NotOffered", { offered: Schema.Array(Schema.String) }),
@@ -2150,6 +2153,7 @@ export class RunBlock extends Rpc.make("RunBlock", {
     nextFilesVersion: Schema.optionalKey(NextFilesVersion),
     submit: Schema.optionalKey(SubmitName),
     follows: Schema.optionalKey(Follows),
+    values: Schema.optionalKey(Values),
   },
   success: RunResult,
   error: StartError,

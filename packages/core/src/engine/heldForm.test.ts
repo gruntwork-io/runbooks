@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, defineForm, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -22,6 +22,8 @@ const blockId = Schema.decodeSync(BlockId)
 const world = {
   ends: undefined as Deferred.Deferred<void, TaskFailed> | undefined,
   checkEnds: undefined as Deferred.Deferred<void> | undefined,
+  renderEnds: undefined as Deferred.Deferred<void> | undefined,
+  got: [] as Array<Readonly<Record<string, unknown>>>,
 }
 
 const gated = Stream.fromEffectDrain(
@@ -51,7 +53,14 @@ const own = defineTask({
   effects: ["process"],
   outputs: () => ({}),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
-  run: () => gated,
+  run: (_p, input) => {
+    world.got.push(
+      Object.fromEntries(
+        Array.from(input.values, ([key, held]) => [key, Redacted.value(held)] as const),
+      ),
+    )
+    return gated
+  },
   instruction: () => [],
 })
 
@@ -138,6 +147,10 @@ const PAGE = [
   [`<Own id="deploy" ${ENV}>`, ...yaml(REGION), "</Own>"].join("\n"),
   `<Step id="host">\n\n<Page id="embedded" />\n\n</Step>`,
   `<Writer id="gen" />`,
+  [`<Own id="plain">`, ...yaml(REGION), "</Own>"].join("\n"),
+  [`<Own id="derived">`, ...yaml([...REGION, ["label", "{{ .region | upper }}"]]), "</Own>"].join(
+    "\n",
+  ),
 ].join("\n\n")
 
 const settle = Effect.gen(function* () {
@@ -272,6 +285,8 @@ const run = <A>(
 ): Promise<A> => {
   world.ends = undefined
   world.checkEnds = undefined
+  world.renderEnds = undefined
+  world.got = []
   return Effect.runPromise(
     Effect.flatMap(opened, program).pipe(
       Effect.provide(
@@ -296,7 +311,16 @@ const run = <A>(
       ),
       Effect.provide(testSessionStore({})),
       Effect.provide(makeTestGitClient()),
-      Effect.provide(makeTestBoilerplate()),
+      Effect.provide(
+        makeTestBoilerplate({
+          renderPreview: (_template, variables) =>
+            Effect.gen(function* () {
+              if (world.renderEnds !== undefined) yield* Deferred.await(world.renderEnds)
+              const text = String((variables as { readonly region?: unknown }).region).toUpperCase()
+              return { text, length: text.length }
+            }),
+        }),
+      ),
       Effect.provide(Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: PAGE }, ["/rb"]))),
       Effect.provideService(Caller, { origin: "person" }),
       Effect.provide(TestClock.layer()),
@@ -514,5 +538,84 @@ describe("a run that Auto-accept starts by itself", () => {
           yield* rb.expectForm("gen", isRunning("gen"))
         }),
       { autoAccept: true },
+    ))
+})
+
+const CARRIED = [
+  { when: "while its sign-ins are checked", block: "deploy", checked: true, held: isChecking },
+  { when: "with nothing to wait for", block: "plain", checked: false, held: isRunning },
+] as const
+
+describe("a person's run that carries values", () => {
+  for (const { when, block, checked, held } of CARRIED)
+    it(`runs with them, not with an agent's sent at once after it, ${when}`, () =>
+      run((rb) =>
+        Effect.gen(function* () {
+          const check = yield* Deferred.make<void>()
+          if (checked) world.checkEnds = check
+          world.ends = yield* Deferred.make<void, TaskFailed>()
+          const atOnce = { startImmediately: true } as const
+          const pressed = yield* Effect.forkChild(
+            rb.engine.runBlock({ ...rb.at(block), values: { region: "person" } }),
+            atOnce,
+          )
+          const agents = yield* Effect.forkChild(
+            asAgent(rb.engine.setValues({ ...rb.at(block), values: { region: "agent" } })),
+            atOnce,
+          )
+          yield* settle
+          world.checkEnds = undefined
+          yield* Deferred.succeed(check, undefined)
+          yield* settle
+          yield* Fiber.join(pressed)
+          expect((yield* Fiber.join(agents)).rejected).toEqual({ region: held(block) })
+          expect(world.got).toEqual([{ region: "person" }])
+        }),
+      ))
+
+  it("runs nothing when a value is refused, and answers with that field's line", () =>
+    run((rb) =>
+      Effect.gen(function* () {
+        const set = yield* rb.engine.setValues({ ...rb.at("plain"), values: { nope: "y" } })
+        expect(Object.keys(set.rejected)).toEqual(["nope"])
+        const answer = yield* rb.engine.runBlock({
+          ...rb.at("plain"),
+          values: { region: "taken", nope: "y" },
+        })
+        yield* settle
+        expect(answer).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "ValuesRejected", rejected: set.rejected },
+        })
+        expect(world.got).toEqual([])
+        expect(yield* rb.valueOf("plain", "region")).toMatchObject({ value: "taken" })
+      }),
+    ))
+
+  it("waits for what they render, and gets the full value", () =>
+    run((rb) =>
+      Effect.gen(function* () {
+        const rendered = yield* Deferred.make<void>()
+        world.renderEnds = rendered
+        const pressed = yield* Effect.forkChild(
+          rb.engine.runBlock({ ...rb.at("derived"), values: { region: "us" } }),
+        )
+        yield* settle
+        expect(world.got).toEqual([])
+        yield* Deferred.succeed(rendered, undefined)
+        yield* settle
+        yield* Fiber.join(pressed)
+        expect(world.got).toEqual([{ region: "us", label: "US" }])
+      }),
+    ))
+
+  it("doesn't enter an agent's", () =>
+    run((rb) =>
+      Effect.gen(function* () {
+        yield* asAgent(rb.engine.confirmValues(rb.at("plain")))
+        yield* asAgent(rb.engine.runBlock({ ...rb.at("plain"), values: { region: "agent" } }))
+        yield* settle
+        expect(world.got).toEqual([{ region: "eu" }])
+      }),
     ))
 })

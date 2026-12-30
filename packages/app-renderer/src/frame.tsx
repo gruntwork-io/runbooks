@@ -94,6 +94,7 @@ import {
   usePresses,
   useSessionFolder,
   useShown,
+  type Asking,
 } from "./following.ts"
 import { FieldSlot, FieldSlots, SectionSlot } from "./fieldSlots.tsx"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
@@ -278,6 +279,11 @@ function showWhenOf(block: Configured): ShowCondition | undefined {
   }
 }
 
+const withValues = (request: ViewRequest, next?: ViewRequest): Asking | undefined =>
+  next?._tag === "RunBlock" && request._tag === "SetValues" && request.parts === undefined
+    ? { ...next, values: request.values }
+    : undefined
+
 export function BlockFrame({
   block: written,
   runbook,
@@ -317,13 +323,15 @@ export function BlockFrame({
     (entering.answered === undefined ||
       (view?.sequence !== undefined && view.sequence >= entering.answered))
   const drawn = instructed ? undefined : shown?.nextRun
-  const read = (request: ViewRequest): ViewRequest =>
+  const read = (request: Asking): Asking =>
     request._tag === "RunBlock" && drawn !== undefined
       ? { ...request, nextRunVersion: drawn.version }
       : request
-  const holdBackSecondClick = (request: ViewRequest) => {
+  const holdBackSecondClick = (request: Asking) => {
     if (request._tag !== "SetValues") ignoreRepeatedClicks()
   }
+  const sayRefused = (lines: Refused, names: ReadonlyArray<string> = Object.keys(lines)) =>
+    setRefused((before) => refusedAfter(before, names, lines))
   const sendValues = (
     target: BlockId,
     values: Entry["values"],
@@ -332,18 +340,14 @@ export function BlockFrame({
     Effect.tap(following.enter(target, values, parts), (entered) =>
       Effect.sync(() => {
         setSaid(entered.said)
-        if (entered.said === undefined)
-          setRefused((before) => refusedAfter(before, namesSent(values, parts), entered.refused))
+        if (entered.said === undefined) sayRefused(entered.refused, namesSent(values, parts))
       }),
     )
   const sayNotSent = (values: Entry["values"], parts?: Entry["parts"]) => {
     const names = namesSent(values, parts)
-    setRefused((before) => refusedAfter(before, names, notSent(names)))
+    sayRefused(notSent(names), names)
   }
-  const sayingAnswer = (
-    target: BlockId,
-    request: ViewRequest,
-  ): Effect.Effect<string | undefined> => {
+  const sayingAnswer = (target: BlockId, request: Asking): Effect.Effect<string | undefined> => {
     if (request._tag === "SetValues")
       return Effect.map(sendValues(target, request.values, request.parts), lineOfEntry)
     holdBackSecondClick(request)
@@ -352,7 +356,7 @@ export function BlockFrame({
       if (_tag === "RunBlock" || _tag === "CancelBlock" || _tag === "ResetBlock") setSaid(undefined)
       // A separate form's Submit starts it, and counts in no step's presses.
       if (_tag === "RunBlock") setRefused(NONE_REFUSED)
-      return Effect.tap(following.act(target, request), (line) =>
+      return Effect.tap(following.act(target, request, sayRefused), (line) =>
         Effect.sync(() => {
           // A stopped run's line may be there before its Cancel is answered.
           if (line !== undefined || _tag !== "CancelBlock") setSaid(line)
@@ -360,7 +364,7 @@ export function BlockFrame({
       )
     })
   }
-  const asking = (request: ViewRequest): Effect.Effect<string | undefined> =>
+  const asking = (request: Asking): Effect.Effect<string | undefined> =>
     block.id === undefined || (instructionMode && !takenInInstructionMode(request))
       ? Effect.succeed(undefined)
       : sayingAnswer(block.id, read(request))
@@ -381,6 +385,8 @@ export function BlockFrame({
     if (sent === undefined) return
     // Both are readied at the press, so it holds back a second click before anything is answered.
     const then = next === undefined ? undefined : readied(next)
+    const one = withValues(request, next)
+    if (then !== undefined && one !== undefined) return void Effect.runFork(asking(one))
     Effect.runFork(
       then === undefined
         ? sent
