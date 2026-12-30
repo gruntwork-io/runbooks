@@ -9321,6 +9321,47 @@ describe("changing a ready block's target", () => {
       )
     })
 
+    it("keeps a choice made while a Cancel waits, and refuses the Cancel", async () => {
+      const called = Effect.runSync(Deferred.make<void>())
+      const give = Effect.runSync(Deferred.make<void>())
+      const roles = [...CHANGEABLE_ROLES, { id: "Auditor", name: "Auditor" }]
+      await withCloud(
+        BLOCK,
+        {
+          cloud: changing({
+            targets: () => Effect.succeed(roles),
+            select: (targets) =>
+              targets.role === "ReadOnly"
+                ? Effect.andThen(Deferred.succeed(called, undefined), Effect.never)
+                : Effect.as(Deferred.await(give), who(targets.account ?? "", targets.role)),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            const now = { startImmediately: true }
+            yield* rb.until("cloud", "Ready")
+            yield* rb.act("cloud", changeRole)
+            yield* rb.until("cloud", "ChoosingTarget")
+            yield* rb.act("cloud", READ_ONLY)
+            yield* Deferred.await(called)
+            const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }), now)
+            expect(
+              yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Auditor" }),
+            ).toEqual({ _tag: "Accepted" })
+            expect(yield* Fiber.join(cancelling)).toEqual({
+              _tag: "NotAllowed",
+              state: "ChoosingTarget",
+            })
+            yield* Deferred.succeed(give, undefined)
+            yield* rb.until("cloud", "Ready")
+            yield* settle
+            expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+              identity: { targets: { role: { id: "Auditor" } } },
+            })
+          }),
+      )
+    })
+
     it("goes back to the Ready it was when the choice Cancel waited for is refused", async () => {
       const called = Effect.runSync(Deferred.make<void>())
       const give = Effect.runSync(Deferred.make<void>())
