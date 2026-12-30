@@ -30,8 +30,19 @@ export function PressCover({
   React.useEffect(() => {
     if (lies && cover.current !== null) under?.current?.closest("body > *")?.before(cover.current)
   }, [lies, under])
+  // On the window: a release over another list's cover ends this press too.
+  React.useEffect(() => {
+    if (!pressed) return
+    const ended = (event: PointerEvent) => {
+      if (event.type !== "pointermove" || event.buttons === 0) setTimeout(() => setPressed(false))
+    }
+    const heard = ["pointerup", "pointercancel", "pointermove"] as const
+    for (const each of heard) window.addEventListener(each, ended, true)
+    return () => {
+      for (const each of heard) window.removeEventListener(each, ended, true)
+    }
+  }, [pressed])
   if (!lies) return null
-  const released = () => setPressed(false)
   return createPortal(
     <div
       ref={cover}
@@ -42,16 +53,11 @@ export function PressCover({
         setPressed(true)
         onPress()
       }}
-      onPointerMove={(event) => {
-        if (event.buttons === 0) released()
-      }}
-      onPointerUp={() => setTimeout(released)}
-      onPointerCancel={released}
       onMouseDown={(event) => {
         event.preventDefault()
         ignoreRepeatedClicks()
       }}
-      onClick={released}
+      onClick={() => setPressed(false)}
       onTouchEnd={keep}
       onContextMenu={keep}
     />,

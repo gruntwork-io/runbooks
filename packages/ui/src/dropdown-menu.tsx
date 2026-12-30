@@ -117,6 +117,7 @@ function DropdownMenuContent({
   onPointerDownOutside,
   onFocusOutside,
   onKeyDown,
+  onKeyDownCapture,
   onEscapeKeyDown,
   onCloseAutoFocus,
   ...props
@@ -156,6 +157,12 @@ function DropdownMenuContent({
           onKeyDown={(event) => {
             onKeyDown?.(event)
             holdBackRepeats(event)
+          }}
+          onKeyDownCapture={(event) => {
+            onKeyDownCapture?.(event)
+            if (open || (event.key !== "Enter" && event.key !== " ")) return
+            event.preventDefault()
+            event.stopPropagation()
           }}
           onEscapeKeyDown={(event) => {
             onEscapeKeyDown?.(event)
