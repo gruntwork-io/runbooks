@@ -1,10 +1,21 @@
 import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
-import { Effect, Layer, Redacted, Result, Stream } from "effect"
-import { FileSystem } from "../services/FileSystem.ts"
+import { Effect, Layer, Option, Redacted, Result, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
+import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
+import { writeRendered } from "../domain/files/writeRendered.ts"
+import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { FileReadError, FileWriteError } from "../errors/index.ts"
+import { settle } from "../test-utils/settle.ts"
+import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
-import { LIMITS } from "./protocol.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
+import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asTask } from "../test-utils/views.ts"
+import { Engine } from "./engine.ts"
+import { Caller, LIMITS } from "./protocol.ts"
 import {
   copyGenerated,
   parseRunFile,
@@ -490,5 +501,131 @@ describe("the generated files", () => {
     )
     expect(failed.copied.changes).toEqual([{ path: "/gen/a.txt", change: "created" }])
     expect(files["/gen/a.txt"]).toBe("a")
+  })
+})
+
+const blockId = Schema.decodeSync(BlockId)
+
+const templating = defineTask({
+  name: "Templating",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  effects: ["files"],
+  outputs: () => ({}),
+  paths: () => ({ output: { root: "generated" as const, path: "." } }),
+  renderOutput: (_p, reads, into) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      const main = Option.fromUndefinedOr(reads.values.get("main"))
+      const file = JSON.stringify(Redacted.value(Option.getOrThrow(main))).slice(1, -1)
+      yield* Effect.orDie(fs.writeFile(`${into}/${file}`, `rendered ${file}\n`))
+    }),
+  run: (_p, { rendered, paths }) =>
+    rendered === undefined
+      ? Stream.empty
+      : writeRendered(rendered, paths.output, {
+          root: "generated",
+          noun: "file",
+          renderer: "the template",
+          shown: (path) => path,
+        }),
+  instruction: () => [],
+})
+
+const TEMPLATE_RUNBOOK = [
+  '<Form id="cfg">\n```yaml\n- name: main\n  type: string\n  default: app\n```\n</Form>',
+  '<Templating id="gen" inputsId={["cfg"]} />',
+].join("\n\n")
+
+const asOnDisk = (inner: FileSystemShape): FileSystemShape => ({
+  ...inner,
+  mkdir: (at, options) =>
+    Effect.forEach(
+      at.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")),
+      (part) =>
+        inner.stat(part).pipe(
+          Effect.option,
+          Effect.flatMap((found) =>
+            Option.isSome(found) && found.value.isFile
+              ? Effect.fail(new FileWriteError({ path: at, cause: "a file is in the way" }))
+              : Effect.void,
+          ),
+        ),
+    ).pipe(Effect.andThen(inner.mkdir(at, options))),
+})
+
+/** Runs the template as `app`, lets `meanwhile` at that file, then runs it as `app/main.tf`. */
+const turnedIntoAFolder = (
+  meanwhile: (app: string) => Effect.Effect<unknown, unknown, FileSystem>,
+) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const fs = yield* FileSystem
+      const opened = yield* engine.openSession({ path: "/rb/runbook.mdx" })
+      if (opened._tag !== "Opened") return yield* Effect.die(opened.errors)
+      const { session, trust } = opened.session
+      yield* engine.trustSession({ session, hash: trust.hash })
+      const target = (block: string) => ({ session, block: blockId(block) })
+      const run = (block: string) => Effect.andThen(engine.runBlock(target(block)), settle)
+      const generated = `/work/${session}/generated`
+      yield* settle
+      yield* run("cfg")
+      yield* run("gen")
+      yield* meanwhile(`${generated}/app`)
+      yield* engine.setValues({ ...target("cfg"), values: { main: "app/main.tf" } })
+      yield* settle
+      yield* run("gen")
+      const read = (file: string) => Effect.option(fs.readFile(`${generated}/${file}`))
+      return {
+        status: asTask(yield* engine.getBlock(target("gen"))).status,
+        app: Option.getOrUndefined(yield* read("app")),
+        main: Option.getOrUndefined(yield* read("app/main.tf")),
+      }
+    }).pipe(
+      Effect.provide(
+        Engine.layer({
+          registry: { ...TOY_REGISTRY, Templating: templating },
+          appVersion: "0.31.0",
+          workingFolders: "/work",
+          stateFolders: "/state",
+          processEnvironment: {},
+        }),
+      ),
+      Effect.provide(testCredentialProviders({}, [])),
+      Effect.provide(testSettingsStore()),
+      Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
+      Effect.provide(testSessionStore()),
+      Effect.provide(
+        Layer.succeed(
+          FileSystem,
+          asOnDisk(testFileSystem({ "/rb/runbook.mdx": TEMPLATE_RUNBOOK }, ["/rb"])),
+        ),
+      ),
+      Effect.provideService(Caller, { origin: "person" }),
+      Effect.provide(TestClock.layer()),
+    ),
+  )
+
+describe("a template that turns a file into a folder", () => {
+  it("removes the file the earlier run wrote and writes the file in the folder", async () => {
+    const got = await turnedIntoAFolder(() => Effect.void)
+    expect(got.status).toMatchObject({ _tag: "Done", outcome: "success" })
+    expect(got.main).toBe("rendered app/main.tf\n")
+  })
+
+  it("keeps the file a person changed since, writes nothing and fails the run naming it", async () => {
+    const got = await turnedIntoAFolder((app) =>
+      Effect.flatMap(FileSystem, (fs) => fs.writeFile(app, "mine\n")),
+    )
+    expect(got.app).toBe("mine\n")
+    expect(got.main).toBeUndefined()
+    expect(inspect(got.status, { depth: 9 })).toContain(
+      "Runbooks could not write app/main.tf: app is a file.",
+    )
   })
 })

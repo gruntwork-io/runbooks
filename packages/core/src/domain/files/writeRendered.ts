@@ -1,4 +1,4 @@
-import { Effect, Predicate, Stream } from "effect"
+import { Effect, Option, Predicate, Stream } from "effect"
 import {
   PathOutsideRoot,
   type RenderedOutput,
@@ -142,6 +142,33 @@ const removeFiles = (
     }),
   )
 
+const foldersOf = (file: string): ReadonlyArray<string> =>
+  file
+    .split("/")
+    .slice(0, -1)
+    .map((_, i, parts) => parts.slice(0, i + 1).join("/"))
+
+const checkFolders = (
+  fs: FileSystemShape,
+  folders: ReadonlyMap<string, string>,
+  removed: ReadonlyArray<string>,
+  into: string,
+  naming: Naming,
+): Effect.Effect<void, TaskError> =>
+  Effect.forEach(
+    folders,
+    ([folder, file]) =>
+      Effect.gen(function* () {
+        if (removed.includes(folder)) return
+        const found = yield* Effect.option(fs.stat(joinedPath(into, folder)))
+        if (Option.isSome(found) && !found.value.isDirectory)
+          return yield* failed(
+            `Runbooks could not write ${naming.shown(file)}: ${naming.shown(folder)} is a file.`,
+          )
+      }),
+    { discard: true },
+  )
+
 export const writeRendered = (
   rendered: RenderedOutput,
   into: string,
@@ -151,15 +178,23 @@ export const writeRendered = (
     Effect.gen(function* () {
       const fs = yield* FileSystem
       const written: string[] = []
-      return Stream.concat(
-        writeFiles(fs, rendered.folder, new Set(rendered.files), into, naming).pipe(
-          Stream.tap((event) =>
-            Effect.sync(() => {
-              if (event._tag === "File") written.push(event.path)
-            }),
+      const folders = new Map(
+        rendered.files.flatMap((file) => foldersOf(file).map((folder) => [folder, file] as const)),
+      )
+      yield* checkFolders(fs, folders, rendered.removed, into, naming)
+      const inTheWay = rendered.removed.filter((at) => folders.has(at))
+      const others = rendered.removed.filter((at) => !folders.has(at))
+      return removeFiles(fs, inTheWay, [], into, naming).pipe(
+        Stream.concat(
+          writeFiles(fs, rendered.folder, new Set(rendered.files), into, naming).pipe(
+            Stream.tap((event) =>
+              Effect.sync(() => {
+                if (event._tag === "File") written.push(event.path)
+              }),
+            ),
           ),
         ),
-        removeFiles(fs, rendered.removed, written, into, naming),
+        Stream.concat(removeFiles(fs, others, written, into, naming)),
       )
     }),
   )
