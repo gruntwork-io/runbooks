@@ -61,7 +61,11 @@ const config = (
 })
 
 const withFake = <A, E>(
-  use: (provider: CredentialProvider, fs: FileSystemShape) => Effect.Effect<A, E, Scope.Scope>,
+  use: (
+    provider: CredentialProvider,
+    fs: FileSystemShape,
+    freshProcess: Effect.Effect<CredentialProvider, CredentialError, Scope.Scope>,
+  ) => Effect.Effect<A, E, Scope.Scope>,
   options: {
     readonly script?: FakeScript
     readonly environment?: Record<string, string>
@@ -75,12 +79,11 @@ const withFake = <A, E>(
     Effect.scoped(
       Effect.gen(function* () {
         const providers = yield* CredentialProviders
-        const provider = yield* providers.open(
-          "fake",
-          config(options.environment, options.settings),
+        const open = Effect.tap(
+          providers.open("fake", config(options.environment, options.settings)),
+          (opened) => opened.describe,
         )
-        yield* provider.describe
-        return yield* use(provider, fs)
+        return yield* use(yield* open, fs, open)
       }),
     ).pipe(
       Effect.provide(
@@ -1589,6 +1592,106 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       )
       expect(result.env).toMatchObject(putBackFails)
       expect(result.tenant).toBe(HOME)
+    },
+  )
+
+  const signsInOthers = (more: Partial<NonNullable<FakeScript["reach"]>> = {}): FakeScript => ({
+    ...tenantsScript({ signsInAs: "fake-browser-token-0001", ...more }),
+    names: { token: "FAKE_TOKEN", principal: "FAKE_PRINCIPAL", tenant: "FAKE_TENANT" },
+  })
+  const nameAndToken = (provider: CredentialProvider) =>
+    Effect.map(revealedEnv(provider), (values) =>
+      Object.fromEntries(values.map(({ name, value }) => [name, value])),
+    )
+  const detectValues = (provider: CredentialProvider, values: Record<string, string>) =>
+    Effect.map(
+      provider.detect(
+        [
+          {
+            kind: "values",
+            from: "login",
+            values: Object.fromEntries(
+              Object.entries(values).map(([name, value]) => [
+                name,
+                { value: Redacted.make(value), secret: name === "FAKE_TOKEN" },
+              ]),
+            ),
+          },
+        ],
+        NONE,
+      ),
+      Option.map(({ identity }) => identity.principal),
+    )
+  const ADA = "fake-user@example.com"
+  const BOB = "fake-browser@example.com"
+  const BOB_TOKEN = "fake-browser-token-0001"
+
+  it("leaves the folder with another login after a signInTo as somebody else: env names the first, a look and a select find the other", async () => {
+    const result = await withFake(
+      (provider, _, freshProcess) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          const before = yield* nameAndToken(provider)
+          yield* Stream.runCollect(signInTo(provider, BILLING))
+          const after = yield* nameAndToken(provider)
+          const found = yield* detectValues(yield* freshProcess, before)
+          const selected = yield* provider.select({ tenant: BILLING })
+          const chosen = yield* nameAndToken(provider)
+          return { after, found, selected: selected.principal, chosen }
+        }),
+      { script: signsInOthers() },
+    )
+    expect(result).toEqual({
+      after: { FAKE_TOKEN: BOB_TOKEN, FAKE_PRINCIPAL: ADA },
+      found: Option.some(BOB),
+      selected: BOB,
+      chosen: { FAKE_TOKEN: BOB_TOKEN, FAKE_PRINCIPAL: BOB, FAKE_TENANT: BILLING },
+    })
+  })
+
+  it("where it tells people apart, refuses env and a look by the first one's values until a select", async () => {
+    const result = await withFake(
+      (provider, _, freshProcess) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          const before = yield* nameAndToken(provider)
+          yield* Stream.runCollect(signInTo(provider, BILLING))
+          const env = yield* kindOf(provider.env)
+          const found = yield* kindOf(detectValues(yield* freshProcess, before))
+          const selected = yield* provider.select({ tenant: BILLING })
+          const chosen = yield* nameAndToken(provider)
+          return { env, found, selected: selected.principal, chosen }
+        }),
+      { script: signsInOthers({ tellsPeopleApart: true }) },
+    )
+    expect(result).toEqual({
+      env: "expired",
+      found: "pinMismatch",
+      selected: BOB,
+      chosen: { FAKE_TOKEN: BOB_TOKEN, FAKE_PRINCIPAL: BOB, FAKE_TENANT: BILLING },
+    })
+  })
+
+  it.each(["signIn", "signOut"] as const)(
+    "forgets who a signInTo signed in as with a %s, the first one signed in as before",
+    async (after) => {
+      const result = await withFake(
+        (provider, _, freshProcess) =>
+          Effect.gen(function* () {
+            yield* signIn(provider, "token", { token: TOKEN })
+            const before = yield* nameAndToken(provider)
+            yield* Stream.runCollect(signInTo(provider, BILLING))
+            if (after === "signOut") yield* provider.signOut
+            else yield* signIn(provider, "token", { token: TOKEN })
+            const env = after === "signIn" ? yield* nameAndToken(provider) : undefined
+            return { env, found: yield* detectValues(yield* freshProcess, before) }
+          }),
+        { script: signsInOthers({ tellsPeopleApart: true }) },
+      )
+      expect(result).toEqual({
+        env: after === "signIn" ? { FAKE_TOKEN: TOKEN, FAKE_PRINCIPAL: ADA } : undefined,
+        found: Option.some(ADA),
+      })
     },
   )
 

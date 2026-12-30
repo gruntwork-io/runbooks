@@ -189,6 +189,8 @@ export interface FakeScript {
     readonly waits?: true
     readonly ownNeedsMfaWords?: string
     readonly putBackFails?: PluginRefusal
+    readonly signsInAs?: string
+    readonly tellsPeopleApart?: true
     readonly silent?: ReadonlyArray<string>
     readonly idPattern?: string
     readonly badId?: string
@@ -374,9 +376,11 @@ const plainDescription = (script: FakeScript, input: FakeIdentityInput): FakeDes
 }
 
 const CREDENTIALS_FILE = "credentials.json"
+const SIGNED_IN_TO_FILE = "signed-in-to.json"
 
 interface SignedIn {
-  readonly login: FakeLogin
+  login: FakeLogin
+  folder: FakeLogin
   readonly method: string
   readonly selected: Map<string, Wire.Target | null>
   readonly fields: ReadonlyMap<string, string>
@@ -664,9 +668,9 @@ const accept = (
     return selected
   })
 
-const signInWith = (plugin: Plugin, state: Omit<SignedIn, "issuedAt" | "lost">) =>
+const signInWith = (plugin: Plugin, state: Omit<SignedIn, "folder" | "issuedAt" | "lost">) =>
   Effect.map(Clock.currentTimeMillis, (now) => {
-    plugin.signedIn = { ...state, issuedAt: now, lost: undefined }
+    plugin.signedIn = { ...state, folder: state.login, issuedAt: now, lost: undefined }
     return plugin.signedIn
   })
 
@@ -770,8 +774,55 @@ const tokenInValues = (
     }
   })
 
-const detect = (plugin: Plugin, script: FakeScript, params: unknown) =>
+const FolderChange = Schema.fromJsonString(Schema.Struct({ was: Schema.String, is: Schema.String }))
+
+const tokenInFolder = (stateDir: string, token: string) =>
   Effect.gen(function* () {
+    const files = yield* FileSystem
+    const change = yield* files
+      .readFile(path.join(stateDir, SIGNED_IN_TO_FILE))
+      .pipe(Effect.flatMap(Schema.decodeUnknownEffect(FolderChange)), Effect.option)
+    return Option.isSome(change) && change.value.was === token ? change.value.is : token
+  })
+
+const writeStateFile = (file: string, text: string, mode: number, failure: string) =>
+  Effect.gen(function* () {
+    const files = yield* FileSystem
+    yield* files.rm(file, { force: true }).pipe(
+      Effect.andThen(files.writeFile(file, text, { mode })),
+      Effect.mapError(() => ({ kind: "internal", message: failure })),
+    )
+  })
+
+const removeStateFile = (file: string, failure: string) =>
+  Effect.gen(function* () {
+    const files = yield* FileSystem
+    yield* files
+      .rm(file, { force: true })
+      .pipe(Effect.mapError(() => ({ kind: "internal", message: failure })))
+  })
+
+const forgetFolderChange = (stateDir: string) =>
+  removeStateFile(
+    path.join(stateDir, SIGNED_IN_TO_FILE),
+    "The record of who signed in could not be deleted.",
+  )
+
+const signFolderIn = (stateDir: string, state: SignedIn, other: FakeLogin) => {
+  state.folder = other
+  return other === state.login
+    ? forgetFolderChange(stateDir)
+    : writeStateFile(
+        path.join(stateDir, SIGNED_IN_TO_FILE),
+        JSON.stringify({ was: state.login.token, is: other.token }),
+        OWNER_ONLY_FILE_MODE,
+        "The record of who signed in could not be written.",
+      )
+}
+
+const detect = (plugin: Plugin, config: Configured, params: unknown) =>
+  Effect.gen(function* () {
+    const { script, stateDir } = config
     const wire = yield* decodeParams(Wire.DetectParams, params, "detect")
     yield* declaredLevels(script, "detect", Object.keys(wire.pins))
     const requirements = yield* takenRequirements(script, "detect", wire.pins, wire.requirements)
@@ -826,8 +877,8 @@ const detect = (plugin: Plugin, script: FakeScript, params: unknown) =>
         unreadableRegion ??= read
         continue
       }
-      const login = loginOf(script, found.token)
-      if (login === undefined) {
+      const given = loginOf(script, found.token)
+      if (given === undefined) {
         failures.push({
           refusal: {
             kind: "accessDenied",
@@ -839,6 +890,20 @@ const detect = (plugin: Plugin, script: FakeScript, params: unknown) =>
       }
       if ("refused" in read) {
         failures.push({ refusal: read.refused, variable: found.variable })
+        continue
+      }
+      const login =
+        source.kind === "values"
+          ? (loginOf(script, yield* tokenInFolder(stateDir, given.token)) ?? given)
+          : given
+      if (login !== given && script.reach?.tellsPeopleApart === true) {
+        failures.push({
+          refusal: {
+            kind: "pinMismatch",
+            message: "Another person has signed in since these values were made.",
+          },
+          variable: found.variable,
+        })
         continue
       }
       const accepted = yield* Effect.result(
@@ -878,12 +943,12 @@ const detect = (plugin: Plugin, script: FakeScript, params: unknown) =>
 
 const signIn = (
   plugin: Plugin,
-  script: FakeScript,
-  limits: Configured["limits"],
+  config: Configured,
   params: unknown,
   notify: Parameters<PluginHandler["answer"]>[2],
 ) =>
   Effect.gen(function* () {
+    const { script, limits, stateDir } = config
     const wire = yield* decodeParams(Wire.SignInParams, params, "signIn")
     const method = yield* declaredSignIn(script, wire.method, wire.fields)
     yield* declaredLevels(script, "signIn", Object.keys(wire.pins))
@@ -940,6 +1005,7 @@ const signIn = (
         Object.hasOwn(fields, name) ? [[name, fields[name] ?? ""] as const] : [],
       ),
     )
+    yield* forgetFolderChange(stateDir)
     const state = yield* signInWith(plugin, {
       login,
       method: method.name,
@@ -980,7 +1046,7 @@ const listTargets = (plugin: Plugin, script: FakeScript, params: unknown) =>
       return yield* invalid(`targets: level ${level.name} takes no typed target`)
     if (level.chosen === "afterSignIn" && plugin.signedIn === undefined)
       return yield* refusal("notSignedIn", notSignedInWords(script))
-    const login = plugin.signedIn?.login
+    const login = plugin.signedIn?.folder
     if (plugin.signedIn !== undefined && hasFixedTargets(plugin.signedIn))
       return yield* invalid(
         `There is no ${level.label} to choose for these credentials: their targets are fixed.`,
@@ -1035,17 +1101,18 @@ const select = (plugin: Plugin, script: FakeScript, params: unknown) =>
         continue
       }
       const target = targetOf(script, name, id)
-      if (target === undefined || !mayReach(script, state.login, name, id))
+      if (target === undefined || !mayReach(script, state.folder, name, id))
         return yield* invalid(`${id} is not a ${level.label} the login can choose.`)
       if (
         pin !== undefined &&
         lowerCase(namedTarget(script, name, pin)?.id ?? pin) !== lowerCase(id)
       )
         return yield* refusal("pinMismatch", `The block pins ${name} ${pin}, not ${id}.`)
-      yield* needsInteraction(plugin, script, state.login, name, target)
+      yield* needsInteraction(plugin, script, state.folder, name, target)
       state.selected.set(name, target)
     }
     state.lost = undefined
+    state.login = state.folder
     return identityOf(plugin, script, state)
   })
 
@@ -1086,11 +1153,11 @@ const reach = (plugin: Plugin, script: FakeScript, params: unknown) =>
           reachable || lowerCase(id) === lowerCase(target.id) ? { name: target.name } : {}
         if (checks.silent?.some((silent) => lowerCase(silent) === lowerCase(target.id)) === true)
           return { id, status: "unknown", ...named(false), message: "no answer within 30s" }
-        if (!mayReach(script, state.login, wire.level, target.id))
+        if (!mayReach(script, state.folder, wire.level, target.id))
           return { id, status: "noAccess", message: words.noAccess }
-        const status = refusalOf(plugin, script, state.login, wire.level, target.id)
+        const status = refusalOf(plugin, script, state.folder, wire.level, target.id)
         if (status === undefined) return { id, status: "reachable", ...named(true) }
-        const shown = state.login.kind === "servicePrincipal" ? "noAccess" : status
+        const shown = state.folder.kind === "servicePrincipal" ? "noAccess" : status
         return { id, status: shown, ...named(false), message: words[shown] }
       }),
     }
@@ -1098,11 +1165,12 @@ const reach = (plugin: Plugin, script: FakeScript, params: unknown) =>
 
 const signInTo = (
   plugin: Plugin,
-  script: FakeScript,
+  config: Configured,
   params: unknown,
   notify: Parameters<PluginHandler["answer"]>[2],
 ) =>
   Effect.gen(function* () {
+    const { script, stateDir } = config
     const wire = yield* decodeParams(Wire.SignInToParams, params, "signInTo")
     const checks = yield* reachLevel(script, "signInTo", wire.level)
     if (checks.idPattern !== undefined && !new RegExp(checks.idPattern).test(wire.id))
@@ -1123,6 +1191,8 @@ const signInTo = (
     if (checks.waits === true) return yield* Effect.never
     plugin.signedInTo.add(lowerCase(target.id))
     state.lost = checks.putBackFails
+    const other = loginOf(script, checks.signsInAs ?? "")
+    if (other !== undefined) yield* signFolderIn(stateDir, state, other)
     return {}
   })
 
@@ -1152,6 +1222,8 @@ const env = (plugin: Plugin, config: Configured) =>
     const state = plugin.signedIn
     if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
     if (state.lost !== undefined) return yield* Effect.fail(state.lost)
+    if (script.reach?.tellsPeopleApart === true && state.folder !== state.login)
+      return yield* refusal("expired", "Another person has signed in since. Sign in again.")
     const now = yield* Clock.currentTimeMillis
     const expiry = expiryOf(state)
     if (Option.isSome(expiry) && expiry.value - now <= EXPIRY_WARNING_MILLIS) {
@@ -1159,17 +1231,18 @@ const env = (plugin: Plugin, config: Configured) =>
       else if (now >= expiry.value)
         return yield* refusal("expired", "The credential has expired: sign in again.")
     }
-    const found = described(plugin, script, state)
+    const { token } = state.folder
+    const found = described(plugin, script, { ...state, login: { ...state.login, token } })
     const hidden = !faulty(plugin, "secretNotSensitive")
     const values: Array<Wire.EnvValue> = found.values.map(({ to, sensitive, ...value }) => ({
       ...value,
-      sensitive: sensitive && (hidden || value.value !== state.login.token),
+      sensitive: sensitive && (hidden || value.value !== token),
       to: [...to],
       file: false,
     }))
     const fileNames = fakeName(script, "credentialsFile")
     if (found.file && fileNames.length > 0) {
-      yield* writeCredentials(plugin, stateDir, state.login.token, fileNames, values)
+      yield* writeCredentials(plugin, stateDir, token, fileNames, values)
     }
     if (faulty(plugin, "undeclaredName"))
       values.push({
@@ -1199,17 +1272,11 @@ const writeCredentials = (
     const file = faulty(plugin, "fileOutsideStateDir")
       ? path.join(path.dirname(stateDir), CREDENTIALS_FILE)
       : path.join(stateDir, CREDENTIALS_FILE)
-    const files = yield* FileSystem
-    yield* files.rm(file, { force: true }).pipe(
-      Effect.andThen(
-        files.writeFile(file, JSON.stringify({ token }), {
-          mode: faulty(plugin, "fileReadableByOthers") ? 0o644 : OWNER_ONLY_FILE_MODE,
-        }),
-      ),
-      Effect.mapError(() => ({
-        kind: "internal",
-        message: "The credentials file could not be written.",
-      })),
+    yield* writeStateFile(
+      file,
+      JSON.stringify({ token }),
+      faulty(plugin, "fileReadableByOthers") ? 0o644 : OWNER_ONLY_FILE_MODE,
+      "The credentials file could not be written.",
     )
     for (const name of names)
       values.push({ name, value: file, sensitive: false, to: ["env"], file: true })
@@ -1220,12 +1287,10 @@ const signOut = (plugin: Plugin, config: Configured) =>
     const wait = plugin.signedIn?.login.signOutMillis
     if (wait !== undefined) yield* Effect.sleep(wait)
     plugin.signedIn = undefined
-    const files = yield* FileSystem
-    yield* files.rm(path.join(config.stateDir, CREDENTIALS_FILE), { force: true }).pipe(
-      Effect.mapError(() => ({
-        kind: "internal",
-        message: "The credentials file could not be deleted.",
-      })),
+    yield* forgetFolderChange(config.stateDir)
+    yield* removeStateFile(
+      path.join(config.stateDir, CREDENTIALS_FILE),
+      "The credentials file could not be deleted.",
     )
     return {}
   })
@@ -1255,9 +1320,9 @@ export const fakeCredentialPlugin =
               return yield* refusal("notConfigured", "Call configure first.")
             switch (method) {
               case "detect":
-                return yield* detect(plugin, config.script, params)
+                return yield* detect(plugin, config, params)
               case "signIn":
-                return yield* signIn(plugin, config.script, config.limits, params, notify)
+                return yield* signIn(plugin, config, params, notify)
               case "targets":
                 return yield* listTargets(plugin, config.script, params)
               case "select":
@@ -1265,7 +1330,7 @@ export const fakeCredentialPlugin =
               case "reach":
                 return yield* reach(plugin, config.script, params)
               case "signInTo":
-                return yield* signInTo(plugin, config.script, params, notify)
+                return yield* signInTo(plugin, config, params, notify)
               case "choices":
                 return yield* listChoices(plugin, config.script, params)
               case "env":
@@ -1393,7 +1458,7 @@ const typedTargets = (
   if (
     found === undefined ||
     found.read === "refused" ||
-    (state !== undefined && !mayReach(script, state.login, level.name, id))
+    (state !== undefined && !mayReach(script, state.folder, level.name, id))
   )
     return invalid(
       script.typedRefusal?.({
