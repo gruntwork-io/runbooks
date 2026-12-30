@@ -578,6 +578,14 @@ export interface BlockRecord {
 
 export type EnteredOutputs = ReadonlyMap<string, ReadonlyMap<string, Held<string>>>
 
+function doneMarks(record: BlockRecord | undefined) {
+  const run = record?.run
+  return {
+    markedDone: record?.markedDone,
+    ...(run?.state._tag === "Running" && run.byItself ? { byItself: true as const } : {}),
+  }
+}
+
 const sameStatus = Schema.toEquivalence(BlockStatus)
 const sameShown = Schema.toEquivalence(ShownView)
 
@@ -2403,7 +2411,7 @@ const openSession = Effect.fnUntraced(function* (
         const view = {
           class: slot.node.class,
           status: onceTrusted ? statusOf(slot) : blockRecord?.statusLogged,
-          markedDone: blockRecord?.markedDone,
+          ...doneMarks(blockRecord),
           checkingSavedLogin: checkingSavedLogin(slot),
           fields: blockRecord?.fieldsLogged,
         }

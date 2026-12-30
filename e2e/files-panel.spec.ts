@@ -666,6 +666,51 @@ test("a held file puts the Pending tab's amber number on the Files button, which
   expect(seen.filter((tone) => tone !== "held")).toEqual([])
 })
 
+test("a template that writes each letter you type by itself keeps its look, its count of files and your place in the form", async ({
+  launch,
+  userDataDir,
+}) => {
+  const { page } = await open(launch)
+  await generateUntilDone(page)
+  const app = block(page, "app")
+  await expect(app).toHaveAttribute("data-look", "done")
+  await expect(app.locator(".block-written")).toContainText("Wrote 3 files")
+  const name = app.getByRole("textbox", { name: "Name" })
+  await name.focus()
+  const seen = await app.evaluateHandle((frame) => {
+    const field = document.activeElement
+    const states: string[] = []
+    let began: number | undefined
+    const watch = new MutationObserver(() => {
+      const { status, look } = frame.dataset
+      began = status === "Running" ? (began ?? performance.now()) : undefined
+      // On a slow machine a write may take the half second after which it shows.
+      if (began !== undefined && performance.now() - began > 400) return watch.disconnect()
+      const wrote = /Wrote \d/.test(frame.querySelector(".block-written")?.textContent ?? "")
+      const stop = [...frame.querySelectorAll("button")].some((one) => one.textContent === "Stop")
+      states.push(
+        `${status}: ${look}${wrote ? ", count" : ""}${stop ? ", Stop" : ""}${document.activeElement === field ? ", focus" : ""}`,
+      )
+    })
+    watch.observe(frame, { subtree: true, childList: true, characterData: true, attributes: true })
+    return states
+  })
+
+  await name.pressSequentially("-in-berlin", { delay: 80 })
+
+  const [yaml] = writtenNamed(userDataDir, "app.yaml")
+  await expect
+    .poll(() => fs.readFileSync(path.join(userDataDir, yaml!), "utf8"))
+    .toContain("-in-berlin")
+  await expect(name).toBeFocused()
+  await expect(name).toHaveValue(/-in-berlin/)
+  const states = await seen.jsonValue()
+  expect(states).toContain("Done: done, count, focus")
+  // A quick run can be drawn in one go with its end, so "Running" may never be seen.
+  const quiet = ["Done: done, count, focus", "Running: done, count, focus"]
+  expect(states.filter((state) => !quiet.includes(state))).toEqual([])
+})
+
 test("a step's Changed files link covers a narrow window with the repository, and Back to runbook returns to the link", async ({
   launch,
 }) => {

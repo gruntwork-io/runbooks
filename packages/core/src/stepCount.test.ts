@@ -202,6 +202,20 @@ describe("countSteps", () => {
     expect(count(document, { ...statuses, runs: DONE }).next).toBeUndefined()
   })
 
+  it("keeps a step done, and not running, while its run started by itself", () => {
+    const document = documentOf([task("files"), task("after")])
+    const running = viewsOf({ files: { _tag: "Running" } })
+    const byItself = new Map(
+      Array.from(running, ([block, view]) => [block, { ...view, byItself: true }]),
+    )
+    const tallied = (views: typeof running) => {
+      const found = countSteps(document, views, shown, false)
+      return [found.done, found.running, found.next?.index]
+    }
+    expect(tallied(byItself)).toEqual([1, 0, 1])
+    expect(tallied(running)).toEqual([0, 1, 0])
+  })
+
   it("has a step that waits for a broken one waiting, not broken", () => {
     const document = documentOf([broken("bad"), task("after")])
     expect(count(document, { after: waitingFor("bad") }).steps).toEqual(["0 cantRun", "1 waiting"])

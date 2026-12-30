@@ -227,6 +227,7 @@ export const makeView = (host: ViewHost): Views => {
           ...(conditionMetAt(slot.index) || summary.hidden === true
             ? {}
             : { heldInView: true as const }),
+          ...(run?.state._tag === "Running" && run.byItself ? { byItself: true as const } : {}),
           ...steps,
           ...(checking === undefined || summary.status._tag === "Running"
             ? {}
