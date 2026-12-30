@@ -30,7 +30,7 @@ Also: `e2e/` (Playwright specs; `e2e/map/features.ts` lists what the app does, a
 
 ## Key commands
 
-`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests, four files at a time, and hands its arguments to `bun test`; `just build`, then `just test-e2e-run`, runs the Playwright specs, and hands its arguments to `playwright test` (CI runs both in shards, such as `--shard=1/4`); `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
+`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests, four files at a time, and hands its arguments to `bun test`; `just build`, then `just test-e2e-run`, runs the Playwright specs, and hands its arguments to `playwright test` (CI runs both in parts, such as `--shard=1/4`; [Testing](#testing) says how it cuts the unit tests); `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
 
 ## Conventions
 
@@ -121,6 +121,7 @@ Maximize real code paths and mock only at true boundaries. Service fakes and con
 - A rule that holds for any input, such as that a round trip gives the text back, is a property made with `holds`, as in `packages/core/src/domain/files/lineDiff.test.ts`. Inputs whose answers come from outside, such as what a tool prints, stay a table, and a bug that was found gets one example.
 - What depends on the order of events is tried in every order, within bounds, as `packages/core/src/engine/signInOrders.test.ts` tries the sign-in machine, `packages/core/src/engine/credentials.ts`. After a change to that machine, run `just sign-in-orders` once: it tries the larger sets, which CI doesn't.
 - See a new test fail, before the fix or with the code broken by hand, and commit neither the break nor a test of a test helper. A fake still runs its service's contract suite, and a lint rule has its cases in `scripts/oxlint-plugin.test.ts`.
+- CI cuts the unit tests into four parts by `scripts/unit-times.json` (`just test-unit --shard=2/4 --timings=scripts/unit-times.json` runs part 2), and CI Summary fails for a test file that ran in no part or in two (`scripts/unit-parts.ts`). A test file the times don't name still runs, so leave the times alone when you add, rename or delete a test; when the parts have grown uneven, `just unit-times <run id>` renews them from a CI run that passed.
 - CI splits the specs test by test, so each test stands on its own.
 - An e2e spec runs against the build, not the source: `just build`, then `bunx playwright test --config e2e/playwright.config.ts <spec>`. On Linux with no display each worker starts an X server of its own (`e2e/screen.ts`), which needs Xvfb, and openbox for `e2e/window-state.spec.ts`.
 - A spec tagged `@packaged` also runs against the package (`just package-local`, `just test-e2e-packaged`), `@packaged-only` only there; `e2e/packagedSelection.test.ts` lists them, and a spec needing a fake provider stays untagged.

@@ -78,6 +78,18 @@ test: test-unit test-e2e test-docs
 test-unit *args: _no-nested-node-modules _bun-install fetch-boilerplate
     mise x bun -- bun test --isolate --parallel=4 --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' "$@"
 
+[positional-arguments]
+[doc("Write scripts/unit-times.json, the times CI cuts the unit tests into parts by, from the reports of the CI runs with these ids; needs gh, signed in")]
+unit-times +runs: _bun-install
+    #!/usr/bin/env bash
+    set -euo pipefail
+    reports="$(mktemp -d)"
+    trap 'rm -rf "$reports"' EXIT
+    for run in "$@"; do
+        gh run download "$run" --pattern 'unit-tests-*' --dir "$reports/$run"
+    done
+    mise x bun -- bun scripts/unit-times.ts "$reports"
+
 [doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them; only in CI or with RUNBOOKS_REAL_CREDENTIALS=1")]
 test-runbooks: gate-fixtures
 
