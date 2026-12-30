@@ -421,13 +421,7 @@
     @apply truncate text-sm font-medium text-foreground;
   }
   .welcome-recent-line {
-    @apply col-span-2 flex min-w-0 whitespace-pre;
-  }
-  .welcome-recent-progress {
-    @apply shrink-0;
-  }
-  .welcome-recent-session {
-    @apply min-w-0 truncate;
+    @apply col-span-2 overflow-hidden text-ellipsis whitespace-pre;
   }
   .welcome-returning .welcome-ways {
     @apply grid-cols-2 max-[480px]:grid-cols-1;

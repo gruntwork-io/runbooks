@@ -10456,6 +10456,22 @@ describe("what a list of saved sessions shows of each", () => {
     expect(overviews(nothing)).toEqual([])
   })
 
+  it("is named by its heading where it gives no title, and follows a changed heading", async () => {
+    const headed = (name: string) => `# ${name}\n\n${STEPS}`
+    const on = machine(headed("Ship it"))
+    await start(on, opened)
+    expect(await closedList(on)).toEqual([{ title: "Ship it", progress: progressOf(0, 3, "form") }])
+    on.files[RUNBOOK] = headed("Ship two")
+    await untrusted(on)
+    expect((await closedList(on))[0]?.title).toBe("Ship two")
+  })
+
+  it("cuts a heading's name of 201 characters to 200 and an ellipsis", async () => {
+    const on = machine(`# ${"x".repeat(201)}`)
+    await start(on, opened)
+    expect(await closedList(on)).toEqual([{ title: `${"x".repeat(200)}\u2026` }])
+  })
+
   it("names the next step as the window shows it, with a sensitive value masked, and follows a change of value", async () => {
     const on = machine(
       `${FORM}\n\n<Run id="use" title="Deploy to {{ .inputs.region }} with {{ .inputs.token }}" command="deploy" inputsId="form" />`,

@@ -118,6 +118,26 @@ describe("the welcome screen's recent sessions", () => {
     ])
   })
 
+  it("says the runbook's folder last in a row's line, marked, where its name is not the folder's", async () => {
+    const progress = { done: 1, total: 3, cantRun: 0, next: "Staging" }
+    await draw(
+      listOf([
+        saved(1, "brave-badger", "/work/deploy/runbook.mdx", {
+          title: "Launch a service",
+          progress,
+        }),
+        saved(2, "calm-crane", "/work/net\u200Bwork/runbook.mdx", { title: "Open the network" }),
+        saved(30, "keen-kiwi", "/work/launch/runbook.mdx", { title: "launch" }),
+      ]),
+    )
+    await screen.findByRole("heading", { name: "Recent sessions" })
+    expect(rows()).toEqual([
+      "Launch a service1 hour ago1 of 3 steps done · brave-badger · deploy",
+      "Open the network2 hours agocalm-crane · net[U+200B]work",
+      "launchyesterdaykeen-kiwi",
+    ])
+  })
+
   it("leaves out a session whose runbook is gone, and lists no more than five", async () => {
     const many = Array.from({ length: SHOWN + 4 }, (_, n) =>
       saved(n + 1, `session-${n + 1}`, `/work/r${n + 1}/runbook.mdx`),

@@ -791,7 +791,7 @@ const watched: Leg<ReloadLook> = {
       why: "its session opened again from the start screen asks you to trust what it had taken",
       do: [
         { do: "menu", menu: "File", item: "Close Runbook" },
-        { do: "click", on: { role: "button", name: "runbook", more: true } },
+        { do: "click", on: { role: "button", name: TITLE, more: true } },
       ],
       changes: {
         loads: "2",

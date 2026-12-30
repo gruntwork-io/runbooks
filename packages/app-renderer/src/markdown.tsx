@@ -14,7 +14,7 @@ import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { findOpens } from "./find/matches.ts"
 import { NO_TICKS, useInstructionMode, useShownViews, useTicking } from "./following.ts"
 import { FootnoteLink, PlaceLink, Unlinked } from "./links/placeLink.tsx"
-import { footnoteId, textOf } from "./palette/sections.ts"
+import { footnoteId } from "./palette/sections.ts"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 
 type TreeNode = DocumentView["tree"]
@@ -167,8 +167,6 @@ export interface Introduction {
   /** Whether one first-level heading is all that folds. */
   readonly titleOnly: boolean
   readonly headed: boolean
-  /** The text of its first first-level heading that has any. */
-  readonly title: string | undefined
 }
 
 function isTitle(tree: TreeNode): boolean {
@@ -204,7 +202,6 @@ export function introductionOf(tree: TreeNode, chapter: number): Introduction {
     runs,
     titleOnly: only !== undefined && isTitle(only),
     headed: titles.length > 0,
-    title: titles.map((title) => textOf(title).trim()).find((text) => text !== ""),
   }
 }
 

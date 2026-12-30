@@ -617,6 +617,18 @@ describe("the in-process transport", () => {
     )
   })
 
+  it("gives a runbook's heading as its title in the list, the session and the document", async () => {
+    await withClients({ runbook: `# Ship it\n\n${RUNBOOK_TEXT}` }, ({ person }) =>
+      Effect.gen(function* () {
+        const { session } = yield* opened(person)
+        const listed = yield* person.ListSessions()
+        expect(listed.map((summary) => summary.title)).toEqual(["Ship it"])
+        expect((yield* person.GetSession({ session })).title).toBe("Ship it")
+        expect((yield* person.GetDocument({ session })).title).toBe("Ship it")
+      }),
+    )
+  })
+
   it("reloads no files of a block that shows none changed on disk, and names a block the session lacks", async () => {
     await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
       Effect.gen(function* () {

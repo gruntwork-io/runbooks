@@ -214,7 +214,7 @@ export function usePages(
     introduction &&
     ((parts: ReactNode[]) =>
       arrangeIntroduction(parts, introduction, {
-        name: document.title?.trim() ? runbookName : (introduction.title ?? runbookName),
+        name: runbookName,
         later: current > 0,
         open: unfolded,
         toggle: () => {
