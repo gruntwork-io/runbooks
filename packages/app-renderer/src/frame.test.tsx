@@ -6462,23 +6462,113 @@ describe("a person's mark that a step is done, in instruction mode", () => {
       )
     const on = shown(true)
     expect(on).toContain('data-completed="true"')
+    expect(on).toContain('data-look="done"')
     expect(on).toContain('aria-pressed="true" aria-label="Mark as done: deploy">')
     expect(on).toContain("Done</button>")
     const off = shown(false)
+    expect(off).toContain('data-look="failed"')
     expect(off).not.toContain("data-completed")
     expect(off).not.toContain("aria-pressed")
-    expect(appliedBy('.block-frame[data-status][data-completed="true"]')).toContain(
-      "border-success/30 bg-success-muted",
-    )
-    const tinting: string[] = []
-    postcss.parse(readFileSync(new URL("./app.css", import.meta.url), "utf8")).walkRules((rule) => {
-      if ((rule.nodes ?? []).some((node) => /(^|\s)(bg-|background)/.test(String(node))))
-        tinting.push(...rule.selectors.filter((one) => /^\.block-frame(\[[^\]]*\])+$/.test(one)))
-    })
-    expect(tinting.at(-1)).toBe('.block-frame[data-status][data-completed="true"]')
     const words = appliedBy('.block-mark[aria-pressed="true"]')
     expect(words).toContain("text-success-muted-foreground hover:text-success-muted-foreground")
     expect(words).not.toMatch(/(^|\s)(hover:)?text-success(\s|;|$)/)
+  })
+
+  const PASSED = { _tag: "Done", outcome: "success" }
+
+  it.each([
+    ["task", { _tag: "Failed", error: { _tag: "TaskFailed", message: "no tofu" } }, "failed"],
+    ["task", PASSED, "done"],
+    ["task", { _tag: "Done", outcome: "warning" }, "warning"],
+    ["task", { _tag: "Running" }, "running"],
+    ["task", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, "stopped"],
+    ["credential", PASSED, "done"],
+    ["form", PASSED, "done"],
+  ] as const)(
+    "gives a %s the look of one that hasn't run until it is marked, whatever its run did, and that run's look outside the mode (%j)",
+    (kind, status, outside) => {
+      const drawn = (on: boolean, markedDone: boolean) => {
+        const more =
+          kind === "form" ? { actions: ["setValues"], fields: [REGION] } : { instruction: DEPLOY }
+        const box = globalThis.document.createElement("div")
+        box.innerHTML = page(
+          inInstructionMode(
+            followingViews(
+              view("deploy", status, {
+                class: kind,
+                ...(markedDone ? { markedDone } : {}),
+                ...more,
+              }),
+            ),
+            on,
+          ),
+          placed({
+            id: "deploy",
+            class: kind,
+            ...(kind === "task" ? { icon: "square-terminal" } : {}),
+          }),
+        )
+        const frame = box.querySelector("section")
+        const icon = frame?.querySelector(":scope > header > svg")
+        return {
+          look: frame?.getAttribute("data-look"),
+          says: partIn(frame, "block-status") !== null,
+          icon: ["square-terminal", "check-circle"].find((name) =>
+            icon?.classList.contains(`lucide-${name}`),
+          ),
+        }
+      }
+      const unmarked = drawn(true, false)
+      const marked = drawn(true, true)
+      expect([unmarked.look, unmarked.says]).toEqual(["notRun", false])
+      expect([marked.look, marked.says]).toEqual(["done", false])
+      if (kind === "task")
+        expect([unmarked.icon, marked.icon]).toEqual(["square-terminal", "check-circle"])
+      expect(drawn(false, false).look).toBe(outside)
+    },
+  )
+
+  it("draws the form that a run's pass folded away, as no run shows in the mode", () => {
+    const shown = (on: boolean) =>
+      page(
+        inInstructionMode(
+          followingViews(deploy({ fields: [REGION], findings: { path: "/work" } }, PASSED)),
+          on,
+        ),
+        placed({ id: "deploy", folds: ["form"] }),
+      )
+    expect(shown(true)).toContain('data-testid="field-region"')
+    expect(shown(false)).not.toContain('data-testid="field-region"')
+  })
+
+  it("opens a step its run folded as the mode comes on, folds it again as it goes off, and keeps one that a person opened open", async () => {
+    const user = userEvent.setup()
+    const live = makeLiveStore()
+    live.set({ blocks: new Map([["deploy", deploy({}, PASSED)]]) })
+    render(
+      <FollowingContext value={{ ...followingViews(), live }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "deploy", autoCollapse: true })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const folded = () => screen.getByRole("region", { name: "<Example> block" }).dataset["folded"]
+    const turn = (instructionMode: boolean) =>
+      inReact(() => live.set({ ...live.get(), instructionMode }))
+    expect(folded()).toBe("true")
+    turn(true)
+    expect(folded()).toBe("false")
+    turn(false)
+    expect(folded()).toBe("true")
+    await user.click(screen.getByRole("button", { name: "Open" }))
+    turn(true)
+    turn(false)
+    expect(folded()).toBe("false")
   })
 
   it("names each step's mark by its title, or its id with none, with the words it shows in it, marked as one line and cut, pressed or not", () => {
@@ -6512,6 +6602,12 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     const unmarked = shown({})
     expect(unmarked).toContain('data-folded="false"')
     expect(unmarked).toContain("tofu apply")
+    const ran = page(
+      inInstructionMode(followingViews(deploy({}, { _tag: "Done", outcome: "success" }))),
+      placed({ id: "deploy", autoCollapse: true }),
+    )
+    expect(ran).toContain('data-folded="false"')
+    expect(ran).not.toContain(">Open</button>")
   })
 
   it("asks the engine, as the person, to mark the step done, then to take the mark off, and says why when it did not", async () => {

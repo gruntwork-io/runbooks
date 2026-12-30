@@ -49,7 +49,7 @@ button turns the mode off.
 While instruction mode is on, the app refuses, whoever asks:
 
 - running a block, and submitting a form with its **Submit**;
-- cancelling a run, and resetting a block;
+- stopping a run, and resetting a block;
 - every action on a sign-in block, including **Cancel** and **Check again**;
 - a block's lookups, such as the repository lists [GitClone](/authoring/blocks/gitclone/) offers, and a form field's [suggestions from a sign-in](/authoring/boilerplate/#x-suggest);
 - approving what an AI agent asked for.
@@ -71,9 +71,11 @@ Some work waits until you turn the mode off, and then starts by itself:
 
 Whatever was already going goes on. A run that started before you turned the
 mode on finishes, and **Stop**, or **Cancel** on a block that has it, is
-refused until you turn it off. Closing the
-runbook, or [starting a new session](/commands/sessions/#resetting-a-session),
-still stops a run that is going. A sign-in block that was signed in stays
+refused until you turn it off. While it goes
+on, the count beside the runbook's name has a spinner, and its step looks like
+any other. Closing the runbook, or
+[starting a new session](/commands/sessions/#resetting-a-session), still stops a
+run that is going. A sign-in block that was signed in stays
 signed in, and its login still refreshes before it expires. A preview of next
 files that was showing stays until a value it reads changes, and then it goes
 until the mode is off. Turning the mode on denies the requests an AI agent has
@@ -153,10 +155,12 @@ Copying a command copies the characters themselves, not the marks, so what you p
 ## Tracking your progress
 
 Each step, a block you act on as the [Progress](/authoring/blocks/#progress)
-table lists, has a **Mark as done** checkbox in its top-right corner. Tick it
-once you've performed that step by hand: the block turns green, the checkbox
-reads **Done**, and the step counts as done. Tick it again to take the mark
-off. The bar along the bottom of the title bar, the count beside the runbook's
+table lists, has a **Mark as done** checkbox in its top-right corner. Until you
+tick it, the step looks like one that hasn't run, whatever it did before you
+turned the mode on: grey, or amber for a sign-in. Tick it once you've performed
+that step by hand: the block turns green, the checkbox reads **Done**, and the
+step counts as done. Tick it again to take the mark off. The bar along the
+bottom of the title bar, the count beside the runbook's
 name, and Contents show how many of the steps are done. **Next step** goes to
 the first step that isn't marked as done and can run, whether or not it waits
 for another block.
@@ -171,7 +175,8 @@ open the runbook again, and when it reloads in [watch mode](/commands/watch/),
 for each block whose ID it still has. Resetting a block takes its mark off, and
 a new session, after you [start one](/commands/sessions/#resetting-a-session)
 or finish the runbook, starts with none. Turning instruction mode off keeps your
-marks, but only instruction mode shows them or counts them. An
+marks, but only instruction mode shows them or counts them. Each step then looks
+as its last run left it. An
 [AI agent](/commands/mcp/) sees each mark as `markedDone`, and can't make one.
 
 Marking a `<Finish>` block as done finishes the runbook, as its **Finish**
@@ -181,8 +186,9 @@ button does: the session is
 afterwards leaves the session finished.
 
 A step whose block sets [`autoCollapse`](/authoring/blocks/#folding-done-blocks)
-folds down to its title once you mark it as done. Its **Done** checkbox stays in
-the corner, beside **Open**, which shows the step in full again.
+folds down to its title once you mark it as done, and only then: one that its
+run folded shows in full until you mark it. Its **Done** checkbox stays in the
+corner, beside **Open**, which shows the step in full again.
 
 ## Notes
 

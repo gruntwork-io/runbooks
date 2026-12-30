@@ -638,10 +638,6 @@
   .block-frame:has(> .block-errors) {
     @apply border-destructive/30 bg-destructive-muted;
   }
-  /* `[data-status]` adds the weight to outrank a warning's and a running sign-in's tint. */
-  .block-frame[data-status][data-completed="true"] {
-    @apply border-success/30 bg-success-muted;
-  }
 
   .block-frame:has(> .block-header > .block-icon) {
     padding-left: calc(var(--spacing) * 4 + 3rem + 1px);
@@ -670,9 +666,6 @@
   }
   .block-frame[data-look="failed"] > .block-header > .block-icon {
     @apply text-destructive;
-  }
-  .block-frame[data-status][data-completed="true"] > .block-header > .block-icon {
-    @apply text-success;
   }
 
   .block-header {

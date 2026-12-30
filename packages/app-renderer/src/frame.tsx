@@ -455,7 +455,7 @@ export function BlockFrame({
     task?.status,
     task?.findings,
   )
-  const formFolded = foldedFor !== undefined
+  const formFolded = !instructed && foldedFor !== undefined
   const { id: suggestTo } = block
   const suggest =
     suggestTo === undefined || (instructionMode && !takenInInstructionMode({ _tag: "Suggest" }))
@@ -519,16 +519,11 @@ export function BlockFrame({
   const marks =
     instructionMode && block._tag === "Configured" && block.step && block.id !== undefined
   const marked = marks && markedIn(view, instructionMode)
-  const look = lookOf(status)
-  const doneOrMarked = done || marked
+  const look = marks ? (marked ? "done" : "notRun") : lookOf(status)
+  const finished = instructionMode ? marked : done
   const folds =
     block._tag === "Configured" && block.autoCollapse === true && foldsWhenDone(block.class)
-  const [opened, setOpened] = useState(false)
-  const [wasDone, setWasDone] = useState(doneOrMarked)
-  if (wasDone !== doneOrMarked) {
-    setWasDone(doneOrMarked)
-    setOpened(false)
-  }
+  const [opened, setOpened] = useOpened(done, marked, instructionMode)
   const toggleMark = (marking: BlockId) => () => {
     const toMark = !marked
     ignoreRepeatedClicks()
@@ -542,7 +537,7 @@ export function BlockFrame({
   }
   const folded =
     folds &&
-    doneOrMarked &&
+    finished &&
     !opened &&
     !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
   const stoppedSaid = said === STOPPED_LINE
@@ -605,7 +600,7 @@ export function BlockFrame({
               />
             ) : null}
             {block.id === undefined ? null : <BlockIdBadge id={block.idAsWritten ?? block.id} />}
-            {folds && doneOrMarked ? (
+            {folds && finished ? (
               <button
                 type="button"
                 className="block-fold"
@@ -672,7 +667,11 @@ export function BlockFrame({
             </>
           ) : (
             <>
-              {status === undefined || instructed || nested || drawsState ? null : (
+              {status === undefined ||
+              instructed ||
+              nested ||
+              drawsState ||
+              (marks && done) ? null : (
                 <Status
                   status={status}
                   line={view === undefined ? [] : waitingLineOf(view)}
@@ -1522,6 +1521,22 @@ function useFoldedFor(
   const foldedFor = passed ?? (status?._tag === "Running" ? held : undefined)
   if (foldedFor !== held) setHeld(foldedFor)
   return foldedFor
+}
+
+function useOpenedSince(done: boolean) {
+  const [opened, setOpened] = useState(false)
+  const [wasDone, setWasDone] = useState(done)
+  if (wasDone !== done) {
+    setWasDone(done)
+    setOpened(false)
+  }
+  return [opened, setOpened] as const
+}
+
+function useOpened(done: boolean, marked: boolean, instructionMode: boolean) {
+  const afterRun = useOpenedSince(done)
+  const afterMark = useOpenedSince(marked)
+  return instructionMode ? afterMark : afterRun
 }
 
 function Body({
