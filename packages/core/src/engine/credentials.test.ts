@@ -9912,15 +9912,10 @@ describe("a run that names the block in envFrom", () => {
       expect(spawns).toEqual([])
     })
 
-    it("keeps a login another run found again while this run looked", async () => {
-      let open = () => {}
-      const gate = new Promise<void>((resolve) => {
-        open = resolve
-      })
-      let bothLost = () => {}
-      const lost = new Promise<void>((resolve) => {
-        bothLost = resolve
-      })
+    it("gives a run that waits the login the run before it found again", async () => {
+      const asked = Deferred.makeUnsafe<void>()
+      const answer = Deferred.makeUnsafe<void>()
+      let foundIt = false
       let envCalls = 0
       let looks = 0
       await withCloud(
@@ -9929,23 +9924,16 @@ describe("a run that names the block in envFrom", () => {
           cloud: cloud({
             detect: (sources) => {
               if (!ownLogin(sources)) return found(who("111"))
-              looks += 1
-              return looks === 1
-                ? Effect.andThen(
-                    Effect.promise(() => lost),
-                    found(who("111")),
-                  )
-                : Effect.as(
-                    Effect.promise(() => gate),
-                    Option.none(),
-                  )
+              if (++looks > 1) return Effect.succeed(Option.none())
+              return Deferred.succeed(asked, undefined).pipe(
+                Effect.andThen(Deferred.await(answer)),
+                Effect.tap(() => Effect.sync(() => (foundIt = true))),
+                Effect.andThen(found(who("111"))),
+              )
             },
             env: Effect.suspend(() => {
-              envCalls += 1
-              if (envCalls === 1) return Effect.succeed(cloudEnv("tok-SECRET"))
-              if (envCalls === 3) bothLost()
-              if (envCalls <= 3)
-                return Effect.fail(credentialError("notSignedIn", "Sign in first."))
+              if (++envCalls === 1) return Effect.succeed(cloudEnv("tok-SECRET"))
+              if (!foundIt) return Effect.fail(credentialError("notSignedIn", "Sign in first."))
               return Effect.succeed(cloudEnv("tok-AGAIN"))
             }),
           }),
@@ -9955,8 +9943,10 @@ describe("a run that names the block in envFrom", () => {
             yield* rb.until("cloud", "Ready")
             yield* rb.start("deploy")
             yield* rb.start("after")
-            yield* rb.until("cloud", "Ready")
-            open()
+            yield* Deferred.await(asked)
+            yield* settle
+            expect(envCalls).toBe(2)
+            yield* Deferred.succeed(answer, undefined)
             expect([yield* rb.wait("deploy"), yield* rb.wait("after")]).toEqual([done, done])
             expect([rb.envOf("deploy"), rb.envOf("after")]).toMatchObject([
               { CLOUD_TOKEN: "tok-AGAIN" },
@@ -9967,23 +9957,65 @@ describe("a run that names the block in envFrom", () => {
       expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready"])
     })
 
+    it("refuses a change of role asked before the login was lost and found again, though the provider answers with the identity it gave before", async () => {
+      const asked = Deferred.makeUnsafe<void>()
+      const answer = Deferred.makeUnsafe<void>()
+      const same = who("111")
+      let lost = false
+      await withCloud(
+        runbookOf('<CloudLogin id="cloud" account="111" />', DEPLOY),
+        {
+          cloud: cloud({
+            detect: () => (lost ? Effect.succeed(Option.none()) : found(same)),
+            env: Effect.suspend(() =>
+              lost
+                ? Effect.fail(credentialError("notSignedIn", "Sign in first."))
+                : Effect.succeed(cloudEnv("tok-SECRET")),
+            ),
+            targets: () =>
+              Deferred.succeed(asked, undefined).pipe(
+                Effect.andThen(Deferred.await(answer)),
+                Effect.as([
+                  { id: "Admin", name: "Admin" },
+                  { id: "ReadOnly", name: "ReadOnly" },
+                ]),
+              ),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            const change = yield* Effect.forkChild(
+              rb.act("cloud", { _tag: "ChangeTarget", level: "role" }),
+            )
+            yield* Deferred.await(asked)
+            lost = true
+            yield* rb.run("deploy")
+            yield* rb.until("cloud", "SignedOut")
+            lost = false
+            yield* rb.act("cloud", { _tag: "CheckAgain" })
+            yield* rb.until("cloud", "Ready")
+            yield* Deferred.succeed(answer, undefined)
+            expect(yield* Fiber.join(change)).toMatchObject({ _tag: "NotAllowed" })
+          }),
+      )
+    })
+
     it.each([
       ["ends when its provider is closed", undefined],
       ["answers later, with the login", found(who("111"))],
       ["answers later, refusing the login", Effect.succeed(Option.none())],
     ])("goes on from Check again, though a look on the old provider %s", async (_, late) => {
-      const secondLooks = Deferred.makeUnsafe<void>()
+      const asked = Deferred.makeUnsafe<void>()
       const closed = Deferred.makeUnsafe<void>()
       const answersLate = Deferred.makeUnsafe<void>()
       let answeredLate = false
       let envCalls = 0
-      let looks = 0
       const scripted = testCredentialProviders(
         {
           cloud: cloud({
             detect: (sources) => {
               if (!ownLogin(sources)) return found(who("111"))
-              if (++looks === 1) return Effect.as(Deferred.await(secondLooks), Option.none())
               const ends =
                 late === undefined
                   ? Effect.andThen(
@@ -9996,10 +10028,10 @@ describe("a run that names the block in envFrom", () => {
                         Effect.sync(() => (answeredLate = Option.isSome(login))),
                       ),
                     )
-              return Effect.andThen(Deferred.succeed(secondLooks, undefined), ends)
+              return Effect.andThen(Deferred.succeed(asked, undefined), ends)
             },
             env: Effect.suspend(() => {
-              if (++envCalls === 2 || envCalls === 3)
+              if (++envCalls === 2)
                 return Effect.fail(credentialError("notSignedIn", "Sign in first."))
               // What the old provider gives a late look that found the login.
               const token = answeredLate ? "tok-LATE" : "tok-SECRET"
@@ -10020,13 +10052,14 @@ describe("a run that names the block in envFrom", () => {
         })),
       ).pipe(Layer.provide(scripted))
       await withCloud(
-        runbookOf(pinned, DEPLOY, AFTER),
+        runbookOf(pinned, DEPLOY),
         {},
         (rb) =>
           Effect.gen(function* () {
             yield* rb.until("cloud", "Ready")
             yield* rb.start("deploy")
-            yield* rb.start("after")
+            yield* Deferred.await(asked)
+            yield* rb.act("cloud", { _tag: "SignOut" })
             yield* rb.until("cloud", "SignedOut")
             yield* rb.act("cloud", { _tag: "CheckAgain" })
             yield* settle
@@ -10089,58 +10122,6 @@ describe("a run that names the block in envFrom", () => {
         )
       },
     )
-
-    it("counts a login found again as newer than the one another run lost, though the provider answers with the identity it gave before", async () => {
-      const same = who("111")
-      let open = () => {}
-      const gate = new Promise<void>((resolve) => {
-        open = resolve
-      })
-      let bothLost = () => {}
-      const lost = new Promise<void>((resolve) => {
-        bothLost = resolve
-      })
-      let envCalls = 0
-      let looks = 0
-      await withCloud(
-        runbookOf(pinned, DEPLOY, AFTER),
-        {
-          cloud: cloud({
-            detect: (sources) => {
-              if (!ownLogin(sources)) return found(same)
-              looks += 1
-              return looks === 1
-                ? Effect.andThen(
-                    Effect.promise(() => lost),
-                    found(same),
-                  )
-                : Effect.as(
-                    Effect.promise(() => gate),
-                    Option.none(),
-                  )
-            },
-            env: Effect.suspend(() => {
-              envCalls += 1
-              if (envCalls === 1) return Effect.succeed(cloudEnv("tok-SECRET"))
-              if (envCalls === 3) bothLost()
-              if (envCalls <= 3)
-                return Effect.fail(credentialError("notSignedIn", "Sign in first."))
-              return Effect.succeed(cloudEnv("tok-AGAIN"))
-            }),
-          }),
-        },
-        (rb) =>
-          Effect.gen(function* () {
-            yield* rb.until("cloud", "Ready")
-            yield* rb.start("deploy")
-            yield* rb.start("after")
-            yield* rb.until("cloud", "Ready")
-            open()
-            expect([yield* rb.wait("deploy"), yield* rb.wait("after")]).toEqual([done, done])
-          }),
-      )
-      expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready"])
-    })
 
     const losingToACheckThatFails = (check: CredentialError, lost: CredentialError) => {
       let envCalls = 0
@@ -10715,7 +10696,7 @@ describe("a credential that expires", () => {
     )
   })
 
-  it("drops a refresh that answers after a run found the login again", async () => {
+  it("counts a login found again as newer than the one a refresh waited to renew", async () => {
     const asked = Deferred.makeUnsafe<void>()
     const answer = Deferred.makeUnsafe<void>()
     const same = who("111")
@@ -10728,17 +10709,63 @@ describe("a credential that expires", () => {
       runbookOf(pinned, DEPLOY),
       {
         cloud: cloud({
-          detect: () => found(same),
+          detect: (sources) =>
+            sources.some((source) => source.kind === "values")
+              ? Deferred.succeed(asked, undefined).pipe(
+                  Effect.andThen(Deferred.await(answer)),
+                  Effect.andThen(found(same)),
+                )
+              : found(same),
           env: Effect.suspend(() => {
             envs += 1
-            if (envs === 1) return Effect.succeed(given(60))
-            if (envs === 2)
-              return Deferred.succeed(asked, undefined).pipe(
-                Effect.andThen(Deferred.await(answer)),
-                Effect.as(given(120)),
-              )
-            if (envs === 3) return Effect.fail(credentialError("notSignedIn", "Sign in first."))
-            return Effect.succeed(cloudEnv("tok-AGAIN"))
+            if (envs === 1) return Effect.succeed(given(5.5))
+            if (envs === 2) return Effect.fail(credentialError("notSignedIn", "Sign in first."))
+            return Effect.succeed(given(120))
+          }),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.start("deploy")
+          yield* Deferred.await(asked)
+          yield* TestClock.adjust(MINUTE / 2)
+          yield* settle
+          yield* Deferred.succeed(answer, undefined)
+          expect(yield* rb.wait("deploy")).toEqual(done)
+          yield* TestClock.adjust(1)
+          expect(envs).toBe(3)
+          expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+            _tag: "Ready",
+            identity: { expiresAt: at(120) },
+          })
+        }),
+      { testClock: true },
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready"])
+  })
+
+  it("makes a run that starts during a refresh wait for it", async () => {
+    const asked = Deferred.makeUnsafe<void>()
+    const answer = Deferred.makeUnsafe<void>()
+    const given = (token: string, minutes: number): CredentialEnv => ({
+      ...cloudEnv(token),
+      expiresAt: Option.some(at(minutes)),
+    })
+    let envs = 0
+    await withCloud(
+      runbookOf(pinned, DEPLOY),
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          env: Effect.suspend(() => {
+            envs += 1
+            if (envs === 1) return Effect.succeed(given("tok-SECRET", 60))
+            if (envs > 2) return Effect.succeed(given("tok-LATER", 120))
+            return Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.as(given("tok-AGAIN", 120)),
+            )
           }),
         }),
       },
@@ -10747,12 +10774,62 @@ describe("a credential that expires", () => {
           yield* rb.until("cloud", "Ready")
           yield* TestClock.adjust(55 * MINUTE)
           yield* Deferred.await(asked)
-          expect(yield* rb.run("deploy")).toEqual(done)
+          yield* rb.start("deploy")
+          yield* settle
+          expect(envs).toBe(2)
           yield* Deferred.succeed(answer, undefined)
+          expect(yield* rb.wait("deploy")).toEqual(done)
+          expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-LATER" })
           yield* TestClock.adjust(1)
-          expect((yield* credentialOf(rb, "cloud")).credential).not.toMatchObject({
+          expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+            _tag: "Ready",
             identity: { expiresAt: at(120) },
           })
+        }),
+      { testClock: true },
+    )
+  })
+
+  it("tells a run that waits for a refresh which fails that the login has expired", async () => {
+    const asked = Deferred.makeUnsafe<void>()
+    const answer = Deferred.makeUnsafe<void>()
+    let envs = 0
+    await withCloud(
+      runbookOf(pinned, DEPLOY),
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          env: Effect.suspend(() => {
+            envs += 1
+            if (envs === 1)
+              return Effect.succeed({
+                ...cloudEnv("tok-SECRET"),
+                expiresAt: Option.some(at(60)),
+              })
+            return Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.andThen(Effect.fail(credentialError("network", "The network is down."))),
+            )
+          }),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* TestClock.adjust(55 * MINUTE)
+          yield* Deferred.await(asked)
+          yield* rb.start("deploy")
+          yield* settle
+          yield* Deferred.succeed(answer, undefined)
+          expect(yield* rb.wait("deploy")).toMatchObject({
+            _tag: "Failed",
+            error: {
+              message:
+                "The login at cloud has expired or is about to. Sign in again there, then run this block again.",
+              credential: { block: "cloud", kind: "expired" },
+            },
+          })
+          expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({ _tag: "Expired" })
         }),
       { testClock: true },
     )
