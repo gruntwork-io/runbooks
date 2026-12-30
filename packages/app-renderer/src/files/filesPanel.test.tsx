@@ -3189,6 +3189,26 @@ describe("where a step's Changed files link opens", () => {
     expect(place()).toBe("generated")
   })
 
+  it("shows the empty view of generated files for a step that deleted the last one", async () => {
+    await shown({
+      generated: { folder: FOLDER, files: [] },
+      repositories: [INFRA],
+      changes,
+      runbook: link(`${FOLDER}/gone.txt`),
+    })
+    await startOn("repository")
+    expect(place()).toBe(inRepository("infra"))
+    await follow()
+    await settle()
+    expect(place()).toBe("")
+    screen.getByText(APPEAR)
+    const contexts = within(screen.getByRole("group", { name: "Files to show" }))
+    const generated = contexts.getByRole("button", { name: /^Generated files/ })
+    expect(generated.getAttribute("aria-pressed")).toBe("true")
+    await userEvent.click(contexts.getByRole("button", { name: "Repository" }))
+    expect(place()).toBe(inRepository("infra"))
+  })
+
   it("opens the generated files for a step with a file waiting there", async () => {
     const { live } = await shown({
       generated: GENERATED,

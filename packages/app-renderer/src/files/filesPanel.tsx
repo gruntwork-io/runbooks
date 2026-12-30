@@ -483,7 +483,7 @@ export function FilesPanel({
       ?.scrollIntoView({ block: "start" })
     reveals.drop()
   }, [request, found, onChoose, reveals])
-  const context: Context = !holdsFiles(read) ? "repository" : (chosen ?? "repository")
+  const context: Context = chosen ?? "repository"
   const inRepositoryView =
     context === "repository" && repositories._tag === "Read" && repository !== undefined
   const onPending = tab === "pending" && repositories._tag !== "Reading"
@@ -527,7 +527,7 @@ export function FilesPanel({
             </button>
           ) : null}
         </header>
-        {repository !== undefined && holdsFiles(read) ? (
+        {repository !== undefined && (holdsFiles(read) || context === "generated") ? (
           <div className="files-contexts" role="group" aria-label="Files to show">
             <button
               type="button"
