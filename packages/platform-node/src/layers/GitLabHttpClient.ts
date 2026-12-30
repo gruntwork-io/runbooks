@@ -306,7 +306,7 @@ export const makeGitLabHttpClient = (
           },
         ).pipe(
           Effect.catchIf(
-            (error) => error.status === 409,
+            (error) => error.status === 409 && /already exists/i.test(error.message),
             (error) => Effect.fail(new OpenRequestExists({ refusal: error.message })),
           ),
         )
