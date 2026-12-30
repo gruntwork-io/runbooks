@@ -278,16 +278,10 @@ describe("the introduction of a runbook with chapters", () => {
     expect(folded()).toEqual([true])
   })
 
-  const MARKED_HEADING: TreeNode = {
-    type: "heading",
-    depth: 1,
-    children: [text("Launch "), { type: "inlineCode", value: "it" }, text("\u202Enow")],
-  }
   it.each<[string, string, TreeNode[], string | undefined]>([
     ["the front matter's title", "Named", [heading(1, "Heading")], "Named"],
-    ["its first heading with text", "Heading", [heading(1, " "), heading(1, "Heading")], undefined],
-    ["its heading where the title is blank", "Heading", [heading(1, "Heading")], " "],
-    ["its heading as plain text, marked", "Launch itU+202Enow", [MARKED_HEADING], undefined],
+    ["the folder's name where no title comes", "needle", [heading(1, "Heading")], undefined],
+    ["its title, marked", "Launch itU+202Enow", [heading(1, "Heading")], "Launch it\u202Enow"],
     ["the folder's name", "needle", [heading(2, "A part")], undefined],
   ])("names the runbook on its line by %s", async (_, name, intro, title) => {
     await page(documentOf([...intro, words("Text."), ...CHAPTERS], title))
@@ -411,7 +405,7 @@ describe("the introduction of a runbook with chapters", () => {
     await waitFor(() => expect(status()).toBe("1 of 1"))
 
     cleanup()
-    await page(documentOf([heading(1, "Only words"), ...CHAPTERS]))
+    await page(documentOf([heading(1, "Only words"), ...CHAPTERS], "Only words"))
     goOn()
     await type("only words")
     expect(status()).toBe("1 of 1")
