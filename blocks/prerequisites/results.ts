@@ -1,11 +1,13 @@
 import { Schema } from "effect"
-import { cutText } from "@runbooks/core/cut-text"
+import { withFullStop } from "@runbooks/core/cut-text"
 import {
   extractVersion,
   parseConstraint,
   parseVersion,
   satisfiesConstraint,
 } from "@runbooks/core/domain/prerequisites/version"
+import { LIMITS } from "@runbooks/core/protocol"
+import { type KeptLines, printedOf, shareOf, type ShownText } from "./printed.ts"
 import {
   isOptional,
   type Requirement,
@@ -15,6 +17,9 @@ import {
   toolsOf,
   versionCommand,
 } from "./toolList.ts"
+
+const HowBroken = Schema.Literals(["printed", "silent", "tooSlow", "notStarted"])
+type HowBroken = typeof HowBroken.Type
 
 export type ToolResult =
   | {
@@ -30,12 +35,19 @@ export type ToolResult =
       readonly path: string
       readonly version: string
     }
-  | { readonly status: "unknownVersion"; readonly tool: Tool; readonly path: string }
+  | {
+      readonly status: "unknownVersion"
+      readonly tool: Tool
+      readonly path: string
+      readonly printed: ShownText
+    }
   | {
       readonly status: "broken"
       readonly tool: Tool
       readonly path: string
-      readonly error: string
+      readonly how: HowBroken
+      readonly sentence: string
+      readonly printed?: ShownText
     }
 
 export const ToolFinding = Schema.Union([
@@ -50,15 +62,34 @@ export const ToolFinding = Schema.Union([
     path: Schema.String,
     version: Schema.String,
   }),
-  Schema.Struct({ status: Schema.Literal("unknownVersion"), path: Schema.String }),
-  Schema.Struct({ status: Schema.Literal("broken"), path: Schema.String, error: Schema.String }),
+  Schema.Struct({
+    status: Schema.Literal("unknownVersion"),
+    path: Schema.String,
+    printed: Schema.optionalKey(Schema.String),
+    more: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("broken"),
+    path: Schema.String,
+    error: Schema.String,
+    how: Schema.optionalKey(HowBroken),
+    printedAt: Schema.optionalKey(Schema.Int),
+    more: Schema.optionalKey(Schema.Literal(true)),
+  }),
 ])
 export type ToolFinding = typeof ToolFinding.Type
 
 export const CheckFindings = Schema.Struct({
   tools: Schema.Record(Schema.String, ToolFinding),
+  folder: Schema.optionalKey(Schema.String),
 })
 export type CheckFindings = typeof CheckFindings.Type
+
+const errorOf = ({
+  sentence,
+  printed,
+}: Extract<ToolResult, { readonly status: "broken" }>): string =>
+  printed === undefined ? sentence : `${sentence}\n${printed.text}`
 
 function findingOf(result: ToolResult): ToolFinding {
   switch (result.status) {
@@ -73,24 +104,60 @@ function findingOf(result: ToolResult): ToolFinding {
     case "wrongVersion":
       return { status: "wrongVersion", path: result.path, version: result.version }
     case "unknownVersion":
-      return { status: "unknownVersion", path: result.path }
+      return {
+        status: "unknownVersion",
+        path: result.path,
+        printed: result.printed.text,
+        ...(result.printed.more && { more: true }),
+      }
     case "broken":
-      return { status: "broken", path: result.path, error: result.error }
+      return {
+        status: "broken",
+        path: result.path,
+        error: errorOf(result),
+        how: result.how,
+        ...(result.printed && { printedAt: result.sentence.length + 1 }),
+        ...(result.printed?.more && { more: true }),
+      }
   }
 }
 
-export const checkFindings = (results: ReadonlyArray<ToolResult>): CheckFindings => ({
+export const checkFindings = (
+  results: ReadonlyArray<ToolResult>,
+  folder?: string,
+): CheckFindings => ({
   tools: Object.fromEntries(results.map((result) => [result.tool.name, findingOf(result)])),
+  ...(folder === undefined ? {} : { folder }),
 })
 
+const printedIn = (result: ToolResult): ShownText | undefined =>
+  result.status === "unknownVersion" || result.status === "broken" ? result.printed : undefined
+
+export function fittedResults(
+  results: ReadonlyArray<ToolResult>,
+  folder?: string,
+): ReadonlyArray<ToolResult> {
+  const texts = results.flatMap((result) => printedIn(result)?.text ?? [])
+  const withTexts = (change: (shown: ShownText) => ShownText) =>
+    results.map((result): ToolResult =>
+      (result.status === "unknownVersion" || result.status === "broken") && result.printed
+        ? { ...result, printed: change(result.printed) }
+        : result,
+    )
+  const empty = withTexts(() => ({ text: "", more: true }))
+  const room = LIMITS.maxFindingsChars - JSON.stringify(checkFindings(empty, folder)).length
+  return room < 0 ? results : withTexts(shareOf(texts, room))
+}
+
 export type ProbeOutcome =
-  | { readonly _tag: "Ran"; readonly lines: ReadonlyArray<string>; readonly exitCode: number }
+  | ({ readonly _tag: "Ran"; readonly exitCode: number } & KeptLines)
   | { readonly _tag: "TimedOut"; readonly afterMillis: number }
   | { readonly _tag: "CouldNotRun"; readonly code: string }
+  | { readonly _tag: "Refused"; readonly sentence: string }
 
 export interface CheckedTool {
   readonly result: ToolResult
-  readonly note?: string
+  readonly log?: ReadonlyArray<string>
 }
 
 export type CheckOutcome = "pass" | "warn" | "fail"
@@ -102,20 +169,13 @@ export interface LogEntry {
   readonly text: string
 }
 
-const MAX_QUOTED_OUTPUT = 200
+export const VERSION_LINES = 100
 
-const MAX_QUOTED_ERROR_LINES = 3
-
-const quoted = (line: string): string =>
-  line.length > MAX_QUOTED_OUTPUT ? `${cutText(line, MAX_QUOTED_OUTPUT)}…` : line
-
-function evaluate(tool: Tool, path: string, version: string | undefined): ToolResult {
+function evaluate(tool: Tool, path: string, version: string): ToolResult {
   const constraint = tool.version === undefined ? undefined : parseConstraint(tool.version)
-  if (constraint === undefined || !constraint.ok)
-    return { status: "found", tool, path, ...(version === undefined ? {} : { version }) }
-  const parsed = version === undefined ? null : parseVersion(version)
-  if (parsed === null || version === undefined) return { status: "unknownVersion", tool, path }
-  return satisfiesConstraint(parsed, constraint.constraint)
+  const parsed = parseVersion(version)
+  return constraint?.ok !== true ||
+    (parsed !== null && satisfiesConstraint(parsed, constraint.constraint))
     ? { status: "found", tool, path, version }
     : { status: "wrongVersion", tool, path, version }
 }
@@ -129,55 +189,56 @@ export function checkTool(
   const command = versionCommand(tool)
   if (probe === undefined || command === undefined)
     return { result: { status: "found", tool, path } }
+  const broken = (how: HowBroken, sentence: string, printed?: ShownText): ToolResult => ({
+    status: "broken",
+    tool,
+    path,
+    how,
+    sentence,
+    ...(printed && { printed }),
+  })
   switch (probe._tag) {
     case "TimedOut":
       return {
-        result: {
-          status: "broken",
-          tool,
-          path,
-          error: `"${command}" didn't finish within ${probe.afterMillis / 1000} seconds.`,
-        },
+        result: broken(
+          "tooSlow",
+          `"${command}" didn't finish within ${probe.afterMillis / 1000} seconds.`,
+        ),
       }
     case "CouldNotRun":
       return {
-        result: {
-          status: "broken",
-          tool,
-          path,
-          error: `"${command}" couldn't run: ${probe.code}.`,
-        },
+        result: broken("notStarted", `Runbooks couldn't start "${command}" (${probe.code}).`),
+      }
+    case "Refused":
+      return {
+        result: broken(
+          "notStarted",
+          `Runbooks couldn't start "${command}": ${withFullStop(probe.sentence)}`,
+        ),
       }
     case "Ran": {
-      if (probe.exitCode !== 0)
-        return { result: { status: "broken", tool, path, error: failedProbe(command, probe) } }
-      const version = extractVersion(probe.lines.join("\n")) ?? undefined
-      const result = evaluate(tool, path, version)
-      return version === undefined ? { result, note: printed(command, probe.lines) } : { result }
+      const version =
+        probe.exitCode === 0
+          ? extractVersion(
+              probe.lines
+                .slice(0, VERSION_LINES)
+                .map(({ line }) => line)
+                .join("\n"),
+            )
+          : null
+      if (version !== null) return { result: evaluate(tool, path, version) }
+      const { shown, log } = printedOf(probe)
+      if (probe.exitCode !== 0) {
+        const failed = `"${command}" exited with code ${probe.exitCode}`
+        return shown.text === ""
+          ? { result: broken("silent", `${failed} and printed nothing.`) }
+          : { result: broken("printed", `${failed}. It printed:`, shown), log }
+      }
+      return tool.version === undefined
+        ? { result: { status: "found", tool, path }, log }
+        : { result: { status: "unknownVersion", tool, path, printed: shown }, log }
     }
   }
-}
-
-function printed(command: string, lines: ReadonlyArray<string>): string {
-  const first = lines.find((line) => line.trim() !== "")?.trim()
-  return first === undefined
-    ? `"${command}" printed nothing.`
-    : `"${command}" printed: ${quoted(first)}`
-}
-
-function failedProbe(
-  command: string,
-  probe: { readonly lines: ReadonlyArray<string>; readonly exitCode: number },
-): string {
-  const lines = probe.lines
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-    .slice(0, MAX_QUOTED_ERROR_LINES)
-    .map(quoted)
-  const failed = `"${command}" exited with code ${probe.exitCode}`
-  return lines.length === 0
-    ? `${failed} and printed nothing.`
-    : `${failed}. It printed:\n${lines.join("\n")}`
 }
 
 const foundNames = (results: ReadonlyArray<ToolResult>): ReadonlySet<string> =>
@@ -243,10 +304,13 @@ function describeResult(result: ToolResult, instead: Tool | undefined): LogEntry
     case "broken":
       return {
         level: failLevel,
-        text: `${tool.name} at ${result.path} doesn't run: ${result.error.split("\n")[0] ?? ""}${after}`,
+        text: `${tool.name} at ${result.path} doesn't run: ${result.sentence}${after}`,
       }
   }
 }
+
+const indented = (lines: ReadonlyArray<string>, level: LogLevel): ReadonlyArray<LogEntry> =>
+  lines.map((line) => ({ level, text: `  ${line}` }))
 
 export function checkLog(
   list: ToolList,
@@ -254,17 +318,17 @@ export function checkLog(
 ): ReadonlyArray<LogEntry> {
   const results = checked.map(({ result }) => result)
   return [
-    ...checked.flatMap(({ result, note }): LogEntry[] => {
+    ...checked.flatMap(({ result, log }): LogEntry[] => {
       const instead = foundInstead(list, result, results)
       const described = describeResult(result, instead)
-      const [, ...more] = result.status === "broken" ? result.error.split("\n") : []
-      const printedLines = more.map((line) => ({ level: described.level, text: `  ${line}` }))
-      const noteLevel: LogLevel = result.status === "found" || instead ? "INFO" : "WARN"
-      return [
-        described,
-        ...printedLines,
-        ...(note === undefined ? [] : [{ level: noteLevel, text: note }]),
-      ]
+      if (log === undefined) return [described]
+      if (result.status === "broken") return [described, ...indented(log, described.level)]
+      const level: LogLevel = result.status === "found" || instead ? "INFO" : "WARN"
+      const command = `"${versionCommand(result.tool) ?? result.tool.name}"`
+      const [first, ...more] = log
+      const text =
+        first === undefined ? `${command} printed nothing.` : `${command} printed: ${first}`
+      return [described, { level, text }, ...indented(more, level)]
     }),
     summary(list, results),
   ]
@@ -316,7 +380,7 @@ export function checkOutputs(
     if (result.tool.versionArgs === undefined) return [[`${key}_path`, path] as const]
     const version =
       result.status === "found" || result.status === "wrongVersion" ? (result.version ?? "") : ""
-    const error = result.status === "broken" ? result.error : ""
+    const error = result.status === "broken" ? errorOf(result) : ""
     return [
       [`${key}_path`, path] as const,
       [`${key}_version`, version] as const,

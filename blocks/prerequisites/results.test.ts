@@ -27,7 +27,7 @@ const [GIT, TOFU, GH] = allTools(LIST) as [Tool, Tool, Tool]
 
 const ran = (output: string, exitCode = 0): ProbeOutcome => ({
   _tag: "Ran",
-  lines: output.split("\n"),
+  lines: output.split("\n").map((line) => ({ line, source: "stdout", cut: 0 })),
   exitCode,
 })
 
@@ -70,43 +70,47 @@ describe("what the check found of a tool", () => {
         status: "broken",
         tool: TOFU,
         path: "/shims/tofu",
-        error: [
-          '"tofu --version" exited with code 1. It printed:',
-          "mise ERROR No version is set for shim: tofu",
-          "Set a global default version with one of the following:",
-          "mise use -g tofu@1.8.2",
-        ].join("\n"),
+        how: "printed",
+        sentence: '"tofu --version" exited with code 1. It printed:',
+        printed: { text: MISE_SHIM_ERROR },
       },
+      log: MISE_SHIM_ERROR.split("\n"),
     })
     expect(checkTool(GH, "/gh", ran("", 127)).result).toMatchObject({
       status: "broken",
-      error: '"gh --version" exited with code 127 and printed nothing.',
+      how: "silent",
+      sentence: '"gh --version" exited with code 127 and printed nothing.',
     })
   })
 
   it("finds a tool broken whose version command doesn't finish or can't start, naming the error's code alone", () => {
     expect(checkTool(TOFU, "/t", { _tag: "TimedOut", afterMillis: 15_000 }).result).toMatchObject({
       status: "broken",
-      error: '"tofu --version" didn\'t finish within 15 seconds.',
+      how: "tooSlow",
+      sentence: '"tofu --version" didn\'t finish within 15 seconds.',
     })
     expect(checkTool(TOFU, "/t", { _tag: "CouldNotRun", code: "EACCES" }).result).toMatchObject({
       status: "broken",
-      error: '"tofu --version" couldn\'t run: EACCES.',
+      how: "notStarted",
+      sentence: 'Runbooks couldn\'t start "tofu --version" (EACCES).',
+    })
+    expect(
+      checkTool(TOFU, "/t", { _tag: "Refused", sentence: "the bash on PATH is WSL's" }).result,
+    ).toMatchObject({
+      how: "notStarted",
+      sentence: "Runbooks couldn't start \"tofu --version\": the bash on PATH is WSL's.",
     })
   })
 
   it("keeps a version it can't read from a command that exits 0 as unknown, with a note of what it printed", () => {
     expect(checkTool(TOFU, "/t", ran("OpenTofu"))).toEqual({
-      result: { status: "unknownVersion", tool: TOFU, path: "/t" },
-      note: '"tofu --version" printed: OpenTofu',
+      result: { status: "unknownVersion", tool: TOFU, path: "/t", printed: { text: "OpenTofu" } },
+      log: ["OpenTofu"],
     })
-    expect(checkTool(GH, "/gh", ran("\n  \n")).note).toBe('"gh --version" printed nothing.')
-    expect(checkTool(GH, "/gh", ran("x".repeat(300))).note).toBe(
-      `"gh --version" printed: ${"x".repeat(200)}…`,
-    )
-    expect(checkTool(GH, "/gh", ran(`${"x".repeat(199)}\u{1f600}y`)).note).toBe(
-      `"gh --version" printed: ${"x".repeat(199)}…`,
-    )
+    expect(checkTool(GH, "/gh", ran("\n  \n"))).toEqual({
+      result: { status: "found", tool: GH, path: "/gh" },
+      log: [],
+    })
   })
 })
 
@@ -157,6 +161,10 @@ describe("how a check went", () => {
       { level: "ERROR", text: "  mise ERROR No version is set for shim: tofu" },
       { level: "ERROR", text: "  Set a global default version with one of the following:" },
       { level: "ERROR", text: "  mise use -g tofu@1.8.2" },
+      {
+        level: "ERROR",
+        text: "  mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information",
+      },
       { level: "WARN", text: "gh: not found on PATH. This tool is optional." },
       { level: "ERROR", text: "Tools to install or update: tofu, gh (optional)." },
     ])
@@ -302,15 +310,27 @@ describe("what a check gives its view", () => {
         checkTool(kubectl, "/usr/bin/kubectl", ran("boom", 1)).result,
       ]).tools,
     ).toEqual({
-      tofu: { status: "unknownVersion", path: "/usr/bin/tofu" },
+      tofu: { status: "unknownVersion", path: "/usr/bin/tofu", printed: "no version here" },
       kubectl: {
         status: "broken",
         path: "/usr/bin/kubectl",
         error: '"kubectl version" exited with code 1. It printed:\nboom',
+        how: "printed",
+        printedAt: 50,
       },
     })
     const json = Schema.toCodecJson(CheckFindings)
     expect(Schema.decodeUnknownSync(json)(Schema.encodeSync(json)(found))).toEqual(found)
+  })
+
+  it("reads findings that don't say how a tool broke or what it printed", () => {
+    const saved: CheckFindings = {
+      tools: {
+        tofu: { status: "unknownVersion", path: "/t" },
+        gh: { status: "broken", path: "/gh", error: '"gh --version" couldn\'t run: EACCES.' },
+      },
+    }
+    expect(Schema.decodeUnknownSync(CheckFindings)(saved)).toEqual(saved)
   })
 })
 
@@ -346,5 +366,21 @@ describe("the outputs a check gives", () => {
       ["gh_version", ""],
       ["gh_error", '"gh --version" exited with code 2 and printed nothing.'],
     ])
+  })
+
+  it("gives as a tool's error the very text its finding holds", () => {
+    const results = [
+      checkTool(TOFU, "/bin/tofu", ran("\u001b[31mboom\u001b[0m\nagain", 1)).result,
+      checkTool(GH, "/gh", { _tag: "CouldNotRun", code: "EACCES" }).result,
+    ]
+    const errors = Object.values(checkFindings(results).tools).map((finding) =>
+      finding.status === "broken" ? finding.error : "",
+    )
+    expect(errors).toEqual([
+      '"tofu --version" exited with code 1. It printed:\nboom\nagain',
+      'Runbooks couldn\'t start "gh --version" (EACCES).',
+    ])
+    const outputs = new Map(checkOutputs(results))
+    expect([outputs.get("tofu_error"), outputs.get("gh_error")]).toEqual(errors)
   })
 })

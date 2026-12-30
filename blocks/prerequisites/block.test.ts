@@ -19,7 +19,7 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { SpawnError } from "@runbooks/core/errors"
 import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { BlockView, EngineClient, SessionId } from "@runbooks/core/protocol"
+import { type BlockView, type EngineClient, LIMITS, type SessionId } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import {
   type OutputLine,
@@ -1107,6 +1107,123 @@ describe("in instruction mode", () => {
   })
 })
 
+describe("what it keeps of what a tool printed", () => {
+  const versioned = (names: ReadonlyArray<string>, extra = "") =>
+    block(
+      'id="tools" title="Tools"',
+      `tools:\n${names.map((name) => `  - name: ${name}\n    version: ">= 1"${extra}`).join("\n")}`,
+    )
+
+  it("hides a password and a token in the findings, the outputs and the log, across a cut line too", async () => {
+    const secrets = `\u001b[31mfatal:\u001b[0m https://me:hunter2-pw@example.com/x ghp_\u001b[1m${"a1".repeat(18)}`
+    const across = `${"x ".repeat(8_182)}https://me:hunter2-pw@example.com/x`
+    expect(across.slice(0, 16_384)).toEndWith("https://me:hunter2-p")
+    const prints = `${secrets}\n${across}`
+    const [status, view, outputs] = await withSession(
+      versioned(["gh", "glab"], "\n    optional: true"),
+      (s) => Effect.all([s.run("tools"), s.block("tools"), s.outputs]),
+      computer({
+        gh: { path: "/usr/bin/gh", prints, exit: 1 },
+        glab: { path: "/usr/bin/glab", prints },
+      }),
+    )
+    expect(status).toMatchObject({ outcome: "warning" })
+    for (const place of [logOf(view), asTask(view).findings, outputs]) {
+      const text = JSON.stringify(place)
+      expect(text).toContain("fatal: https://[REDACTED]@example.com/x [REDACTED]")
+      expect(text).not.toContain("hunter2")
+      expect(text).not.toContain("a1a1")
+    }
+    expect(JSON.stringify(logOf(view))).toContain("x x …")
+  })
+
+  it("gives findings for all of 30 tools that each print 100,000 characters", async () => {
+    const names = Array.from({ length: 30 }, (_, n) => `tool${n}`)
+    const prints = Array<string>(50)
+      .fill(`\u001b[31m${"noise ".repeat(332)}\u001b[0m`)
+      .join("\n")
+    expect(prints.length).toBeGreaterThan(100_000)
+    const view = await withSession(
+      versioned(names),
+      (s) => Effect.andThen(s.run("tools"), s.block("tools")),
+      computer(
+        Object.fromEntries(
+          names.map((name, n) => [name, { path: `/usr/bin/${name}`, prints, exit: n % 2 }]),
+        ),
+      ),
+    )
+    const findings = Schema.decodeUnknownSync(CheckFindings)(asTask(view).findings)
+    expect(Object.keys(findings.tools)).toEqual(names)
+    for (const finding of Object.values(findings.tools)) {
+      expect(finding).toMatchObject({ more: true })
+      expect(JSON.stringify(finding)).toContain("noise noise")
+    }
+    expect(JSON.stringify(findings).length).toBeLessThanOrEqual(LIMITS.maxFindingsChars)
+  })
+
+  it("reads a version from a command's first 100 lines and no further", async () => {
+    const after = (lines: number) =>
+      withSession(
+        versioned(["tofu"]),
+        (s) => s.run("tools"),
+        computer({
+          tofu: { path: "/usr/bin/tofu", prints: `${"noise\n".repeat(lines)}v1.8.2` },
+        }),
+      )
+    expect(await after(99)).toMatchObject({ _tag: "Done" })
+    expect(await after(100)).toMatchObject({ _tag: "Failed" })
+  })
+
+  it("logs 1,000 of the lines a broken tool printed, then says there was more", async () => {
+    const prints = Array.from({ length: 1_001 }, (_, n) => `line ${n + 1}.`).join("\n")
+    const view = await withSession(
+      versioned(["tofu"]),
+      (s) =>
+        Effect.andThen(
+          s.run("tools"),
+          s.client.GetBlock({ session: s.session, block: blockId("tools"), logLimit: 2_000 }),
+        ),
+      computer({ tofu: { path: "/usr/bin/tofu", prints, exit: 1 } }),
+    )
+    const log = JSON.stringify(logOf(view))
+    expect(log).toContain("line 1000.")
+    expect(log).not.toContain("line 1001.")
+    expect(log).toContain("  …")
+  })
+
+  it.each([
+    { reason: "the bash on PATH is WSL's", why: ": the bash on PATH is WSL's." },
+    { reason: undefined, why: " (EACCES)." },
+  ])("says Runbooks couldn't start a tool, as$why", async ({ reason, why }) => {
+    const usual = computer(USUAL)
+    const on: Computer = {
+      ...usual,
+      spawner: {
+        spawn: (command, args, options) =>
+          args[1] === PROBE_SCRIPT
+            ? Effect.fail(
+                new SpawnError({
+                  command,
+                  cause: Object.assign(new Error("spawn bash"), { code: "EACCES" }),
+                  ...(reason === undefined ? {} : { reason }),
+                }),
+              )
+            : usual.spawner.spawn(command, args, options),
+      },
+    }
+    const [view, outputs] = await withSession(
+      versioned(["tofu"], "\n    optional: true"),
+      (s) => Effect.andThen(s.run("tools"), Effect.all([s.block("tools"), s.outputs])),
+      on,
+    )
+    const error = `Runbooks couldn't start "tofu --version"${why}`
+    expect(asTask(view).findings).toMatchObject({
+      tools: { tofu: { error, how: "notStarted" } },
+    })
+    expect(JSON.stringify(outputs)).toContain(JSON.stringify(error))
+  })
+})
+
 describe("its time limits", () => {
   const input = {
     cwd: "/work/s",
@@ -1159,6 +1276,7 @@ describe("its time limits", () => {
               status: "broken",
               path: "/usr/bin/tofu",
               error: '"tofu --version" didn\'t finish within 15 seconds.',
+              how: "tooSlow",
             },
           },
         },
