@@ -9187,13 +9187,26 @@ describe("changing a ready block's target", () => {
 
   it("shows the sign-in methods once a choice finds the provider has no login, as after an account it refused", async () => {
     let selects = 0
+    let gone = false
     const select = () =>
-      Effect.fail(
-        ++selects === 1
-          ? credentialError("providerFailed", "The account cannot be used.")
-          : credentialError("notSignedIn", "Sign in first."),
-      )
-    await withCloud(BLOCK, { cloud: changing({ select }) }, (rb) =>
+      Effect.suspend(() => {
+        gone = ++selects > 1
+        return Effect.fail(
+          gone
+            ? credentialError("notSignedIn", "Sign in first.")
+            : credentialError("providerFailed", "The account cannot be used."),
+        )
+      })
+    const script = changing({
+      select,
+      env: Effect.suspend(() =>
+        gone
+          ? Effect.fail(credentialError("notSignedIn", "Sign in first."))
+          : Effect.succeed(cloudEnv("tok-SECRET")),
+      ),
+      detect: () => (gone ? Effect.succeed(Option.none()) : found(who("111"))),
+    })
+    await withCloud(BLOCK, { cloud: script }, (rb) =>
       Effect.gen(function* () {
         const choose = { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const
         yield* rb.until("cloud", "Ready")
@@ -9210,6 +9223,196 @@ describe("changing a ready block's target", () => {
           lastError: { kind: "notSignedIn", message: "Sign in first." },
           methods: CLOUD_INFO.methods.map(({ name }) => ({ name })),
         })
+      }),
+    )
+  })
+
+  const CHOOSE_READ_ONLY = { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const
+  const signInFirst = credentialError("notSignedIn", "Sign in first.")
+
+  const chooseReadOnly = (rb: EnvSession) =>
+    Effect.gen(function* () {
+      const wasReady = yield* rb.until("cloud", "Ready")
+      yield* rb.act("cloud", changeRole)
+      yield* rb.until("cloud", "ChoosingTarget")
+      yield* rb.act("cloud", CHOOSE_READ_ONLY)
+      yield* settle
+      return wasReady
+    })
+
+  const staysAtTheChoice = (rb: EnvSession) =>
+    Effect.gen(function* () {
+      expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+        _tag: "ChoosingTarget",
+        lastError: { kind: "notSignedIn" },
+      })
+    })
+
+  const cancelsBackTo = (rb: EnvSession, wasReady: CredentialState) =>
+    Effect.gen(function* () {
+      expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+      expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
+    })
+
+  it("stays at the choice when the provider has no login for it but the one before works, and Cancel goes back to that one", async () => {
+    let detects = 0
+    const script = changing({
+      select: () => Effect.fail(signInFirst),
+      detect: () => {
+        detects++
+        return found(who("111"))
+      },
+    })
+    await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: script }, (rb) =>
+      Effect.gen(function* () {
+        const wasReady = yield* chooseReadOnly(rb)
+        yield* staysAtTheChoice(rb)
+        yield* cancelsBackTo(rb, wasReady)
+        expect(yield* rb.run("deploy")).toEqual(done)
+        expect(detects).toBe(1)
+      }),
+    )
+  })
+
+  it("finds the login before again when the provider lost it with the choice", async () => {
+    let held = true
+    let detects = 0
+    const script = changing({
+      select: () => {
+        held = false
+        return Effect.fail(signInFirst)
+      },
+      env: Effect.suspend(() =>
+        held ? Effect.succeed(cloudEnv("tok-SECRET")) : Effect.fail(signInFirst),
+      ),
+      detect: () => {
+        held = true
+        detects++
+        return found(who("111"))
+      },
+    })
+    await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: script }, (rb) =>
+      Effect.gen(function* () {
+        const wasReady = yield* chooseReadOnly(rb)
+        yield* staysAtTheChoice(rb)
+        yield* cancelsBackTo(rb, wasReady)
+        expect(yield* rb.run("deploy")).toEqual(done)
+        expect(detects).toBe(2)
+      }),
+    )
+  })
+
+  const offline = Effect.fail(credentialError("network", "Offline."))
+
+  it.each([
+    ["the provider cannot be reached", offline, false],
+    ["the search for it cannot be made", Effect.fail(signInFirst), true],
+    ["the provider never answers", Effect.never, false],
+  ] as const)(
+    "keeps the login before when its check can't be made: %s",
+    async (_case, check, searchFails) => {
+      let failing = false
+      const script = changing({
+        select: () => {
+          failing = true
+          return Effect.fail(signInFirst)
+        },
+        env: Effect.suspend(() => (failing ? check : Effect.succeed(cloudEnv("tok-SECRET")))),
+        detect: () =>
+          failing && searchFails
+            ? Effect.fail(credentialError("network", "Offline."))
+            : found(who("111")),
+      })
+      await withCloud(
+        BLOCK,
+        { cloud: script },
+        (rb) =>
+          Effect.gen(function* () {
+            const wasReady = yield* chooseReadOnly(rb)
+            yield* TestClock.adjust(PROVIDER_CALL_TIMEOUT_MILLIS)
+            yield* settle
+            yield* staysAtTheChoice(rb)
+            failing = false
+            yield* cancelsBackTo(rb, wasReady)
+          }),
+        { testClock: true },
+      )
+    },
+  )
+
+  const heldCheck = (select: NonNullable<ScriptedProvider["select"]>) => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const answer = Effect.runSync(Deferred.make<void, CredentialError>())
+    let envs = 0
+    let gone = false
+    const script = changing({
+      select,
+      env: Effect.suspend(() =>
+        ++envs === 2
+          ? Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.tapError(() =>
+                Effect.sync(() => {
+                  gone = true
+                }),
+              ),
+              Effect.as(cloudEnv("tok-SECRET")),
+            )
+          : Effect.succeed(cloudEnv("tok-SECRET")),
+      ),
+      detect: () => (gone ? Effect.succeed(Option.none()) : found(who("111"))),
+    })
+    return { asked, answer, script }
+  }
+
+  it.each([
+    ["it works", Effect.void, { _tag: "Accepted" }, "Ready"],
+    [
+      "it is gone",
+      Effect.fail(signInFirst),
+      { _tag: "NotAllowed", state: "SignedOut" },
+      "SignedOut",
+    ],
+  ] as const)(
+    "answers a Cancel pressed while the login before is checked once the check has: %s",
+    async (_case, checked, answered, ends) => {
+      const { asked, answer, script } = heldCheck(() => Effect.fail(signInFirst))
+      await withCloud(BLOCK, { cloud: script }, (rb) =>
+        Effect.gen(function* () {
+          yield* chooseReadOnly(rb)
+          yield* Deferred.await(asked)
+          const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }))
+          expect(
+            Option.isNone(yield* Fiber.await(cancelling).pipe(Effect.timeoutOption("100 millis"))),
+          ).toBe(true)
+          yield* Deferred.completeWith(answer, checked)
+          expect(yield* Fiber.join(cancelling)).toEqual(answered)
+          yield* rb.until("cloud", ends)
+        }),
+      )
+    },
+  )
+
+  it("takes a second choice made while the login before is checked", async () => {
+    let selects = 0
+    const { asked, answer, script } = heldCheck((targets) =>
+      ++selects === 1
+        ? Effect.fail(signInFirst)
+        : Effect.succeed(who(targets.account ?? "", targets.role)),
+    )
+    await withCloud(BLOCK, { cloud: script }, (rb) =>
+      Effect.gen(function* () {
+        yield* chooseReadOnly(rb)
+        yield* Deferred.await(asked)
+        expect(yield* rb.act("cloud", CHOOSE_READ_ONLY)).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "Ready")
+        yield* Deferred.fail(answer, signInFirst)
+        yield* settle
+        expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+          _tag: "Ready",
+          identity: who("111", "ReadOnly"),
+        })
+        expect(movesOf("cloud")).not.toContain("SignedOut")
       }),
     )
   })
