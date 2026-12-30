@@ -3,21 +3,10 @@ import os from "node:os"
 import path from "node:path"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { Effect, Exit, Schema } from "effect"
+import { appDataFolder } from "../layers/appDataFolder.ts"
 import { AgentEndpoint, APP_USER_DATA, ENDPOINT_FILE, TOOLS } from "./contract.ts"
 import { serveServerOnStdio, type StdioEnd, type StdioStreams } from "./stdio.ts"
 import { faultAnswer, makeToolServer, type ToolCall } from "./tools.ts"
-
-/** Electron's app.getPath("appData") on `platform`, for a person whose home is `home`. */
-export function appDataFolder(
-  platform: NodeJS.Platform,
-  env: Readonly<Record<string, string>>,
-  home: string,
-): string {
-  if (platform === "darwin") return path.join(home, "Library", "Application Support")
-  if (platform === "win32") return env.APPDATA ?? path.join(home, "AppData", "Roaming")
-  const config = env.XDG_CONFIG_HOME
-  return config !== undefined && path.isAbsolute(config) ? config : path.join(home, ".config")
-}
 
 export const defaultAppUserData = (env: Readonly<Record<string, string>>): string =>
   path.join(appDataFolder(process.platform, env, os.homedir()), APP_USER_DATA)

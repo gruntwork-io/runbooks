@@ -63,6 +63,44 @@ function DialogOverlay({
   )
 }
 
+function inViewUpTo(control: Element, box: Element) {
+  const at = control.getBoundingClientRect()
+  for (let up = control.parentElement; up !== null && box.contains(up); up = up.parentElement) {
+    if (up !== box && up.scrollHeight <= up.clientHeight) continue
+    const within = up.getBoundingClientRect()
+    if (at.top < within.top - 1 || at.bottom > within.bottom + 1) return false
+  }
+  return true
+}
+
+function keepFocusedInView(box: HTMLElement | null) {
+  if (box === null) return
+  let width = box.clientWidth
+  let height = box.clientHeight
+  let seen: Element | null = null
+  const look = () => {
+    // The scroll that a resize brings comes before the observer hears of the resize.
+    if (box.clientWidth !== width || box.clientHeight !== height) return
+    const focused = document.activeElement
+    seen = focused && box.contains(focused) && inViewUpTo(focused, box) ? focused : null
+  }
+  const sizes = new ResizeObserver(() => {
+    width = box.clientWidth
+    height = box.clientHeight
+    if (seen !== null && seen === document.activeElement)
+      seen.scrollIntoView?.({ block: "nearest" })
+    else look()
+  })
+  box.addEventListener("focusin", look)
+  box.addEventListener("scroll", look, true)
+  sizes.observe(box)
+  return () => {
+    box.removeEventListener("focusin", look)
+    box.removeEventListener("scroll", look, true)
+    sizes.disconnect()
+  }
+}
+
 function DialogContent({
   className,
   bodyClassName,
@@ -97,6 +135,7 @@ function DialogContent({
           <div className="flex min-h-0 flex-col overflow-hidden rounded-[inherit]">
             <div
               data-slot="dialog-body"
+              ref={keepFocusedInView}
               tabIndex={-1}
               onKeyUp={(event) => {
                 if (event.key === "Tab" && event.target instanceof Element)

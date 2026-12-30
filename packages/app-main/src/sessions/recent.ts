@@ -12,6 +12,7 @@ import {
   stopAsk,
 } from "@runbooks/core/protocol"
 import { type Launch, waitToOpen } from "../launch.ts"
+import { isRunbookFile } from "../runbookFile.ts"
 
 export interface RecentChanges {
   readonly service: RecentSessions["Service"]
@@ -31,7 +32,7 @@ export function makeRecentChanges(
     service: RecentSessions.of({
       opened: (runbook) =>
         Effect.sync(() => {
-          if (!isContainedIn(runbook, clones)) {
+          if (isRunbookFile(runbook) && !isContainedIn(runbook, clones)) {
             try {
               addRecentDocument(runbook)
             } catch (error) {
