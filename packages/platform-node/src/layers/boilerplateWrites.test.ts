@@ -111,6 +111,30 @@ describe("the check of what a template writes, reading its boilerplate.yml", () 
     expect(await refusalFor(file, "")).toContain(`a name that ${problem}`)
   })
 
+  it.skipIf(process.platform === "win32")(
+    "passes a name Windows reads as something else where skip_files or a dependency's skip may leave it out",
+    async () => {
+      const template = path.join(root, "template")
+      for (const folder of ["docs", "aux"])
+        mkdirSync(path.join(template, folder), { recursive: true })
+      writeFileSync(path.join(template, "docs", "ADR: one.md"), "x")
+      writeFileSync(path.join(template, "aux", "boilerplate.yml"), "variables: []\n")
+      const result = await checked(
+        [
+          "skip_files:",
+          "  - path: aux/**",
+          "  - path: docs/*.md",
+          "dependencies:",
+          "  - name: off",
+          "    template-url: ./aux",
+          "    output-folder: ./nul",
+          '    skip: "true"',
+        ].join("\n"),
+      )
+      expect(Result.isFailure(result) ? result.failure.message : "passed").toBe("passed")
+    },
+  )
+
   it.each([
     ["{{ .Name }}.tf", "a:b", "has a colon"],
     ["{{ .Name }}/main.tf", "envs.", "ends in a dot"],

@@ -41,6 +41,7 @@ interface Scope {
   readonly outputFolder: string
   readonly given: Values
   readonly declared: ReadonlyArray<Variable>
+  readonly mayBeLeftOut: boolean
 }
 
 function textAt(values: Values, code: string): string | undefined {
@@ -180,6 +181,7 @@ export const checkWrites = (
     scope: Scope,
     values: Values,
     skipped: ReadonlyArray<string>,
+    mayBeLeftOut: boolean,
   ): Effect.Effect<void, RenderError> =>
     Effect.gen(function* () {
       for (const written of yield* namesIn(scope.templateFolder)) {
@@ -201,7 +203,7 @@ export const checkWrites = (
             `${of} is filled in to an absolute path. A file's or folder's name must stay inside the output folder.`,
           )
         const problem = problemIn(name)
-        if (problem !== undefined)
+        if (problem !== undefined && !mayBeLeftOut)
           return yield* refused(
             `${of} gives a file or folder a name that ${problem}, so Windows reads it as something else.`,
           )
@@ -236,13 +238,20 @@ export const checkWrites = (
       const own = variablesOf(fields.variables)
       const values =
         scope.given === undefined ? undefined : valuesOf(scope.given, [...scope.declared, ...own])
-      yield* checkNames(scope, values, skippedFolders(fields.skip_files))
+      const skips = (fields.skip_files ?? []).length > 0
+      yield* checkNames(
+        scope,
+        values,
+        skippedFolders(fields.skip_files),
+        scope.mayBeLeftOut || skips,
+      )
 
       for (const dependency of fields.dependencies ?? []) {
         const of = `The dependency "${dependency.name}" in ${config}`
         const url = dependency["template-url"]
         const folder = dependency["output-folder"]
         const declared = variablesOf(dependency.variables)
+        const mayBeLeftOut = scope.mayBeLeftOut || (dependency.skip ?? "") !== ""
         const items = itemsOf(dependency, values)
         if (typeof items === "string") return yield* refused(`${of}: ${items}.`)
 
@@ -272,7 +281,7 @@ export const checkWrites = (
               `${of} writes to "${folder}", outside the output folder ${root}. A dependency's output-folder must stay inside it.`,
             )
           const problem = problemIn(path.relative(root, written))
-          if (problem !== undefined)
+          if (problem !== undefined && !mayBeLeftOut)
             return yield* refused(
               `${of} writes to "${folder}", where a folder's name ${problem}, so Windows reads it as something else.`,
             )
@@ -309,6 +318,7 @@ export const checkWrites = (
                     ? undefined
                     : inherited(values, dependency.name, each),
               declared,
+              mayBeLeftOut,
             },
             depth + 1,
           )
@@ -324,6 +334,7 @@ export const checkWrites = (
         outputFolder: root,
         given: variables,
         declared: [],
+        mayBeLeftOut: false,
       },
       0,
     ),
