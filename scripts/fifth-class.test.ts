@@ -56,7 +56,6 @@ const CHOICES = [
   ["blocks/core/registry.ts", "viewDataOf"],
   ["blocks/core/registry.ts", "viewPropsSchema"],
   ["packages/core/src/engine/protocol.ts", "waitsForTrust"],
-  ["packages/core/src/engine/byClass.ts", "runNeedsInputOf"],
   ["packages/core/src/engine/byClass.ts", "canRunOf"],
   ["packages/core/src/engine/byClass.ts", "logOf"],
   ["packages/core/src/engine/byClass.ts", "instructionOf"],

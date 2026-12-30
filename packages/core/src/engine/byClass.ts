@@ -1,5 +1,5 @@
 import type { BlockClass } from "@runbooks/blocks-core/contract"
-import type { Blocker } from "@runbooks/blocks-core/status"
+import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import { bugInRunbooksError } from "../errors/bug.ts"
 import type {
@@ -17,22 +17,6 @@ import type {
 
 type Shown = BlockSummary | BlockView
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
-
-export function runNeedsInputOf(shown: Shown | undefined): boolean {
-  if (shown === undefined) return false
-  switch (shown.class) {
-    case "form":
-    case "task":
-      return shown.runNeedsInput === true
-    case "display":
-    case "credential":
-      return false
-    default: {
-      const unhandled: never = shown
-      throw bugInRunbooksError(`no runNeedsInput of ${JSON.stringify(unhandled)}`)
-    }
-  }
-}
 
 export function canRunOf(shown: Shown | undefined): CanRun | undefined {
   if (shown === undefined) return undefined
@@ -52,16 +36,45 @@ export function canRunOf(shown: Shown | undefined): CanRun | undefined {
 
 export function waitingLineOf(view: BlockView): ReadonlyArray<Blocker> {
   switch (view.class) {
-    case "task":
-      return view.status._tag === "Blocked" ? view.status.by : (view.waitsForSubmit ?? [])
+    case "task": {
+      const by = blockersOfCanRun(view.canRun)
+      const ran = view.status._tag === "Done" || view.status._tag === "Failed"
+      return ran && by.length > 0 ? (view.waitsForSubmit ?? []) : by
+    }
     case "form":
+      return view.canRun === undefined
+        ? blockersOfStatus(view.status)
+        : blockersOfCanRun(view.canRun)
     case "credential":
-      return view.status._tag === "Blocked" ? view.status.by : []
+      return blockersOfStatus(view.status)
     case "display":
       return []
     default: {
       const unhandled: never = view
       throw bugInRunbooksError(`no waiting line of ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
+const blockersOfStatus = (status: BlockStatus): ReadonlyArray<Blocker> =>
+  status._tag === "Blocked" ? status.by : []
+
+function blockersOfCanRun(canRun: CanRun): ReadonlyArray<Blocker> {
+  switch (canRun._tag) {
+    case "Blocked":
+      return canRun.by
+    case "Starting":
+      return canRun.by ?? []
+    case "Ready":
+    case "NeedsInput":
+    case "Running":
+    case "AlreadyDone":
+    case "Hidden":
+    case "Misconfigured":
+      return []
+    default: {
+      const unhandled: never = canRun
+      throw bugInRunbooksError(`no blockers of ${JSON.stringify(unhandled)}`)
     }
   }
 }

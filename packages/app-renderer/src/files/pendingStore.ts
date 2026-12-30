@@ -1,5 +1,5 @@
 import { createContext } from "react"
-import { type NextFilesVersion, statusOf } from "@runbooks/core/protocol"
+import { canRunOf, type NextFilesVersion, statusOf } from "@runbooks/core/protocol"
 import type { LiveStore } from "../live.ts"
 import type { NextFilesStore } from "../nextFiles.ts"
 import { makeStore, type Store } from "../store.ts"
@@ -52,7 +52,7 @@ const makingNextFiles = (live: LiveStore): ReadonlySet<BlockId> => {
       const status = statusOf(known)?._tag
       // A run's end is read before what the block shows next is. One that can't run renders nothing.
       const rendersNext =
-        status === "Done" && instructionMode !== true && known?.actions.includes("run") === true
+        status === "Done" && instructionMode !== true && canRunOf(known)?._tag === "Ready"
       const making =
         view?.nextFiles === undefined
           ? status === "Running" || rendersNext

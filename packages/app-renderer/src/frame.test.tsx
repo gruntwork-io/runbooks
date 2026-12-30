@@ -20,6 +20,7 @@ import {
   Settings,
   type ShownView,
   TrustState,
+  whyUnreached,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
@@ -1568,10 +1569,29 @@ describe("a block's frame, as the engine has the block", () => {
         view("deploy", {
           _tag: "Blocked",
           by: [
-            { _tag: "TargetUnreachable", block: "azure", role: "billing" },
-            { _tag: "TargetUnreachable", block: "azure", role: "audit" },
-            { _tag: "TargetUnreachable", block: "azure", role: "denied" },
-            { _tag: "TargetUnreachable", block: "azure", role: "nowhere" },
+            {
+              _tag: "TargetUnreachable",
+              block: "azure",
+              role: "billing",
+              label: "Billing",
+              noun: "tenant",
+              why: whyUnreached("needsMfa"),
+            },
+            {
+              _tag: "TargetUnreachable",
+              block: "azure",
+              role: "audit",
+              noun: "tenant",
+              why: whyUnreached("needsSignIn"),
+            },
+            {
+              _tag: "TargetUnreachable",
+              block: "azure",
+              role: "denied",
+              noun: "tenant",
+              why: whyUnreached("noAccess"),
+            },
+            { _tag: "TargetUnreachable", block: "azure", role: "nowhere", noun: "tenant" },
           ],
         }),
         view(
@@ -3373,6 +3393,7 @@ describe("a task's default view", () => {
         {
           actions: ["run", "cancel", "reset", "setValues", "confirmValues", "credential"],
           status: { _tag: "Done", outcome: "success" },
+          canRun: { _tag: "Ready" },
         },
         { _tag: "script", runsProcess: true },
         { run: "Run", reset: "Reset" },

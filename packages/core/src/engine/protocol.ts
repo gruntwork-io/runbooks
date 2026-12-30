@@ -121,7 +121,6 @@ export {
   logOf,
   outputsOf,
   pageOf,
-  runNeedsInputOf,
   waitingLineOf,
   viewDataDoesOf,
 } from "./byClass.ts"
