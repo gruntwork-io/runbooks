@@ -1156,6 +1156,7 @@ describe("the in-process transport", () => {
     const reasons = [undefined, "A development build can't install it."]
     let installs = 0
     const main = CliInstaller.of({
+      ...CliInstaller.none,
       install: Effect.suspend(() => {
         const reason = reasons[installs++]
         return reason === undefined
@@ -1183,6 +1184,40 @@ describe("the in-process transport", () => {
           ),
         ),
       ),
+    )
+  })
+
+  it("tells a person what main's CliInstaller says of the runbooks command, unknown with no app's main, and refuses an agent", async () => {
+    const states = ["installed", "notInstalled", "unknown"] as const
+    let asked = 0
+    const main = CliInstaller.of({
+      ...CliInstaller.none,
+      state: Effect.sync(() => states[asked++] ?? "unknown"),
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        for (const state of states) {
+          expect(yield* person.GetCliState()).toBe(state)
+        }
+        expect(yield* Effect.flip(agent.GetCliState())).toEqual(
+          new Forbidden({ command: "GetCliState", origin: "agent", reason: "personOnly" }),
+        )
+        expect(asked).toBe(states.length)
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(CliInstaller, main)),
+          ),
+        ),
+      ),
+    )
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        expect(yield* person.GetCliState()).toBe("unknown")
+      }),
     )
   })
 
@@ -2580,6 +2615,7 @@ const everyCommand = (agent: EngineClient, view: SessionView) => {
     InstallCli: agent.InstallCli(),
     PickPath: agent.PickPath({ kind: "folder" }),
     GetCustomCa: agent.GetCustomCa(),
+    GetCliState: agent.GetCliState(),
     GetLaunchNotice: agent.GetLaunchNotice(),
   }
   return commands
@@ -2634,6 +2670,7 @@ describe("agent access", () => {
       "DeleteSavedSession",
       "EnterOutputs",
       "ForgetTrust",
+      "GetCliState",
       "GetCustomCa",
       "GetGeneratedFiles",
       "GetLaunchNotice",
@@ -3285,6 +3322,7 @@ const UNUSED = {
   InstallCli: unused,
   PickPath: unused,
   GetCustomCa: unused,
+  GetCliState: unused,
   GetLaunchNotice: unused,
 }
 

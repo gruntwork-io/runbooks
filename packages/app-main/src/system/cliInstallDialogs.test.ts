@@ -15,6 +15,7 @@ import {
   installUnixLauncher,
   LAUNCHER_MARKER,
   probeLauncher,
+  readCliState,
   resolveLaunchTarget,
   uninstallCli,
 } from "./cliInstall.ts"
@@ -660,6 +661,74 @@ describe("the welcome screen's install (InstallCli)", () => {
     ])
     actions.uninstallCli()
     expect(uninstalls).toBe(2)
+  })
+})
+
+describe("whether the runbooks command is installed, on Windows after an install in this run", () => {
+  let tmp = ""
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-cli-state-"))
+  })
+  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
+
+  const added = () => Promise.resolve()
+
+  function onWindows(editPath: () => Promise<void> = added) {
+    const { dialogs, shown } = showing({
+      host: { ...PACKAGED, platform: "win32", env: { LOCALAPPDATA: tmp, Path: "" } },
+      installCli: (host) => installCli(host, editPath),
+      uninstallCli: (host) => uninstallCli(host, added),
+      readCliState: (host, paths) =>
+        readCliState(host, {
+          ...paths,
+          launcherPath: path.join(tmp, "Runbooks", "bin", "runbooks.cmd"),
+          packagedLauncherPath: path.join(tmp, "usr-bin-runbooks"),
+        }),
+    })
+    return { ...cliActions(dialogs), shown }
+  }
+
+  it.each(["the dialog's install", "the menu's item"])(
+    "is installed after %s, and not after an uninstall",
+    async (by) => {
+      const { actions, installer, shown } = onWindows()
+      const state = () => Effect.runPromise(installer.state)
+      expect(await state()).toBe("notInstalled")
+      if (by === "the menu's item") actions.installCli()
+      else await Effect.runPromise(installer.install)
+      await untilInRealTime(() => shown.length === 1)
+      expect(await state()).toBe("installed")
+
+      actions.uninstallCli()
+      await untilInRealTime(() => shown.length === 2)
+      fs.writeFileSync(
+        path.join(tmp, "Runbooks", "bin", "runbooks.cmd"),
+        currentLauncherContent(
+          { ...PACKAGED, platform: "win32", env: { LOCALAPPDATA: tmp } },
+          PACKAGED.execPath,
+        ),
+      )
+      expect(await state()).toBe("notInstalled")
+    },
+  )
+
+  it.each([
+    ["a failed PATH step", new PathNotEdited("No reason", true)],
+    ["a cancelled install", new Error("User canceled. (-128)")],
+  ])("is not installed after %s, though the launcher is written", async (_, error) => {
+    const { installer } = onWindows(() => Promise.reject(error))
+    await Effect.runPromiseExit(installer.install)
+    expect(await Effect.runPromise(installer.state)).toBe("notInstalled")
+  })
+
+  it("is unknown, with a line in the log, when the read fails", async () => {
+    const { dialogs, logged } = showing({
+      readCliState: () => {
+        throw new Error("No reading")
+      },
+    })
+    expect(await Effect.runPromise(cliActions(dialogs).installer.state)).toBe("unknown")
+    expect(logged).toHaveLength(1)
   })
 })
 

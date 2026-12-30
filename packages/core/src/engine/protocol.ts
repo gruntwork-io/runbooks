@@ -46,6 +46,7 @@ import {
 } from "../domain/files/shapes.ts"
 import {
   AppCommand,
+  CliState,
   CustomCaView,
   LaunchNotice,
   type NotOpenedReason,
@@ -2285,6 +2286,11 @@ export class GetCustomCa extends Rpc.make("GetCustomCa", {
   error: Forbidden,
 }).middleware(PersonOnlyMiddleware) {}
 
+export class GetCliState extends Rpc.make("GetCliState", {
+  success: CliState,
+  error: Forbidden,
+}).middleware(PersonOnlyMiddleware) {}
+
 export class WatchAgentListener extends Rpc.make("WatchAgentListener", {
   success: AgentAccessState,
   error: Forbidden,
@@ -2430,6 +2436,7 @@ export const EngineProtocol = RpcGroup.make(
   InstallCli,
   PickPath,
   GetCustomCa,
+  GetCliState,
   GetLaunchNotice,
 )
   .middleware(AgentAccessMiddleware)
@@ -2531,6 +2538,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "InstallCli":
     case "PickPath":
     case "GetCustomCa":
+    case "GetCliState":
     case "GetLaunchNotice":
       return true
   }

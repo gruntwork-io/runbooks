@@ -190,6 +190,7 @@ const handlers = EngineProtocol.toLayer(
       PickPath: ({ kind, startIn }) =>
         Effect.suspend(() => pathPicker.pick(startIn === undefined ? { kind } : { kind, startIn })),
       GetCustomCa: () => getCustomCa,
+      GetCliState: () => cliInstaller.state,
       GetLaunchNotice: () => firstLaunch.notice,
     })
   }),

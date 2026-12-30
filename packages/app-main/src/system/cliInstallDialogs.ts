@@ -3,12 +3,14 @@ import { Effect } from "effect"
 import { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
 import { CliInstallError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
+import type { CliState } from "@runbooks/core/protocol"
 import {
   type CliHost,
   checkCliInstall as checkInstall,
   hasCliToUninstall as hasCli,
   installCli as install,
   PathStepFailed,
+  readCliState as readState,
   uninstallCli as uninstall,
 } from "./cliInstall.ts"
 import type { MenuEntry } from "./menu.ts"
@@ -19,6 +21,7 @@ export interface CliInstallDialogs {
   readonly window: BrowserWindow
   readonly log: (line: string) => void
   readonly checkCliInstall?: typeof checkInstall
+  readonly readCliState?: typeof readState
   readonly installCli?: typeof install
   readonly uninstallCli?: typeof uninstall
   readonly hasCliToUninstall?: typeof hasCli
@@ -145,10 +148,42 @@ const DOING: { readonly [A in CliAction]: string } = {
   uninstallCli: "uninstalling",
 }
 
-export function cliActions(dialogs: CliInstallDialogs): {
+function rememberingInstall(given: CliInstallDialogs) {
+  const { installCli = install, uninstallCli = uninstall } = given
+  let installedThisRun = false
+  const dialogs: CliInstallDialogs = {
+    ...given,
+    installCli: async (...args) => {
+      const result = await installCli(...args)
+      installedThisRun = true
+      return result
+    },
+    uninstallCli: async (...args) => {
+      const result = await uninstallCli(...args)
+      installedThisRun = false
+      return result
+    },
+  }
+  return { dialogs, installedThisRun: () => installedThisRun }
+}
+
+function cliState(
+  { host, log, readCliState = readState }: CliInstallDialogs,
+  addedToPath: boolean,
+): CliState {
+  try {
+    return readCliState(host, { addedToPath })
+  } catch (error: unknown) {
+    log(`Whether the runbooks command is installed could not be read: ${errorMessage(error)}`)
+    return "unknown"
+  }
+}
+
+export function cliActions(given: CliInstallDialogs): {
   readonly actions: CliActions
   readonly installer: CliInstaller["Service"]
 } {
+  const { dialogs, installedThisRun } = rememberingInstall(given)
   let running: CliAction | undefined
   const runAs = <A>(action: CliAction, run: () => Promise<A>): Promise<A> => {
     running = action
@@ -170,6 +205,7 @@ export function cliActions(dialogs: CliInstallDialogs): {
       uninstallCli: oneAtATime("uninstallCli", uninstallCliWithDialog),
     },
     installer: CliInstaller.of({
+      state: Effect.sync(() => cliState(dialogs, installedThisRun())),
       install: Effect.suspend(() => {
         if (running !== undefined)
           return Effect.fail(
