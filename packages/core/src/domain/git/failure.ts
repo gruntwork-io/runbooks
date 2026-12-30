@@ -38,6 +38,8 @@ export const lastLineOf = ({ stderr }: Pick<GitSaid, "stderr">): string =>
     .filter((line) => line.trim() !== "")
     .at(-1) ?? ""
 
+export const isRemoteLine = (line: string): boolean => line.startsWith("remote:")
+
 const REASON_LINES = 5
 
 export const reasonLinesOf = (said: Pick<GitSaid, "stderr">): ReadonlyArray<string> => {

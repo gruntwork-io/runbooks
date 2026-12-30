@@ -25,7 +25,7 @@ const LONGER: Readonly<Record<string, number>> = {
   "packages/core/src/domain/gitAuth/provider.ts makeGitProvider": 655,
   "packages/core/src/domain/gitAuth/provider.ts makeGitProvider > (inline)": 654,
   "packages/core/src/domain/gitAuth/provider.ts makeGitProvider > (inline) > Effect.gen": 653,
-  "packages/core/src/engine/credentials.ts makeCredentials": 2803,
+  "packages/core/src/engine/credentials.ts makeCredentials": 2788,
   "packages/core/src/engine/engine.ts Engine > layer": 1349,
   "packages/core/src/engine/engine.ts Engine > layer > Effect.gen": 1334,
   "packages/core/src/engine/saving.ts makeSaving": 315,

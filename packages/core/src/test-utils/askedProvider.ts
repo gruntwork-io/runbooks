@@ -19,6 +19,8 @@ export const Answering = Schema.Struct({
   choosesFirst: Schema.optionalKey(Schema.Literal(true)),
   /** A look can find the login at the other account. */
   movesAccount: Schema.optionalKey(Schema.Literal(true)),
+  /** A look can find someone else's login. */
+  findsOthers: Schema.optionalKey(Schema.Literal(true)),
 })
 export type Answering = typeof Answering.Type
 
@@ -45,15 +47,15 @@ const LOOK = "detect held"
 const failed = (kind: CredentialError["kind"]) =>
   Effect.fail(new CredentialError({ kind, message: kind }))
 
-const identityOf = (account?: string): Identity => ({
-  principal: "ada",
+const identityOf = (principal: string, account?: string): Identity => ({
+  principal,
   kind: "user",
   method: "sso",
   targets: account === undefined ? {} : { account: { id: account, name: account } },
 })
 
-const found = (account: string) =>
-  Effect.succeed(Option.some({ identity: identityOf(account), source: "env" }))
+const found = (principal: string, account: string) =>
+  Effect.succeed(Option.some({ identity: identityOf(principal, account), source: "env" }))
 
 const tokenOf = (account: string, login: number) => Redacted.make(`${account}-${login}`)
 
@@ -70,6 +72,7 @@ export class AskedProvider {
   asked: ReadonlyArray<Asked> = []
   readonly opened = new Map<CredentialProvider, Opened>()
   readonly signedOut = new Set<number>()
+  private readonly others = new Set<number>()
   private logins = 0
   private readonly answering: Answering
   private readonly now: () => { readonly turn: number | undefined; readonly upon: string }
@@ -91,6 +94,10 @@ export class AskedProvider {
       if (inOrder !== "all but looks" || !what.startsWith(LOOK)) working.add(at)
       return true
     })
+  }
+
+  whose(login: number) {
+    return this.others.has(login) ? "bob" : "ada"
   }
 
   loses(at: Opened) {
@@ -161,12 +168,18 @@ export class AskedProvider {
     if (this.signedOut.has(held.login)) return Effect.succeed(Option.none())
     const finds = (account: string) => () => {
       this.signsIn(at, account, held.login)
-      return found(account)
+      return found(this.whose(held.login), account)
+    }
+    const findsOther = () => {
+      this.signsIn(at, held.account)
+      this.others.add(at.login)
+      return found(this.whose(at.login), held.account)
     }
     const other = ACCOUNTS.find((account) => account !== held.account) ?? held.account
     return this.ask(at, `${LOOK} ${held.account}`, {
       ok: finds(held.account),
       ...(this.answering.movesAccount === undefined ? {} : { elsewhere: finds(other) }),
+      ...(this.answering.findsOthers === undefined ? {} : { "someone else": findsOther }),
       none: () => Effect.succeed(Option.none()),
       timedOut: () => failed("timedOut"),
     })
@@ -187,7 +200,7 @@ export class AskedProvider {
       ok: () => {
         if (at.login === 0) return failed("notSignedIn")
         takes()
-        return Effect.succeed(identityOf(account))
+        return Effect.succeed(identityOf(this.whose(at.login), account))
       },
       accessDenied: () => {
         refuses()
@@ -224,7 +237,7 @@ export class AskedProvider {
           : this.ask(at, "detect", {
               ok: () => {
                 this.signsIn(at, "111")
-                return found("111")
+                return found("ada", "111")
               },
               none: () => Effect.succeed(Option.none()),
               providerFailed: () => failed("providerFailed"),
@@ -234,7 +247,10 @@ export class AskedProvider {
           this.ask(at, account === undefined ? "signIn" : `signIn ${account}`, {
             ok: () => {
               this.signsIn(at, account ?? "111")
-              return Effect.succeed({ _tag: "SignedIn" as const, identity: identityOf(account) })
+              return Effect.succeed({
+                _tag: "SignedIn" as const,
+                identity: identityOf("ada", account),
+              })
             },
             accessDenied: () => failed("accessDenied"),
             ...(refusesMore === undefined

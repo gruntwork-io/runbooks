@@ -3,7 +3,18 @@ import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
-import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
+import {
+  type Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Queue,
+  Redacted,
+  Schema,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
 import {
   BLOCK_ENV,
@@ -161,6 +172,8 @@ interface World {
   readonly checkouts?: Readonly<Record<string, Checkout>>
   readonly hangs?: boolean
   readonly cloneError?: string | ReadonlyArray<string>
+  /** What git clone prints as it runs, in place of what it says of the world. */
+  readonly cloneSays?: Stream.Stream<OutputLine>
   readonly pushError?: ReadonlyArray<string>
   readonly commitError?: ReadonlyArray<string>
   readonly reaches?: Checkout["reaches"]
@@ -471,7 +484,12 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         ]
         const hangs = (world.hangs === true && args[0] === "clone") || silent === true
         return {
-          output: silent === true ? Stream.never : Stream.fromIterable(lines),
+          output:
+            silent === true
+              ? Stream.never
+              : args[0] === "clone" && world.cloneSays !== undefined
+                ? world.cloneSays
+                : Stream.fromIterable(lines),
           exitCode: hangs ? Deferred.await(stopped) : Effect.succeed(exitCode),
           overMemoryLimit: Effect.succeed(false),
           kill: Effect.suspend(() => {
@@ -1621,6 +1639,224 @@ describe("a clone", () => {
     expect(log).toContain(redacted)
     expect(ended).toMatchObject({
       error: { message: expect.stringContaining(`(exit 128): ${redacted}`) },
+    })
+  })
+
+  const failedCloneAndPush = async (url: string, said: ReadonlyArray<string>, props = "") => {
+    const runbook = `<GitClone id="c" title="Clone" prefilledUrl="${url}" ${props} />`
+    const cloned = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const
+        }),
+      { cloneError: said },
+    )
+    const pushed = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          yield* s.ask("c", "seed", `${s.working}/infra`)
+          return yield* s.wait("c")
+        }),
+      { remotes: { [url]: { commits: false } }, pushError: said },
+    )
+    return [cloned, pushed] as const
+  }
+
+  it.each([
+    ["fake-only-login-for-tests-7d2b", "[REDACTED]"],
+    ["x-access-token", "x-access-token"],
+  ])(
+    "shows Git URL's only login %s as %s where git asks for its password, in a clone or a push",
+    async (login, printed) => {
+      const said = (user: string) =>
+        `could not read Password for 'https://${user}@github.com': terminal prompts disabled`
+      const [cloned, pushed] = await failedCloneAndPush(`https://${login}@github.com/acme/infra`, [
+        `fatal: ${said(login)}`,
+      ])
+      const [ended, log] = cloned
+      expect(log).toContain(`fatal: ${said(printed)}`)
+      for (const end of [ended, pushed]) {
+        expect(end).toMatchObject({
+          _tag: "Failed",
+          error: { message: expect.stringContaining(said(printed)) },
+        })
+      }
+      if (printed !== login) expect(JSON.stringify([cloned, pushed])).not.toContain(login)
+    },
+  )
+
+  const basicForm = btoa(`x-access-token:${TOKEN}`)
+
+  it.each([
+    ["the token in two, padded", TOKEN, [12], false],
+    ["the token in three", TOKEN, [8, 16], false],
+    ["the token after one character", TOKEN, [1], false],
+    ["its Basic form in two", basicForm.replace(/=+$/, ""), [20], false],
+    ["the token in two by CRLF, with an empty line between", TOKEN, [12], true],
+  ])(
+    "hides a held token that a host wraps over its remote: lines, in the log and the failure: %s",
+    async (_, value, cuts, crlf) => {
+      const pieces = [0, ...cuts].map((from, at) => value.slice(from, cuts[at]))
+      const said = pieces.flatMap((piece, at) => {
+        const line = `remote: ${at === 0 ? "token " : ""}${piece}`
+        if (at === pieces.length - 1) return [`${line} was refused`]
+        return crlf ? [`${line}        \r`, "remote: "] : [`${line}        `]
+      })
+      const hidden = "remote: token [REDACTED] was refused"
+      const [[ended, log], pushed] = await failedCloneAndPush(
+        REPO_URL,
+        said,
+        `env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}}`,
+      )
+      expect(log.filter((line) => line.startsWith("remote:"))).toEqual([hidden])
+      for (const end of [ended, pushed]) {
+        expect(end).toMatchObject({
+          _tag: "Failed",
+          error: { message: expect.stringContaining(`): ${hidden}`) },
+        })
+      }
+    },
+  )
+
+  it.each([
+    [
+      "each ends in its start or says other words",
+      ["remote: ends in f", "remote: other words", "remote: f"],
+      ["remote: ends in f", "remote: other words", "remote: f"],
+    ],
+    [
+      "a line that isn't the host's follows one that ends in its start",
+      ["remote: ends in fake", "fatal: -token-for-tests-3c9a"],
+      ["remote: ends in fake", "fatal: -token-for-tests-3c9a"],
+    ],
+    [
+      "a line that was cut follows one that ends in its start",
+      ["remote: ends in fake", `remote: ${"x".repeat(20_000)}`],
+      [
+        "remote: ends in fake",
+        expect.stringMatching(
+          /^remote: x+ … \[Runbooks cut the rest of this line: \d+ characters\]$/,
+        ),
+      ],
+    ],
+  ])(
+    "keeps the host's lines apart and in order around a held token's start: %s",
+    async (_, said, kept) => {
+      const [[, log]] = await failedCloneAndPush(
+        REPO_URL,
+        said,
+        `env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}}`,
+      )
+      expect(log.slice(-said.length)).toEqual(kept)
+    },
+  )
+
+  describe("a remote: line that ends in a held token's start", () => {
+    const FIRST = `remote: token ${TOKEN.slice(0, 12)}`
+    const linesOf = ({ log }: TaskView) => (log?.lines ?? []).map(({ text }) => text).slice(1)
+    /** Git prints each text, and the clock goes on by each number. */
+    const cloning = <A>(
+      steps: ReadonlyArray<string | number | OutputLine>,
+      then: (
+        s: Session,
+        until: (is: (view: TaskView) => boolean) => Effect.Effect<TaskView, unknown>,
+        printed: Queue.Queue<OutputLine, Cause.Done>,
+      ) => Effect.Effect<A, unknown>,
+      world: World = { ...REMOTE, hangs: true },
+    ) => {
+      const printed = Effect.runSync(Queue.unbounded<OutputLine, Cause.Done>())
+      return withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}} />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.start("c")
+            for (let turn = 0; turn < 500 && !s.spawns.some((g) => g.args[0] === "clone"); turn++)
+              yield* Effect.yieldNow
+            for (const step of steps)
+              if (typeof step === "number") yield* TestClock.adjust(step)
+              else
+                yield* Queue.offer(
+                  printed,
+                  typeof step === "string" ? { line: step, source: "stderr" } : step,
+                )
+            const until = (is: (view: TaskView) => boolean) =>
+              Effect.gen(function* () {
+                let view = yield* s.view("c")
+                for (let turn = 0; turn < 500 && !is(view); turn++) {
+                  yield* Effect.yieldNow
+                  view = yield* s.view("c")
+                }
+                return view
+              })
+            return yield* then(s, until, printed)
+          }),
+        { ...world, cloneSays: Stream.fromQueue(printed) },
+        { testClock: true },
+      )
+    }
+    const ended = (steps: ReadonlyArray<string | number | OutputLine>) =>
+      cloning(
+        steps,
+        (_, until, printed) =>
+          Effect.andThen(
+            Queue.end(printed),
+            until(({ status }) => status._tag === "Failed"),
+          ),
+        {},
+      )
+
+    it.each([
+      ["one line", [FIRST, 999], [FIRST]],
+      [
+        "line after line, from the first",
+        ["remote: ends in f", 600, "remote: ends in f", 399],
+        ["remote: ends in f", "remote: ends in f"],
+      ],
+    ])("shows after a second of silence, and not before: %s", async (_, steps, shows) => {
+      const [before, after] = await cloning(steps, (_s, until) =>
+        Effect.gen(function* () {
+          const waiting = yield* until((view) => linesOf(view).length > 0)
+          yield* TestClock.adjust(1)
+          return [waiting, yield* until((view) => linesOf(view).length > 0)] as const
+        }),
+      )
+      expect(linesOf(before)).toEqual([])
+      expect(linesOf(after)).toEqual(shows)
+    })
+
+    it("is joined to the next within the second, and the token hidden", async () => {
+      const view = await ended([FIRST, 999, `remote: ${TOKEN.slice(12)} was refused`])
+      const hidden = "remote: token [REDACTED] was refused"
+      expect(linesOf(view)).toEqual([hidden])
+      expect(messageOf(view.status)).toContain(`(exit 128): ${hidden}`)
+    })
+
+    it("shows where git ends within the second", async () => {
+      const view = await ended([FIRST])
+      expect(linesOf(view)).toEqual([FIRST])
+      expect(messageOf(view.status)).toContain(`(exit 128): ${FIRST}`)
+    })
+
+    it("keeps git's order with other lines", async () => {
+      const view = await ended([
+        FIRST,
+        { line: "on stdout", source: "stdout" },
+        FIRST,
+        "Receiving objects: 100% (3/3), done.",
+        "remote: at last",
+      ])
+      expect(linesOf(view)).toEqual([
+        FIRST,
+        "on stdout",
+        FIRST,
+        "Receiving objects: 100% (3/3), done.",
+        "remote: at last",
+      ])
     })
   })
 

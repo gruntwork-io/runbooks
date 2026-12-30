@@ -47,6 +47,10 @@ const URL_PASSWORD_PATTERN = /(?<=\b[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/?#@:]*:[^\
 /** ssh and git name the user of an ssh or git address as `user:password@host`, with no scheme before it. */
 const LOGIN_PASSWORD_PATTERN =
   /(?<=^|\s)[^\s/:]*:\S+@(?=[^\s@/\\]+(?:: Permission denied \(| \(port \d+\)))/gm
+const ASKED_USER_PATTERN = new RegExp(
+  String.raw`(could not read Password for '[a-z][a-z0-9+.-]*:\/\/)(?![a-z]+(?:[-._][a-z]+)*@)\S{${MIN_SECRET_LENGTH},}(?=@[^\s@']+')`,
+  "g",
+)
 const AUTHORIZATION_PATTERN = new RegExp(
   String.raw`((?:proxy-)?authorization["']?\s*[:=]\s*(?:\[\s*(?!REDACTED\]))?["']?(?:[A-Za-z][\w-]*[ \t]+)?)(?:\[REDACTED\]|[^\s"',;\]${ESC}]+)`,
   "gi",
@@ -61,6 +65,8 @@ export const SPLITTING_RUN = new RegExp(
   String.raw`(?:(?![\t\n\r${ESC}])[${INVISIBLE_CLASS}])+`,
   "gu",
 )
+
+const REMOTE_BREAK = /(?<![ \t\r])[ \t\r]*(?:\nremote:[ \t\r]*)+/g
 
 type Span = readonly [start: number, end: number]
 
@@ -84,7 +90,7 @@ function secretSpans(text: string, parts: ReadonlyArray<Patterns>, valuesOnly: b
   for (const pattern of [URL_CREDENTIAL_PATTERN, URL_PASSWORD_PATTERN, LOGIN_PASSWORD_PATTERN])
     for (const found of text.matchAll(pattern))
       spans.push([found.index, found.index + found[0].length - 1])
-  for (const pattern of [AUTHORIZATION_PATTERN, TOKEN_PARAMETER_PATTERN])
+  for (const pattern of [ASKED_USER_PATTERN, AUTHORIZATION_PATTERN, TOKEN_PARAMETER_PATTERN])
     for (const found of text.matchAll(pattern))
       spans.push([found.index + (found[1] ?? "").length, found.index + found[0].length])
   for (const pattern of SHAPE_PATTERNS)
@@ -103,14 +109,17 @@ function merged(spans: ReadonlyArray<Span>): Span[] {
   return out
 }
 
-function withoutSplitting(text: string): {
+function without(
+  text: string,
+  taken: RegExp,
+): {
   readonly visible: string
   readonly inText: (index: number) => number
 } {
   const runs: Array<readonly [at: number, shift: number]> = []
   let visible = ""
   let from = 0
-  for (const found of text.matchAll(SPLITTING_RUN)) {
+  for (const found of text.matchAll(taken)) {
     visible += text.slice(from, found.index)
     runs.push([visible.length, (runs.at(-1)?.[1] ?? 0) + found[0].length])
     from = found.index + found[0].length
@@ -185,12 +194,19 @@ export function redactor(
 ): (input: string) => string {
   const own = patternsFor([...values])
   return (input) => {
-    const { visible, inText } = withoutSplitting(input)
+    const { visible, inText } = without(input, SPLITTING_RUN)
+    const parts = valuesOnly ? [own] : [own, knownPatterns()]
+    const joined = without(visible, REMOTE_BREAK)
+    const wrapped =
+      joined.visible === visible
+        ? []
+        : secretSpans(joined.visible, parts, true).map(([start, end]): Span => [
+            joined.inText(start),
+            joined.inText(end - 1) + 1,
+          ])
     let output = ""
     let kept = 0
-    for (const [start, end] of merged(
-      secretSpans(visible, valuesOnly ? [own] : [own, knownPatterns()], valuesOnly),
-    )) {
+    for (const [start, end] of merged([...secretSpans(visible, parts, valuesOnly), ...wrapped])) {
       output += `${input.slice(kept, inText(start))}${mark}`
       kept = inText(end - 1) + 1
     }
@@ -204,6 +220,17 @@ export function redactSecrets(
   options: { readonly mark?: string } = {},
 ): string {
   return redactor(values, options)(input)
+}
+
+export const endsInPartOf = (values: Iterable<string>, text: string): boolean => {
+  const { visible } = without(without(text, SPLITTING_RUN).visible, REMOTE_BREAK)
+  const said = visible.trimEnd().toLowerCase()
+  return patternsFor([...values]).secrets.some(({ text: secret }) => {
+    const value = secret.toLowerCase()
+    for (let length = Math.min(value.length - 1, said.length); length > 0; length -= 1)
+      if (said.endsWith(value.slice(0, length))) return true
+    return false
+  })
 }
 
 export const SECRET_WORDS: ReadonlySet<string> = new Set([
