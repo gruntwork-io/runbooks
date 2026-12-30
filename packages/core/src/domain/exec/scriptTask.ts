@@ -208,7 +208,7 @@ export const runScript = (
       // Sourced on the script's first line, so its line numbers stay its own.
       const text = runner.wrap ? `. ${shellQuote(helpers)}; ${script}` : script
       if (copy !== undefined)
-        yield* writeCopy(sourceFolder, copy, renamed === undefined ? inCopy?.path : undefined).pipe(
+        yield* writeCopy(sourceFolder, copy, renamed ?? inCopy?.path).pipe(
           Effect.mapError(couldNot("copy the runbook's folder")),
         )
       const held = inCopy?.copy.get(inCopy.path)

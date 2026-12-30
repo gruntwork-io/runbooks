@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Schema, Stream } from "effect"
 import { PermissionBits, RunbookPath, type TaskInput } from "@runbooks/blocks-core/contract"
-import { SpawnError } from "../../errors/index.ts"
+import { FileWriteError, SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { ProcessSpawner, scopedSpawner } from "../../services/ProcessSpawner.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
@@ -32,9 +32,15 @@ const started = async (props: ScriptProps, input: Partial<TaskInput> = {}) => {
     written = Object.keys(files).map((name) => name.replace(/^runbooks-command-[^/]+\//, ""))
     return { lines: [], exitCode: 0 }
   })
+  const fs = testFileSystem(files)
+  const writeFile: typeof fs.writeFile = (path, content, options) =>
+    fs.stat(path.slice(0, path.lastIndexOf("/"))).pipe(
+      Effect.mapError(() => new FileWriteError({ path, cause: { code: "ENOENT" } })),
+      Effect.andThen(fs.writeFile(path, content, options)),
+    )
   await Effect.runPromise(
     Stream.runDrain(runScript(props, { ...INPUT, ...input })).pipe(
-      Effect.provide(Layer.merge(layer, Layer.succeed(FileSystem, testFileSystem(files)))),
+      Effect.provide(Layer.merge(layer, Layer.succeed(FileSystem, { ...fs, writeFile }))),
     ),
   )
   expect(calls).toHaveLength(1)
@@ -43,7 +49,12 @@ const started = async (props: ScriptProps, input: Partial<TaskInput> = {}) => {
   return { command, args: [...args.slice(0, -1), file], ran, written }
 }
 
-const scriptFileRun = async (at: string, shebang: string, others: string[] = []) => {
+const scriptFileRun = async (
+  at: string,
+  shebang: string,
+  others: string[] = [],
+  copied = [at, ...others],
+) => {
   const path = Schema.decodeSync(RunbookPath)(at)
   const script = `${shebang}\nexit 3\n`
   const held = { bytes: new TextEncoder().encode(script), mode: PermissionBits.make(0o644) }
@@ -54,7 +65,7 @@ const scriptFileRun = async (at: string, shebang: string, others: string[] = [])
       runbookFolder: {
         path: "/rb",
         files: Option.some(
-          new Map([at, ...others].map((name) => [Schema.decodeSync(RunbookPath)(name), held])),
+          new Map(copied.map((name) => [Schema.decodeSync(RunbookPath)(name), held])),
         ),
         placeOf: (place) => place,
       },
@@ -103,6 +114,16 @@ describe("the file and arguments runScript starts an interpreter with", () => {
     const run = await scriptFileRun(at, "#!/usr/bin/env pwsh", others)
     expect(run.args).toEqual([...PWSH, "-File", `source/${file}`])
     expect(run.written).toContain(`source/${at}`)
+    expect(run.ran).toBe("#!/usr/bin/env pwsh\nexit 3\n")
+  })
+
+  it.each([
+    ["a link alone in its folder", "scripts/setup", "lib/setup"],
+    ["a file under node_modules", "node_modules/tool/run", "runbook.mdx"],
+  ])("runs %s, which the copy leaves out, under a .ps1 name", async (_what, at, held) => {
+    const run = await scriptFileRun(at, "#!/usr/bin/env pwsh", [], [held])
+    expect(run.args).toEqual([...PWSH, "-File", `source/${at}.ps1`])
+    expect(run.written).toContain(`source/${at}.ps1`)
     expect(run.ran).toBe("#!/usr/bin/env pwsh\nexit 3\n")
   })
 
