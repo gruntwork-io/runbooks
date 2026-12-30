@@ -2036,7 +2036,7 @@ export function makeCredentials(
       Option.isSome(choosing) &&
       choosing.value._tag === "Accept" &&
       choosing.value.from !== undefined &&
-      !credential.switched
+      !(credential.switched || error.kind === "notSignedIn")
     )
       return { ...state, lastError: error, toward: choosing.value }
     if (error.kind === "requirementNotMet" && allowed.includes("RequirementNotMet")) {

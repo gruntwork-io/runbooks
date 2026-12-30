@@ -9185,6 +9185,35 @@ describe("changing a ready block's target", () => {
     )
   })
 
+  it("shows the sign-in methods once a choice finds the provider has no login, as after an account it refused", async () => {
+    let selects = 0
+    const select = () =>
+      Effect.fail(
+        ++selects === 1
+          ? credentialError("providerFailed", "The account cannot be used.")
+          : credentialError("notSignedIn", "Sign in first."),
+      )
+    await withCloud(BLOCK, { cloud: changing({ select }) }, (rb) =>
+      Effect.gen(function* () {
+        const choose = { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const
+        yield* rb.until("cloud", "Ready")
+        yield* rb.act("cloud", changeRole)
+        yield* rb.until("cloud", "ChoosingTarget")
+        yield* rb.act("cloud", choose)
+        expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+          lastError: { kind: "providerFailed" },
+        })
+        yield* rb.act("cloud", choose)
+        yield* settle
+        expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+          _tag: "SignedOut",
+          lastError: { kind: "notSignedIn", message: "Sign in first." },
+          methods: CLOUD_INFO.methods.map(({ name }) => ({ name })),
+        })
+      }),
+    )
+  })
+
   describe("while the provider selects the target chosen", () => {
     const READ_ONLY = { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const
 
