@@ -41,6 +41,7 @@ export const UNIT_TESTS = [
   "blocks/heldRequests.test.ts",
   "blocks/oneUserMembers.test.ts",
   "blocks/returningSignIn.test.ts",
+  "blocks/unusedEffects.test.ts",
   "scripts",
   "baseline/baseline.test.ts",
 ] as const
