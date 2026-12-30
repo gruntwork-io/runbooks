@@ -213,6 +213,7 @@ export function RepositoryBrowser({
   locked,
   seed,
   named,
+  enteredRef,
   onRepository,
   onRef,
 }: {
@@ -221,6 +222,7 @@ export function RepositoryBrowser({
   readonly locked: boolean
   readonly seed: string | undefined
   readonly named: string | undefined
+  readonly enteredRef: string | undefined
   readonly onRepository: (url: string) => void
   readonly onRef: (ref: string) => void
 }) {
@@ -286,12 +288,17 @@ export function RepositoryBrowser({
     listedRefs.some(({ type, name }) => type === "branch" && name === pickedDefault)
   const selectedRef = chosenRef ?? (defaultListed ? pickedDefault : "")
   const owesDefault = useRef(false)
+  const refBefore = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (defaultListed) owesDefault.current = true
-  }, [defaultListed, repository])
+    if (enteredRef === "") refBefore.current = undefined
+  }, [enteredRef])
+  useEffect(() => {
+    if (defaultListed && chosenRef === undefined) owesDefault.current = true
+  }, [defaultListed, repository, chosenRef])
   const takeOwedDefault = useEffectEvent(() => {
     if (!owesDefault.current || !defaultListed || locked) return
     if (repository.toLowerCase() !== named?.toLowerCase()) return
+    if (enteredRef && enteredRef !== refBefore.current) return
     owesDefault.current = false
     onRef(pickedDefault)
   })
@@ -322,6 +329,7 @@ export function RepositoryBrowser({
     setRepository(next.path)
     setPickedDefault(next.defaultBranch ?? "")
     setChosenRef(undefined)
+    refBefore.current = enteredRef
     onRef("")
   }
   const pickRef = (name: string) => {
