@@ -203,8 +203,11 @@ export function SessionMenu({
       toDo,
     )
   // The palette has no row to right-click, so it says where one is.
-  const inMenu = (row: "Copy Session Folder Path" | "Copy Runbook Path") =>
-    `In the session menu, right-click ${row} and choose Copy path.`
+  const inMenu = (row: "Copy Session Folder Path" | "Copy Runbook Path") => {
+    const hidden = hangsFrom(button.current) !== button.current
+    const where = hidden ? "In a wider window, open the session menu" : "In the session menu"
+    return `${where}, right-click ${row} and choose Copy path.`
+  }
   const act = useEffectEvent((action: SessionAction) => {
     setOffered(undefined)
     setSaid(undefined)

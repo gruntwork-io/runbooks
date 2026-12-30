@@ -101,7 +101,7 @@ function wordsOf(
         ...(progress.total === 0 ? [] : [`${progressText(progress)}.`]),
         ...(resumed.unsaved
           ? [
-              "Runbooks couldn't save what you did last time, so it isn't shown. The session's files are still here.",
+              "Runbooks couldn't save what you did last time, so it didn't come back. The session's files are still here.",
             ]
           : []),
         ...(finishedAt === undefined
