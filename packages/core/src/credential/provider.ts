@@ -29,6 +29,7 @@ const MAX_WARNINGS = 10
 
 export const Identity = Schema.Struct({
   principal: Schema.String,
+  unnamed: Schema.optionalKey(Schema.Literal(true)),
   kind: IdentityKind,
   method: Schema.String,
   targets: Schema.Record(Schema.String, Schema.NullOr(Target)),

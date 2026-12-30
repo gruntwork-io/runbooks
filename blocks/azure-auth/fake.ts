@@ -260,7 +260,11 @@ const values = ({ via, login, targets, settings }: FakeIdentityInput): ReadonlyA
       "authMethod",
       via.kind === "signIn" ? via.method : detectedAuthType(login.kind),
     ),
-    ...fakeValues(script, "objectId", LOGINS.find(({ token }) => token === login.token)?.objectId),
+    ...fakeValues(
+      script,
+      "objectId",
+      LOGINS.find(({ principal }) => principal === login.principal)?.objectId,
+    ),
     ...fakeValues(script, "principalType", login.kind),
     ...fakeValues(
       script,

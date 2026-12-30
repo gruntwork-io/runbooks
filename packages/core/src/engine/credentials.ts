@@ -191,8 +191,9 @@ type ToReady = Ready & { readonly env: CredentialEnv }
 
 type Checked =
   | { readonly _tag: "Found"; readonly ready: ToReady }
-  | { readonly _tag: "Refused" }
-  | { readonly _tag: "Unchecked" }
+  | { readonly _tag: "Another"; readonly error: CredentialError }
+  | { readonly _tag: "Refused"; readonly error?: CredentialError }
+  | { readonly _tag: "Unchecked"; readonly error: CredentialError }
 
 interface Opened {
   readonly provider: CredentialProvider
@@ -201,7 +202,7 @@ interface Opened {
   readonly scope: Scope.Closeable
   /** The secrets this provider was given, which its words may repeat for as long as it is open. */
   readonly given: Set<string>
-  /** It holds the login of another account than the one asked for. */
+  /** It may hold the login of another account or person than the one asked for. */
   astray: boolean
 }
 
@@ -819,6 +820,23 @@ const isElsewhere = (identity: Identity, chosen: Chosen): boolean =>
     ([name, target]) => (idOf(targetAt(identity, name)) ?? null) !== (idOf(target) ?? null),
   )
 
+const namesNobody = ({ principal, unnamed }: Identity) => unnamed === true || principal === ""
+
+// A renewal can change a part of the principal, and the values name it as it is now.
+const isAnothers = (
+  before: Identity,
+  values: { readonly [name: string]: SourceValue },
+  found: Identity,
+): boolean => {
+  // A session saved before `unnamed` was there has words in place of a name.
+  if (found.unnamed === true && before.unnamed === undefined && /\s/.test(before.principal))
+    return false
+  return namesNobody(before) || namesNobody(found)
+    ? namesNobody(before) !== namesNobody(found)
+    : found.principal !== before.principal &&
+        !Object.values(values).some(({ value }) => Redacted.value(value) === found.principal)
+}
+
 const pickedIn = (
   action: Extract<CredentialAction, { readonly _tag: "CheckAgain" }>,
 ): Readonly<Record<string, string>> | undefined =>
@@ -1129,10 +1147,65 @@ const TURN_TIMEOUT_MILLIS = 60_000
 const inTurn = <A, R>(turns: Semaphore.Semaphore, call: Effect.Effect<A, CredentialError, R>) =>
   Effect.scoped(Effect.andThen(bounded(turns.takeScoped(1), TURN_TIMEOUT_MILLIS), call))
 
+const noLongerReady = (credential: Credential) =>
+  new CredentialError({
+    kind: "notSignedIn",
+    message: `${credential.slot.id} is no longer signed in.`,
+  })
+
+/** Signs out of the provider where its folder may hold somebody else's login. */
+const leaves = (opened: Opened) =>
+  opened.astray
+    ? Effect.exit(bounded(opened.provider.signOut)).pipe(
+        Effect.map((left) => {
+          opened.astray = Exit.isFailure(left)
+        }),
+      )
+    : Effect.void
+
+const leavesSignedOut = (credential: Credential, turn: number, next: Move) =>
+  next._tag === "SignedOut" && credential.turn === turn && Option.isSome(credential.opened)
+    ? leaves(credential.opened.value)
+    : Effect.void
+
+/** Gives the mark as the look left it, which signing out takes down. */
+const leavesLost = (
+  credential: Credential,
+  opened: Opened,
+  turn: number,
+  checked: Checked | undefined,
+  lost: CredentialError,
+) =>
+  Effect.suspend(() => {
+    const { astray } = opened
+    const signsOut =
+      checked?._tag === "Another" || (checked?._tag !== "Found" && lost.kind !== "expired")
+    return Effect.as(signsOut && credential.turn === turn ? leaves(opened) : Effect.void, astray)
+  })
+
+/** A sign-out ends a read it finds in `reading`, and whoever asked for it isn't interrupted. */
+const untilSignOut = <A>(credential: Credential, read: Effect.Effect<A, CredentialError>) =>
+  Effect.acquireUseRelease(
+    Effect.tap(Effect.forkChild(read, { startImmediately: true }), (fiber) =>
+      Effect.sync(() => credential.reading.add(fiber)),
+    ),
+    Fiber.await,
+    (fiber) =>
+      Effect.ensuring(
+        Fiber.interrupt(fiber),
+        Effect.sync(() => credential.reading.delete(fiber)),
+      ),
+  ).pipe(
+    Effect.flatMap((exit) =>
+      Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+        ? Effect.fail(noLongerReady(credential))
+        : exit,
+    ),
+  )
+
 const checkLogin = (
   credential: Credential,
   opened: Opened,
-  from: ToReady,
   env: Effect.Effect<CredentialEnv, CredentialError>,
   again: () => Effect.Effect<Checked>,
 ) =>
@@ -1145,15 +1218,7 @@ const checkLogin = (
         Effect.as(false),
         Effect.catchIf(
           ({ kind }) => kind === "notSignedIn" || kind === "expired",
-          () =>
-            Effect.map(
-              again(),
-              (found) =>
-                found._tag === "Refused" ||
-                opened.astray ||
-                (found._tag === "Found" &&
-                  found.ready.identity.principal !== from.identity.principal),
-            ),
+          () => Effect.map(again(), (found) => found._tag === "Refused" || opened.astray),
         ),
       ),
     ).pipe(Effect.orElseSucceed(() => false))
@@ -1309,6 +1374,8 @@ const showsAny = (
 
 const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
 
+const SOMEONE_ELSES = "Someone else has signed in here. Sign in again."
+
 const SIGNED_IN_ALREADY = "The sign-in to it finished, and the plugin asks for it again."
 
 const valuesOf = (env: CredentialEnv): { readonly [name: string]: SourceValue } =>
@@ -1403,6 +1470,38 @@ type Restore = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 export const AsCaller = Context.Reference<Restore>("runbooks/engine/AsCaller", {
   defaultValue: () => (work) => work,
 })
+
+/** The ids a client was shown at a level, which it sends one back from. */
+const offeredIds = (
+  credential: Credential,
+  action: CredentialAction["_tag"],
+  level: string,
+): ReadonlyArray<string> => {
+  const { state } = credential
+  if (state?._tag === "ChoosingTarget") {
+    if (level !== state.level.name) return []
+    if (action !== "SignInTo") return state.options.map(({ id }) => id)
+    return state.needsSignIn === undefined ? [] : [state.needsSignIn.id]
+  }
+  const choices = state?._tag === "Switching" ? state.choices : credential.choices
+  return choices.find((choice) => choice.level.name === level)?.options.map(({ id }) => id) ?? []
+}
+
+const fixableRow = (
+  credential: Credential,
+  state: Ready,
+  role: string,
+): { readonly row: FixableWithRealId } | { readonly offered: ReadonlyArray<string> } => {
+  const fixable =
+    machineLogin(state.identity.kind) !== undefined
+      ? []
+      : (state.reach ?? []).filter(isFixable).flatMap((row) => {
+          const real = credential.reachIds.get(roleKey(row.role))
+          return real === undefined ? [] : [{ ...row, realId: real }]
+        })
+  const row = fixable.find((candidate) => roleKey(candidate.role) === roleKey(role))
+  return row === undefined ? { offered: fixable.map((candidate) => candidate.role) } : { row }
+}
 
 export function makeCredentials(
   first: ReadonlyArray<PlacedSlot>,
@@ -1581,22 +1680,6 @@ export function makeCredentials(
     const held = redactor(heldValuesOf(credential), { mark: MASK, valuesOnly: true })
     const rest = redactor(secretsOf(credential))
     return (text) => rest(held(text))
-  }
-
-  /** The ids a client was shown at a level, which it sends one back from. */
-  const offeredIds = (
-    credential: Credential,
-    action: CredentialAction["_tag"],
-    level: string,
-  ): ReadonlyArray<string> => {
-    const { state } = credential
-    if (state?._tag === "ChoosingTarget") {
-      if (level !== state.level.name) return []
-      if (action !== "SignInTo") return state.options.map(({ id }) => id)
-      return state.needsSignIn === undefined ? [] : [state.needsSignIn.id]
-    }
-    const choices = state?._tag === "Switching" ? state.choices : credential.choices
-    return choices.find((choice) => choice.level.name === level)?.options.map(({ id }) => id) ?? []
   }
 
   const unmaskedId = (
@@ -1803,7 +1886,7 @@ export function makeCredentials(
 
   const keepLists = (credential: Credential, from: CredentialState | undefined) => {
     const { state, opened } = credential
-    // A login found again after it was lost can be someone else's.
+    // A login found again after it was lost can have another name, which a renewal gave it.
     const goesOn =
       (state?._tag === "Ready" &&
         (from?._tag === "ChoosingTarget" ||
@@ -1950,7 +2033,7 @@ export function makeCredentials(
         const level = credential.slot.block.reach?.level
         const ids = Array.from(new Set(targets.map(({ id }) => id)))
         const answered =
-          reach === undefined || level === undefined
+          reach === undefined || level === undefined || signingOut.has(credential.slot.id)
             ? undefined
             : yield* Effect.result(bounded(reach(level, ids)))
         yield* host.update(() => {
@@ -2129,6 +2212,7 @@ export function makeCredentials(
             ? Effect.interrupt
             : Effect.sync(() => afterError(credential, errorOf(cause))),
         ),
+        Effect.tap((next) => leavesSignedOut(credential, turn, next)),
         Effect.flatMap((next) => record(credential, turn, next)),
         Effect.onExit((exit) =>
           Effect.sync(() => {
@@ -2502,30 +2586,40 @@ export function makeCredentials(
   ): Effect.Effect<Checked> => {
     const { id } = credential.slot
     const request = revealRequest(requestOf(credential))
+    const another = (error: CredentialError) =>
+      Effect.sync((): Checked => {
+        opened.astray = true
+        return { _tag: "Another", error }
+      })
     return bounded(
       opened.provider.detect([{ kind: "values", values, from: id }], constraintsOf(request)),
     ).pipe(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeed<Checked>({ _tag: "Refused" }),
-          onSome: ({ identity }) => {
+          onSome: ({ identity }): Effect.Effect<Checked, CredentialError> => {
+            if (isAnothers(before, values, identity))
+              return another(new CredentialError({ kind: "notSignedIn", message: SOMEONE_ELSES }))
             opened.astray = isElsewhere(identity, before.targets)
             return accept(credential, opened, identity, source, before.targets).pipe(
               Effect.map((next): Checked =>
                 next._tag === "Ready" ? { _tag: "Found", ready: next } : { _tag: "Refused" },
               ),
               Effect.catchIf(
-                () => opened.astray || identity.principal !== before.principal,
-                () => Effect.succeed<Checked>({ _tag: "Refused" }),
+                () => opened.astray,
+                (error) => Effect.succeed<Checked>({ _tag: "Refused", error }),
               ),
             )
           },
         }),
       ),
       Effect.catch((error) =>
-        Effect.succeed<Checked>({
-          _tag: leavesLoginUnchecked(error.kind) ? "Unchecked" : "Refused",
-        }),
+        error.kind === "pinMismatch"
+          ? another(error)
+          : Effect.succeed<Checked>({
+              _tag: leavesLoginUnchecked(error.kind) ? "Unchecked" : "Refused",
+              error,
+            }),
       ),
     )
   }
@@ -2560,7 +2654,8 @@ export function makeCredentials(
         give(opened, saved.sourceSecrets ?? [])
         const checked = yield* foundAgain(credential, opened, values, saved)
         if (checked._tag === "Found") return Option.some(checked.ready)
-        if (checked._tag === "Refused") return Option.none()
+        if (checked._tag === "Another") yield* leaves(opened)
+        if (checked._tag !== "Unchecked") return Option.none()
         return uncheckedLogin(saved, requestOf(credential), yield* Clock.currentTimeMillis)
       }),
     )
@@ -2584,6 +2679,8 @@ export function makeCredentials(
         last === undefined
           ? undefined
           : yield* foundAgain(credential, opened, valuesOf(last), ready)
+      const astray = yield* leavesLost(credential, opened, turn, checked, lost)
+      const another = checked?._tag === "Another" ? checked.error : undefined
       const outcome = yield* host.update((emit): Option.Option<CredentialEnv> | "gone" => {
         const current = credential.state
         if (credential.turn !== turn || current?._tag !== "Ready") return "gone"
@@ -2593,13 +2690,13 @@ export function makeCredentials(
           credential.lists = new Map()
           return Option.some(checked.ready.env)
         }
-        if (checked?._tag === "Unchecked" && lost.kind !== "expired" && !opened.astray)
+        if (checked?._tag === "Unchecked" && lost.kind !== "expired" && !astray)
           return Option.fromUndefinedOr(last)
         move(
           credential,
-          lost.kind === "expired"
+          another === undefined && lost.kind === "expired"
             ? { _tag: "Expired", identity: current.identity }
-            : signedOut(credential, opened, lost),
+            : signedOut(credential, opened, another ?? lost),
           emit,
         )
         return Option.none()
@@ -2809,41 +2906,44 @@ export function makeCredentials(
       }),
     )
 
-  const fixableRow = (
+  const backTo = (
     credential: Credential,
-    state: Ready,
-    role: string,
-  ): { readonly row: FixableWithRealId } | { readonly offered: ReadonlyArray<string> } => {
-    const fixable =
-      machineLogin(state.identity.kind) !== undefined
-        ? []
-        : (state.reach ?? []).filter(isFixable).flatMap((row) => {
-            const real = credential.reachIds.get(roleKey(row.role))
-            return real === undefined ? [] : [{ ...row, realId: real }]
-          })
-    const row = fixable.find((candidate) => roleKey(candidate.role) === roleKey(role))
-    return row === undefined ? { offered: fixable.map((candidate) => candidate.role) } : { row }
-  }
-
-  const backTo = (credential: Credential, opened: Opened, from: ToReady) =>
-    accept(credential, opened, from.identity, from.source).pipe(
-      Effect.catchIf(
-        ({ kind }) => kind === "notSignedIn" || kind === "internal" || kind === "timedOut",
-        () =>
-          Effect.gen(function* () {
-            const found = yield* foundFrom(credential, opened, from)
-            if (found._tag === "Found") return found.ready
-            const asked = yield* accept(
-              credential,
-              opened,
-              { ...from.identity, targets: {} },
-              from.source,
-              {},
-            )
-            return asked._tag === "ChoosingTarget" ? { ...asked, note: CHOICE_GONE } : asked
-          }),
-      ),
-    )
+    opened: Opened,
+    from: ToReady,
+  ): Effect.Effect<Move, CredentialError> =>
+    Effect.gen(function* () {
+      const { astray } = opened
+      const { identity, source } = from
+      const kept = yield* Effect.result(
+        astray
+          ? Effect.as(bounded(opened.provider.env), undefined)
+          : accept(credential, opened, identity, source),
+      )
+      if (Result.isFailure(kept)) {
+        const { kind } = kept.failure
+        if (kind !== "notSignedIn" && kind !== "internal" && kind !== "timedOut")
+          return leavesLoginUnchecked(kind)
+            ? yield* kept.failure
+            : signedOut(credential, opened, kept.failure)
+      } else if (kept.success !== undefined) return kept.success
+      const found = yield* foundFrom(credential, opened, from)
+      if (found._tag === "Found") return found.ready
+      if (found._tag === "Another") return signedOut(credential, opened, found.error)
+      const none = Object.fromEntries((identity.noTarget ?? []).map((name) => [name, null]))
+      const { pins } = revealRequest(requestOf(credential))
+      // With no level left to ask, `accept` selects the pins for whoever is signed in.
+      if (astray && nextLevel(opened.info.levels, "afterSignIn", none, pins) === undefined)
+        return signedOut(credential, opened, found.error ?? noLongerReady(credential))
+      const asked = yield* accept(
+        credential,
+        opened,
+        { ...identity, targets: {} },
+        source,
+        {},
+        astray && found._tag === "Unchecked" ? from : undefined,
+      )
+      return asked._tag === "ChoosingTarget" ? { ...asked, note: CHOICE_GONE } : asked
+    })
 
   const acceptChoice = (
     credential: Credential,
@@ -2857,7 +2957,7 @@ export function makeCredentials(
       Effect.tapError(({ kind }) =>
         from === undefined || credential.switched || kind !== "notSignedIn"
           ? Effect.void
-          : checkLogin(credential, opened, from, envFrom(credential, opened), () =>
+          : checkLogin(credential, opened, bounded(opened.provider.env), () =>
               foundFrom(credential, opened, from),
             ),
       ),
@@ -2878,6 +2978,8 @@ export function makeCredentials(
           kind: "providerFailed",
           message: `The ${credential.slot.block.provider} credential provider cannot sign in to a ${credential.slot.block.reach?.noun.one ?? level}. The app and the provider do not match: update the app.`,
         })
+      // Somebody else can sign in there, and `env` may still name the one before.
+      opened.astray = true
       let showing = shown
       const show = (prompt: Partial<Pick<SigningInTo, "url" | "code" | "waiting">>) => {
         showing = { ...showing, ...prompt }
@@ -3055,6 +3157,7 @@ export function makeCredentials(
       return host
         .update(() => {
           signingOut.set(id, done)
+          credential.turn += 1
           if (why === undefined) acted(credential)
         })
         .pipe(
@@ -3702,12 +3805,6 @@ export function makeCredentials(
     ).pipe(Effect.ensuring(credential.found.open))
   }
 
-  const noLongerReady = (credential: Credential) =>
-    new CredentialError({
-      kind: "notSignedIn",
-      message: `${credential.slot.id} is no longer signed in.`,
-    })
-
   const envFrom = (credential: Credential, opened: Opened) =>
     opened.astray ? Effect.fail(noLongerReady(credential)) : bounded(opened.provider.env)
 
@@ -3715,7 +3812,7 @@ export function makeCredentials(
     Effect.suspend(() => {
       const read = readInTurn(credential, credential.turn)
       return credential.state?._tag === "Ready" && !signingOut.has(credential.slot.id)
-        ? inTurn(credential.reads, read)
+        ? inTurn(credential.reads, untilSignOut(credential, read))
         : read
     })
 
@@ -3737,7 +3834,7 @@ export function makeCredentials(
                 ? loginLost(credential, opened.value, state, turn, lost)
                 : Effect.fail(noLongerReady(credential)),
           ),
-          // A sign-out ends the provider's process, and the call fails with that end.
+          // A read that fails while the block signs out failed of that.
           Effect.mapError((error) =>
             signingOut.has(credential.slot.id) ? noLongerReady(credential) : error,
           ),
@@ -3912,7 +4009,8 @@ export function makeCredentials(
           }
           if (back !== undefined) {
             yield* stop(credential)
-            yield* start(credential, () => Effect.succeed(back), Effect.void)
+            if (provider.astray) yield* start(credential, () => backTo(credential, provider, back))
+            else yield* start(credential, () => Effect.succeed(back), Effect.void)
             return accepted
           }
           return yield* signOut(

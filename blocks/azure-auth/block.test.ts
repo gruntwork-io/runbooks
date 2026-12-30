@@ -3921,6 +3921,56 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     })
   })
 
+  it.each([
+    ["can't tell the people apart", {}, "Someone else has signed in here. Sign in again."],
+    [
+      "tells the people apart",
+      { tellsPeopleApart: true },
+      "Another person has signed in since. Sign in again.",
+    ],
+  ] as const)(
+    "gives a run no login after somebody else signs in to a row's tenant, with a plugin that %s",
+    async (_, manner, message) => {
+      const elses: FakeScript = {
+        ...AZURE_FAKE,
+        reach: {
+          level: "tenant",
+          refused: { [FABRIKAM]: "needsMfa" },
+          signsInAs: "fake-azure-cli-0001",
+          ...manner,
+        },
+      }
+      const seen = await trusted(
+        `${ROWS_NEEDING_BILLING}\n\n<Probe id="probe" envFrom={["azure"]} />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "azure", "SignedOut")
+            yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+            yield* choose(s, "azure", "tenant", CONTOSO)
+            yield* choose(s, "azure", "subscription", MANAGEMENT)
+            yield* once(s, "azure", "Ready")
+            yield* ran(s, "pick")
+            yield* viewWhen(s, "azure", asCredential, (view) =>
+              view.credential?._tag === "Ready"
+                ? view.credential.reach?.[1]?.status === "needsMfa"
+                : false,
+            )
+            const from = s.calls().length
+            yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+            const after = yield* once(s, "azure", "SignedOut")
+            const asked = s.calls().slice(from)
+            return { after, asked, run: yield* ran(s, "probe") }
+          }),
+        {},
+        undefined,
+        elses,
+      )
+      expect(seen.after.credential).toMatchObject({ lastError: { message } })
+      expect(seen.asked.map((call) => call.method)).toContain("signOut")
+      expect(seen.run.outputs).toEqual({})
+    },
+  )
+
   const fabrikamNamed = (name: string): FakeScript => ({
     ...AZURE_FAKE,
     targets: {

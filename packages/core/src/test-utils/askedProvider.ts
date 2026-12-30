@@ -21,6 +21,8 @@ export const Answering = Schema.Struct({
   movesAccount: Schema.optionalKey(Schema.Literal(true)),
   /** A look can find someone else's login. */
   findsOthers: Schema.optionalKey(Schema.Literal(true)),
+  /** A sign-in to an account can be someone else's. */
+  signsInOthers: Schema.optionalKey(Schema.Literal(true)),
 })
 export type Answering = typeof Answering.Type
 
@@ -73,6 +75,8 @@ export class AskedProvider {
   readonly opened = new Map<CredentialProvider, Opened>()
   readonly signedOut = new Set<number>()
   private readonly others = new Set<number>()
+  /** Each login whose place a sign-in gave to another person's. */
+  readonly became = new Map<number, number>()
   private logins = 0
   private readonly answering: Answering
   private readonly now: () => { readonly turn: number | undefined; readonly upon: string }
@@ -113,6 +117,19 @@ export class AskedProvider {
   private signsIn(at: Opened, account: string | undefined, login = ++this.logins) {
     at.login = login
     at.account = account
+  }
+
+  private latest(login: number): number {
+    const next = this.became.get(login)
+    return next === undefined ? login : this.latest(next)
+  }
+
+  private signsInOther(at: Opened) {
+    const before = at.login
+    this.signsIn(at, at.account)
+    this.others.add(at.login)
+    this.became.set(before, at.login)
+    return Effect.void
   }
 
   private ask<A>(at: Opened, what: string, answers: Answers<A>): Effect.Effect<A, CredentialError> {
@@ -165,10 +182,11 @@ export class AskedProvider {
   }
 
   private detect(at: Opened, held: { readonly account: string; readonly login: number }) {
-    if (this.signedOut.has(held.login)) return Effect.succeed(Option.none())
+    const login = this.latest(held.login)
+    if (this.signedOut.has(login)) return Effect.succeed(Option.none())
     const finds = (account: string) => () => {
-      this.signsIn(at, account, held.login)
-      return found(this.whose(held.login), account)
+      this.signsIn(at, account, login)
+      return found(this.whose(login), account)
     }
     const findsOther = () => {
       this.signsIn(at, held.account)
@@ -299,6 +317,9 @@ export class AskedProvider {
                 this.ask(at, "signInTo", {
                   ok: () => Effect.void,
                   accessDenied: () => failed("accessDenied"),
+                  ...(this.answering.signsInOthers === undefined
+                    ? {}
+                    : { "someone else": () => this.signsInOther(at) }),
                 }),
               ),
           }),

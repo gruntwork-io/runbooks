@@ -322,6 +322,30 @@ describe("the Azure fake's words for reach, signInTo and a block that is not sig
     )
   })
 
+  it("gives the object ID that goes with the name, when the folder holds another login", async () => {
+    const { session } = await openFake({
+      ...AZURE_FAKE,
+      reach: { level: "tenant", refused: {}, signsInAs: "fake-azure-cli-0001" },
+    })
+    const given = async () => {
+      const answer = await session.call("env", {})
+      return "result" in answer ? answer.result : answer
+    }
+    const adaWith = (token: string) => ({
+      values: expect.arrayContaining(
+        [
+          ["ARM_CLIENT_SECRET", token],
+          ["AZURE_PRINCIPAL_NAME", "fake-user@contoso.example"],
+          ["AZURE_PRINCIPAL_OBJECT_ID", "00000000-0000-0000-0000-0000000e0001"],
+        ].map(([name, value]) => expect.objectContaining({ name, value })),
+      ),
+    })
+    await session.signIn("cli", {})
+    expect(await given()).toMatchObject(adaWith("fake-azure-user-0001"))
+    await session.call("signInTo", { level: "tenant", id: TENANT })
+    expect(await given()).toMatchObject(adaWith("fake-azure-cli-0001"))
+  })
+
   it("refuses params it can't read in the plugin's words, which name the method's params in the schema", async () => {
     expect(await callOf("reach", { level: "tenant", ids: TENANT })).toEqual(
       invalid("the params of reach do not match credential.schema.json#/$defs/reachParams"),

@@ -314,13 +314,13 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
       case "SignedOut":
       case "Expired":
       case "RequirementNotMet":
+      case "SigningInTo":
         return saver.drop(slot.id, "credential")
       case undefined:
       case "Detecting":
       case "Found":
       case "Confirming":
       case "SigningIn":
-      case "SigningInTo":
       case "ChoosingTarget":
       case "Switching":
       case "Unavailable":
