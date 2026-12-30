@@ -2497,7 +2497,7 @@ const openSession = Effect.fnUntraced(function* (
     const follow = [index]
     for (let at = follow.pop(); at !== undefined; at = follow.pop()) {
       const node = runbook().document.blocks[at]
-      if (node === undefined || (at !== index && ifClass(node, "form") === undefined)) continue
+      if (node === undefined || (at !== index && formNowAt(at) === undefined)) continue
       const next = [
         ...inputsReadBy(node, runbook().blockIndices).map((from) => from.index),
         ...(runbook().slotAt.get(at)?.readsOutputs ?? []).map((from) => from.index),
