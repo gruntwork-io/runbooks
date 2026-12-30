@@ -977,7 +977,15 @@ test.describe("Saved sessions", () => {
       "GetBlock",
     )
   const releaseStates = (app: Launched["app"]) =>
-    runInMain(app, () => (Reflect.get(globalThis, "releaseStates") as () => void)(), undefined)
+    // The inspector can run this in the middle of a send, so the release waits for the event loop.
+    runInMain(
+      app,
+      () =>
+        void setImmediate(() =>
+          Reflect.apply(Reflect.get(globalThis, "releaseStates"), undefined, []),
+        ),
+      undefined,
+    )
 
   test("what a person asks for while a started session opens is done, and the next step doesn't take the focus from it", async ({
     launch,
