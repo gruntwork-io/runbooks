@@ -2951,6 +2951,7 @@ const openSession = Effect.fnUntraced(function* (
       (statusOf(slot)?._tag === "Running" ||
         requestOf(block) !== undefined ||
         checkingSignIns(block) !== undefined ||
+        pendingRunOf(block).starting !== undefined ||
         records.get(slot.index)?.nextFiles?.shown._tag === "Rendering" ||
         startingOver.has(block) ||
         (isReloading() && runbook().credentialSlotAt.has(slot.index)))

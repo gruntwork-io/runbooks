@@ -164,6 +164,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 
 ## 🐛 Fixes
 
+- An AI agent that waits for a step with `wait_for_block` while you approve its run waits until that run ends. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
 - While a step runs, or has its sign-ins checked for a run that needs no further approval, an AI agent can't change the step's own form either: `set_inputs` says why in `rejected`, and the block's `actions` lack `setValues` until the run ends. In v0.36.0-beta.2 an agent could, and the step then showed values its run didn't use. A folder you choose in a **Browse…** dialog while the step runs isn't entered, and the block now says so, in a line that stays until you change that field or start the step again. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
 - **Git Push** on a pull or merge request's card runs the block only once its branch name was taken. If it was refused, nothing runs and the block says why. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitpullrequest/#after-a-run)
 - The second click of a double click no longer presses what the first one brought under the pointer, where it could run a step, stop a running script, overwrite a file you had changed, or sign in with a role you didn't choose. That goes for a step's buttons, an agent's request, the **Files** panel, a sign-in block, links and chapter buttons, notices, the trust button, lists, menus and dialogs, and a runbook or session as it opens.
