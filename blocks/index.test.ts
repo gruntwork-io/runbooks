@@ -967,6 +967,16 @@ describe("every credential block's detectCredentials", () => {
       const read = [false, ["env", { env: { prefix: "CI_" } }], ["env", { block: "keys" }]]
       expect(read.map((sources) => idsOf(block, sources))).toEqual([[], [], ["keys"]])
     })
+
+  for (const block of CREDENTIAL_BLOCKS)
+    it(`${block.name}: looks for a login nowhere for an empty list, and in one source for a { block }`, () => {
+      const sourcesOf = (detectCredentials: unknown) =>
+        block.request(
+          Schema.decodeUnknownSync(block.props)({ title: "Sign in", detectCredentials }),
+        ).detect
+      expect(sourcesOf([])).toEqual([])
+      expect(sourcesOf([{ block: "keys" }])).toHaveLength(1)
+    })
 })
 
 describe("every credential block's suggestions", () => {
