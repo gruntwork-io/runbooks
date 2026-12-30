@@ -100,6 +100,7 @@ import { type PatternScope, withPatternScope } from "../domain/boilerplate/goReg
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
+import { runbookTitleOf } from "../document/runbookTitle.ts"
 import { tickedItemsIn } from "../document/ticks.ts"
 import { nearest } from "../document/nearest.ts"
 import { prefillOf, signInFor, suggestsOfSignIn } from "../document/suggestFrom.ts"
@@ -1079,7 +1080,7 @@ function documentViewOf(
   props: ReadonlyMap<number, Schema.Json>,
   texts: ReadonlyMap<number, RunbookTexts>,
 ): DocumentView {
-  const { frontMatter } = document
+  const runbookTitle = runbookTitleOf(document)
   const topLevel = new Set(
     (document.tree.children ?? []).flatMap((child) =>
       child.type === "block" && typeof child["index"] === "number" ? [child["index"]] : [],
@@ -1087,7 +1088,7 @@ function documentViewOf(
   )
   return {
     hash: document.hash.combined,
-    ...(frontMatter.title === undefined ? {} : { title: frontMatter.title }),
+    ...(runbookTitle === undefined ? {} : { title: runbookTitle }),
     tree: document.tree,
     blocks: document.blocks.map((node): DocumentBlock => {
       const { title, description, autoCollapse } = node.shared
@@ -2399,7 +2400,7 @@ const openSession = Effect.fnUntraced(function* (
 
   /** Reads what the last update logged, so a save draws no view again, unless it is `onceTrusted`. */
   const overviewNow = (onceTrusted = false): SavedOverview => {
-    const { title } = runbook().document.frontMatter
+    const { title } = runbook().documentView
     const views = new Map(
       runbook().slots.map((slot) => {
         const blockRecord = records.get(slot.index)
@@ -2429,7 +2430,7 @@ const openSession = Effect.fnUntraced(function* (
             ),
           }
     return {
-      ...(title?.trim() ? { title: listedTitle(title) } : {}),
+      ...(title === undefined ? {} : { title: listedTitle(title) }),
       ...(total === 0 ? {} : { progress: { done, total, cantRun, ...following } }),
     }
   }
@@ -3487,7 +3488,7 @@ const openSession = Effect.fnUntraced(function* (
         ),
       ),
     summary: () => {
-      const { title } = runbook().document.frontMatter
+      const { title } = runbook().documentView
       return {
         session: id,
         name: sessionName,
@@ -3503,9 +3504,9 @@ const openSession = Effect.fnUntraced(function* (
       session: id,
       name: sessionName,
       path: runbook().document.file,
-      ...(runbook().document.frontMatter.title === undefined
+      ...(runbook().documentView.title === undefined
         ? {}
-        : { title: runbook().document.frontMatter.title }),
+        : { title: runbook().documentView.title }),
       ...lastLogged(),
       trust: trustState(),
       blocks: inOnePass(() => runbook().slots.map(summaryOf)),
