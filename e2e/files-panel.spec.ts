@@ -3,7 +3,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { resizeMainWindow } from "./main-process.ts"
+import { resizeMainWindow, runInMain } from "./main-process.ts"
 import {
   INSECURE_SESSION_KEY,
   dragBy,
@@ -740,7 +740,7 @@ test("a step's Changed files link covers a narrow window with the repository, an
   await expect(link).toBeFocused()
 })
 
-test("at 200% in the smallest window, Back to runbook, the heading and the number are whole and nothing scrolls sideways", async ({
+test("in the smallest window, the header of Files is whole at 200% and doesn't scroll sideways at 500%", async ({
   launch,
 }) => {
   const launched = await open(launch)
@@ -766,6 +766,27 @@ test("at 200% in the smallest window, Back to runbook, the heading and the numbe
   await filesButton(page).click()
 
   await expect(headingOf(page)).toBeVisible()
+  const contents = filesPanel(page).getByRole("button", { name: "Contents", exact: true })
+  await expect(contents).toBeVisible()
   expect(await sideways()).toEqual([])
-  for (const part of [backButton(page), headingOf(page), badgeOf(page)]) await whole(part)
+  for (const part of [backButton(page), contents, headingOf(page), badgeOf(page)]) await whole(part)
+
+  await runInMain(
+    app,
+    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(5),
+    undefined,
+  )
+  await expect
+    .poll(() => page.evaluate(() => window.innerWidth))
+    .toBeLessThanOrEqual(Math.ceil(NARROW.width / 5))
+
+  const panel = filesPanel(page)
+  const header = panel.locator(".files-panel-header")
+  expect(await header.evaluate((shown) => shown.scrollWidth - shown.clientWidth)).toBe(0)
+  const within = (await panel.boundingBox())!
+  for (const part of [backButton(page), contents, headingOf(page)]) {
+    const box = (await part.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(within.x)
+    expect(box.x + box.width).toBeLessThanOrEqual(within.x + within.width)
+  }
 })

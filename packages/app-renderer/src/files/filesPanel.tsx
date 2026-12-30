@@ -1,4 +1,4 @@
-import { ArrowLeft, CheckIcon, PanelRightClose } from "lucide-react"
+import { ArrowLeft, CheckIcon, List, PanelRightClose } from "lucide-react"
 import { Effect } from "effect"
 import { flushSync } from "react-dom"
 import {
@@ -24,6 +24,7 @@ import {
   type SessionId,
 } from "@runbooks/core/protocol"
 import { Announced } from "../announced.tsx"
+import { OpensContents } from "../contents/contentsButtons.tsx"
 import { ContentsPanel } from "../contents/contentsPanel.tsx"
 import { type PanelStands, PanelStandsContext } from "../contents/open.ts"
 import { usePanelFocus } from "../contents/panelFocus.ts"
@@ -99,6 +100,17 @@ const keptText = (count: number): string =>
 // While Files covers the runbook the contents mark the row read last, so it is read before.
 const readHere = (commands: WindowCommands | undefined) =>
   void commands?.published.get().contents?.here()
+
+function ContentsOverFiles() {
+  return (
+    <OpensContents place="files">
+      <button type="button" className="files-contents" {...FIND_IGNORE}>
+        <List aria-hidden />
+        Contents
+      </button>
+    </OpensContents>
+  )
+}
 
 export function FilesSplit({
   engine,
@@ -363,6 +375,7 @@ export function FilesSplit({
                 presses={presses}
                 waits={waits}
                 wide={wide}
+                contents={listed && !wide && visible}
                 headingRef={heading}
               />
             </div>
@@ -454,6 +467,7 @@ export function FilesPanel({
   presses,
   waits,
   wide,
+  contents,
   headingRef,
 }: {
   readonly engine: EngineClient
@@ -467,6 +481,7 @@ export function FilesPanel({
   readonly presses: number
   readonly waits: boolean
   readonly wide: boolean
+  readonly contents: boolean
   readonly headingRef: RefObject<HTMLHeadingElement | null>
 }) {
   const [chosen, setChosen] = useState<Context | undefined>(undefined)
@@ -579,6 +594,7 @@ export function FilesPanel({
               Back to runbook
             </button>
           )}
+          {contents ? <ContentsOverFiles /> : null}
           <h2 ref={headingRef} tabIndex={-1}>
             Files
           </h2>
