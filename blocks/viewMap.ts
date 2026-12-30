@@ -25,6 +25,7 @@ import type {
   ViewDataDecoded,
 } from "@runbooks/core/protocol"
 import type { Lookup } from "@runbooks/ui/lookup"
+import type { RowButton } from "@runbooks/ui/step-button"
 import type * as registry from "./index.ts"
 import * as ownViews from "./views.ts"
 
@@ -74,8 +75,10 @@ export interface ViewProps<P, F = never, V = never> {
     },
   ) => ReactNode
   readonly sectionSlot: (section: string, content: { readonly node?: ReactNode }) => ReactNode
-  /** Draws these words as the step's result line, in the frame's place for it. None for null. */
-  readonly resultLine: (words: ReactNode) => ReactNode
+  /** Draws these words as the step's result line, in the frame's place for it. None for null. `busy`: the view is at work, with no run. */
+  readonly resultLine: (words: ReactNode, busy?: boolean) => ReactNode
+  readonly belowLine: (content: ReactNode) => ReactNode
+  readonly rowButton: (button: RowButton) => ReactNode
   readonly hidden: Hidden
   readonly fields?: ReadonlyArray<FieldView>
   readonly locked?: boolean

@@ -109,7 +109,7 @@ import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
 import { ignoreHeldKey } from "./heldKey.ts"
-import { messageOf, ResultLine, useOwnLine } from "./resultLine.tsx"
+import { messageOf, type OwnLine, ResultLine, useOwnLine } from "./resultLine.tsx"
 import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
 import { tellWaiting } from "./jumps.ts"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
@@ -722,7 +722,7 @@ export function BlockFrame({
                   session={session}
                   viewData={shown?.viewData}
                   {...files}
-                  resultLine={ownLine.resultLine}
+                  ownLine={ownLine}
                   timing={timing}
                 >
                   {children}
@@ -1393,7 +1393,7 @@ function Body({
   viewData,
   nextFiles,
   read,
-  resultLine,
+  ownLine,
   timing,
   children,
 }: {
@@ -1418,7 +1418,7 @@ function Body({
   readonly viewData: ShownView["viewData"]
   readonly nextFiles: ShownView["nextFiles"]
   readonly read: NextFilesShown | undefined
-  readonly resultLine: ViewProps<Schema.Json>["resultLine"]
+  readonly ownLine: OwnLine
   readonly timing: StopTiming
   readonly children: ReactNode
 }) {
@@ -1456,6 +1456,8 @@ function Body({
           slot={noSlot}
           sectionSlot={noSlot}
           resultLine={noSlot}
+          belowLine={noSlot}
+          rowButton={noSlot}
           hidden={hidden}
           assetUrl={assetOf}
           blockers={blockersOf}
@@ -1483,7 +1485,9 @@ function Body({
         lookup={lookup}
         slot={slotOf}
         sectionSlot={sectionSlotOf}
-        resultLine={resultLine}
+        resultLine={ownLine.resultLine}
+        belowLine={ownLine.belowLine}
+        rowButton={timing.row.rowButton}
         hidden={hidden}
         assetUrl={assetOf}
         blockers={blockersOf}
@@ -1697,6 +1701,13 @@ const QUIET: ButtonLook = {
   className: "text-muted-foreground hover:text-foreground",
 }
 
+const AS_WORDS: ButtonLook = {
+  variant: "plain",
+  size: "sm",
+  className:
+    "cursor-pointer text-xs text-muted-foreground underline underline-offset-2 transition-opacity hover:text-foreground",
+}
+
 const RED = "text-destructive hover:text-destructive hover:bg-destructive-muted"
 const STOP_LOOKS: Readonly<Record<Exclude<StopShown, "none">, string>> = {
   unseen: `${RED} transition-opacity motion-reduce:transition-none pointer-events-none opacity-0`,
@@ -1704,6 +1715,10 @@ const STOP_LOOKS: Readonly<Record<Exclude<StopShown, "none">, string>> = {
   ended: "transition-opacity motion-reduce:transition-none",
 }
 const FADES_IN = "starting:opacity-0 motion-reduce:transition-none"
+const fading = (look: ButtonLook): ButtonLook => ({
+  ...look,
+  className: `${look.className ?? ""} ${FADES_IN}`,
+})
 
 export function buttonsFor(
   {
@@ -1729,7 +1744,7 @@ export function buttonsFor(
           {
             label: words.reset,
             request: { _tag: "ResetBlock" },
-            look: fades ? { ...look, className: `${look.className ?? ""} ${FADES_IN}` } : look,
+            look: fades ? fading(look) : look,
             off: false,
           },
         ]
@@ -1765,20 +1780,48 @@ export function buttonsFor(
   }
 }
 
+type GivenAction = Pick<Action, "label" | "off"> & {
+  readonly look: Omit<ButtonLook, "icon">
+  readonly press: () => void
+}
+
+/** Undefined where the view has none. Empty where its button comes later, and the row stays for it. */
+function givenButtons(
+  { row: { given }, resets, fades }: StopTiming,
+  canRun: CanRun | undefined,
+): ReadonlyArray<GivenAction> | undefined {
+  const { run, startOver } = given
+  if (run === undefined && startOver === undefined) return undefined
+  const again = run === undefined ? OUTLINE : AS_WORDS
+  return [
+    ...(run === undefined ? [] : [{ ...run, look: OUTLINE, off: run.off || !takesPress(canRun) }]),
+    ...(startOver === undefined || !resets || runUnderWay(canRun)
+      ? []
+      : [{ ...startOver, look: fades ? fading(again) : again }]),
+  ]
+}
+
 function Actions({
   name,
+  given,
   buttons,
   act,
   onStopFocus,
 }: {
   readonly name: string
+  readonly given?: ReadonlyArray<GivenAction> | undefined
   readonly buttons: ReadonlyArray<Action>
   readonly act: (request: ViewRequest) => void
   readonly onStopFocus?: () => void
 }) {
-  if (buttons.length === 0) return null
+  if (buttons.length === 0 && given === undefined) return null
   return (
     <ButtonRow name={name}>
+      {given?.map(({ label, look, off, press }) => (
+        <StepButton key={label} {...look} unavailable={off} onPress={press}>
+          {label}
+        </StepButton>
+      ))}
       {buttons.map(({ label, request, look: { icon, ...look }, off, stop }) => (
         <StepButton
           key={request._tag}
@@ -1808,7 +1851,7 @@ function ButtonRow({ name, children }: { readonly name: string; readonly childre
 }
 
 interface ButtonLook {
-  readonly variant: "default" | "outline" | "ghost"
+  readonly variant: "default" | "outline" | "ghost" | "plain"
   readonly size: "default" | "sm"
   readonly className?: string
   readonly icon?: LucideIcon
@@ -1865,6 +1908,9 @@ function TaskView({
   const stays = runUnderWay(view?.canRun) || timing.stop !== "none" || startsOverLater
   const runKept = useRunButton(runNow, stays, view === undefined || view.question !== undefined)
   const buttons = [...(runKept === undefined ? [] : [runKept]), ...now.filter((one) => !isRun(one))]
+  const keptForStop = runKept !== undefined && runNow === undefined
+  const given = keptForStop ? undefined : givenButtons(timing, view?.canRun)
+  const offersRun = runNow !== undefined || timing.row.given.run !== undefined
   return (
     <>
       <NextFilesView
@@ -1883,9 +1929,15 @@ function TaskView({
         shown={read}
         act={act}
       />
-      {hasEnded(view) && runNow === undefined && view?.canRun._tag === "Blocked" ? null : blockers}
+      {hasEnded(view) && !offersRun && view?.canRun._tag === "Blocked" ? null : blockers}
       {view === undefined ? null : view.question === undefined ? (
-        <Actions name={name} buttons={buttons} act={act} onStopFocus={timing.onFocus} />
+        <Actions
+          name={name}
+          given={given}
+          buttons={buttons}
+          act={act}
+          onStopFocus={timing.onFocus}
+        />
       ) : (
         <BlockQuestion
           key={`${view.question.origin} ${view.question.subject}`}
@@ -2218,6 +2270,8 @@ function InstructedView({
       slot={noSlot}
       sectionSlot={noSlot}
       resultLine={noSlot}
+      belowLine={noSlot}
+      rowButton={noSlot}
       hidden={hidden}
       assetUrl={(url) => assetUrl(url, session)}
       blockers={blockersOf}

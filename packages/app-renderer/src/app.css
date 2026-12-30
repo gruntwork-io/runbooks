@@ -874,8 +874,12 @@
   .block-result-line > svg {
     @apply mt-0.5 size-4 shrink-0;
   }
-  .block-frame[data-look="running"] .block-result-line > svg {
+  .block-frame[data-look="running"] .block-result-line > svg,
+  .block-result-line[data-busy] > svg {
     @apply animate-spin motion-reduce:animate-none;
+  }
+  .block-result-line[data-busy] > svg {
+    @apply text-info;
   }
   .block-frame .block-result-line > .block-status {
     @apply m-0 min-w-0;
@@ -938,7 +942,7 @@
     @apply flex flex-wrap items-center gap-2;
   }
   .block-buttons {
-    @apply flex flex-wrap items-center gap-2;
+    @apply flex min-h-8 flex-wrap items-center gap-2;
   }
   .block-buttons:focus-visible,
   .block-frame .block-result-line > .block-status:focus-visible {

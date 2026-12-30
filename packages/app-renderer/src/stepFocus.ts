@@ -75,7 +75,9 @@ function waysFrom(held: Held): ReadonlyArray<HTMLElement | null | undefined> {
   const drawn = step.querySelector<HTMLElement>(`:scope > .block-result ${LINE}`)
   const line = drawn?.textContent === "" ? null : drawn
   const row = step.querySelector<HTMLElement>(".block-buttons")
-  const seen = row?.querySelector('button:not([data-stop="unseen"])') != null
+  const buttons = [...(row?.querySelectorAll("button") ?? [])]
+  // A row with none waits for the next one.
+  const seen = buttons.length === 0 || buttons.some(({ dataset }) => dataset["stop"] !== "unseen")
   return [
     redrawn(held),
     inField(field),

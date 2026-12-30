@@ -23,6 +23,14 @@ const UNAVAILABLE: Readonly<Record<NonNullable<Kit["variant"]> | "plain", string
   plain: "cursor-not-allowed text-muted-foreground no-underline hover:text-muted-foreground",
 }
 
+/** A button that a block's own part puts in its step's row. `run` starts a run, and can't be pressed while the step can't run. `startOver` isn't there during one. */
+export interface RowButton {
+  readonly does: "run" | "startOver"
+  readonly label: string
+  readonly off?: boolean
+  readonly press: () => void
+}
+
 /** Hears a press while it is unavailable too: a key that went down then may still be held once it isn't. */
 export function StepButton({
   unavailable = false,

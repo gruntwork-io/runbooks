@@ -10,6 +10,7 @@ import {
 } from "@runbooks/core/protocol"
 import { useHeldRun } from "./following.ts"
 import type { NextFilesShown } from "./nextFiles.ts"
+import { type RowButtons, useRowButtons } from "./rowButtons.tsx"
 import { useSlow } from "./useSlow.ts"
 
 const STOP_COMES_AFTER_MILLIS = 500
@@ -169,6 +170,7 @@ function stopAfter(
   underWay: boolean | undefined,
   rowDrawn: boolean,
   byItself: boolean,
+  runLeft: boolean,
 ): StopPhase {
   if (underWay === undefined || (underWay && !rowDrawn)) return "away"
   switch (phase) {
@@ -177,7 +179,8 @@ function stopAfter(
     case "none":
     case "gap":
     case "cleared":
-      return underWay ? (byItself ? "young" : "unseen") : phase
+      if (underWay) return byItself ? "young" : "unseen"
+      return runLeft ? "gap" : phase
     case "unseen":
       return underWay ? phase : "none"
     case "young":
@@ -205,28 +208,38 @@ export interface StopTiming {
   readonly stop: StopShown
   readonly resets: boolean
   readonly fades: boolean
+  readonly row: RowButtons
   readonly onFocus: () => void
 }
 export const NO_STOP = { stop: "none", resets: true, fades: false } as const
 
 export function useStopTiming(view: BlockView | undefined, rowDrawn: boolean): StopTiming {
   const heldBy = useHeldBehind(ifClass(view, "task"))
+  const row = useRowButtons()
   const [held, setHeld] = useState<StopPhase>("away")
+  const [ranBefore, setRanBefore] = useState(false)
   const underWay =
     view === undefined ? undefined : heldBy !== undefined || runUnderWay(canRunOf(view))
-  const phase = stopAfter(held, underWay, rowDrawn, ifClass(view, "task")?.byItself === true)
+  const runs = rowDrawn && row.given.run !== undefined
+  if (runs !== ranBefore) setRanBefore(runs)
+  const byItself = ifClass(view, "task")?.byItself === true
+  const runLeft = rowDrawn && ranBefore && !runs
+  const phase = stopAfter(held, underWay, rowDrawn, byItself, runLeft)
   if (phase !== held) setHeld(phase)
+  const [turn, setTurn] = useState(0)
+  if (runLeft && phase === "gap") setTurn(turn + 1)
   const clock = CLOCK_OF[phase]
   useEffect(() => {
     if (clock === undefined) return
     const timer = setTimeout(() => setHeld((then) => stopInTime(then, clock)), CLOCKS[clock])
     return () => clearTimeout(timer)
-  }, [clock])
+  }, [clock, turn])
   return {
     heldBy,
     stop: STOP_OF[phase],
     resets: phase === "none" || phase === "cleared",
     fades: phase === "cleared",
+    row,
     onFocus: () => setHeld((then) => (then === "unseen" ? "young" : then)),
   }
 }
