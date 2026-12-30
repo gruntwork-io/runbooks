@@ -1,5 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react"
 import {
+  type CanRun,
   canRunOf,
   ifClass,
   type NextFiles,
@@ -98,6 +99,29 @@ const waitsIn = (next: NextFiles): boolean | undefined => {
   return tone === undefined ? undefined : tone !== "kept"
 }
 
+type Blocker = Extract<CanRun, { readonly _tag: "Blocked" }>["by"][number]
+
+// A form's value typed halfway is a wait for its values, with no EmptyInput.
+const clearsByTyping = (blocker: Blocker): boolean =>
+  blocker._tag === "EmptyInput" ||
+  (blocker._tag === "WaitingFor" && blocker.capability === "values")
+
+const stoppedOnlyByTyping = (canRun: CanRun): boolean => {
+  switch (canRun._tag) {
+    case "Ready":
+    case "Running":
+    case "NeedsInput":
+      return true
+    case "Blocked":
+    case "Starting":
+      return (canRun.by ?? []).every(clearsByTyping)
+    case "AlreadyDone":
+    case "Hidden":
+    case "Misconfigured":
+      return false
+  }
+}
+
 function waitsAfter(
   last: ReadonlyMap<BlockId, Waits>,
   live: LiveStore,
@@ -128,6 +152,7 @@ function waitsAfter(
     else if (
       waits === undefined &&
       was !== undefined &&
+      stoppedOnlyByTyping(task.canRun) &&
       (byItself === true || was.run === log?.run || (was.next.held ?? 0) > 0)
     )
       now.set(id, { run: log?.run, next: was.next })

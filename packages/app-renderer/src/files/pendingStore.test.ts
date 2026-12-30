@@ -98,6 +98,10 @@ const DONE = { _tag: "Done", outcome: "success" }
 const FAILED = { _tag: "Failed", error: { _tag: "TaskFailed", message: "It failed.", exitCode: 1 } }
 const RUNNING = { _tag: "Running" }
 
+const EMPTY = { _tag: "EmptyInput", block: "vpc", input: "region" }
+const INVALID = { _tag: "WaitingFor", block: "form", capability: "values" }
+const blockedBy = (...by: ReadonlyArray<unknown>) => ({ _tag: "Blocked", by })
+
 const stops: Array<() => void> = []
 afterEach(() => {
   for (const stop of stops.splice(0)) stop()
@@ -135,6 +139,7 @@ const started = () => {
       run,
       byItself,
       instructionMode = false,
+      canRun,
     }: {
       hidden?: boolean
       blocks?: ReadonlyArray<unknown>
@@ -142,6 +147,7 @@ const started = () => {
       run?: string
       byItself?: true
       instructionMode?: boolean
+      canRun?: unknown
     } = {},
   ) =>
     live.set({
@@ -151,6 +157,7 @@ const started = () => {
           viewOf(status, actions, {
             ...(run === undefined ? {} : { log: { run, offset: 0, total: 0, lines: [] } }),
             ...(byItself === undefined ? {} : { byItself }),
+            ...(canRun === undefined ? {} : { canRun }),
           }),
         ],
       ]),
@@ -304,11 +311,21 @@ describe("a block whose changes wait or are held", () => {
       },
       undefined,
     ],
-    [
-      "has a field it needs emptied",
-      (rb: Started) => rb.show(undefined, DONE, { run: "r-1", actions: ["reset"] }),
-      undefined,
-    ],
+    ...(
+      [
+        ["has a field of its own emptied", { _tag: "NeedsInput", fields: ["region"] }],
+        ["has a field it reads emptied", blockedBy(INVALID, EMPTY)],
+        ["has a value it reads typed halfway", blockedBy(INVALID)],
+        ["checks its sign-in before a run", { _tag: "Starting", checking: ["login"] }],
+      ] as const
+    ).map(
+      ([name, canRun]) =>
+        [
+          name,
+          (rb: Started) => rb.show(undefined, DONE, { run: "r-1", canRun }),
+          undefined,
+        ] as const,
+    ),
     [
       "runs by itself",
       (rb: Started) => {
@@ -353,6 +370,22 @@ describe("a block whose changes wait or are held", () => {
     const rb = afterRun(stoppedRead("held"))
     leaves(rb)
     expect(rb.waiting()).toEqual([])
+  })
+
+  it.each([
+    [
+      "its login signed out or expired",
+      blockedBy({ _tag: "WaitingFor", block: "login", capability: "env" }),
+    ],
+    ["its form left unsubmitted", blockedBy({ _tag: "Unsubmitted", block: "form" })],
+    ["a field empty and its form unsubmitted", blockedBy(EMPTY, { _tag: "Untrusted" })],
+  ])("is no longer one once it can't be checked, with %s", (_, canRun) => {
+    const rb = afterRun()
+    rb.show(undefined, DONE, { run: "r-1", canRun })
+    expect(rb.waiting()).toEqual([])
+    rb.answer(V2, readOf(V2, 0))
+    rb.show({ _tag: "Rendered", version: V2 }, DONE, { run: "r-1" })
+    expect(rb.waiting()).toEqual([["vpc", 1]])
   })
 
   it("is no longer one once a run that was never seen as Running has made its files anew", () => {

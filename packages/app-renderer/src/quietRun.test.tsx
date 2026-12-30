@@ -965,6 +965,35 @@ describe("the page during a run that started by itself", () => {
     },
   )
 
+  it.each([
+    ["writes what waited", 1, "status"],
+    ["is typed back so that nothing waits", undefined, null],
+  ])("reads the written line aloud only if a run by itself %s", (_, wrote, role) => {
+    const { show, answer } = page({ read: readOf(1, [CHANGE], WAITS), block: {}, waiting: true })
+    const written = () => {
+      const [first] = partsIn(frame(), "block-written-row")
+      return [first?.textContent, first?.getAttribute("role")]
+    }
+    expect(written()).toEqual(["Last run wrote 3 filesChanged files", null])
+    show(template("r-1", 3), RENDERING)
+    expect(written()[1]).toBeNull()
+    answer(2, wrote === undefined ? readOf(2) : readOf(2, [CHANGE]))
+    show(template("r-1", 3), rendered(2))
+    if (wrote !== undefined) {
+      show(template("r-1", 3))
+      show(generating("r-2"))
+      wait(30)
+      show(template("r-2", wrote), RENDERING)
+      answer(3, readOf(3))
+      show(template("r-2", wrote), rendered(3))
+    }
+    wait(2_000)
+    expect(written()).toEqual([
+      `Wrote ${wrote === undefined ? "3 files" : "1 file"}Changed files`,
+      role,
+    ])
+  })
+
   it("opens the log of a pressed run, and leaves it closed for a run by itself", () => {
     const { show } = page({
       first: template("r-1", 0, { status: { _tag: "Idle" }, actions: ["run", "setValues"] }),

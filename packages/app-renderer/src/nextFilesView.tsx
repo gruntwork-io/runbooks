@@ -79,7 +79,7 @@ export function NextFilesView({
   const waits = waiting !== undefined
   // Once a run's line has said its changes wait, its words changing back is no news to read aloud.
   const [quietRun, setQuietRun] = useState<RunId | null | undefined>(null)
-  if (waits && quietRun !== run) setQuietRun(run)
+  if (waits && notice !== undefined && quietRun !== run) setQuietRun(run)
   const line = written === undefined ? "" : writtenLine(written, next ?? waiting, waits)
   const summary =
     block === undefined || line === "" ? null : (
@@ -87,7 +87,7 @@ export function NextFilesView({
         className="block-written-row"
         data-testid="block-written-row"
         data-waits={waits ? "" : undefined}
-        role={quietRun === run ? undefined : "status"}
+        role={waits || quietRun === run ? undefined : "status"}
       >
         <CheckIcon aria-hidden />
         <span>{line}</span>
