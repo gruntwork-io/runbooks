@@ -303,7 +303,7 @@ describe("a check", () => {
     const [status, view] = await withSession(block('id="tools" title="Tools"', TOOLS), (s) =>
       Effect.all([s.run("tools"), s.block("tools")]),
     )
-    expect(status).toEqual({ _tag: "Done", outcome: "warning" })
+    expect(status).toEqual({ _tag: "Done", outcome: "warning", optional: true })
     expect(logOf(view)).toEqual([
       ["stdout", "[INFO]  git: found at /usr/bin/git"],
       ["stdout", "[INFO]  tofu 1.8.2 (needs >= 1.6): found at /usr/bin/tofu"],
@@ -822,7 +822,7 @@ describe("PATH read again before each check", () => {
       later(),
       live,
     )
-    expect(warned).toEqual({ _tag: "Done", outcome: "warning" })
+    expect(warned).toEqual({ _tag: "Done", outcome: "warning", optional: true })
     expect(asTask(warnedView).findings).toMatchObject({ tools: { gh: { status: "missing" } } })
     expect(asTask(warnedView).notices).toEqual(asTask(passedView).notices)
   })

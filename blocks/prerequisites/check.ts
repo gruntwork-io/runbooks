@@ -198,7 +198,7 @@ export const runCheck = (
           ? Stream.fail(new TaskFailed({ message: summed, verdict: true }))
           : Stream.fromIterable(
               outcome === "warn"
-                ? [...outputs, { _tag: "Warning", message: summed } as const]
+                ? [...outputs, { _tag: "Warning", message: summed, optional: true } as const]
                 : outputs,
             ),
       )
