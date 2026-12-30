@@ -31,6 +31,7 @@ import type { Place } from "./place.ts"
 import { useProgress } from "./progress.tsx"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
 import { useReturning } from "./returning.ts"
+import { followRowPlace } from "./rowPlace.ts"
 import { RunbookMarkdown } from "./runbookMarkdown.tsx"
 import { followStepFocus } from "./stepFocus.ts"
 import { runbookNameOf } from "./titleBar.tsx"
@@ -87,6 +88,7 @@ export function Runbook({
   readonly place?: Place | undefined
 }) {
   useEffect(() => followStepFocus(globalThis.document), [])
+  useEffect(() => followRowPlace(globalThis.document), [])
   const document = useDocument() ?? opened
   const unknown = [...unknownParts(document.tree)]
   const hidden = unknown.reduce((total, [, count]) => total + count, 0)

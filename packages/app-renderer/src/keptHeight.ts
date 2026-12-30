@@ -6,9 +6,19 @@ import { trackTopText } from "./topText.ts"
 
 const LIMIT_MILLIS = 10_000
 
-interface Holding {
+export interface KeptHeight {
   readonly holds: () => boolean
+  readonly correct: () => void
+  readonly follow: (element: HTMLElement) => void
+  /** The scroller, or its scroll, was moved by `by` on purpose. */
   readonly shift: (by: number) => void
+  /** Whether anything else has scrolled since. The end of a page that got shorter doesn't count. */
+  readonly scrolledAway: () => boolean
+  readonly stop: () => void
+}
+
+interface Holding extends Pick<KeptHeight, "correct" | "shift" | "stop"> {
+  readonly keeps: () => boolean
 }
 
 const holds = new WeakMap<HTMLElement, Holding>()
@@ -16,42 +26,57 @@ const holds = new WeakMap<HTMLElement, Holding>()
 /** For a scroller that moved down by `by` in the window, so what it holds stays on the screen. */
 export const shiftHold = (scroller: HTMLElement, by: number): void => holds.get(scroller)?.shift(by)
 
-export interface KeptHeight {
-  readonly holds: () => boolean
-  readonly stop: () => void
-}
+export const heightIn = (scroller: HTMLElement, element: Anchor["element"]): number =>
+  element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
 
+/** One at a time for a scroller, and the browser keeps no place of its own there meanwhile. */
 export function keepHeight(
   scroller: HTMLElement,
   element: HTMLElement,
   height: number,
+  limitMillis: number | null = LIMIT_MILLIS,
 ): KeptHeight {
+  holds.get(scroller)?.stop()
   let holding = true
+  let held = element
   let wanted = height
+  let left = scroller.scrollTop
+  const keeps = () => holding && held.isConnected && isDrawn(held)
   const correct = () => {
-    if (!holding || scroller.clientHeight === 0 || !element.isConnected || !isDrawn(element)) return
-    const top = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-    scroller.scrollTop += top - wanted
+    if (scroller.clientHeight === 0 || !keeps()) return
+    scroller.scrollTop += heightIn(scroller, held) - wanted
+    left = scroller.scrollTop
+  }
+  const shift = (by: number) => {
+    wanted -= by
+    left = scroller.scrollTop
   }
   const sizes = new ResizeObserver(correct)
-  sizes.observe(scroller)
-  let content = element
-  while (content.parentElement !== null && content.parentElement !== scroller)
-    content = content.parentElement
-  sizes.observe(content)
+  for (const each of [scroller, ...scroller.children]) sizes.observe(each)
   const stop = () => {
+    if (!holding) return
     holding = false
     sizes.disconnect()
     clearTimeout(limit)
+    scroller.style.overflowAnchor = ""
   }
-  const limit = setTimeout(stop, LIMIT_MILLIS)
-  holds.set(scroller, {
-    holds: () => holding && element.isConnected && isDrawn(element),
-    shift: (by) => {
-      wanted -= by
+  const limit = limitMillis === null ? undefined : setTimeout(stop, limitMillis)
+  scroller.style.overflowAnchor = "none"
+  holds.set(scroller, { keeps, correct, shift, stop })
+  return {
+    holds: () => holding,
+    correct,
+    follow: (next) => {
+      held = next
     },
-  })
-  return { holds: () => holding, stop }
+    shift,
+    scrolledAway: () => {
+      const { scrollTop, scrollHeight, clientHeight } = scroller
+      const cut = scrollTop < left && scrollTop + clientHeight >= scrollHeight - 1
+      return !cut && Math.abs(scrollTop - left) >= 1
+    },
+    stop,
+  }
 }
 
 type Column = "shown" | "hidden"
@@ -88,7 +113,8 @@ export function useKeptAcross(
     }
     scroller.addEventListener("scroll", scrolled, { passive: true })
     across.current = (box, from, to) => {
-      if (holds.get(scroller)?.holds() === true) return
+      const hold = holds.get(scroller)
+      if (hold?.keeps() === true) return hold.correct()
       show(box, from)
       scroller.scrollTop = scrolledTo
       let anchor: Anchor | undefined = lastUsed.anchor()
