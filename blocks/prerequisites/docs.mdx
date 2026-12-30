@@ -143,7 +143,9 @@ A tool's `versionArgs` can run more than a version check: `name: bash` with `ver
 
 The log stays closed while the check runs, as the tool list shows what it found, and so does **View Outputs**: open either from its bar. The block keeps its size from the check to its result.
 
-The log has a line for each tool, tagged `[INFO]` when it's found, `[WARN]` when an optional one isn't, and `[ERROR]` when a required one isn't: where it found the tool and the version it read, or what went wrong. When a tool printed no version number, the log quotes the first line it printed. For a broken tool, it quotes the first three lines it printed. The last line sums the check up.
+The log has a line for each tool, tagged `[INFO]` when it's found, `[WARN]` when an optional one isn't, and `[ERROR]` when a required one isn't: where it found the tool and the version it read, or what went wrong. For a broken tool, and one whose version wasn't read, the log holds what it printed, up to 1,000 lines and 65,536 characters a tool. The last line sums the check up.
+
+Passwords and tokens that Runbooks knows by their shape show as `[REDACTED]` in the log, on the step and in `<tool>_error`. A secret of another shape does show.
 
 A tool with neither `version` nor `versionArgs` is only looked for on PATH, since not every tool takes `--version`. To check that such a tool runs, give it `versionArgs`, such as `-V` for `ssh`.
 
@@ -170,8 +172,8 @@ A tool is one of:
 - **Found**: on PATH, at a version that meets its constraint if it has one.
 - **Missing**: not on PATH.
 - **Wrong version**: on PATH, at a version that doesn't meet its constraint.
-- **Unknown version**: on PATH, and its version command succeeded, but it printed no version number to compare with its `version`. The log quotes what it printed.
-- **Broken**: on PATH, but its version command exited with a non-zero code, didn't finish within 15 seconds, or couldn't run. The log quotes what it printed.
+- **Unknown version**: on PATH, and its version command succeeded, but it printed no version number to compare with its `version`. The step shows the first 10 lines it printed that aren't empty, and [the log](#the-log) holds more.
+- **Broken**: on PATH, but its version command exited with a non-zero code, didn't finish within 15 seconds, or couldn't run. The step shows the first 10 lines it printed that aren't empty, and [the log](#the-log) holds more.
 
 The block succeeds when every tool is found, counting an `anyOf` list as found when one of its tools is. It warns when only optional tools or lists aren't found. A required one that isn't found fails it, and the block's error names the tools to install or update.
 
@@ -214,7 +216,7 @@ A check that succeeds or warns publishes outputs for later blocks:
 |--------|-------|
 | `<tool>_path` | Where the tool is, or empty when it isn't on PATH |
 | `<tool>_version` | The version the check read, or empty when it couldn't read one. Only for a tool with a `version` or `versionArgs`. |
-| `<tool>_error` | How the tool's version command failed, or empty when it ran. Only for a tool with a `version` or `versionArgs`. |
+| `<tool>_error` | How the tool's version command failed, as the same text the step shows, or empty when it ran. Only for a tool with a `version` or `versionArgs`. |
 
 Each of a tool's outputs is published, empty when it doesn't apply, so a block that reads one runs whether the tool was found or not. To tell, test it in the script, as in `[ -n "$TOFU_VERSION" ]`.
 
