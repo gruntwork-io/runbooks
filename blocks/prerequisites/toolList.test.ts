@@ -10,6 +10,7 @@ import {
   toolOutputKey,
   toolOutputs,
   versionCommand,
+  writtenVersion,
 } from "./toolList.ts"
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
@@ -126,6 +127,19 @@ describe("a tool list", () => {
     })
     const written = Schema.encodeSync(ToolListYaml)(list)
     expect(read(written)).toEqual(list)
+  })
+})
+
+describe("a version constraint as written out", () => {
+  it.each([
+    ["~> 1.6", ">= 1.6, < 2.0"],
+    ["~> 1.6.2", ">= 1.6.2, < 1.7"],
+    ["~> 1", ">= 1"],
+    ["~>v1.8", ">= 1.8, < 2.0"],
+    ["~> 1.6, != 1.7, ~> 2.3.0", ">= 1.6, < 2.0, != 1.7, >= 2.3.0, < 2.4"],
+    [">= 1.6, < 2", ">= 1.6, < 2"],
+  ])("writes %s as %s", (constraint, written) => {
+    expect(writtenVersion(constraint)).toBe(written)
   })
 })
 

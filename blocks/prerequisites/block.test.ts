@@ -12,10 +12,12 @@ import {
   Stream,
 } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, type Instruction, TaskFailed } from "@runbooks/blocks-core/contract"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
+import { blockMarkdownTree } from "@runbooks/core/document/markdown"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import type { TreeNode } from "@runbooks/core/document/tree"
 import { SpawnError } from "@runbooks/core/errors"
 import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -479,7 +481,6 @@ const drawnOf = (view: BlockView) => {
       props: { yaml: Schema.decodeUnknownSync(ToolListYaml)({ tools: ["tofu"] }) },
       markdown: {},
       status,
-      instructionMode: false,
       ...(findings === undefined
         ? {}
         : { findings: Schema.decodeUnknownSync(CheckFindings)(findings) }),
@@ -504,7 +505,7 @@ describe("a resumed session", () => {
       stopped,
       {
         status: { _tag: "Failed", error: { _tag: "TaskCancelled" } },
-        line: "You stopped the check, so there are no results.",
+        line: "The check was stopped, so there are no results.",
         tool: "unchecked",
       },
     ],
@@ -1067,42 +1068,92 @@ tools:
 })
 
 describe("in instruction mode", () => {
-  it("lists the tools, with every install hint, and the commands that check them", () => {
-    const yaml = Schema.decodeUnknownSync(ToolListYaml)({
-      tools: [
-        "git",
-        { name: "tofu", version: ">= 1.6", install: "Run `brew install opentofu`." },
-        { anyOf: ["gh", "glab"], optional: true, description: "Opens the pull request." },
-      ],
-    })
-    expect(
-      prerequisites.instruction(
-        { title: "Tools", yaml },
-        {
-          values: new Map(),
-          outputs: new Map(),
-          sensitive: { values: new Set(), outputs: new Map() },
-          files: new Map(),
-          fileBytes: new Map(),
-        },
+  const written = (tools: ReadonlyArray<unknown>) =>
+    prerequisites.instruction(
+      { title: "Tools", yaml: Schema.decodeUnknownSync(ToolListYaml)({ tools }) },
+      {
+        values: new Map(),
+        outputs: new Map(),
+        sensitive: { values: new Set(), outputs: new Map() },
+        files: new Map(),
+        fileBytes: new Map(),
+      },
+    )
+  const text = (...lines: ReadonlyArray<string>): Instruction[number] => ({
+    kind: "text",
+    markdown: lines.join("\n"),
+  })
+  const bash = (...lines: ReadonlyArray<string>): Instruction[number] => ({
+    kind: "code",
+    language: "bash",
+    code: lines.join("\n"),
+  })
+  const mixed = [
+    {
+      name: "k9s",
+      version: "~> 0.30",
+      description: "Handy for watching the pods.\n",
+      install: "Run `brew install k9s`.",
+      optional: true,
+    },
+    "git",
+    {
+      anyOf: [{ name: "gh", install: "Run `brew install gh`." }, "glab"],
+      optional: true,
+      description: "Opens the pull request.",
+    },
+    { anyOf: ["terraform", "tofu"] },
+  ]
+
+  it("lists each requirement apart, saying only what applies to it, then how to check them", () => {
+    expect(written(mixed)).toEqual([
+      text(
+        "- **k9s** (needs >= 0.30, < 1.0, optional): Handy for watching the pods.  ",
+        "  How to install: Run `brew install k9s`.",
       ),
-    ).toEqual([
-      {
-        kind: "text",
-        markdown: [
-          "- **git**",
-          "- **tofu** `>= 1.6` Install: Run `brew install opentofu`.",
-          "- Any one of these (optional): Opens the pull request.",
-          "  - **gh**",
-          "  - **glab**",
-        ].join("\n"),
-      },
-      { kind: "text", markdown: "To check them, run:" },
-      {
-        kind: "code",
-        language: "bash",
-        code: "command -v git\ntofu --version\ncommand -v gh || command -v glab",
-      },
+      text("- **git**"),
+      text(
+        "- Any one of these (optional)  ",
+        "  Opens the pull request.",
+        "  - **gh**  ",
+        "    How to install: Run `brew install gh`.",
+        "  - **glab**",
+      ),
+      text("- Any one of these", "  - **terraform**", "  - **tofu**"),
+      text("To check them, run these, and compare each version with the one above:"),
+      bash(
+        "k9s --version",
+        "command -v git",
+        "command -v gh || command -v glab",
+        "command -v terraform || command -v tofu",
+      ),
+      text("A line with || needs only one of its tools. An error for another is fine."),
+    ])
+  })
+
+  it("asks to compare no version, and says nothing of ||, where the list has neither", () => {
+    expect(written(["git", "jq"])).toEqual([
+      text("- **git**"),
+      text("- **jq**"),
+      text("To check them, run:"),
+      bash("command -v git", "command -v jq"),
+    ])
+  })
+
+  it("draws each install hint and a list's description on a line of its own", () => {
+    const afterBreaks = (node: TreeNode): ReadonlyArray<unknown> =>
+      (node.children ?? []).flatMap((child, at, all) => [
+        ...(child.type === "break" ? [all[at + 1]?.value] : []),
+        ...afterBreaks(child),
+      ])
+    const drawn = written(mixed).flatMap((step) => {
+      const tree = step.kind === "text" ? blockMarkdownTree(step.markdown) : undefined
+      return tree === undefined ? [] : afterBreaks(tree)
+    })
+    expect(drawn).toEqual([
+      "How to install: Run ",
+      "Opens the pull request.",
+      "How to install: Run ",
     ])
   })
 })

@@ -9,12 +9,14 @@ import { runCheck } from "./check.ts"
 import { CheckFindings } from "./results.ts"
 import { prerequisitesShape } from "./shape.ts"
 import {
+  allTools,
   checkCommands,
   listTexts,
   type Requirement,
   type Tool,
   type ToolList,
   toolOutputs,
+  writtenVersion,
 } from "./toolList.ts"
 
 const PrerequisitesProps = Schema.Struct({
@@ -53,29 +55,47 @@ const PrerequisitesProps = Schema.Struct({
 })
 type PrerequisitesProps = typeof PrerequisitesProps.Type
 
-function toolLine(tool: Tool): string {
-  const version = tool.version === undefined ? "" : ` \`${tool.version}\``
-  const description = tool.description === undefined ? "" : `: ${tool.description}`
-  const install = tool.install === undefined ? "" : ` Install: ${tool.install}`
-  return `**${tool.name}**${version}${description}${install}`
+const onNextLine = (indent: string, text: string) => `  \n${indent}  ${text.trimEnd()}`
+
+function toolItem(tool: Tool, indent: string, optional: boolean): string {
+  const needs = tool.version === undefined ? [] : [`needs ${writtenVersion(tool.version)}`]
+  const notes = [...needs, ...(optional ? ["optional"] : [])]
+  const bracket = notes.length === 0 ? "" : ` (${notes.join(", ")})`
+  const description = tool.description === undefined ? "" : `: ${tool.description.trimEnd()}`
+  const install =
+    tool.install === undefined ? "" : onNextLine(indent, `How to install: ${tool.install}`)
+  return `${indent}- **${tool.name}**${bracket}${description}${install}`
 }
 
-function requirementLines(requirement: Requirement): ReadonlyArray<string> {
-  if (requirement._tag === "Tool")
-    return [`- ${toolLine(requirement.tool)}${requirement.tool.optional ? " (optional)" : ""}`]
-  const description = requirement.description === undefined ? "" : `: ${requirement.description}`
+function requirementList(requirement: Requirement): string {
+  if (requirement._tag === "Tool") return toolItem(requirement.tool, "", requirement.tool.optional)
   const optional = requirement.optional ? " (optional)" : ""
+  const description =
+    requirement.description === undefined ? "" : onNextLine("", requirement.description)
   return [
     `- Any one of these${optional}${description}`,
-    ...requirement.tools.map((tool) => `  - ${toolLine(tool)}`),
-  ]
+    ...requirement.tools.map((tool) => toolItem(tool, "  ", false)),
+  ].join("\n")
 }
 
-const instruction = (list: ToolList): Instruction => [
-  { kind: "text", markdown: list.requirements.flatMap(requirementLines).join("\n") },
-  { kind: "text", markdown: "To check them, run:" },
-  { kind: "code", language: "bash", code: checkCommands(list) },
-]
+const textStep = (markdown: string): Instruction[number] => ({ kind: "text", markdown })
+
+function instruction(list: ToolList): Instruction {
+  const versioned = allTools(list).some((tool) => tool.version !== undefined)
+  const alternatives = list.requirements.some((requirement) => requirement._tag === "AnyOf")
+  return [
+    ...list.requirements.map((requirement) => textStep(requirementList(requirement))),
+    textStep(
+      versioned
+        ? "To check them, run these, and compare each version with the one above:"
+        : "To check them, run:",
+    ),
+    { kind: "code", language: "bash", code: checkCommands(list) },
+    ...(alternatives
+      ? [textStep("A line with || needs only one of its tools. An error for another is fine.")]
+      : []),
+  ]
+}
 
 export const prerequisites = defineTask({
   name: "Prerequisites",

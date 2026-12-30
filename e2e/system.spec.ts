@@ -378,7 +378,8 @@ tools:
     await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
     await expect(block).toHaveAttribute("data-outcome", "success")
     await expect(tool).toHaveAttribute("data-status", "found")
-    await expect(tool).toContainText(`Found at ${path.join(bin, "runbooks-e2e-profile-tool")}`)
+    await expect(tool).toContainText("Found, not run")
+    await expect(tool).toContainText(path.join(bin, "runbooks-e2e-profile-tool"))
 
     fs.writeFileSync(path.join(home, ".bash_profile"), "exit 3\n")
     const why =
