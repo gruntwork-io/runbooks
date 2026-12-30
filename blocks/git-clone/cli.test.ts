@@ -496,8 +496,13 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
           expect(said[name], name).toContain(`${checkouts[name]} is a partial clone`)
         // Cloned through upload-pack, which can't pack the object the checkout lacks.
         expect(said.lacking).toContain(`git could not clone ${checkouts.lacking} (exit 128)`)
+        // Two git processes write to one stderr, so either of these lines can be its last.
+        const lastLine =
+          /fatal: (fetch-pack: invalid index-pack output|git upload-pack: aborting due to possible repository corruption on the remote side)(?=\. The likely cause: )/.exec(
+            said.lacking ?? "",
+          )?.[0]
         expect(said.lacking).toContain(
-          "fatal: fetch-pack: invalid index-pack output. The likely cause: the checkout lacks an object its commits name, as a partial clone does, or can't read one, which the log then names. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.",
+          `${lastLine}. The likely cause: the checkout lacks an object its commits name, as a partial clone does, or can't read one, which the log then names. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
         )
         expect(nodeFs.readdirSync(marks)).toEqual([])
       }
