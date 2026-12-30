@@ -230,11 +230,6 @@ export const NextRunVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32
 )
 export type NextRunVersion = typeof NextRunVersion.Type
 
-export const SubmitName = Schema.String.check(
-  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
-).pipe(Schema.brand("SubmitName"))
-export type SubmitName = typeof SubmitName.Type
-
 const LogLimit = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
   Schema.isLessThanOrEqualTo(LIMITS.maxLogLimit),
@@ -1314,6 +1309,11 @@ export type TrustResult = typeof TrustResult.Type
 
 const BlockedRefusal = Schema.TaggedStruct("Blocked", { by: Schema.NonEmptyArray(Blocker) })
 
+export const BlockedRun = Schema.TaggedStruct("Blocked", {
+  by: Schema.NonEmptyArray(Blocker),
+  refusedForms: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
+})
+
 const OpenedByAgent = Schema.TaggedStruct("OpenedByAgent", { message: Schema.String })
 export type OpenedByAgent = typeof OpenedByAgent.Type
 
@@ -1322,7 +1322,7 @@ const StoppedRefusal = Schema.TaggedStruct("Stopped", {
 })
 
 export const Refusal = Schema.Union([
-  BlockedRefusal,
+  BlockedRun,
   StoppedRefusal,
   Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
   Schema.TaggedStruct("NeedsReview", {
@@ -1349,11 +1349,13 @@ export const Refusal = Schema.Union([
 ])
 export type Refusal = typeof Refusal.Type
 
+export const RefusedRun = Schema.TaggedStruct("Refused", { reason: Refusal })
+
 export const RunResult = Schema.Union([
   Schema.TaggedStruct("Started", { run: RunId }),
   Schema.TaggedStruct("Submitted", {}),
   Schema.TaggedStruct("AwaitingApproval", { approval: ApprovalId }),
-  Schema.TaggedStruct("Refused", { reason: Refusal }),
+  RefusedRun,
   Schema.TaggedStruct("Asked", { subject: QuestionText }),
 ])
 export type RunResult = typeof RunResult.Type
@@ -2135,11 +2137,6 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
   error: ClassError,
 }) {}
 
-const Follows = Schema.Array(Schema.Struct({ form: BlockId, submit: SubmitName })).check(
-  Schema.isMaxLength(LIMITS.maxFollowedSubmits),
-)
-export type Follows = typeof Follows.Type
-
 export class RunBlock extends Rpc.make("RunBlock", {
   payload: {
     ...block,
@@ -2151,8 +2148,6 @@ export class RunBlock extends Rpc.make("RunBlock", {
       }),
     ),
     nextFilesVersion: Schema.optionalKey(NextFilesVersion),
-    submit: Schema.optionalKey(SubmitName),
-    follows: Schema.optionalKey(Follows),
     values: Schema.optionalKey(Values),
   },
   success: RunResult,
@@ -2166,7 +2161,7 @@ const nextFilesNamed = {
 }
 
 export class AcceptNextFiles extends Rpc.make("AcceptNextFiles", {
-  payload: { ...nextFilesNamed, follows: Schema.optionalKey(Follows) },
+  payload: nextFilesNamed,
   success: RunResult,
   error: StartError,
 }).middleware(PersonOnlyMiddleware) {}
@@ -2232,12 +2227,7 @@ export class ActOnCredential extends Rpc.make("ActOnCredential", {
 }) {}
 
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
-  payload: {
-    ...session,
-    approval: ApprovalId,
-    approve: Schema.Boolean,
-    follows: Schema.optionalKey(Follows),
-  },
+  payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },
   success: ResolveResult,
   error: Schema.Union([UnknownSession, UnknownApproval, Forbidden, InstructionModeOn]),
 }).middleware(PersonOnlyMiddleware) {}

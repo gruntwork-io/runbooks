@@ -536,6 +536,7 @@ function Opened({
         {pushOffered ? (
           <>
             <Button
+              key="push"
               type="button"
               variant="outline"
               size="sm"
@@ -561,7 +562,14 @@ function Opened({
             </button>
           </>
         ) : (
-          <Button type="button" variant="outline" size="sm" disabled={running} onClick={another}>
+          <Button
+            key="another"
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={running}
+            onClick={another}
+          >
             Create another {noun.abbrev}
           </Button>
         )}

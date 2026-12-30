@@ -17,6 +17,7 @@ import { partIn, saysItIsCut } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
+import { secondClickArrives } from "./test-utils/secondClick.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -1514,6 +1515,33 @@ describe("FormView's lists and maps", () => {
     expect(sent().at(-1)).toEqual(["us-east-1", "ap-south-1"])
   })
 
+  it("unchecks an option of several choices at the second press of a double click on it", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("AllowedRegions", "list", {
+        items: { _tag: "Choices", options: ["us-east-1", "eu-west-1"] },
+        value: shown([]),
+      }),
+    ])
+    engine.page()
+    await user.click(screen.getByRole("combobox", { name: "Allowed Regions" }))
+    const option = screen.getByRole("option", { name: "eu-west-1" })
+    await user.click(option)
+    expect(secondClickArrives(option)).toBe(true)
+    expect(option.getAttribute("aria-checked")).toBe("false")
+  })
+
+  it("removes one entry at three quick presses on its ×", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([field("AllowedIPs", "list", { value: shown(["a", "b", "c"]) })])
+    engine.page()
+    const remove = screen.getByRole("button", { name: "Remove a" })
+    await user.click(remove)
+    expect(secondClickArrives(remove)).toBe(false)
+    expect(secondClickArrives(remove)).toBe(false)
+    expect(entries("AllowedIPs")).toEqual(["b", "c"])
+  })
+
   it("opens the options from the keyboard, and chooses one with the arrow keys and Enter", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
@@ -1543,7 +1571,7 @@ describe("FormView's lists and maps", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
-  it("gives the focus back to the picker on Escape, and closes the options at the first click beside them, which counts", async () => {
+  it("gives the focus back to the picker on Escape, and closes the options on a press beside them, which only closes", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("AllowedRegions", "list", {
@@ -1563,9 +1591,12 @@ describe("FormView's lists and maps", () => {
       "value",
       "",
     )
-    await user.click(screen.getByRole("button", { name: "Remove us-east-1" }))
+    const cover = document.querySelector('[data-slot="press-cover"]')
+    expect(cover).not.toBeNull()
+    await user.click(cover as Element)
     expect(screen.queryByRole("dialog")).toBeNull()
-    expect(engine.sent).toEqual([{ AllowedRegions: [] }])
+    expect(document.activeElement).toBe(picker)
+    expect(engine.sent).toEqual([])
   })
 
   it("stores an option that holds invisible characters as it is written when it is picked, in a list with x-options", async () => {

@@ -183,6 +183,7 @@ function Picker({
           </Button>
         </PopoverTrigger>
         <PopoverContent
+          pressCover
           className="flex w-[350px] flex-col p-0"
           align="start"
           side={place?.side}

@@ -32,14 +32,11 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
-import { Caller, LIMITS, NextRunVersion, type RunResult, SubmitName } from "./protocol.ts"
+import { Caller, LIMITS, NextRunVersion, type RunResult } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const WARNING = 5 * 60_000
 const blockId = Schema.decodeSync(BlockId)
-
-const named = (n: number) =>
-  SubmitName.make(`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`)
 
 const newWorld = () => ({
   ran: [] as Ran[],
@@ -248,10 +245,6 @@ const opened = Effect.gen(function* () {
     }
   const forked = <E, R>(command: Effect.Effect<RunResult | undefined, E, R>) =>
     Effect.tap(Effect.forkChild(command), () => settle)
-  const following = (follows: ReadonlyArray<readonly [form: string, submit: number]>) =>
-    follows.length === 0
-      ? {}
-      : { follows: follows.map(([name, n]) => ({ form: blockId(name), submit: named(n) })) }
   return {
     engine,
     session,
@@ -264,18 +257,8 @@ const opened = Effect.gen(function* () {
         Effect.forkChild(asAgent(engine.setValues({ ...target(block), values }))),
         settle,
       ),
-    submit: (block: string, n?: number) =>
-      forked(
-        engine.runBlock({
-          ...target(block),
-          ...(n === undefined ? {} : { submit: named(n) }),
-        }),
-      ),
-    submitting: (block: string, n: number, follows: ReadonlyArray<readonly [string, number]>) =>
-      forked(engine.runBlock({ ...target(block), submit: named(n), ...following(follows) })),
-    run: (follows: ReadonlyArray<readonly [string, number]> = [], block = "gen") =>
-      forked(engine.runBlock({ ...target(block), ...following(follows) })),
-    following,
+    submit: (block: string) => forked(engine.runBlock(target(block))),
+    run: () => forked(engine.runBlock(target("gen"))),
     forked,
     give: (value: string) =>
       Effect.gen(function* () {
@@ -323,6 +306,11 @@ const VALUE_CHANGED = { _tag: "ValueChanged" }
 const unsubmitted = (...forms: ReadonlyArray<string>) => ({
   _tag: "Blocked",
   by: forms.map((block) => ({ _tag: "WaitingFor", block: blockId(block), capability: "values" })),
+})
+
+const refusedOf = (...forms: ReadonlyArray<string>) => ({
+  ...unsubmitted(...forms),
+  refusedForms: forms.map((block) => blockId(block)),
 })
 
 const test = <A, E>(
@@ -392,24 +380,20 @@ const KINDS: ReadonlyArray<Kind> = [
 
 type Rb = Effect.Success<typeof opened>
 
-type Follows = ReadonlyArray<readonly [form: string, submit: number]>
-
 const approvalAsked = (rb: Rb) =>
   Effect.gen(function* () {
     const request = yield* asAgent(rb.engine.runBlock(rb.target("gen")))
     if (request._tag !== "AwaitingApproval") throw new Error(JSON.stringify(request))
-    return (follows: Follows) =>
-      rb.forked(
-        Effect.map(
-          rb.engine.resolveApproval({
-            session: rb.session,
-            approval: request.approval,
-            approve: true,
-            ...rb.following(follows),
-          }),
-          (result): RunResult | undefined => result,
-        ),
-      )
+    return rb.forked(
+      Effect.map(
+        rb.engine.resolveApproval({
+          session: rb.session,
+          approval: request.approval,
+          approve: true,
+        }),
+        (result): RunResult | undefined => result,
+      ),
+    )
   })
 
 const nextFilesShown = (rb: Rb) =>
@@ -420,15 +404,13 @@ const nextFilesShown = (rb: Rb) =>
       written: Effect.map(fs.readFile(`/work/${rb.session}/generated/main.txt`), (text) =>
         text.trim(),
       ),
-      accept: (follows: Follows) =>
-        rb.forked(
-          rb.engine.acceptNextFiles({
-            ...rb.target("gen"),
-            nextFilesVersion: next.version,
-            files: ["main.txt"],
-            ...rb.following(follows),
-          }),
-        ),
+      accept: rb.forked(
+        rb.engine.acceptNextFiles({
+          ...rb.target("gen"),
+          nextFilesVersion: next.version,
+          files: ["main.txt"],
+        }),
+      ),
     }
   })
 
@@ -478,9 +460,9 @@ describe("a run pressed behind a Submit whose form still renders", () => {
               yield* world.renders.hold("api")
               const enter = newer.between === undefined ? rb.set : rb.agentSets
               yield* enter("src", { Name: "api" })
-              const submit = yield* rb.submit("src", 1)
+              const submit = yield* rb.submit("src")
               if (newer.between !== undefined) yield* newer.between(rb)
-              const running = yield* rb.run([["src", 1]])
+              const running = yield* rb.run()
               waiting(submit, running)
               if (newer.after !== undefined) yield* newer.after(rb)
               expect(given()).toEqual([])
@@ -520,8 +502,8 @@ describe("a run behind a Submit of the form that a sign-in reads its account fro
       expect(asCredential(login).credential).toMatchObject({ _tag: "Ready" })
       yield* world.renders.hold(held)
       yield* rb.set("src", values)
-      const submit = yield* rb.submit("src", 1)
-      const running = yield* rb.run([["src", 1]])
+      const submit = yield* rb.submit("src")
+      const running = yield* rb.run()
       waiting(submit, running)
       return { submit, running }
     })
@@ -588,12 +570,9 @@ describe("a step that reads two waiting forms", () => {
       yield* rb.agentSets("a", { Name: "api" })
       yield* rb.agentSets("b", { Name: "bee" })
       if (empty !== undefined) yield* rb.set(empty, { Req: "" })
-      const first = yield* rb.submit("a", 1)
-      const second = yield* rb.submit("b", 2)
-      const running = yield* rb.run([
-        ["a", 1],
-        ["b", 2],
-      ])
+      const first = yield* rb.submit("a")
+      const second = yield* rb.submit("b")
+      const running = yield* rb.run()
       return { first, second, running }
     })
 
@@ -624,9 +603,25 @@ describe("a step that reads two waiting forms", () => {
           yield* world.renders.release("api")
           yield* world.renders.release("bee")
           yield* settle
-          expect([yield* answer(running), given()]).toEqual([unsubmitted(refused), []])
+          expect([yield* answer(running), given()]).toEqual([refusedOf(refused), []])
         }),
       ))
+
+  it("says the refused form was refused, and not the one that was reset", () =>
+    test(runbook, (rb) =>
+      Effect.gen(function* () {
+        const { running } = yield* bothPressed(rb, "b")
+        yield* world.renders.release("bee")
+        yield* settle
+        yield* rb.reset("a")
+        yield* world.renders.release("api")
+        yield* settle
+        expect([yield* answer(running), given()]).toEqual([
+          { ...unsubmitted("a", "b"), refusedForms: [blockId("b")] },
+          [],
+        ])
+      }),
+    ))
 })
 
 interface NotSubmitted {
@@ -634,6 +629,7 @@ interface NotSubmitted {
   readonly press?: (rb: Rb) => Effect.Effect<unknown, unknown, never>
   readonly meanwhile?: (rb: Rb) => Effect.Effect<unknown, unknown, never>
   readonly submit: unknown
+  readonly refused?: true
 }
 
 const NOT_SUBMITTED: ReadonlyArray<NotSubmitted> = [
@@ -641,11 +637,13 @@ const NOT_SUBMITTED: ReadonlyArray<NotSubmitted> = [
     name: "a required field was emptied before the press",
     press: (rb) => rb.set("src", { Req: "" }) as never,
     submit: { _tag: "NeedsInput" },
+    refused: true,
   },
   {
     name: "what its rendering field renders from changes",
     meanwhile: (rb) => rb.give("g1") as never,
     submit: VALUE_CHANGED,
+    refused: true,
   },
   {
     name: "the form is reset while it waits",
@@ -667,13 +665,14 @@ describe("a run behind a Submit that doesn't go through", () => {
             const enter = way.press === undefined ? rb.set : rb.agentSets
             yield* enter("src", { Name: "api" })
             if (way.press !== undefined) yield* way.press(rb)
-            const submit = yield* rb.submit("src", 1)
-            const running = yield* rb.run([["src", 1]])
+            const submit = yield* rb.submit("src")
+            const running = yield* rb.run()
             if (way.meanwhile !== undefined) yield* way.meanwhile(rb)
             yield* world.renders.release("api")
             yield* settle
             expect(yield* answer(submit)).toMatchObject(way.submit as object)
-            expect([yield* answer(running), given()]).toEqual([unsubmitted("src"), []])
+            const blocked = way.refused === true ? refusedOf("src") : unsubmitted("src")
+            expect([yield* answer(running), given()]).toEqual([blocked, []])
           }),
         ))
 
@@ -683,8 +682,8 @@ describe("a run behind a Submit that doesn't go through", () => {
         yield* rb.give("g0")
         yield* world.renders.hold("api")
         yield* rb.set("src", { Name: "api" })
-        const submit = yield* rb.submit("src", 1)
-        const running = yield* rb.run([["src", 1]])
+        const submit = yield* rb.submit("src")
+        const running = yield* rb.run()
         yield* Fiber.interrupt(submit)
         yield* world.renders.release("api")
         yield* settle
@@ -699,12 +698,9 @@ describe("a run behind a Submit that doesn't go through", () => {
         yield* rb.set("b", { Name: "bee" })
         yield* world.renders.hold("api")
         yield* rb.set("a", { Name: "api" })
-        const first = yield* rb.submit("a", 1)
-        const second = yield* rb.submit("b", 2)
-        const running = yield* rb.run([
-          ["a", 1],
-          ["b", 2],
-        ])
+        const first = yield* rb.submit("a")
+        const second = yield* rb.submit("b")
+        const running = yield* rb.run()
         yield* world.renders.release("api")
         yield* settle
         expect(yield* answer(first)).toBe("Submitted")
@@ -720,35 +716,25 @@ describe("a run behind a Submit that doesn't go through", () => {
 describe("a run whose Submit had ended before it arrived", () => {
   const runbook = page(slow("src"), read("src"))
 
-  it("is refused when the Submit it names was refused", () =>
+  it("doesn't name a form as refused when its Submit was refused before the run", () =>
     test(runbook, (rb) =>
       Effect.gen(function* () {
         yield* rb.set("src", { Req: "" })
-        expect(yield* answer(yield* rb.submit("src", 1))).toMatchObject({ _tag: "NeedsInput" })
-        expect([yield* answer(yield* rb.run([["src", 1]])), given()]).toEqual([
-          unsubmitted("src"),
-          [],
-        ])
+        expect(yield* answer(yield* rb.submit("src"))).toMatchObject({ _tag: "NeedsInput" })
+        const blocked = {
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: blockId("src"), capability: "run" }],
+        }
+        expect([yield* answer(yield* rb.run()), given()]).toEqual([blocked, []])
       }),
     ))
 
-  it("is refused when it names a Submit the engine never got", () =>
-    test(runbook, (rb) =>
-      Effect.gen(function* () {
-        yield* rb.submit("src", 1)
-        expect([yield* answer(yield* rb.run([["src", 2]])), given()]).toEqual([
-          unsubmitted("src"),
-          [],
-        ])
-      }),
-    ))
-
-  it("starts as ever when it names none, after a refused Submit", () =>
+  it("starts with what a form submitted before holds, after a refused Submit", () =>
     test(runbook, (rb) =>
       Effect.gen(function* () {
         yield* rb.submit("src")
         yield* rb.set("src", { Req: "" })
-        yield* rb.submit("src", 1)
+        yield* rb.submit("src")
         yield* rb.set("src", { Req: "r" })
         expect([yield* answer(yield* rb.run()), given()]).toEqual(["Started", [{ V_NAME: "web" }]])
       }),
@@ -760,39 +746,14 @@ const behindACondition = page(
   `<When id="cond" of="src" key="Name" is={["web", "api"]}>\n\n${step({ V_FIXED: "one" })}\n\n</When>`,
 )
 
-describe("the names of Submits", () => {
-  const runbook = page(slow("src"), read("src"))
-
-  it("are forgotten past the latest ones, so a run that follows an older one doesn't start", () =>
-    test(runbook, (rb) =>
-      Effect.gen(function* () {
-        for (let n = 0; n <= LIMITS.maxNamedSubmits; n++)
-          yield* rb.engine.runBlock({ ...rb.target("src"), submit: named(n) })
-        expect(yield* answer(yield* rb.run([["src", 0]]))).toEqual(unsubmitted("src"))
-        expect(yield* answer(yield* rb.run([["src", 1]]))).toBe("Started")
-      }),
-    ))
-
-  it("stand for the latest Submit that has them", () =>
-    test(runbook, (rb) =>
-      Effect.gen(function* () {
-        yield* rb.set("src", { Req: "" })
-        yield* rb.submit("src", 1)
-        yield* rb.set("src", { Req: "r" })
-        yield* rb.submit("src", 1)
-        expect(yield* answer(yield* rb.run([["src", 1]]))).toBe("Started")
-      }),
-    ))
-})
-
 describe("a session closed while a Submit waits", () => {
   it("answers the Submit and the run behind it, and starts nothing", () =>
     test(page(slow("src"), read("src")), (rb) =>
       Effect.gen(function* () {
         yield* world.renders.hold("api")
         yield* rb.set("src", { Name: "api" })
-        const submit = yield* rb.submit("src", 1)
-        const running = yield* rb.run([["src", 1]])
+        const submit = yield* rb.submit("src")
+        const running = yield* rb.run()
         waiting(submit, running)
         yield* rb.engine.closeSession({ session: rb.session })
         yield* pastTheWait
@@ -811,8 +772,8 @@ describe("a form that a step reads only through a condition of a block around it
       Effect.gen(function* () {
         yield* world.renders.hold("api")
         yield* rb.set("src", { Name: "api" })
-        const submit = yield* rb.submit("src", 1)
-        const running = yield* rb.run([["src", 1]])
+        const submit = yield* rb.submit("src")
+        const running = yield* rb.run()
         waiting(submit, running)
         expect(given()).toEqual([])
         yield* world.renders.release("api")
@@ -824,12 +785,15 @@ describe("a form that a step reads only through a condition of a block around it
   it("refuses the run behind a refused Submit", () =>
     test(behindACondition, (rb) =>
       Effect.gen(function* () {
+        yield* world.renders.hold("api")
+        yield* rb.agentSets("src", { Name: "api" })
         yield* rb.set("src", { Req: "" })
-        yield* rb.submit("src", 1)
-        expect([yield* answer(yield* rb.run([["src", 1]])), given()]).toEqual([
-          unsubmitted("src"),
-          [],
-        ])
+        const submit = yield* rb.submit("src")
+        const running = yield* rb.run()
+        waiting(submit, running)
+        yield* world.renders.release("api")
+        yield* settle
+        expect([yield* answer(running), given()]).toEqual([refusedOf("src"), []])
       }),
     ))
 })
@@ -837,28 +801,16 @@ describe("a form that a step reads only through a condition of a block around it
 describe("a step that reads none of the waiting forms", () => {
   const runbook = page(slow("src"), form("note", [["Name", "n0"]]), read("note"))
 
-  it("starts at once, also when it names the Submit it follows", () =>
+  it("starts at once while a form it doesn't read still renders", () =>
     test(runbook, (rb) =>
       Effect.gen(function* () {
         yield* rb.submit("note")
         yield* world.renders.hold("api")
         yield* rb.set("src", { Name: "api" })
-        const submit = yield* rb.submit("src", 1)
-        const running = yield* rb.run([["src", 1]])
+        const submit = yield* rb.submit("src")
+        const running = yield* rb.run()
         expect([yield* answer(running), given()]).toEqual(["Started", [{ V_NAME: "n0" }]])
         waiting(submit)
-      }),
-    ))
-
-  it("starts when the form it names was refused, or its Submit never came", () =>
-    test(runbook, (rb) =>
-      Effect.gen(function* () {
-        yield* rb.submit("note")
-        yield* rb.set("src", { Req: "" })
-        yield* rb.submit("src", 1)
-        expect(yield* answer(yield* rb.run([["src", 1]]))).toBe("Started")
-        yield* settle
-        expect(yield* answer(yield* rb.run([["src", 2]]))).toBe("Started")
       }),
     ))
 })
@@ -880,7 +832,7 @@ describe("an approval behind a Submit", () => {
       yield* rb.set("src", { Spare: "api" })
       yield* asAgent(rb.engine.confirmValues(rb.target("src")))
       const approve = yield* approvalAsked(rb)
-      return (submit: number) => approve([["src", submit]])
+      return approve
     })
   const agents = { confirmAgentRuns: true }
 
@@ -890,8 +842,8 @@ describe("an approval behind a Submit", () => {
       (rb) =>
         Effect.gen(function* () {
           const approve = yield* asked(rb)
-          const submit = yield* rb.submit("src", 1)
-          const approving = yield* approve(1)
+          const submit = yield* rb.submit("src")
+          const approving = yield* approve
           waiting(submit, approving)
           expect(given()).toEqual([])
           yield* world.renders.release("api")
@@ -907,27 +859,13 @@ describe("an approval behind a Submit", () => {
       (rb) =>
         Effect.gen(function* () {
           const approve = yield* asked(rb)
-          yield* rb.submit("src", 1)
-          const approving = yield* approve(1)
+          yield* rb.submit("src")
+          const approving = yield* approve
           waiting(approving)
           yield* rb.reset("src")
           yield* world.renders.release("api")
           yield* settle
           expect([yield* answer(approving), given()]).toEqual([unsubmitted("src"), []])
-        }),
-      agents,
-    ))
-
-  it("doesn't start when the Submit ended without going through before it", () =>
-    test(
-      runbook,
-      (rb) =>
-        Effect.gen(function* () {
-          const approve = yield* asked(rb)
-          yield* Fiber.interrupt(yield* rb.submit("src", 1))
-          yield* world.renders.release("api")
-          yield* settle
-          expect([yield* answer(yield* approve(1)), given()]).toEqual([unsubmitted("src"), []])
         }),
       agents,
     ))
@@ -955,7 +893,7 @@ describe("accepted files behind a Submit", () => {
       // The next files are drawn a while after the last entry.
       for (let turn = 0; turn < 3; turn++) yield* settle
       const { written, accept } = yield* nextFilesShown(rb)
-      return { written, accept: (submit: number) => accept([["src", submit]]) }
+      return { written, accept }
     })
 
   it("are written once the Submit has gone through", () =>
@@ -964,8 +902,8 @@ describe("accepted files behind a Submit", () => {
       (rb) =>
         Effect.gen(function* () {
           const { accept, written } = yield* changed(rb)
-          const submit = yield* rb.submit("src", 1)
-          const accepting = yield* accept(1)
+          const submit = yield* rb.submit("src")
+          const accepting = yield* accept
           waiting(submit, accepting)
           expect(yield* written).toBe("m1")
           yield* world.renders.release("api")
@@ -981,8 +919,8 @@ describe("accepted files behind a Submit", () => {
       (rb) =>
         Effect.gen(function* () {
           const { accept, written } = yield* changed(rb)
-          yield* rb.submit("src", 1)
-          const accepting = yield* accept(1)
+          yield* rb.submit("src")
+          const accepting = yield* accept
           waiting(accepting)
           yield* rb.reset("src")
           yield* world.renders.release("api")
@@ -990,20 +928,6 @@ describe("accepted files behind a Submit", () => {
           expect([yield* answer(accepting), yield* written]).toEqual([unsubmitted("src"), "m1"])
         }),
       { autoAccept: false },
-    ))
-
-  it("aren't written when the Submit ended without going through before them", () =>
-    test(runbook, (rb) =>
-      Effect.gen(function* () {
-        const { accept, written } = yield* changed(rb)
-        yield* Fiber.interrupt(yield* rb.submit("src", 1))
-        yield* world.renders.release("api")
-        yield* settle
-        expect([yield* answer(yield* accept(1)), yield* written]).toEqual([
-          unsubmitted("src"),
-          "m1",
-        ])
-      }),
     ))
 })
 
@@ -1013,8 +937,8 @@ describe("Stop on a step whose run waits behind a Submit", () => {
       Effect.gen(function* () {
         yield* world.renders.hold("api")
         yield* rb.set("src", { Name: "api" })
-        const submit = yield* rb.submit("src", 1)
-        const running = yield* rb.run([["src", 1]])
+        const submit = yield* rb.submit("src")
+        const running = yield* rb.run()
         waiting(submit, running)
         yield* rb.stop("gen")
         expect(yield* answer(running)).toEqual({ _tag: "Stopped", action: "cancel" })
@@ -1023,6 +947,55 @@ describe("Stop on a step whose run waits behind a Submit", () => {
         yield* settle
         expect([yield* answer(submit), given()]).toEqual(["Submitted", []])
       }),
+    ))
+
+  const readsInputs = step({ V_NAME: "{{ .inputs.Name }}" }, 'inputsId="src"')
+
+  it("says Stopped, not that the form being submitted still renders", () =>
+    test(page(SRC, readsInputs), (rb) =>
+      Effect.gen(function* () {
+        yield* world.renders.hold("api")
+        yield* rb.set("src", { Name: "api" })
+        yield* rb.submit("src")
+        const running = yield* rb.run()
+        waiting(running)
+        yield* rb.stop("gen")
+        expect(yield* answer(running)).toEqual({ _tag: "Stopped", action: "cancel" })
+      }),
+    ))
+
+  it("says what still renders once the Submit has gone through", () =>
+    test(
+      page(
+        SRC,
+        form("other", [
+          ["Text", "t0"],
+          ["Upper", "{{ .Text | upper }}"],
+        ]),
+        step(
+          { V_NAME: "{{ .inputs.Name }}", V_TEXT: "{{ .inputs.Text }}" },
+          'inputsId={["src", "other"]}',
+        ),
+      ),
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.submit("other")
+          yield* world.renders.hold("bee")
+          yield* rb.set("other", { Text: "bee" })
+          yield* world.renders.hold("api")
+          yield* rb.set("src", { Name: "api" })
+          const submit = yield* rb.submit("src")
+          const running = yield* rb.run()
+          yield* world.renders.release("api")
+          yield* settle
+          expect(yield* answer(submit)).toEqual("Submitted")
+          waiting(running)
+          yield* rb.stop("gen")
+          expect(yield* answer(running)).toMatchObject({
+            _tag: "Blocked",
+            by: expect.arrayContaining([unsubmitted("other").by[0]]),
+          })
+        }),
     ))
 })
 
@@ -1046,7 +1019,7 @@ describe("the values a Submit submits", () => {
         Effect.gen(function* () {
           yield* world.renders.hold("api")
           yield* rb.agentSets("src", { Name: "api", Zone: "z1" })
-          const submit = yield* rb.submit("src", 1)
+          const submit = yield* rb.submit("src")
           yield* rb.set("src", { Zone: "z2" })
           waiting(submit)
           yield* world.renders.release("api")
@@ -1073,7 +1046,7 @@ describe("the values a Submit submits", () => {
         Effect.gen(function* () {
           yield* world.renders.hold("west")
           yield* rb.agentSets("src", { Name: "west" })
-          const submit = yield* rb.submit("src", 1)
+          const submit = yield* rb.submit("src")
           yield* rb.set("src", { Name: "east" })
           waiting(submit)
           yield* world.renders.release("west")
@@ -1099,7 +1072,7 @@ describe("the values a Submit submits", () => {
     Effect.gen(function* () {
       yield* world.renders.hold("api")
       yield* rb.agentSets("src", { Name: "api", Code: code })
-      const submit = yield* rb.submit("src", 1)
+      const submit = yield* rb.submit("src")
       yield* rb.set("src", { Code: later })
       yield* world.renders.release("api")
       yield* settle
@@ -1204,7 +1177,7 @@ describe("a Submit that waits for a render", () => {
             yield* rb.submit("note")
             yield* world.renders.hold("api")
             yield* rb.set("src", { Name: "api" })
-            const submit = yield* rb.submit("src", 1)
+            const submit = yield* rb.submit("src")
             waiting(submit)
             yield* during.meanwhile(rb)
             if (during.outlasts === true) yield* pastTheWait
@@ -1233,7 +1206,7 @@ describe("a Submit that waits for a render", () => {
           Effect.gen(function* () {
             yield* world.renders.hold("api-SECRET")
             yield* rb.set("src", { Name: "api-SECRET" })
-            const submit = yield* rb.submit("src", 1)
+            const submit = yield* rb.submit("src")
             waiting(submit)
             yield* rb.set("vault", { Pw: "pw-0123456789-SECRET" })
             if (outlasts) yield* pastTheWait
@@ -1251,14 +1224,14 @@ describe("a Submit that waits for a render", () => {
       Effect.gen(function* () {
         yield* world.renders.hold("api")
         yield* rb.set("src", { Name: "api" })
-        const submit = yield* rb.submit("src", 1)
-        const running = yield* rb.run([["src", 1]])
+        const submit = yield* rb.submit("src")
+        const running = yield* rb.run()
         yield* rb.reload(runbook("Other words."))
         yield* world.renders.release("api")
         yield* settle
         expect([yield* answer(submit), yield* answer(running), given()]).toEqual([
           VALUE_CHANGED,
-          unsubmitted("src"),
+          refusedOf("src"),
           [],
         ])
       }),
@@ -1276,10 +1249,10 @@ describe("two Submits of one form, the second ending first", () => {
     Effect.gen(function* () {
       yield* world.renders.hold("api")
       yield* rb.agentSets("src", { Name: "api" })
-      const first = yield* rb.submit("src", 1)
-      const running = yield* rb.run([["src", 1]])
+      const first = yield* rb.submit("src")
+      const running = yield* rb.run()
       yield* rb.set("src", { Name: "web" })
-      const second = yield* rb.submit("src", 2)
+      const second = yield* rb.submit("src")
       expect(yield* answer(second)).toBe("Submitted")
       waiting(first, running)
       yield* world.renders.release("api")
@@ -1311,11 +1284,11 @@ describe("two Submits of one form, the second ending first", () => {
         Effect.gen(function* () {
           yield* world.renders.hold("api")
           yield* rb.agentSets("src", { Name: "api" })
-          const first = yield* rb.submit("src", 1)
+          const first = yield* rb.submit("src")
           const asked = yield* asAgent(rb.engine.resetBlock(rb.target("src")))
           expect(asked).toMatchObject({ _tag: "AwaitingApproval" })
           yield* rb.set("src", { Name: "web" })
-          expect(yield* answer(yield* rb.submit("src", 2))).toBe("Submitted")
+          expect(yield* answer(yield* rb.submit("src"))).toBe("Submitted")
           waiting(first)
           const { events } = yield* rb.engine.readEvents({ session: rb.session, timeoutMillis: 0 })
           expect(events.filter(({ event }) => event._tag === "ApprovalResolved")).toEqual([])
@@ -1323,7 +1296,7 @@ describe("two Submits of one form, the second ending first", () => {
       { confirmAgentRuns: true },
     ))
 
-  it("doesn't give a run that follows the first the value of the second", () =>
+  it("doesn't give a run behind the first the value of the second", () =>
     test(page(src, read("src")), (rb) =>
       Effect.gen(function* () {
         const running = yield* twice(rb)
@@ -1342,8 +1315,8 @@ describe("a Submit behind a Submit of a form it reads", () => {
     Effect.gen(function* () {
       yield* world.renders.hold("api")
       yield* rb.set("base", { Name: "api" })
-      const base = yield* rb.submit("base", 1)
-      const mid = yield* rb.submitting("mid", 2, [["base", 1]])
+      const base = yield* rb.submit("base")
+      const mid = yield* rb.submit("mid")
       waiting(base, mid)
       return { base, mid }
     })
@@ -1368,17 +1341,6 @@ describe("a Submit behind a Submit of a form it reads", () => {
         expect(yield* answer(mid)).toEqual(unsubmitted("base"))
       }),
     ))
-
-  it("is refused when that one was refused before it arrived", () =>
-    test(runbook, (rb) =>
-      Effect.gen(function* () {
-        yield* rb.set("base", { Req: "" })
-        yield* rb.submit("base", 1)
-        expect(yield* answer(yield* rb.submitting("mid", 2, [["base", 1]]))).toEqual(
-          unsubmitted("base"),
-        )
-      }),
-    ))
 })
 
 describe("a form whose Submit went through and that holds a value which isn't valid now", () => {
@@ -1394,8 +1356,8 @@ describe("a form whose Submit went through and that holds a value which isn't va
       Effect.gen(function* () {
         yield* world.renders.hold("api")
         yield* rb.agentSets("src", { Name: "api" })
-        const submit = yield* rb.submit("src", 1)
-        const running = yield* rb.run([["src", 1]])
+        const submit = yield* rb.submit("src")
+        const running = yield* rb.run()
         yield* rb.set("src", { Code: "bad" })
         yield* world.renders.release("api")
         yield* settle
@@ -1519,14 +1481,15 @@ const RESET: Ending = {
 const THROUGH: Ending = { name: "goes through", answers: "Submitted" }
 const ENDINGS = [REFUSED, GIVEN_UP, RESET, THROUGH]
 
-const openSubmit = (rb: Rb, origin: Sender, n: number, ending: Ending) =>
+const notSubmitted = (ending: Ending) =>
+  ending === REFUSED ? refusedOf("src") : unsubmitted("src")
+
+const openSubmit = (rb: Rb, origin: Sender, ending: Ending) =>
   Effect.tap(
     rb.forked(
-      Effect.provideService(
-        rb.engine.runBlock({ ...rb.target("src"), submit: named(n), ...ending.sent }),
-        Caller,
-        { origin },
-      ),
+      Effect.provideService(rb.engine.runBlock({ ...rb.target("src"), ...ending.sent }), Caller, {
+        origin,
+      }),
     ),
     (submit) => Effect.sync(() => waiting(submit)),
   )
@@ -1540,14 +1503,9 @@ const endSubmit = (rb: Rb, submit: Effect.Success<ReturnType<typeof openSubmit>>
       expect([yield* answer(submit)]).toMatchObject([ending.answers])
   })
 
-const SENDERS: ReadonlyArray<{
-  readonly name: string
-  readonly origin: Sender
-  readonly follows: Follows
-}> = [
-  { name: "an agent's Submit", origin: "agent", follows: [] },
-  { name: "an agent's Submit that it names", origin: "agent", follows: [["src", 1]] },
-  { name: "the person's Submit", origin: "person", follows: [["src", 1]] },
+const SENDERS: ReadonlyArray<{ readonly name: string; readonly origin: Sender }> = [
+  { name: "an agent's Submit", origin: "agent" },
+  { name: "the person's Submit", origin: "person" },
 ]
 
 type Asking<A> = Effect.Effect<A, unknown, Engine | Caller | RunbookReloads | FileSystem>
@@ -1557,7 +1515,7 @@ interface Pressed {
   readonly blocks: ReadonlyArray<string>
   readonly settings?: Partial<typeof world.settings>
   readonly ready: (rb: Rb) => Asking<{
-    readonly press: (follows: Follows) => Asking<Fiber.Fiber<RunResult | undefined, unknown>>
+    readonly press: Asking<Fiber.Fiber<RunResult | undefined, unknown>>
     readonly written?: Asking<string>
   }>
   readonly rendering?: true
@@ -1569,7 +1527,7 @@ const PRESSED: ReadonlyArray<Pressed> = [
   {
     name: "a Run",
     blocks: [step({ V_SLOW: "{{ .inputs.Slow }}" }, 'inputsId="src"')],
-    ready: (rb) => Effect.succeed({ press: (follows: Follows) => rb.run(follows) }),
+    ready: (rb) => Effect.succeed({ press: rb.run() }),
     rendering: true,
     through: ["Started", [{ V_SLOW: "API" }], ""],
     untouched: "",
@@ -1577,8 +1535,7 @@ const PRESSED: ReadonlyArray<Pressed> = [
   {
     name: "a Submit of a form that reads it",
     blocks: [MID],
-    ready: (rb) =>
-      Effect.succeed({ press: (follows: Follows) => rb.submitting("mid", 2, follows) }),
+    ready: (rb) => Effect.succeed({ press: rb.submit("mid") }),
     through: ["Submitted", [], ""],
     untouched: "",
   },
@@ -1640,14 +1597,14 @@ describe("what a person presses while a Submit is open", () => {
             (rb) =>
               Effect.gen(function* () {
                 const { press, written = Effect.succeed("") } = yield* pressed.ready(rb)
-                const submit = yield* openSubmit(rb, sender.origin, 1, ending)
-                const asking = yield* press(sender.follows)
+                const submit = yield* openSubmit(rb, sender.origin, ending)
+                const asking = yield* press
                 const theirs = sender.origin === "person"
                 expect(asking.pollUnsafe() === undefined).toBe(theirs || pressed.rendering === true)
                 yield* endSubmit(rb, submit, ending)
                 const expected =
                   theirs && ending !== THROUGH
-                    ? [unsubmitted("src"), [], pressed.untouched]
+                    ? [notSubmitted(ending), [], pressed.untouched]
                     : pressed.through
                 expect([yield* answer(asking), given(), yield* written]).toEqual(expected)
               }),
@@ -1655,32 +1612,24 @@ describe("what a person presses while a Submit is open", () => {
           ))
 })
 
-describe("a person's Run beside a second Submit of theirs that it doesn't name", () => {
+describe("a person's Run beside a second Submit of theirs", () => {
   const gen = step({ V_NAME: "{{ .outputs.src.Name }}", V_SLOW: "{{ .outputs.src.Slow }}" })
-  const NAMING: ReadonlyArray<readonly [string, Follows]> = [
-    ["names the first, which went through", [["src", 1]]],
-    ["names nothing", []],
-  ]
-  for (const [naming, follows] of NAMING)
-    for (const ending of [REFUSED, GIVEN_UP])
-      it(`${naming}: starts with the first's values when the second ${ending.name}`, () =>
-        test(page('<Give id="up" />', SRC_FROM_UP, gen), (rb) =>
-          Effect.gen(function* () {
-            yield* rb.give("g0")
-            yield* rb.set("src", { Name: "one" })
-            yield* rb.submit("src", 1)
-            yield* world.renders.hold("api")
-            yield* rb.give("api")
-            const second = yield* openSubmit(rb, "person", 2, ending)
-            const running = yield* rb.run(follows)
-            waiting(running)
-            yield* endSubmit(rb, second, ending)
-            expect([yield* answer(running), given()]).toEqual([
-              "Started",
-              [{ V_NAME: "one", V_SLOW: "API" }],
-            ])
-          }),
-        ))
+  for (const ending of [REFUSED, GIVEN_UP])
+    it(`is refused when the second ${ending.name}`, () =>
+      test(page('<Give id="up" />', SRC_FROM_UP, gen), (rb) =>
+        Effect.gen(function* () {
+          yield* rb.give("g0")
+          yield* rb.set("src", { Name: "one" })
+          yield* rb.submit("src")
+          yield* world.renders.hold("api")
+          yield* rb.give("api")
+          const second = yield* openSubmit(rb, "person", ending)
+          const running = yield* rb.run()
+          waiting(running)
+          yield* endSubmit(rb, second, ending)
+          expect([yield* answer(running), given()]).toEqual([notSubmitted(ending), []])
+        }),
+      ))
 })
 
 describe("what an agent asks for while a Submit is open", () => {
@@ -1695,12 +1644,12 @@ describe("what an agent asks for while a Submit is open", () => {
           rendersAgain(asked.blocks, (rb) =>
             Effect.gen(function* () {
               if (rb.has("mid")) yield* asAgent(rb.engine.confirmValues(rb.target("mid")))
-              const submit = yield* openSubmit(rb, sender, 1, ending)
-              const asking = yield* asAgent(rb.has("mid") ? rb.submitting("mid", 2, []) : rb.run())
+              const submit = yield* openSubmit(rb, sender, ending)
+              const asking = yield* asAgent(rb.has("mid") ? rb.submit("mid") : rb.run())
               waiting(asking)
               yield* endSubmit(rb, submit, ending)
               expect([yield* answer(asking), given()]).toEqual(
-                ending === THROUGH ? asked.through : [unsubmitted("src"), []],
+                ending === THROUGH ? asked.through : [notSubmitted(ending), []],
               )
             }),
           ))

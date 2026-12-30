@@ -1,4 +1,4 @@
-import { Deferred, Effect, Fiber, type Schema, Semaphore } from "effect"
+import { Effect, type Schema, Semaphore } from "effect"
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react"
 import type { Hidden, ViewRequest } from "@runbooks/blocks/viewMap"
 import type { LookedUp } from "@runbooks/ui/lookup"
@@ -21,7 +21,6 @@ import type {
   Refusal,
   ReloadHeld,
   RunbookOnDisk,
-  ResolveResult,
   RunResult,
   SessionId,
   Settings,
@@ -31,14 +30,7 @@ import type {
   TrustState,
   Unwatched,
 } from "@runbooks/core/protocol"
-import {
-  approvalOf,
-  fieldLabel,
-  ifClass,
-  LIMITS,
-  markedOneLine,
-  SubmitName,
-} from "@runbooks/core/protocol"
+import { approvalOf, fieldLabel, ifClass, LIMITS, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn, makeNotKeptStore, type NotKeptStore } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
@@ -50,7 +42,13 @@ import {
   type NextFilesStore,
 } from "./nextFiles.ts"
 import { lookUp } from "./lookup.ts"
-import { makePressed, NOTHING_PRESSED, type PressedStore, type RequestKind } from "./pressed.ts"
+import {
+  makePressed,
+  NOTHING_PRESSED,
+  type Pressed,
+  type PressedStore,
+  type RequestKind,
+} from "./pressed.ts"
 import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
 import { type Previewed, previewMarkdown } from "./previewMarkdown.ts"
 import { sendAppCommand } from "./system/commands.ts"
@@ -411,6 +409,7 @@ export function followingOf(
   engine: EngineClient,
   session: SessionId,
   opened: { readonly document: DocumentView; readonly settings: Settings },
+  kept?: Pressed,
 ): Following & { readonly start: () => () => void } {
   const live = makeLiveStore()
   const settingsNow = makeSettingsStore(opened.settings)
@@ -420,16 +419,14 @@ export function followingOf(
   const nextFiles = makeNextFilesStore(engine, session)
   const notKept = makeNotKeptStore()
   const sessionFolder = makeSessionFolderStore()
-  const pressed = makePressed(engine, session, live)
-  const ordered = makeRequestOrder()
-  const inOrder: typeof ordered = (block, kind, request, dropped, enters) =>
-    pressed.held.listed(block, kind, ordered(block, kind, request, dropped, enters))
+  const pressed = kept ?? makePressed(engine, session, live)
+  const { listed } = pressed.held
   const blocksNow = () => (live.get().document ?? opened.document).blocks
   const classOf = (block: BlockId) => blocksNow().find(({ id }) => id === block)?.class
   const enter: Following["enter"] = (block, values, parts) => {
     const long = valuesTooLong(values, parts)
     return long === undefined
-      ? inOrder(block, "entry", () => enterValues(engine, session, block, values, parts))
+      ? listed(block, "entry", enterValues(engine, session, block, values, parts))
       : Effect.succeed({ said: long, refused: {}, sequence: undefined })
   }
   const hidesInTurn = Semaphore.makeUnsafe(1)
@@ -451,22 +448,18 @@ export function followingOf(
       const long = values === undefined ? undefined : tooLongToEnter(values)
       if (long !== undefined) return Effect.succeed(long)
       const kind = kindOf(request, classOf(block))
-      const sent = inOrder(
+      const sent = listed(
         block,
         kind,
-        (order) =>
-          ask(
-            engine,
-            session,
-            block,
-            request,
-            kind === "submit" ? "submit" : "run",
-            order,
-            blocksNow,
-            rejected,
-          ),
-        kind === "run" || kind === "submit" ? (line) => line : undefined,
-        values !== undefined,
+        ask(
+          engine,
+          session,
+          block,
+          request,
+          kind === "submit" ? "submit" : "run",
+          blocksNow,
+          rejected,
+        ),
       )
       const runs =
         (request._tag === "RunBlock" && kind !== "submit") || request._tag === "AcceptNextFiles"
@@ -477,7 +470,9 @@ export function followingOf(
       const outputs = [{ ...output, value }]
       const long = tooLongToEnter(outputs)
       return long === undefined
-        ? inOrder(block, "entry", () =>
+        ? listed(
+            block,
+            "entry",
             answered(
               Effect.map(engine.EnterOutputs({ session, block, outputs }), enteredOutputs),
               block,
@@ -487,7 +482,9 @@ export function followingOf(
         : Effect.succeed(long)
     },
     markDone: (block, done) =>
-      inOrder(block, "entry", () =>
+      listed(
+        block,
+        "entry",
         answered(
           Effect.as(engine.MarkDone({ session, block, done }), undefined),
           block,
@@ -495,31 +492,24 @@ export function followingOf(
         ),
       ),
     tick: (tick, ticked) =>
-      inOrder(undefined, "entry", () => Effect.ignore(engine.TickItem({ session, tick, ticked }))),
+      listed(undefined, "entry", Effect.ignore(engine.TickItem({ session, tick, ticked }))),
     resolve: (block, approval, approve, stopped) => {
       const tellStopped = (line: string | undefined) => {
         stopped?.(line)
         return undefined
       }
-      const resolving = (order: Order) =>
-        answered(
-          Effect.flatMap(
-            engine.ResolveApproval({ session, approval, approve, ...followsOf(order) }),
-            (result) =>
-              result === undefined
-                ? Effect.succeed(undefined)
-                : Effect.map(
-                    saying(result, order, "run", () => refused(result.reason, "run", blocksNow())),
-                    tellStopped,
-                  ),
-          ),
-          block,
-          (said) => said,
-        )
-      if (!approve) return resolving(UNORDERED)
+      const resolving = answered(
+        Effect.map(engine.ResolveApproval({ session, approval, approve }), (result) =>
+          result === undefined
+            ? undefined
+            : tellStopped(refused(result.reason, "run", blocksNow())),
+        ),
+        block,
+        (said) => said,
+      )
+      if (!approve) return resolving
       const action = approvalOf(live.get().blocks.get(block))?.action
-      const kind = approvalKindOf(action)
-      const sent = inOrder(block, kind, resolving, kind === "run" ? tellStopped : undefined)
+      const sent = listed(block, approvalKindOf(action), resolving)
       return action === "run" ? pressed.during(block, sent) : sent
     },
     trust: (remember) =>
@@ -558,10 +548,9 @@ export function followingOf(
     pickPath: (browse) => pickPath(engine, session, browse),
     previewMarkdown: (text) => previewMarkdown(engine, text),
     lookup: (block, request) => lookUp(engine, session, block, request),
-    // A list may be read under a value that is still on its way to the engine.
-    suggest: (block, request) =>
-      inOrder(block, "list", () => suggest(engine, session, block, request)),
+    suggest: (block, request) => suggest(engine, session, block, request),
     start: () => {
+      const leave = pressed.drawnFrom(live)
       const stopReading = scriptFiles.start()
       const fiber = Effect.runFork(
         Effect.all(
@@ -580,6 +569,7 @@ export function followingOf(
         fiber.interruptUnsafe()
         stopReading()
         nextFiles.stop()
+        leave()
       }
     },
   }
@@ -615,7 +605,7 @@ function kindOf(request: Command, of: DocumentBlock["class"] | undefined): Reque
       return "keep"
     default: {
       const unhandled: never = request
-      throw new Error(`The window can't order ${JSON.stringify(unhandled)}.`)
+      throw new Error(`The window has no kind for ${JSON.stringify(unhandled)}.`)
     }
   }
 }
@@ -640,207 +630,15 @@ function approvalKindOf(action: Approval["action"] | undefined): RequestKind {
   }
 }
 
-function waitOf(
-  before: RequestKind,
-  later: RequestKind,
-  same: boolean,
-): "sent" | "answered" | undefined {
-  const runs = later === "run" || later === "submit"
-  switch (before) {
-    case "entry":
-      if (runs) return "sent"
-      if (later === "cancel" || later === "reset") return same ? "sent" : undefined
-      if (later === "entry") return same ? "answered" : undefined
-      return "answered"
-    case "submit":
-      if (same || runs || later === "entry") return "sent"
-      return later === "cancel" || later === "reset" ? undefined : "answered"
-    case "run":
-      return same || later === "entry" || later === "signIn" ? "sent" : undefined
-    case "signIn":
-      return same || later === "entry" || runs ? "sent" : undefined
-    case "cancel":
-    case "reset":
-    case "keep":
-      return same ? "sent" : undefined
-    case "list":
-      return undefined
-    default: {
-      const unhandled: never = before
-      throw new Error(`The window can't order what follows ${String(unhandled)}.`)
-    }
-  }
-}
-
-const stricter = (one: ReturnType<typeof waitOf>, other: ReturnType<typeof waitOf>) =>
-  one === "answered" || other === undefined ? one : other
-
-interface OpenRequest {
-  readonly block: BlockId | undefined
-  readonly kind: RequestKind
-  readonly name: SubmitName | undefined
-  readonly sent: Deferred.Deferred<void>
-  readonly answered: Deferred.Deferred<void>
-  line: string | undefined
-  drop: ((line: string | undefined) => void) | undefined
-}
-
-interface Followed {
-  readonly form: BlockId
-  readonly submit: SubmitName
-  readonly line: Effect.Effect<string | undefined>
-}
-
-interface Order {
-  readonly name: SubmitName | undefined
-  readonly follows: ReadonlyArray<Followed>
-  readonly dropped: boolean
-}
-
-const UNORDERED: Order = { name: undefined, follows: [], dropped: false }
-
-const followedOf = (
-  open: ReadonlySet<OpenRequest>,
-  block: BlockId | undefined,
-): ReadonlyArray<Followed> => {
-  const last = new Map<BlockId, Followed>()
-  for (const before of open) {
-    const { block: form, name } = before
-    if (form === undefined || form === block || name === undefined) continue
-    last.set(form, {
-      form,
-      submit: name,
-      line: Effect.map(Deferred.await(before.answered), () => before.line),
-    })
-  }
-  return Array.from(last.values())
-}
-
-/** The engine takes requests in the order they arrive. A run's answer can be 45 seconds away. */
-function makeRequestOrder() {
-  const open = new Set<OpenRequest>()
-  const drop = (block: BlockId | undefined, line: string | undefined) => {
-    let dropped = false
-    for (const before of open) {
-      if (before.block !== block || before.drop === undefined) continue
-      before.drop(line)
-      open.delete(before)
-      dropped = true
-    }
-    return dropped
-  }
-  return <A, E>(
-    block: BlockId | undefined,
-    kind: RequestKind,
-    request: (order: Order) => Effect.Effect<A, E>,
-    dropped?: (line: string | undefined) => A,
-    enters = false,
-  ): Effect.Effect<A, E> =>
-    Effect.suspend(() => {
-      const runs = kind === "run" || kind === "submit"
-      const droppedHeld =
-        (kind === "cancel" || kind === "reset") &&
-        drop(block, kind === "cancel" ? STOPPED_LINE : undefined)
-      const waits: Array<Deferred.Deferred<void>> = []
-      for (const before of open) {
-        const same = before.block === block
-        const asKind = waitOf(before.kind, kind, same)
-        const until = enters ? stricter(waitOf(before.kind, "entry", same), asKind) : asKind
-        if (until === undefined || Deferred.isDoneUnsafe(before[until])) continue
-        waits.push(before[until])
-      }
-      const order: Order = {
-        name: kind === "submit" ? SubmitName.make(crypto.randomUUID()) : undefined,
-        follows: runs ? followedOf(open, block) : [],
-        dropped: droppedHeld,
-      }
-      const mine: OpenRequest = {
-        block,
-        kind,
-        name: order.name,
-        sent: Deferred.makeUnsafe(),
-        answered: Deferred.makeUnsafe(),
-        line: undefined,
-        drop: undefined,
-      }
-      open.add(mine)
-      const cut = Deferred.makeUnsafe<void>()
-      let kept: { readonly answer: A } | undefined
-      if (dropped !== undefined && waits.length > 0)
-        mine.drop = (line) => {
-          kept = { answer: dropped(line) }
-          Deferred.doneUnsafe(cut, Effect.void)
-        }
-      const waited = Effect.forEach(waits, (wait) => Deferred.await(wait), { discard: true })
-      const go = Effect.suspend(() => {
-        if (kept !== undefined) return Effect.succeed(kept.answer)
-        mine.drop = undefined
-        return Effect.forkChild(request(order), { startImmediately: true }).pipe(
-          Effect.tap(() => Deferred.succeed(mine.sent, undefined)),
-          Effect.flatMap(Fiber.join),
-        )
-      })
-      return (
-        mine.drop === undefined ? waited : Effect.raceFirst(waited, Deferred.await(cut))
-      ).pipe(
-        Effect.andThen(go),
-        Effect.tap((answer) =>
-          Effect.sync(() => {
-            if (typeof answer === "string") mine.line = answer
-          }),
-        ),
-        Effect.onExit(() =>
-          Effect.suspend(() => {
-            open.delete(mine)
-            return Effect.andThen(
-              Deferred.succeed(mine.sent, undefined),
-              Deferred.succeed(mine.answered, undefined),
-            )
-          }),
-        ),
-      )
-    })
-}
-
-const followsOf = ({ follows }: Order) =>
-  follows.length === 0 ? {} : { follows: follows.map(({ form, submit }) => ({ form, submit })) }
-
 type Subject = "run" | "submit"
 
 const DIDNT: Record<Subject, string> = { run: "It didn't run", submit: "It wasn't submitted" }
 
-const unsubmittedIn = (reason: Refusal, follows: ReadonlyArray<Followed>) => {
-  if (reason._tag !== "Blocked") return []
-  const forms = reason.by.flatMap((blocker) =>
-    blocker._tag === "WaitingFor" && blocker.capability === "values"
-      ? follows.filter(({ form }) => form === blocker.block)
-      : [],
-  )
-  return forms.length === reason.by.length ? forms : []
-}
-
-const unsubmittedLine = (forms: ReadonlyArray<Followed>, subject: Subject) => {
+const unsubmittedLine = (forms: ReadonlyArray<BlockId>, subject: Subject) => {
   const many = forms.length > 1
-  const named = forms.map(({ form }) => markedOneLine(form)).join(", ")
+  const named = forms.map(markedOneLine).join(", ")
   const why = many ? "The forms say why." : "The form says why."
   return `${DIDNT[subject]}: ${named} ${many ? "weren't" : "wasn't"} submitted. ${why} Submit ${many ? "them" : "it"}, then try again.`
-}
-
-const saying = (
-  result: RunResult | NonNullable<ResolveResult>,
-  { follows }: Order,
-  subject: Subject,
-  otherwise: () => string | undefined,
-): Effect.Effect<string | undefined> => {
-  const forms = result._tag === "Refused" ? unsubmittedIn(result.reason, follows) : []
-  if (forms.length === 0) return Effect.sync(otherwise)
-  return Effect.map(
-    Effect.forEach(forms, ({ line }) => line),
-    (lines) => {
-      const unsent = forms.filter((_, at) => lines[at] !== undefined)
-      return unsent.length > 0 ? unsubmittedLine(unsent, subject) : otherwise()
-    },
-  )
 }
 
 const ask = (
@@ -849,7 +647,6 @@ const ask = (
   block: BlockId,
   request: Command,
   subject: Subject,
-  order: Order,
   blocks: () => ReadonlyArray<DocumentBlock>,
   rejected?: (lines: Refused) => void,
 ): Effect.Effect<string | undefined> => {
@@ -857,12 +654,10 @@ const ask = (
     switch (request._tag) {
       case "RunBlock": {
         const reply = request.answer
-        return Effect.flatMap(
+        return Effect.map(
           engine.RunBlock({
             session,
             block,
-            ...(order.name === undefined ? {} : { submit: order.name }),
-            ...followsOf(order),
             ...(request.values === undefined ? {} : { values: request.values }),
             ...(reply === undefined
               ? {}
@@ -874,12 +669,11 @@ const ask = (
               ? {}
               : { nextFilesVersion: request.nextFilesVersion }),
           }),
-          (result) =>
-            saying(result, order, subject, () => {
-              if (result._tag === "Refused" && result.reason._tag === "ValuesRejected")
-                rejected?.(linesByField(Object.entries(result.reason.rejected)))
-              return ran(result, reply !== undefined, subject, blocks())
-            }),
+          (result) => {
+            if (result._tag === "Refused" && result.reason._tag === "ValuesRejected")
+              rejected?.(linesByField(Object.entries(result.reason.rejected)))
+            return ran(result, reply !== undefined, subject, blocks())
+          },
         )
       }
       case "CancelBlock":
@@ -889,7 +683,7 @@ const ask = (
             block,
             ...(request.subject === undefined ? {} : { subject: request.subject }),
           }),
-          (result) => (order.dropped && result === "notRunning" ? undefined : cancelled(result)),
+          cancelled,
         )
       case "ResetBlock":
         return Effect.map(engine.ResetBlock({ session, block }), wasReset)
@@ -899,15 +693,14 @@ const ask = (
           (result) => acted(result, request.action._tag, blocks()),
         )
       case "AcceptNextFiles":
-        return Effect.flatMap(
+        return Effect.map(
           engine.AcceptNextFiles({
             session,
             block,
             nextFilesVersion: request.nextFilesVersion,
             files: request.files,
-            ...followsOf(order),
           }),
-          (result) => saying(result, order, subject, () => accepted(result, blocks())),
+          (result) => accepted(result, blocks()),
         )
       case "KeepNextFiles":
         return Effect.map(
@@ -1012,7 +805,9 @@ function refused(
 ): string | undefined {
   switch (reason._tag) {
     case "Blocked":
-      return `${DIDNT[subject]}: ${waitedFor(reason.by, blocks)}`
+      return reason.refusedForms === undefined
+        ? `${DIDNT[subject]}: ${waitedFor(reason.by, blocks)}`
+        : unsubmittedLine(reason.refusedForms, subject)
     case "NeedsInput":
       return `It didn't run: it needs ${reason.fields.map(named).join(", ")}.`
     case "NeedsReview":

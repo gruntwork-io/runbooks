@@ -3,7 +3,7 @@ import { Effect, Exit, type Fiber, Option, Predicate, Schema, Stream } from "eff
 import { ask, openAndTrust, settle, withEngine } from "../test-utils/orderedRequests.ts"
 import { form } from "../test-utils/probeBlocks.ts"
 import type { ScriptedProvider } from "../test-utils/TestCredentialProviders.ts"
-import { ApprovalId, NextFilesVersion, OutputPath, SubmitName } from "./protocol.ts"
+import { ApprovalId, NextFilesVersion, OutputPath } from "./protocol.ts"
 
 const PAGE = [
   form("config", [
@@ -67,7 +67,6 @@ interface Asked {
   readonly fiber: Fiber.Fiber<Exit.Exit<unknown, unknown>>
   /** The last Submit of each other form that had no answer at the press. */
   readonly behind: ReadonlyArray<Asked>
-  readonly submit: SubmitName | undefined
   stoppedBy: "cancel" | "reset" | undefined
 }
 
@@ -149,7 +148,7 @@ const orderOf = (seed: number) => {
           kind: Kind,
           block: string,
           request: Effect.Effect<A, E, R>,
-          { by = "person", behind = [], submit }: Partial<Asked> = {},
+          { by = "person", behind = [] }: Partial<Asked> = {},
         ) =>
           Effect.gen(function* () {
             const name = `${asked.length} ${by} ${kind} ${block}`
@@ -161,7 +160,6 @@ const orderOf = (seed: number) => {
               name,
               fiber,
               behind,
-              submit,
               stoppedBy: undefined,
             }
             asked.push(each)
@@ -180,13 +178,10 @@ const orderOf = (seed: number) => {
         const openSubmits = (block: string) => {
           const last = new Map<string, Asked>()
           for (const each of asked)
-            if (each.submit !== undefined && each.block !== block && !isAnswered(each))
+            if (each.kind === "submit" && each.block !== block && !isAnswered(each))
               last.set(each.block, each)
           return Array.from(last.values())
         }
-        const follows = (behind: ReadonlyArray<Asked>) =>
-          behind.map(({ block, submit }) => ({ form: at(block).block, submit: submit! }))
-
         const nothingAhead = () =>
           asked.every(
             (each) =>
@@ -198,12 +193,11 @@ const orderOf = (seed: number) => {
 
         const run = (block: string) => {
           const behind = openSubmits(block)
-          const request = person.RunBlock({ ...at(block), follows: follows(behind) })
-          return send("run", block, request, { behind })
+          return send("run", block, person.RunBlock(at(block)), { behind })
         }
 
         const waitingSubmits = () =>
-          asked.filter((each) => each.submit !== undefined && !taken(each) && !isAnswered(each))
+          asked.filter((each) => each.kind === "submit" && !taken(each) && !isAnswered(each))
 
         /** Mostly the block of a request that waits, so that a Stop or Reset finds one. */
         const stop = (kind: "cancel" | "reset", blocks: ReadonlyArray<string>) =>
@@ -216,7 +210,7 @@ const orderOf = (seed: number) => {
                 blocks.includes(each.block) &&
                 !taken(each),
             )
-            const submits = waiting.filter(({ submit }) => submit !== undefined)
+            const submits = waiting.filter((each) => each.kind === "submit")
             const found = submits.length > 0 ? submits : waiting
             const block = found.length > 0 && random() < 0.8 ? pick(found).block : pick(blocks)
             for (const each of asked)
@@ -304,12 +298,7 @@ const orderOf = (seed: number) => {
           return yield* send(
             kind,
             block,
-            person.ResolveApproval({
-              session,
-              approval,
-              approve: true,
-              follows: follows(behind),
-            }),
+            person.ResolveApproval({ session, approval, approve: true }),
             { behind },
           )
         })
@@ -326,16 +315,8 @@ const orderOf = (seed: number) => {
               }
               case "submit": {
                 const block = pick(["config", "size"])
-                const submit = SubmitName.make(
-                  `00000000-0000-4000-8000-${String((made += 1)).padStart(12, "0")}`,
-                )
                 const behind = openSubmits(block)
-                const request = person.RunBlock({
-                  ...at(block),
-                  submit,
-                  follows: follows(behind),
-                })
-                return yield* send("submit", block, request, { behind, submit })
+                return yield* send("submit", block, person.RunBlock(at(block)), { behind })
               }
               case "run": {
                 // Mostly a step that reads a Submit that waits.
@@ -351,7 +332,6 @@ const orderOf = (seed: number) => {
                   ...at(block),
                   nextFilesVersion: NextFilesVersion.make("0".repeat(32)),
                   files: [Schema.decodeSync(OutputPath)("a.txt")],
-                  follows: follows(behind),
                 })
                 return yield* send("run", block, request, { behind })
               }
@@ -436,7 +416,7 @@ const checked = async (seed: number) => {
     const answer = answerOf(later)
     if (later.stoppedBy !== undefined) {
       met.stopped += 1
-      if (later.submit !== undefined) met.stoppedSubmit += 1
+      if (later.kind === "submit") met.stoppedSubmit += 1
       if (place.has(later.name)) tell(`${later.name} took the lock though stopped`)
       if (!isStopped(answer, later.stoppedBy))
         tell(`${later.name} answered ${JSON.stringify(answer)}, not Stopped`)

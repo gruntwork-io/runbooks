@@ -5032,21 +5032,19 @@ describe("the window asking the engine for a block", () => {
     })
   })
 
-  it("sends each request once the engine answered the one before, in the order asked", async () => {
+  it("sends each request at once, in the order asked", async () => {
     let answerValues = () => {}
-    const answered: string[] = []
+    const asked: string[] = []
     const main = fakeMain((tag, payload) => {
       if (tag === "GetSession" || tag === "GetBlock") return undefined
       if (tag === "RunBlock") return { _tag: "Submitted" }
       if (tag === "ResolveApproval") return null
-      const values = JSON.stringify(payload)
-      return answered.length > 0
-        ? (answered.push(values), { errors: {}, rejected: {}, unreviewed: [] })
+      const entered = { errors: {}, rejected: {}, unreviewed: [] }
+      asked.push(JSON.stringify(payload))
+      return asked.length > 1
+        ? entered
         : new Promise((done) => {
-            answerValues = () => {
-              answered.push(values)
-              done({ errors: {}, rejected: {}, unreviewed: [] })
-            }
+            answerValues = () => done(entered)
           })
     })
     await Effect.runPromise(
@@ -5066,19 +5064,18 @@ describe("the window asking the engine for a block", () => {
           ]
           const all = yield* Effect.forkChild(Effect.all(asks, { concurrency: "unbounded" }))
           yield* Effect.sleep("50 millis")
-          expect(main.asked.map(({ tag }) => tag)).toEqual(["SetValues"])
+          expect(main.asked.map(({ tag }) => tag)).toEqual([
+            "SetValues",
+            "SetValues",
+            "RunBlock",
+            "ResolveApproval",
+          ])
           answerValues()
           yield* Fiber.join(all)
         }),
       ).pipe(Effect.timeout("2 seconds")),
     )
-    expect(main.asked.map(({ tag }) => tag)).toEqual([
-      "SetValues",
-      "SetValues",
-      "RunBlock",
-      "ResolveApproval",
-    ])
-    expect(answered.map((values) => JSON.parse(values).values.region)).toEqual(["e", "eu"])
+    expect(asked.map((values) => JSON.parse(values).values.region)).toEqual(["e", "eu"])
   })
 
   it("answers an agent's request as the person, and says \"The engine no longer holds the agent's request\" when it does not", async () => {
@@ -6275,6 +6272,7 @@ describe("a double click on what a step offers", () => {
     fields: Record<string, unknown>,
     on = false,
     drawnBy: ComponentProps<typeof ViewsContext>["value"] = {},
+    role = "button",
   ) => {
     const live = makeLiveStore()
     live.set({
@@ -6295,8 +6293,9 @@ describe("a double click on what a step offers", () => {
         </ViewsContext>
       </FollowingContext>,
     )
-    await userEvent.click(screen.getByRole("button", { name }))
-    const arrives = secondClickArrives()
+    const pressed = screen.getByRole(role, { name })
+    await userEvent.click(pressed)
+    const arrives = secondClickArrives(pressed.isConnected ? pressed : undefined)
     cleanup()
     return arrives
   }
@@ -6335,14 +6334,16 @@ describe("a double click on what a step offers", () => {
   })
 
   it("still counts after a value changed in a form's own field", async () => {
-    const regions = {
+    const source = {
       ...REGION,
-      name: "regions",
-      type: "list",
-      value: { _tag: "Shown", value: ["a"] },
+      name: "source",
+      type: "enum",
+      options: ["clone", "local"],
+      tabs: { icons: {} },
+      value: { _tag: "Shown", value: "clone" },
     }
-    const form = { class: "form", actions: ["setValues"], fields: [regions] }
-    expect(await press("Remove a", { _tag: "Idle" }, form)).toBe(true)
+    const form = { class: "form", actions: ["setValues"], fields: [source] }
+    expect(await press("local", { _tag: "Idle" }, form, false, {}, "tab")).toBe(true)
   })
 })
 

@@ -48,6 +48,7 @@ import { TOY_REGISTRY, toyFormSpec } from "@runbooks/core/test-utils/toyRegistry
 import { runbookHash } from "@runbooks/core/document/parse"
 import { INVISIBLE_CHARACTER, MAX_MARKS, markedInvisible } from "@runbooks/core/document/invisible"
 import { HOSTILE_NAME, isGivenAsName } from "../test-utils/hostileName.ts"
+import { AGENT_RESULTS } from "./agentViews.ts"
 import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
 
@@ -1076,27 +1077,41 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("offers no `submit`, `follows` or `values` in run_block, and refuses each as any key it doesn't name", async () => {
+  it("offers no `values` in run_block, and refuses it as any key it doesn't name", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person(openTrusted)
       const { tools } = await mcp.listTools()
       const offered = propertyNames(tools.find((tool) => tool.name === "run_block")?.inputSchema)
       expect(offered).toContain("block")
-      expect(offered).not.toContain("submit")
-      expect(offered).not.toContain("follows")
       expect(offered).not.toContain("values")
-      const name = "00000000-0000-4000-8000-000000000001"
       const refusal = async (key: string, value: unknown) => {
         const run = await call(mcp, "run_block", { session, block: "greet", [key]: value })
         return [run.isError, run.structured, run.text.replaceAll(key, "KEY")]
       }
-      const unknown = await refusal("nonsense", name)
+      const unknown = await refusal("nonsense", "World")
       expect(unknown[0]).toBe(true)
-      expect(await refusal("submit", name)).toEqual(unknown)
-      expect(await refusal("follows", [{ form: "greet", submit: name }])).toEqual(unknown)
       expect(await refusal("values", { name: "World" })).toEqual(unknown)
       const view = await call(mcp, "get_session", { session })
       expect(view.text).not.toContain('"approval"')
+    })
+  })
+
+  it("names no refused forms in run_block's output schema or in its answer", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const offered = propertyNames(tools.find((tool) => tool.name === "run_block")?.outputSchema)
+      expect(offered).toContain("by")
+      expect(offered).not.toContain("refusedForms")
+    })
+    const config = blockId("config")
+    const by = [{ _tag: "WaitingFor", block: config, capability: "values" }] as const
+    const answer = AGENT_RESULTS.RunBlock?.encode?.({
+      _tag: "Refused",
+      reason: { _tag: "Blocked", by, refusedForms: [config] },
+    })
+    expect(await Effect.runPromise(answer ?? Effect.void)).toStrictEqual({
+      _tag: "Refused",
+      reason: { _tag: "Blocked", by },
     })
   })
 

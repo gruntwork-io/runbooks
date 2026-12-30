@@ -2,7 +2,7 @@ import type { BlockId } from "@runbooks/blocks-core/contract"
 import { Blocker } from "@runbooks/blocks-core/status"
 import { Array as Arr, Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import type { Origin, Refusal } from "../protocol.ts"
-import type { Followed, Slot, StopAsked, WaitingRun } from "../session.ts"
+import type { PressedSubmit, Slot, StopAsked, WaitingRun } from "../session.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
 import type { PendingRun } from "../sessionReads/status.ts"
 import type { OpenRequests } from "./requests.ts"
@@ -149,22 +149,24 @@ export const makeWaits = (host: WaitsHost): Waits => {
       )
     })
 
-  const isLost = ({ form, submit }: Followed): boolean => {
-    if (submit === undefined) return true
-    if (!Deferred.isDoneUnsafe(submit.ended)) return false
-    return (
-      !submit.wentThrough || submitStateOf(runbook().blockIndices.get(form) ?? -1) !== "submitted"
-    )
-  }
+  const isLost = ({ form, ended, wentThrough }: PressedSubmit): boolean =>
+    Deferred.isDoneUnsafe(ended) &&
+    (!wentThrough || submitStateOf(runbook().blockIndices.get(form) ?? -1) !== "submitted")
 
   const lostRefusal = ({ follows }: WaitingRun): Refusal | undefined => {
-    const forms = new Set(follows.filter(isLost).map(({ form }) => form))
-    const by = Array.from(forms, (block): Blocker => ({
+    const lost = follows.filter(isLost)
+    const by = lost.map(({ form }): Blocker => ({
       _tag: "WaitingFor",
-      block,
+      block: form,
       capability: "values",
     }))
-    return Arr.isReadonlyArrayNonEmpty(by) ? { _tag: "Blocked", by } : undefined
+    if (!Arr.isArrayNonEmpty(by)) return undefined
+    const refusedForms = lost.flatMap(({ form, refused }) => (refused ? [form] : []))
+    return {
+      _tag: "Blocked",
+      by,
+      ...(Arr.isArrayNonEmpty(refusedForms) ? { refusedForms } : {}),
+    }
   }
 
   const release = (wait: WaitingRun): Effect.Effect<void> =>

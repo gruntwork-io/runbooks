@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
+import type { CDPSession, ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
 import {
   expect,
   expectCleanRunbook,
@@ -40,7 +40,7 @@ async function opened(
       step("a"),
       "Some words between the steps.",
       step("b"),
-      '<Inputs id="named">\n\n```yaml\nvariables:\n  - name: Name\n    type: string\n```\n\n</Inputs>',
+      '<Inputs id="named">\n\n```yaml\nvariables:\n  - name: Name\n    type: string\n  - name: Regions\n    type: list\n    x-options: [us-east-1, eu-west-1, ap-south-1]\n```\n\n</Inputs>',
       more,
     ].join("\n\n"),
   )
@@ -79,11 +79,15 @@ async function middleOf(target: Locator): Promise<Point> {
 async function openBeside(page: Page, button: Locator, target: Locator): Promise<Point> {
   const at = await middleOf(button)
   await page.mouse.click(at.x, at.y)
-  await expect(menu(page)).toBeVisible()
-  await menu(page).evaluate((element) =>
+  return placeBeside(menu(page), target)
+}
+
+async function placeBeside(list: Locator, target: Locator): Promise<Point> {
+  await expect(list).toBeVisible()
+  await list.evaluate((element) =>
     Promise.all(element.getAnimations().map(({ finished }) => finished)),
   )
-  const covered = (await menu(page).boundingBox())!
+  const covered = (await list.boundingBox())!
   const { x, y, width, height } = (await target.boundingBox())!
   const place = [0.5, 0.1, 0.9]
     .map((part) => ({ x: x + width * part, y: y + height / 2 }))
@@ -94,7 +98,7 @@ async function openBeside(page: Page, button: Locator, target: Locator): Promise
         each.y < covered.y ||
         each.y > covered.y + covered.height,
     )
-  expect(place, "a place beside the menu").toBeDefined()
+  expect(place, "a place beside the list").toBeDefined()
   return place!
 }
 
@@ -186,7 +190,7 @@ test("a press beside a menu that ends elsewhere does nothing there, and leaves t
 
     const next = await middleOf(run)
     await page.mouse.move(next.x, next.y)
-    await expect(page.locator('[data-slot="dropdown-menu-cover"]')).toHaveCount(0)
+    await expect(page.locator('[data-slot="press-cover"]')).toHaveCount(0)
     await page.mouse.click(next.x, next.y)
     await expect.poll(ran, "the next press").toEqual([...before, "b"])
     await expect(blockOf(page, "b")).toHaveAttribute("data-status", "Done")
@@ -225,16 +229,18 @@ test("a right or a middle press beside a menu closes it and does nothing else", 
   await expect.poll(asked).toBe(1)
 })
 
+async function tapAt(cdp: CDPSession, at: Point): Promise<void> {
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] })
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+}
+
 test("a tap beside a menu closes it and does nothing else, and the next tap works", async ({
   launch,
 }, testInfo) => {
   const { page, ran } = await opened(launch, testInfo)
   const cdp = await page.context().newCDPSession(page)
   const at = await openBeside(page, headerMenu(page), runOf(page, "b"))
-  const tap = async () => {
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] })
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-  }
+  const tap = () => tapAt(cdp, at)
   await tap()
   await expect(menu(page)).toHaveCount(0)
   await aWhile(page)
@@ -339,3 +345,64 @@ test("a press beside the menu of a maximized log closes the menu alone", async (
   await page.mouse.click(5, 500)
   await expect(log).toHaveCount(0)
 })
+
+const words = Array.from({ length: 40 }, (_, at) => `Paragraph ${at}.`).join("\n\n")
+
+for (const { name, list, button, open } of [
+  {
+    name: "a form's list of choices",
+    list: (page: Page) => page.locator(".form-choices-popover"),
+    button: (page: Page) => blockOf(page, "named").getByRole("combobox", { name: "Regions" }),
+    open: (page: Page) => blockOf(page, "named").getByRole("combobox", { name: "Regions" }).click(),
+  },
+  {
+    name: "the path menu",
+    list: (page: Page) => page.getByRole("menu", { name: "Copy path" }),
+    button: sessionMenu,
+    open: async (page: Page) => {
+      await sessionMenu(page).click()
+      await page.getByRole("menuitem", { name: "Copy Runbook Path" }).click({ button: "right" })
+    },
+  },
+])
+  test(`a press, a tap and the wheel beside ${name} don't reach the runbook`, async ({
+    launch,
+  }, testInfo) => {
+    const { page, ran } = await opened(launch, testInfo, words)
+    const run = runOf(page, "b")
+    const main = page.getByRole("main")
+    const scrolled = () => main.evaluate((element) => element.scrollTop)
+    const openList = async () => {
+      await open(page)
+      return placeBeside(list(page), run)
+    }
+    const closed = async (what: string) => {
+      await expect(list(page)).toHaveCount(0)
+      await aWhile(page)
+      expect(ran(), what).toEqual([])
+      await expect(button(page)).toBeFocused()
+    }
+
+    let at = await openList()
+    await page.mouse.click(at.x, at.y)
+    await closed("a click")
+
+    at = await openList()
+    await tapAt(await page.context().newCDPSession(page), at)
+    await closed("a tap")
+
+    at = await openList()
+    const before = await scrolled()
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.wheel(0, 600)
+    // Past what the wheel's own scroll takes to land.
+    await aWhile(page)
+    expect(await scrolled()).toBe(before)
+
+    await page.mouse.click(at.x, at.y)
+    await closed("a click after the wheel")
+    await page.mouse.wheel(0, 100)
+    await expect.poll(scrolled, "the wheel with no list open").toBeGreaterThan(before)
+    await run.click()
+    await expect.poll(ran, "a press on Run").toEqual(["b"])
+  })

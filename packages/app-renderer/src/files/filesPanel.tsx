@@ -252,6 +252,7 @@ export function FilesSplit({
   }
   const [presses, setPresses] = useState(0)
   const press = () => {
+    ignoreRepeatedClicks()
     if (visible) return hide()
     ignoreHeldKey()
     opener.forget()

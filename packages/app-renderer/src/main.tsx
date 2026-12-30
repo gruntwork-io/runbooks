@@ -1,5 +1,6 @@
 import { Effect, Scope } from "effect"
 import { StrictMode } from "react"
+import { followPresses } from "@runbooks/ui/repeated-clicks"
 import { createRoot } from "react-dom/client"
 import { AgentAccess } from "./agentAccess/agentAccess.tsx"
 import { agentAccessOf } from "./agentAccess/control.ts"
@@ -27,6 +28,8 @@ const customCa = makeDialogOpener()
 const agentAccess = agentAccessOf(client)
 
 const colourer = makeWindowColourer()
+
+followPresses()
 
 const commands = makeWindowCommands(
   client,
