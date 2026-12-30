@@ -579,6 +579,16 @@ describe("GitAuth's props, as the parser reports them", () => {
       message: error.message,
     }))
 
+  it("suggests a title that names no provider for a blank one, on each of its tags", () => {
+    const errors = errorsIn(
+      '<GitAuth id="a" title=" " />',
+      '<GitHubAuth id="b" title=" " />',
+      '<GitLabAuth id="c" title=" " />',
+    )
+    expect(errors.map(({ prop }) => prop)).toEqual(["title", "title", "title"])
+    for (const error of errors) expect(error.message).toContain('such as title="Sign in to Git"')
+  })
+
   it("refuses a host or instance URL that doesn't parse, and an instanceUrl on a GitHub block, each at its prop", () => {
     const errors = errorsIn(
       '<GitAuth id="a" title="t" host="not a host" />',

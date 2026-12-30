@@ -4257,6 +4257,50 @@ describe("Engine values", () => {
     )
   })
 
+  it("lists once an error a block earns twice with the same words at the same place", async () => {
+    const runbook = [
+      CONFIG,
+      '<Run id="deploy" command="record" inputsId={["config", "nope", "nope"]} />',
+      '<Run id="again" command="record" inputsId={["config", "nope", "nope"]} />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const [, ...runs] = (yield* rb.document).blocks
+        expect(
+          runs.map((run) =>
+            run._tag === "Misconfigured" ? run.errors.map((e) => e.location.block?.id) : [],
+          ),
+        ).toEqual([["deploy"], ["again"]])
+      }),
+    )
+  })
+
+  it("reads the front matter of a runbook that starts with a byte order mark", async () => {
+    const marked = (frontMatter: string): string => `\uFEFF---\n${frontMatter}\n---\n\n# Deploy\n`
+    await withEngine(
+      marked("title: Ship it"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        expect((yield* rb.document).title).toBe("Ship it")
+      }),
+    )
+    await withEngine(
+      marked('runbooks: ">= 99"'),
+      {},
+      Effect.gen(function* () {
+        const result = yield* (yield* Engine).openSession({ path: RUNBOOK })
+        expect(result).toMatchObject({
+          _tag: "Invalid",
+          errors: [{ code: "versionRequired", location: { span: { start: { line: 2 } } } }],
+        })
+      }),
+    )
+  })
+
   it("refuses at open a block that reads a key of a field that isn't a map, which no value could give, at the prop that reads it", async () => {
     const runbook = [
       withFields('<Form id="config">', [

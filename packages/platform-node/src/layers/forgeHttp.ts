@@ -1,4 +1,4 @@
-import { Clock, Effect, Option, Schema } from "effect"
+import { Clock, Effect, Option, Predicate, Schema } from "effect"
 import { type ForgeFailure, RetryAfterMillis } from "@runbooks/core/errors"
 import { quoteLines } from "@runbooks/core/services/ProcessSpawner"
 import { classifyTlsError, transportReason } from "@runbooks/core/domain/tls/system-ca"
@@ -35,6 +35,57 @@ const rateLimitFields = (
 ): Pick<ForgeFailure, "rateLimited" | "retryAfterMillis"> => {
   if (!rateLimited(answer)) return {}
   return { rateLimited: true, retryAfterMillis: Option.getOrUndefined(waitOf(answer, now)) }
+}
+
+const Texts = Schema.Array(Schema.String)
+const isTexts = Schema.is(Texts)
+
+const RefusedEntry = Schema.Union([
+  Schema.String,
+  Schema.Struct({
+    message: Schema.optionalKey(Schema.String),
+    field: Schema.optionalKey(Schema.String),
+    code: Schema.optionalKey(Schema.String),
+  }),
+])
+
+const Refusal = Schema.Struct({
+  message: Schema.optionalKey(
+    Schema.Union([Schema.String, Texts, Schema.Record(Schema.String, Texts)]),
+  ),
+  errors: Schema.optionalKey(Schema.Array(RefusedEntry)),
+  error: Schema.optionalKey(Schema.String),
+  error_description: Schema.optionalKey(Schema.String),
+})
+
+const readRefusal = Schema.decodeUnknownOption(Schema.fromJsonString(Refusal))
+
+const messageTexts = (message: (typeof Refusal.Type)["message"] = []): ReadonlyArray<string> => {
+  if (Predicate.isString(message)) return [message]
+  if (isTexts(message)) return message
+  return Object.entries(message).flatMap(([field, texts]) =>
+    texts.map((text) => `${field} ${text}`),
+  )
+}
+
+const entryText = (entry: typeof RefusedEntry.Type): string => {
+  if (Predicate.isString(entry)) return entry
+  return entry.message ?? [entry.field, entry.code].filter(Predicate.isNotUndefined).join(" ")
+}
+
+const joined = (texts: ReadonlyArray<string | undefined>, by: string): string =>
+  texts.filter((text) => text !== undefined && text !== "").join(by)
+
+const refusalWords = (body: string): string => {
+  const refusal = Option.getOrUndefined(readRefusal(body))
+  if (refusal === undefined) return body
+  const message = joined(messageTexts(refusal.message), "; ")
+  const errors = joined((refusal.errors ?? []).map(entryText), "; ")
+  return (
+    joined([message, errors], ": ") ||
+    joined([refusal.error, refusal.error_description], ": ") ||
+    body
+  )
 }
 
 export interface ForgeAnswer {
@@ -150,7 +201,7 @@ export const makeForgeHttp = <E>(
               message:
                 answer.body === ""
                   ? `${answer.status} ${answer.statusText}`.trim()
-                  : quoteLines(answer.body.split(/\r?\n/u)).join("\n"),
+                  : quoteLines(refusalWords(answer.body).split(/\r?\n/u)).join("\n"),
               ...rateLimitFields(answer, now),
             }),
           ),

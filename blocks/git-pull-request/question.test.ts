@@ -71,7 +71,7 @@ const many = (count: number) =>
 const ONE =
   "1 file was changed before this runbook used the repository. If you go on, it is committed and pushed with the runbook's own changes. To keep it out, choose Cancel and set it aside first."
 const several = (count: number) =>
-  `${count} files were changed before this runbook used the repository. If you go on, they are committed and pushed with the runbook's own changes. To keep them out, choose Cancel and set them aside first.`
+  `${count.toLocaleString("en-US")} files were changed before this runbook used the repository. If you go on, they are committed and pushed with the runbook's own changes. To keep them out, choose Cancel and set them aside first.`
 
 describe("the question about changes made before the runbook used the repository", () => {
   it("names the repository's folder as its subject", async () => {
@@ -105,6 +105,12 @@ describe("the question about changes made before the runbook used the repository
       paths: many(24),
       now: many(24).map(edited),
       lines: [several(24), "", ...many(10).map((path) => `${path} (modified)`), "and 14 more"],
+    },
+    {
+      name: "1,234 files, their count written with its comma",
+      paths: many(1234),
+      now: many(1234).map(edited),
+      lines: [several(1234), "", ...many(10).map((path) => `${path} (modified)`), "and 1,224 more"],
     },
     {
       name: "a line break in a name, and a name longer than 300",
@@ -431,6 +437,7 @@ describe("GitPullRequest with changes made before the runbook used the repositor
   it.each([
     { recorded: ["main.tf"], said: "1 file was", them: "it" },
     { recorded: ["a.tf", "b.tf", "c.tf"], said: "3 files were", them: "them" },
+    { recorded: many(1234), said: "1,234 files were", them: "them" },
   ])(
     "stops a run that starts with no answer, before it changes anything: $said",
     async ({ recorded, said, them }) => {

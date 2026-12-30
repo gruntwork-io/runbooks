@@ -38,6 +38,18 @@ export const lastLineOf = ({ stderr }: Pick<GitSaid, "stderr">): string =>
     .filter((line) => line.trim() !== "")
     .at(-1) ?? ""
 
+const REASON_LINES = 5
+
+export const reasonLinesOf = (said: Pick<GitSaid, "stderr">): ReadonlyArray<string> => {
+  const lines = said.stderr.split("\n").map((line) => line.trim())
+  if (!lines.some((line) => /^(?:remote|error|fatal):/.test(line))) return [lastLineOf(said)]
+  return lines
+    .filter(
+      (line) => /^(?:remote|error|fatal|gpg):/.test(line) && !/^remote:\s*(?:$|--|——)/.test(line),
+    )
+    .slice(-REASON_LINES)
+}
+
 /** What git said, already quoted, as the end of a sentence. */
 export const ended = (said: string): string => (said === "" ? "." : `: ${withFullStop(said)}`)
 

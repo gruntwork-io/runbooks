@@ -30,7 +30,7 @@ const firstSentence = (record: EarlierChanges, found: number, toldApart: boolean
     return `More than ${record.files.length.toLocaleString("en-US")} ${record.files.length === 1 ? "file was" : "files were"} changed before this runbook used the repository. ${THEY_STAY}`
   return found === 1
     ? "1 file was changed before this runbook used the repository. If you go on, it is committed and pushed with the runbook's own changes. To keep it out, choose Cancel and set it aside first."
-    : `${found} files were changed before this runbook used the repository. ${THEY_STAY}`
+    : `${found.toLocaleString("en-US")} files were changed before this runbook used the repository. ${THEY_STAY}`
 }
 
 const messageOf = (
