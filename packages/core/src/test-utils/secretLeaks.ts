@@ -394,7 +394,15 @@ export const SCRUBBERS = {
   redactSecrets: {
     label: "redactSecrets",
     file: "packages/core/src/domain/vcs/redact.ts",
-    cases: HIDDEN,
+    cases: [
+      ...HIDDEN,
+      inSentence(
+        "remoteLines",
+        "wrapped over two remote: lines",
+        PLAIN_TOKEN,
+        splitBy(PLAIN_TOKEN, "        \nremote: "),
+      ),
+    ],
     splits: true,
     fix: (how) => `make redactSecrets redact a value that is ${how}`,
   },

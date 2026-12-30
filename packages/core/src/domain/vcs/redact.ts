@@ -66,6 +66,8 @@ export const SPLITTING_RUN = new RegExp(
   "gu",
 )
 
+const REMOTE_BREAK = /(?<![ \t\r])[ \t\r]*\nremote:[ \t]*/g
+
 type Span = readonly [start: number, end: number]
 
 const literal = (secret: string): RegExp =>
@@ -107,14 +109,17 @@ function merged(spans: ReadonlyArray<Span>): Span[] {
   return out
 }
 
-function withoutSplitting(text: string): {
+function without(
+  text: string,
+  taken: RegExp,
+): {
   readonly visible: string
   readonly inText: (index: number) => number
 } {
   const runs: Array<readonly [at: number, shift: number]> = []
   let visible = ""
   let from = 0
-  for (const found of text.matchAll(SPLITTING_RUN)) {
+  for (const found of text.matchAll(taken)) {
     visible += text.slice(from, found.index)
     runs.push([visible.length, (runs.at(-1)?.[1] ?? 0) + found[0].length])
     from = found.index + found[0].length
@@ -189,12 +194,19 @@ export function redactor(
 ): (input: string) => string {
   const own = patternsFor([...values])
   return (input) => {
-    const { visible, inText } = withoutSplitting(input)
+    const { visible, inText } = without(input, SPLITTING_RUN)
+    const parts = valuesOnly ? [own] : [own, knownPatterns()]
+    const joined = without(visible, REMOTE_BREAK)
+    const wrapped =
+      joined.visible === visible
+        ? []
+        : secretSpans(joined.visible, parts, true).map(([start, end]): Span => [
+            joined.inText(start),
+            joined.inText(end - 1) + 1,
+          ])
     let output = ""
     let kept = 0
-    for (const [start, end] of merged(
-      secretSpans(visible, valuesOnly ? [own] : [own, knownPatterns()], valuesOnly),
-    )) {
+    for (const [start, end] of merged([...secretSpans(visible, parts, valuesOnly), ...wrapped])) {
       output += `${input.slice(kept, inText(start))}${mark}`
       kept = inText(end - 1) + 1
     }
@@ -208,6 +220,17 @@ export function redactSecrets(
   options: { readonly mark?: string } = {},
 ): string {
   return redactor(values, options)(input)
+}
+
+export const endsInPartOf = (values: Iterable<string>, text: string): boolean => {
+  const { visible } = without(without(text, SPLITTING_RUN).visible, REMOTE_BREAK)
+  const said = visible.trimEnd().toLowerCase()
+  return patternsFor([...values]).secrets.some(({ text: secret }) => {
+    const value = secret.toLowerCase()
+    for (let length = Math.min(value.length - 1, said.length); length > 0; length -= 1)
+      if (said.endsWith(value.slice(0, length))) return true
+    return false
+  })
 }
 
 export const SECRET_WORDS: ReadonlySet<string> = new Set([

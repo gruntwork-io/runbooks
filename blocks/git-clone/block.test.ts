@@ -1672,6 +1672,71 @@ describe("a clone", () => {
     },
   )
 
+  const basicForm = btoa(`x-access-token:${TOKEN}`)
+
+  it.each([
+    ["the token in two, padded", TOKEN, [12]],
+    ["the token in three", TOKEN, [8, 16]],
+    ["the token after one character", TOKEN, [1]],
+    ["its Basic form in two", basicForm.replace(/=+$/, ""), [20]],
+  ])(
+    "hides a held token that a host wraps over its remote: lines, in the log and the failure: %s",
+    async (_, value, cuts) => {
+      const pieces = [0, ...cuts].map((from, at) => value.slice(from, cuts[at]))
+      const said = pieces.map((piece, at) =>
+        at === 0
+          ? `remote: token ${piece}        `
+          : `remote: ${piece}${at === pieces.length - 1 ? " was refused" : "        "}`,
+      )
+      const hidden = "remote: token [REDACTED] was refused"
+      const [[ended, log], pushed] = await failedCloneAndPush(
+        REPO_URL,
+        said,
+        `env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}}`,
+      )
+      expect(log.filter((line) => line.startsWith("remote:"))).toEqual([hidden])
+      for (const end of [ended, pushed]) {
+        expect(end).toMatchObject({
+          _tag: "Failed",
+          error: { message: expect.stringContaining(`): ${hidden}`) },
+        })
+      }
+    },
+  )
+
+  it.each([
+    [
+      "each ends in its start or says other words",
+      ["remote: ends in f", "remote: other words", "remote: f"],
+      ["remote: ends in f", "remote: other words", "remote: f"],
+    ],
+    [
+      "a line that isn't the host's follows one that ends in its start",
+      ["remote: ends in fake", "fatal: -token-for-tests-3c9a"],
+      ["remote: ends in fake", "fatal: -token-for-tests-3c9a"],
+    ],
+    [
+      "a line that was cut follows one that ends in its start",
+      ["remote: ends in fake", `remote: ${"x".repeat(20_000)}`],
+      [
+        "remote: ends in fake",
+        expect.stringMatching(
+          /^remote: x+ … \[Runbooks cut the rest of this line: \d+ characters\]$/,
+        ),
+      ],
+    ],
+  ])(
+    "keeps the host's lines apart and in order around a held token's start: %s",
+    async (_, said, kept) => {
+      const [[, log]] = await failedCloneAndPush(
+        REPO_URL,
+        said,
+        `env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}}`,
+      )
+      expect(log.slice(-said.length)).toEqual(kept)
+    },
+  )
+
   it("never shows a token it holds and didn't send, where git's words hold it, in a clone or a push", async () => {
     const held = "SECONDFAKESECRET99"
     const tokens = JSON.stringify({ GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: held })

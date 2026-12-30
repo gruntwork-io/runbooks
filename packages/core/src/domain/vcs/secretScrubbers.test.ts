@@ -204,6 +204,41 @@ describe("a text made of values, their parts and what splits them", () => {
     }))
 })
 
+describe("a value that a host wraps over its remote: lines", () => {
+  const breaks = ["\nremote: ", "        \nremote:   ", "\r\nremote:"]
+  const scenes = Arbitrary.map(
+    Arbitrary.all([
+      textOf(["a", "b", "1", "-", "."], 20, MIN_SECRET_LENGTH),
+      Arbitrary.array(Arbitrary.all([between(1, 19), between(0, 2)]), {
+        minLength: 0,
+        maxLength: 4,
+      }),
+    ]),
+    ([value, cuts]) => {
+      const at = new Map(
+        cuts
+          .filter(([where]) => where < value.length)
+          .map(([where, which]) => [where, breaks[which] ?? ""]),
+      )
+      const wrapped = value
+        .split("")
+        .map((character, index) => (at.get(index) ?? "") + character)
+        .join("")
+      return { value, pieces: at.size + 1, wrapped }
+    },
+  )
+  const tries = { runs: 2_000, size: 30, least: { whole: 100, two: 300, more: 300 } }
+
+  it("is hidden whole, wherever it is cut", () =>
+    holds(scenes, tries, ({ value, pieces, wrapped }) => {
+      const redact = redactor([value], { valuesOnly: true })
+      expect(redact(`remote: said [${wrapped}] end\nremote: next`)).toBe(
+        "remote: said [[REDACTED]] end\nremote: next",
+      )
+      return pieces === 1 ? "whole" : pieces === 2 ? "two" : "more"
+    }))
+})
+
 describe("the leak check", () => {
   const token = "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ"
   const pieces = (separator: string) => token.match(/.{1,5}/g)?.join(separator) ?? ""

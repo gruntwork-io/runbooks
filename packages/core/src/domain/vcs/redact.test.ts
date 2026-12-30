@@ -276,6 +276,12 @@ describe("redactSecrets: the login in git's question for a password", () => {
   })
 })
 
+describe("redactSecrets: a value wrapped over remote: lines", () => {
+  it("leaves a value under 8 characters as it is", () => {
+    expect(redactSecrets("remote: us\nremote: er", ["user"])).toBe("remote: us\nremote: er")
+  })
+})
+
 const COLOURED: ReadonlyArray<readonly [string, string]> = [
   ["\x1b[1mtoken=fakeopaque0042", "\x1b[1mtoken=[REDACTED]"],
   ["\x1b[0;31mtoken=fakeopaque0042\x1b[0m", "\x1b[0;31mtoken=[REDACTED]\x1b[0m"],
