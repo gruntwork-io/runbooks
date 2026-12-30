@@ -4312,6 +4312,17 @@ describe("what the person used last in the runbook, as the Files panel comes and
     expect(scrollTop).toBe(272)
   })
 
+  it("keeps what a hold is keeping at its height at once, before any size is told", async () => {
+    const { runbook } = await opened()
+    Object.defineProperty(runbook, "clientHeight", { value: VIEW_HEIGHT })
+    scrollTo(runbook, 400)
+    const before = topOf(check())
+    const kept = keepHeight(runbook, check(), before)
+    await show()
+    expect(topOf(check())).toBeCloseTo(before)
+    kept.stop()
+  })
+
   it("moves nothing below 1250 px, or as the window crosses it", async () => {
     const { runbook } = await opened()
     const resize = (next: boolean) =>

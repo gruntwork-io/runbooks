@@ -11,6 +11,7 @@ import {
   test,
   trust,
 } from "./fixtures.ts"
+import { heightOf, nextFrame, paneOf, putAt } from "./heights.ts"
 
 const words = (count: number, about: string) =>
   Array.from(
@@ -94,31 +95,8 @@ async function opened(
   return launched
 }
 
-const paneOf = (page: Page) => page.locator(".app-main")
 const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 const filesOf = (page: Page) => page.getByRole("complementary", { name: "Files" })
-
-const nextFrame = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<void>((done) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => done()))
-      }),
-  )
-
-async function heightOf(page: Page, target: Locator, edge: "top" | "bottom" = "top") {
-  const [box, pane] = await Promise.all([target.boundingBox(), paneOf(page).boundingBox()])
-  if (box === null || pane === null) throw new Error("the element has no box")
-  return box.y + (edge === "bottom" ? box.height : 0) - pane.y
-}
-
-async function putAt(page: Page, target: Locator, height: number) {
-  const by = (await heightOf(page, target)) - height
-  await paneOf(page).evaluate((pane, delta) => {
-    pane.scrollTop += delta
-  }, by)
-  await nextFrame(page)
-}
 
 const textAtTop = (page: Page) =>
   page.evaluateHandle(() => {
