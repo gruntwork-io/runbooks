@@ -2817,6 +2817,16 @@ describe("a clone", () => {
     expect(message).not.toContain(TOKEN)
   })
 
+  it("hides a sign-in's encoded form in git's lines", async () => {
+    const sent = Buffer.from(`x-access-token:${TOKEN}`).toString("base64")
+    const message = await seedingFails(
+      { pushError: [`remote: denied: Basic ${sent}`, "error: failed to push some refs"] },
+      { GITHUB_TOKEN: TOKEN },
+    )
+    expect(message).toContain("remote: denied: Basic [REDACTED]")
+    expect(message).not.toContain(sent.replace(/=+$/, ""))
+  })
+
   it("says why the first commit could not be signed", async () => {
     for (const [printed, reason] of [
       [

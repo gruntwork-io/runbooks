@@ -2479,6 +2479,21 @@ describe("GitPullRequest's run", () => {
       }
     })
 
+    it("hides a sign-in's encoded form in git's lines", async () => {
+      const sent = Buffer.from(`x-access-token:${SECRET}`).toString("base64")
+      const push = () =>
+        Effect.fail(
+          new GitError({
+            command: "git push",
+            stderr: `remote: denied: Basic ${sent}`,
+            exitCode: 128,
+          }),
+        )
+      const result = await run({}, { repo: github(), push }, options)
+      expect(result.failure).toContain("remote: denied: Basic [REDACTED]")
+      expect(shown(result)).not.toContain(sent.replace(/=+$/, ""))
+    })
+
     it("shows no token it holds and didn't send in the words of a refused push or commit", async () => {
       const held = "SECONDFAKESECRET99"
       const refused = (command: string) => () =>
