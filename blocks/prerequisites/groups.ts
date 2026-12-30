@@ -125,8 +125,27 @@ function shimsAdvice(repository: string | undefined, session: string | undefined
       : { folder: { label: "Copy Session Folder Path", path: session } }),
   }
 }
+const NOTHING_INSTALLED =
+  "A check installs nothing: if the version isn't installed, install it in a terminal first."
 function adviser(repository: string | undefined, session: string | undefined) {
   const first = new Map<Manager, string>()
+  const managedAdvice = (tool: Tool, manager: Manager): Advice => {
+    const above = first.get(manager)
+    if (above !== undefined)
+      return {
+        paragraphs: [
+          `This copy comes from a version manager too. Set its version as described under ${above}.`,
+        ],
+      }
+    first.set(manager, tool.name)
+    return manager === "shims"
+      ? shimsAdvice(repository, session)
+      : {
+          paragraphs: [
+            "This copy comes from a version manager. Setting its version for one folder may have no effect here. Set your default version, then check again. If it still finds this one, quit Runbooks and open it again, from a new terminal if you started it from one.",
+          ],
+        }
+  }
   return (tool: Tool, fault: Fault): Advice | undefined => {
     if (fault.status === "missing") return undefined
     const manager = managerOf(fault.path)
@@ -143,21 +162,10 @@ function adviser(repository: string | undefined, session: string | undefined) {
           }
         : undefined
     }
-    const above = first.get(manager)
-    if (above !== undefined)
-      return {
-        paragraphs: [
-          `This copy comes from a version manager too. Set its version as described under ${above}.`,
-        ],
-      }
-    first.set(manager, tool.name)
-    return manager === "shims"
-      ? shimsAdvice(repository, session)
-      : {
-          paragraphs: [
-            "This copy comes from a version manager. Setting its version for one folder may have no effect here. Set your default version, then quit Runbooks and open it again.",
-          ],
-        }
+    const advice = managedAdvice(tool, manager)
+    return fault.status === "broken"
+      ? { ...advice, paragraphs: [NOTHING_INSTALLED, ...advice.paragraphs] }
+      : advice
   }
 }
 function faultyOf({ tool, place }: Checked, fault: Fault, advice: Advice | undefined): FaultyTool {
@@ -195,7 +203,7 @@ function faultyOf({ tool, place }: Checked, fault: Fault, advice: Advice | undef
         ...common,
         status: fault.status,
         path: fault.path,
-        words: "Installed, but it doesn't run.",
+        words: "Found, but it doesn't run.",
         ...(how === undefined || how === "printed"
           ? { printed: markedInvisible(error) }
           : { error: markedOneLine(error) }),

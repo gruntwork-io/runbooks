@@ -143,7 +143,7 @@ The check runs only when the user clicks **Check the tools**, or **Check again**
 
 ### What it runs
 
-The check runs no script of the runbook's. Bash looks the tools up with a script of Runbooks' own, which takes the tool names as its arguments, then runs each tool at the path it found with the tool's `versionArgs` as its arguments, and nothing else. So it runs only what the tool list says, which is part of the runbook you trust. The block shows each tool's version command, such as `kubectl version --client`, before you trust the runbook, and the [trust notice](/authoring/opening-runbooks/#trusting-a-runbook) counts each Prerequisites block among the steps that can run commands and scripts on this computer.
+The check runs no script of the runbook's. Bash looks the tools up with a script of Runbooks' own, which takes the tool names as its arguments, then runs each tool at the path it found, with the tool's `versionArgs` as its arguments and no others, and with the variables that keep a [version manager from installing](#a-check-installs-nothing). So it runs only what the tool list says, which is part of the runbook you trust. The block shows each tool's version command, such as `kubectl version --client`, before you trust the runbook, and the [trust notice](/authoring/opening-runbooks/#trusting-a-runbook) counts each Prerequisites block among the steps that can run commands and scripts on this computer.
 
 A tool's `versionArgs` can run more than a version check: `name: bash` with `versionArgs: [-c, "…"]` runs that script. The block shows it as `bash -c '…'`, each of the script's lines on a line of its own, so read the commands it shows before you trust a runbook.
 
@@ -160,11 +160,21 @@ With `repository`, set the version in the repository's folder in place of the se
 
 With asdf, install the version first. Before asdf 0.16, the commands are `asdf local` and `asdf global`.
 
-**The path has `/mise/installs/`**, as with `mise activate`. A version set in the folder the check runs in doesn't count. Set your default with `mise use -g helm@3.16.2`, then quit Runbooks and open it again. nvm and fnm also put one version's folder on PATH, so the same goes for them, with their own commands.
+**The path has `/mise/installs/`**, as with `mise activate`. A version set in the folder the check runs in doesn't count. Set your default with `mise use -g helm@3.16.2`, then choose **Check again**. If it still finds the old one, quit Runbooks and open it again, from a new terminal if you started it from one. nvm and fnm also put one version's folder on PATH, so the same goes for them, with their own commands.
 
 With shims and without `repository`, a step that works in a cloned repository uses the version that repository sets, if it sets one. It can differ from the one the check found.
 
-With mise's shims, running a tool can make mise install a missing version, also when the check runs it. If you write a mise file by hand, mise may refuse it until you run `mise trust` in that folder.
+If you write a mise file by hand, mise may refuse it until you run `mise trust` in that folder.
+
+### A check installs nothing
+
+A shim of mise, tfenv or rustup can install a missing version when something runs it. For the tools it runs, the check prevents this with `MISE_OFFLINE=1`, `TFENV_AUTO_INSTALL=false` and `RUSTUP_AUTO_INSTALL=0`. Later steps don't get them, so there the version manager does what it does by itself, an install included.
+
+If the version isn't installed, the tool doesn't run. What mise prints then can read like a network fault, such as "could not download from get.helm.sh: offline mode is enabled". Install the version in a terminal, then choose **Check again**.
+
+To let the check install, set the variable in the block's `env`: `env={{ MISE_OFFLINE: false }}` for mise, `TFENV_AUTO_INSTALL: true` for tfenv, `RUSTUP_AUTO_INSTALL: 1` for rustup. The install has to finish within the tool's 15 seconds. A value from the environment Runbooks started with, or from a block named in `envFrom`, counts too.
+
+mise has some tools installed by another program, as with its npm, cargo, pipx, gem, go, asdf and vfox backends. A check can still install those. rustup before 1.28 doesn't know `RUSTUP_AUTO_INSTALL`, so a check can still install a toolchain there. Before mise 2026.2.10, a check can pass on another copy on PATH of a `node` or `github:` tool whose version isn't installed.
 
 ### The log
 
