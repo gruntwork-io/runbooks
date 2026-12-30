@@ -71,6 +71,7 @@ import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { LookedUp } from "@runbooks/ui/lookup"
 import { Announced } from "./announced.tsx"
+import { nextPress, numbered, useAnswerLines } from "./answerLines.ts"
 import { AGENT_ASKS_TO_RUN, ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
@@ -309,13 +310,12 @@ export function BlockFrame({
   const instructionMode = useInstructionMode()
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
-  const [said, setSaid] = useState<string>()
-  const [refused, setRefused] = useState<Refused>(NONE_REFUSED)
+  const { said, refused, say, refuse, forgetSaid, forgetRefused } = useAnswerLines()
   const presses = usePresses(block)
   const [pressesSeen, setPressesSeen] = useState(presses)
   if (pressesSeen !== presses) {
     setPressesSeen(presses)
-    if (presses > pressesSeen) setRefused(NONE_REFUSED)
+    if (presses > pressesSeen) forgetRefused()
   }
   const [revealed, setRevealed] = useState<Revealed>(NONE_LEFT)
   const [entering, setEntering] = useState<Entering>(NONE_ENTERING)
@@ -331,22 +331,23 @@ export function BlockFrame({
   const holdBackSecondClick = (request: Asking) => {
     if (request._tag !== "SetValues") ignoreRepeatedClicks()
   }
-  const sayRefused = (lines: Refused, names: ReadonlyArray<string> = Object.keys(lines)) =>
-    setRefused((before) => refusedAfter(before, names, lines))
   const sendValues = (
     target: BlockId,
     values: Entry["values"],
     parts?: Entry["parts"],
   ): Effect.Effect<Entered> =>
-    Effect.tap(following.enter(target, values, parts), (entered) =>
-      Effect.sync(() => {
-        setSaid(entered.said)
-        if (entered.said === undefined) sayRefused(entered.refused, namesSent(values, parts))
-      }),
-    )
+    Effect.suspend(() => {
+      const press = nextPress()
+      return Effect.tap(following.enter(target, values, parts), (entered) =>
+        Effect.sync(() => {
+          say(press, entered.said)
+          if (entered.said === undefined) refuse(press, namesSent(values, parts), entered.refused)
+        }),
+      )
+    })
   const sayNotSent = (values: Entry["values"], parts?: Entry["parts"]) => {
     const names = namesSent(values, parts)
-    sayRefused(notSent(names), names)
+    refuse(nextPress(), names, notSent(names))
   }
   const sayingAnswer = (target: BlockId, request: Asking): Effect.Effect<string | undefined> => {
     if (request._tag === "SetValues")
@@ -354,13 +355,15 @@ export function BlockFrame({
     holdBackSecondClick(request)
     return Effect.suspend(() => {
       const { _tag } = request
-      if (_tag === "RunBlock" || _tag === "CancelBlock" || _tag === "ResetBlock") setSaid(undefined)
+      const press = nextPress()
+      if (_tag === "RunBlock" || _tag === "CancelBlock" || _tag === "ResetBlock") forgetSaid()
       // A separate form's Submit starts it, and counts in no step's presses.
-      if (_tag === "RunBlock") setRefused(NONE_REFUSED)
-      return Effect.tap(following.act(target, request, sayRefused), (line) =>
+      if (_tag === "RunBlock") forgetRefused()
+      const rejected = (lines: Refused) => refuse(press, [], lines)
+      return Effect.tap(following.act(target, request, rejected), (line) =>
         Effect.sync(() => {
           // A stopped run's line may be there before its Cancel is answered.
-          if (line !== undefined || _tag !== "CancelBlock") setSaid(line)
+          if (line !== undefined || _tag !== "CancelBlock") say(press, line)
         }),
       )
     })
@@ -484,11 +487,7 @@ export function BlockFrame({
     id === undefined || locked || runUnderWay(canRunOf(view))
       ? undefined
       : (output: Parameters<Following["enterOutput"]>[1], value: string | null) => {
-          Effect.runFork(
-            Effect.flatMap(following.enterOutput(id, output, value), (line) =>
-              Effect.sync(() => setSaid(line)),
-            ),
-          )
+          Effect.runFork(numbered(following.enterOutput(id, output, value), say))
         }
   const nextRunView = (nextRun: NextRun, typed: typeof onOutput) =>
     written._tag === "Configured" ? (
@@ -529,17 +528,13 @@ export function BlockFrame({
   const toggleMark = (marking: BlockId) => () => {
     const toMark = !marked
     ignoreRepeatedClicks()
-    Effect.runFork(
-      Effect.flatMap(following.markDone(marking, toMark), (line) =>
-        Effect.sync(() => setSaid(line)),
-      ),
-    )
+    Effect.runFork(numbered(following.markDone(marking, toMark), say))
   }
   const idle = status?._tag === "Idle"
   const [wasIdle, setWasIdle] = useState(idle)
   if (wasIdle !== idle) {
     setWasIdle(idle)
-    if (idle) setSaid(undefined)
+    if (idle) forgetSaid()
   }
   const folded =
     folds &&
@@ -547,7 +542,6 @@ export function BlockFrame({
     !opened &&
     !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
   const stoppedSaid = said === STOPPED_LINE
-  const refusedNow = Object.values(refused)
   const saying = (
     <>
       {said === undefined ? null : (
@@ -559,10 +553,10 @@ export function BlockFrame({
           {said}
         </p>
       )}
-      {refusedNow.length === 0 ? null : (
+      {refused.length === 0 ? null : (
         // Apart from `said`, so a change there doesn't have this read out again.
         <p className="block-said" data-testid="block-refused" role="status">
-          {refusedNow.join(" ")}
+          {refused.join(" ")}
         </p>
       )}
     </>
@@ -632,7 +626,7 @@ export function BlockFrame({
           }
           switching={credentialOf(view)?._tag === "Switching"}
           noun={ifClass(view, "credential")?.targetNoun}
-          say={setSaid}
+          say={say}
         />
       )}
       {stoppedSaid ? <Announced>{said}</Announced> : null}
@@ -1756,18 +1750,10 @@ type Sequence = NonNullable<BlockView["sequence"]>
 
 type Entry = Extract<ViewRequest, { readonly _tag: "SetValues" }>
 
-const NONE_REFUSED: Refused = {}
-
 const namesSent = (values: Entry["values"], parts: Entry["parts"]): ReadonlyArray<string> => [
   ...Object.keys(values),
   ...Object.keys(parts ?? {}),
 ]
-
-/** An entry's answer says anew what became of each name it sent, and of no other. */
-const refusedAfter = (before: Refused, sent: ReadonlyArray<string>, now: Refused): Refused => ({
-  ...Object.fromEntries(Object.entries(before).filter(([name]) => !sent.includes(name))),
-  ...now,
-})
 
 interface Entering {
   readonly waiting: number

@@ -402,6 +402,25 @@ describe("a step stopped while its sign-in was checked", () => {
     expect(said()).toEqual([])
   })
 
+  it.each([
+    ["Run", "RunBlock", {}],
+    [
+      "Approve",
+      "ResolveApproval",
+      { approval: { block: "deploy", approval: "a-1", action: "run" } },
+    ],
+  ])("keeps what a Stop said when %s is answered after it", async (name, tag, more) => {
+    const { answer, show } = await page(task(more))
+    await press(name)
+    await show(task(CHECKING))
+    await press("Stop")
+    await answer("CancelBlock", "notRunning")
+    const line = "It wasn't running, so nothing was cancelled."
+    expect(said()).toEqual([line])
+    await answer(tag, { _tag: "Refused", reason: { _tag: "AlreadyRunning" } })
+    expect(said()).toEqual([line])
+  })
+
   it("says a second Run is already running", async () => {
     const { answer } = await page()
     await press("Run")

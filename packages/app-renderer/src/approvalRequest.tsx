@@ -3,6 +3,7 @@ import { type ReactNode, useContext, useId, useState } from "react"
 import type { Approval, ApprovalTarget, BlockView, TargetNoun } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { ignoreRepeatedClicks } from "@runbooks/ui/repeated-clicks"
+import { nextPress } from "./answerLines.ts"
 import { FollowingContext } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { TARGETS } from "./targetWords.ts"
@@ -22,17 +23,19 @@ export function ApprovalRequest({
   readonly switching: boolean
   readonly noun: TargetNoun | undefined
   readonly nextRun: ReactNode
-  readonly say: (line: string | undefined) => void
+  readonly say: (press: number, line: string | undefined) => void
 }) {
   const following = useContext(FollowingContext)
   const [answering, setAnswering] = useState<Answering>("open")
   const [said, setSaid] = useState<string>()
   const answer = (approve: boolean) => {
+    const press = nextPress()
     ignoreRepeatedClicks()
     setAnswering("asking")
-    if (approve && approval.action === "run") say(undefined)
+    if (approve && approval.action === "run") say(press, undefined)
+    const stopped = (line: string | undefined) => say(press, line)
     Effect.runFork(
-      Effect.flatMap(following.resolve(block, approval.approval, approve, say), (line) =>
+      Effect.flatMap(following.resolve(block, approval.approval, approve, stopped), (line) =>
         Effect.sync(() => {
           setSaid(line)
           setAnswering(line === undefined ? "taken" : "open")

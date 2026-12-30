@@ -1042,6 +1042,45 @@ describe("what somebody typed and the step didn't take", () => {
     expect(refusedLine()).toBe(LINE)
   })
 
+  it.each<[string, Raw, string]>([
+    ["refused", { _tag: "AlreadyRunning" }, "It is already running."],
+    [
+      "stopped",
+      { _tag: "Stopped", action: "cancel" },
+      "It didn't run: it was stopped before it started.",
+    ],
+  ])(
+    "leaves the line of a run that was %s when an older entry is taken after it",
+    async (_, reason, line) => {
+      const later = answeredLater()
+      const engine = await page({ values: later.values })
+      const said = () => screen.queryByTestId("block-said")?.textContent
+      await type(box(), "x")
+      await press("Run")
+      await engine.answer("RunBlock", refusedWith(reason))
+      expect(said()).toBe(line)
+      await act(async () => later.answer({ ...TAKEN, sequence: 2 }))
+      await turns()
+      expect(said()).toBe(line)
+      await type(box(), "y")
+      expect(said()).toBeUndefined()
+    },
+  )
+
+  it("stays said when an older entry in its field is taken after it", async () => {
+    const later = answeredLater()
+    const views = [task({ fields: [field("zone", "a", { browse: { kind: "folder" } })] })]
+    const engine = await page({ views, values: later.values })
+    await type(box("Zone"), "b")
+    await press("Browse for Zone")
+    await press("Run")
+    await engine.answer("PickPath", { _tag: "Picked", path: "/elsewhere" })
+    expect(refusedLine()).toBe(`zone: ${NOT_SENT}`)
+    await act(async () => later.answer({ ...TAKEN, sequence: 2 }))
+    await turns()
+    expect(refusedLine()).toBe(`zone: ${NOT_SENT}`)
+  })
+
   it("stays at a form written in the step past its run, and goes with a press on the step", async () => {
     const engine = await embeddedIn({}, { browse: { kind: "folder" } })
     await press("Browse for Zone")
