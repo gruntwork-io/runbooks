@@ -57,9 +57,10 @@ const BRACKETED_HOST_PORT = new RegExp(`^(${NAME}):(\\d{1,5})$`)
 export const hidesHost = (user: string, path: string): boolean =>
   /%(?:2f|5b)/i.test(user) || /(?:@|%40)(?:\[|%5b)/i.test(path)
 
-const WEB_ADDRESS = /^https?:[/\\]+([^/?#]*)([^?#]*)/i
+const WEB_ADDRESS = /^https?:[/\\]+([^/\\?#]*)([^?#]*)/i
 
-const REF_IN_BROWSER_PATH = /\/-\/.*$|^(\/[^/]+\/[^/]+)\/(?:tree|blob)\/.*$/
+const REF_OR_FOLDER_IN_PATH =
+  /\/-\/.*$|^(\/[^/]+\/[^/]+)\/(?:tree|blob)\/.*$|^((?:\/[^/]+){2,})\/\/.*$/
 
 export const UNENCODED_PASSWORD =
   "Runbooks doesn't take a web address with two @ before its path, or with an @ after other text in a part of its path. If the password holds an @ or a /, percent-encode it: %40 for @, %2F for /."
@@ -67,7 +68,8 @@ export const UNENCODED_PASSWORD =
 export const hasUnencodedPassword = (raw: string): boolean => {
   const address = raw.replace(/[\t\n\r]/g, "").trim()
   const [, authority = "", path = ""] = WEB_ADDRESS.exec(address) ?? []
-  return /@.*@/.test(authority) || /[^/]@/.test(path.replace(REF_IN_BROWSER_PATH, "$1"))
+  const segments = path.replace(/\\/g, "/")
+  return /@.*@/.test(authority) || /[^/]@/.test(segments.replace(REF_OR_FOLDER_IN_PATH, "$1$2"))
 }
 
 const withPort = (hostname: string, port: string | undefined): string =>

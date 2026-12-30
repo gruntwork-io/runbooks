@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { parseRemoteSource } from "../../remote-source.ts"
 import { parseGitRemoteUrl } from "./remote-url.ts"
 import {
+  addressWithoutCredentials,
   gitCredentialUsername,
   isHttpRemoteUrl,
   isPlainHttpRemoteUrl,
@@ -89,6 +90,13 @@ describe("stripUrlCredentials", () => {
     [`ht\ttps://us/${TOKEN}@host/r`, "https://[REDACTED]/@host/r"],
   ])("shows nothing before the last @ of an address it refuses: %s", (address, shown) => {
     expect(stripUrlCredentials(address)).toBe(shown)
+  })
+
+  it("shows neither the user nor the password of a Windows domain login", () => {
+    const address = `https://CORP\\me:${TOKEN}@host/tfs/Coll/_git/repo`
+    const shown = "https://[REDACTED]/@host/tfs/Coll/_git/repo"
+    expect(stripUrlCredentials(address)).toBe(shown)
+    expect(addressWithoutCredentials(address)).toBe(shown)
   })
 
   it.each(["https", "ssh", "git", "hg"])(

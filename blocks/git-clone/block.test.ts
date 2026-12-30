@@ -1469,10 +1469,7 @@ describe("a clone", () => {
       [{ gitUrl: "not a url" }, "isn't a git URL Runbooks clones"],
       [{ gitUrl: "git@github.com:acme" }, "isn't a git URL Runbooks clones"],
       [{ gitUrl: "https:/github.com/acme/infra.git" }, "isn't a git URL Runbooks clones"],
-      [
-        { gitUrl: "https://github.com\\x@evil.example/acme/infra.git" },
-        "isn't a git URL Runbooks clones",
-      ],
+      [{ gitUrl: "https://github.com\\x@evil.example/acme/infra.git" }, UNENCODED_PASSWORD],
       [
         { gitUrl: "ssh://git@github.com%40evil.example/acme/infra.git" },
         "isn't a git URL Runbooks clones",

@@ -154,12 +154,9 @@ describe("redactSourceCredentials", () => {
   })
 
   it.each([
-    [`https://CORP\\me:${PASSWORD}@host/o/r.git`, "https://CORP\\me:[REDACTED]@host/o/r.git"],
-    [
-      `git::https://CORP\\me:${PASSWORD}@host/o/r.git//x`,
-      "git::https://CORP\\me:[REDACTED]@host/o/r.git//x",
-    ],
-    [`https://CORP\\me:p@${PASSWORD}@host/o/r.git`, "https://CORP\\me:[REDACTED]@host/o/r.git"],
+    [`https://CORP\\me:${PASSWORD}@host/o/r.git`, "https://host/o/r.git"],
+    [`git::https://CORP\\me:${PASSWORD}@host/o/r.git//x`, "git::https://host/o/r.git//x"],
+    [`https://CORP\\me:p@${PASSWORD}@host/o/r.git`, "https://host/o/r.git"],
     [`git::ssh://CORP\\me:${PASSWORD}@host/o/r.git`, "git::ssh://CORP\\me@host/o/r.git"],
     [`CORP\\me:${PASSWORD}@host/o/r.git`, "host/o/r.git"],
   ])("takes the password out of a Windows domain login: %s", (input, expected) => {
@@ -262,6 +259,27 @@ describe("parseRemoteSource", () => {
     `https://u:p@${PASSWORD}@github.com/o/r`,
     `git::https://u:pa/${PASSWORD}@host/o/r.git//x`,
   ])("says to percent-encode the password of %s, and shows none of it", (input) => {
+    const failure = Effect.runSync(Effect.flip(parseRemoteSource(input)))
+    expect(failure.message).toBe(UNENCODED_PASSWORD)
+    expect(failure.url).not.toContain(PASSWORD)
+  })
+
+  it.each([
+    "https://github.com/o/r//runbooks/foo@1/x?ref=main",
+    "git::https://github.com/o/r//runbooks/foo@1/x?ref=main",
+    "https://gitlab.com/g/s/r//runbooks/foo@1/x?ref=main",
+  ])("opens %s, whose folder holds an @", (input) => {
+    expect(parse(input).path).toBe("runbooks/foo@1/x")
+    expect(redactSourceCredentials(input)).toBe(input)
+  })
+
+  it.each([
+    `https://u:pa/${PASSWORD}@host//x`,
+    `https://u:pa/${PASSWORD}@host/o/r//x`,
+    `https://u:p@${PASSWORD}@host/o/r//x@1`,
+    `https://u:pa//${PASSWORD}@host/o/r`,
+    `https://u:p/a//${PASSWORD}@host/o/r`,
+  ])("still refuses %s, and shows none of its password", (input) => {
     const failure = Effect.runSync(Effect.flip(parseRemoteSource(input)))
     expect(failure.message).toBe(UNENCODED_PASSWORD)
     expect(failure.url).not.toContain(PASSWORD)

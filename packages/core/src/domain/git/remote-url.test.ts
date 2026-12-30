@@ -114,6 +114,8 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
   ["https://github.com/o/r.git?ref=pkg@1.0.0", { path: "/o/r.git" }],
   ["ssh://git@host/o/pkg@1.0.0", { path: "/o/pkg@1.0.0" }],
   ["git@host:o/pkg@1.0.0", { path: "o/pkg@1.0.0" }],
+  ["https://github.com/o/r//a/b@1/x?ref=main", { path: "/o/r//a/b@1/x" }],
+  ["https://gitlab.com/g/s/r//a/b@1", { path: "/g/s/r//a/b@1" }],
 ]
 
 const REJECTS: Array<[string, string]> = [
