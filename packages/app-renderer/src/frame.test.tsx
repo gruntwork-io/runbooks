@@ -1471,6 +1471,88 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
+  const waitingField = (name: string, block: string, key: string) => ({
+    ...REGION,
+    name,
+    unresolved: [`${block} ${key}`],
+    parts: [
+      {
+        value: [
+          {
+            _tag: "Part",
+            key,
+            label: key,
+            written: key,
+            sensitive: false,
+            state: { _tag: "Waiting", block, key },
+          },
+        ],
+      },
+    ],
+  })
+  const formOf = (block: string, fields: ReadonlyArray<unknown>, needs?: string) =>
+    view(block, needs ? { _tag: "NeedsInput", fields: [needs] } : { _tag: "Idle" }, {
+      class: "form",
+      actions: ["setValues"],
+      fields,
+    })
+  const waitedIn = (by: ReadonlyArray<Record<string, unknown>>, ...forms: BlockView[]) => {
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(
+      followingViews(
+        view("deploy", { _tag: "Blocked", by }),
+        view("aws", { _tag: "Running" }, { actions: ["cancel"] }),
+        ...forms,
+      ),
+      placed({ id: "deploy" }),
+      placed({ id: "aws" }),
+      ...forms.map(({ block }) => placed({ id: block, class: "form" })),
+    )
+    const waiting = partIn(box.querySelector("#runbook-block-deploy"), "block-blockers")
+    return Array.from(waiting?.querySelectorAll("p, li") ?? [], (line) => line.textContent)
+  }
+  const values = (block: string) => ({ _tag: "WaitingFor", block, capability: "values" })
+
+  it("names the sign-in that a full form waits for, once, with its Cancel", () => {
+    const full = formOf("config", [
+      waitingField("account", "aws", "account_id"),
+      waitingField("region", "aws", "region"),
+    ])
+    const named = ["Waiting for:", "aws to run successfully Cancel aws"]
+    expect(waitedIn([values("config")], full)).toEqual(named)
+    expect(
+      waitedIn([values("config"), { _tag: "WaitingFor", block: "aws", capability: "env" }], full),
+    ).toEqual(named)
+  })
+
+  it("says to fill in a form that waits for a sign-in and lacks a value too", () => {
+    const short = formOf(
+      "config",
+      [
+        waitingField("account", "aws", "account_id"),
+        { ...REGION, error: "This field is required" },
+      ],
+      "region",
+    )
+    expect(waitedIn([values("config")], short)).toEqual([
+      "Waiting for input values:",
+      "Region in config",
+      "Fill them in to run this block.",
+    ])
+  })
+
+  it("says to fill in only the form that lacks a value, beside one that waits for a sign-in", () => {
+    const full = formOf("config", [waitingField("account", "aws", "account_id")])
+    const empty = formOf("size", [{ ...REGION, error: "This field is required" }], "region")
+    expect(waitedIn([values("config"), values("size")], full, empty)).toEqual([
+      "Waiting for input values:",
+      "Region in size",
+      "Fill them in to run this block.",
+      "Waiting for:",
+      "aws to run successfully Cancel aws",
+    ])
+  })
+
   it("marks each invisible character in a field it waits for, as the frame marks other author text", () => {
     const box = globalThis.document.createElement("div")
     box.innerHTML = page(
