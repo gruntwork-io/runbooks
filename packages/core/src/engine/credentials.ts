@@ -2498,8 +2498,7 @@ export function makeCredentials(
     credential: Credential,
     opened: Opened,
     values: { readonly [name: string]: SourceValue },
-    source: string,
-    targets: Chosen,
+    { identity: before, source }: Pick<Ready, "identity" | "source">,
   ): Effect.Effect<Checked> => {
     const { id } = credential.slot
     const request = revealRequest(requestOf(credential))
@@ -2510,13 +2509,13 @@ export function makeCredentials(
         Option.match({
           onNone: () => Effect.succeed<Checked>({ _tag: "Refused" }),
           onSome: ({ identity }) => {
-            opened.astray = isElsewhere(identity, targets)
-            return accept(credential, opened, identity, source, targets).pipe(
+            opened.astray = isElsewhere(identity, before.targets)
+            return accept(credential, opened, identity, source, before.targets).pipe(
               Effect.map((next): Checked =>
                 next._tag === "Ready" ? { _tag: "Found", ready: next } : { _tag: "Refused" },
               ),
               Effect.catchIf(
-                () => opened.astray,
+                () => opened.astray || identity.principal !== before.principal,
                 () => Effect.succeed<Checked>({ _tag: "Refused" }),
               ),
             )
@@ -2532,7 +2531,7 @@ export function makeCredentials(
   }
 
   const foundFrom = (credential: Credential, opened: Opened, from: ToReady) =>
-    foundAgain(credential, opened, valuesOf(from.env), from.source, from.identity.targets)
+    foundAgain(credential, opened, valuesOf(from.env), from)
 
   const resumed = (
     credential: Credential,
@@ -2559,13 +2558,7 @@ export function makeCredentials(
         if (!stillTakes(opened, revealRequest(requestOf(credential)), saved.source))
           return Option.none()
         give(opened, saved.sourceSecrets ?? [])
-        const checked = yield* foundAgain(
-          credential,
-          opened,
-          values,
-          saved.source,
-          saved.identity.targets,
-        )
+        const checked = yield* foundAgain(credential, opened, values, saved)
         if (checked._tag === "Found") return Option.some(checked.ready)
         if (checked._tag === "Refused") return Option.none()
         return uncheckedLogin(saved, requestOf(credential), yield* Clock.currentTimeMillis)
@@ -2590,13 +2583,7 @@ export function makeCredentials(
       const checked =
         last === undefined
           ? undefined
-          : yield* foundAgain(
-              credential,
-              opened,
-              valuesOf(last),
-              ready.source,
-              ready.identity.targets,
-            )
+          : yield* foundAgain(credential, opened, valuesOf(last), ready)
       const outcome = yield* host.update((emit): Option.Option<CredentialEnv> | "gone" => {
         const current = credential.state
         if (credential.turn !== turn || current?._tag !== "Ready") return "gone"

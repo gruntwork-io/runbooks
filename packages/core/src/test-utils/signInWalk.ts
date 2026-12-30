@@ -63,6 +63,9 @@ export const cloudLogin = (choosesFirst?: true) => ({
 
 const accountOf = (identity: Identity | undefined) => identity?.targets["account"]?.id
 
+const shownPerson = (state: CredentialState | undefined) =>
+  state !== undefined && "identity" in state ? state.identity?.principal : undefined
+
 const shownAccount = (state: CredentialState | undefined) =>
   state !== undefined && "identity" in state ? accountOf(state.identity) : undefined
 
@@ -380,6 +383,9 @@ export class SignIn {
       choosing?._tag,
       choosing?._tag === "Accept" ? accountOf(choosing.from?.identity) : undefined,
       accountOf(credential?.returnTo?.identity),
+      shownPerson(state),
+      this.provider.whose(own?.login ?? 0),
+      this.provider.whose(held?.login ?? 0),
       credential?.switched,
       credential?.looking,
       credential?.acting,
@@ -439,6 +445,8 @@ export class SignIn {
       "at rest, no sign-out is under way": asked || !this.credentials.signingOut(0),
       "at rest, no run waits for its login": asked || run !== "asks",
       "at rest, only the block's own provider is open": asked || alive.every((at) => at === own),
+      "at rest, the provider holds the login of the person the block shows":
+        asked || !ready || !own?.login || this.provider.whose(own.login) === shownPerson(state),
       "at rest, the provider is at the account the block shows":
         asked || !ready || !own?.login || own.account === shown,
     }

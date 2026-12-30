@@ -9302,34 +9302,41 @@ describe("changing a ready block's target", () => {
     )
   })
 
-  it("shows the sign-in methods when the values of the login before find someone else's", async () => {
-    let held = true
-    const script = changing({
-      select: () => {
-        held = false
-        return Effect.fail(signInFirst)
-      },
-      env: Effect.suspend(() =>
-        held ? Effect.succeed(cloudEnv("tok-SECRET")) : Effect.fail(signInFirst),
-      ),
-      detect: () => {
-        const principal = held ? who("111").principal : "bob@example.com"
-        held = true
-        return found({ ...who("111"), principal })
-      },
-    })
-    await withCloud(BLOCK, { cloud: script }, (rb) =>
-      Effect.gen(function* () {
-        yield* chooseReadOnly(rb)
-        expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
-          _tag: "SignedOut",
-          lastError: { kind: "notSignedIn" },
-        })
-      }),
-    )
-  })
-
   const offline = Effect.fail(credentialError("network", "Offline."))
+
+  it.each([
+    ["its env can be read", Effect.succeed(cloudEnv("tok-BOB"))],
+    ["its env cannot be reached", offline],
+  ] as const)(
+    "shows the sign-in methods when the values of the login before find someone else's: %s",
+    async (_case, after) => {
+      let phase: "held" | "lost" | "found" = "held"
+      const script = changing({
+        select: () => {
+          phase = "lost"
+          return Effect.fail(signInFirst)
+        },
+        env: Effect.suspend(() => {
+          if (phase === "lost") return Effect.fail(signInFirst)
+          return phase === "held" ? Effect.succeed(cloudEnv("tok-SECRET")) : after
+        }),
+        detect: () => {
+          if (phase === "held") return found(who("111"))
+          phase = "found"
+          return found({ ...who("111"), principal: "bob@example.com" })
+        },
+      })
+      await withCloud(BLOCK, { cloud: script }, (rb) =>
+        Effect.gen(function* () {
+          yield* chooseReadOnly(rb)
+          expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+            _tag: "SignedOut",
+            lastError: { kind: "notSignedIn" },
+          })
+        }),
+      )
+    },
+  )
 
   it.each([
     ["the provider cannot be reached", offline, false],
@@ -10418,6 +10425,43 @@ describe("a run that names the block in envFrom", () => {
             })
             expect((yield* rb.outputs).cloud).toBeUndefined()
             expect(yield* rb.status("after")).toEqual(WAITING_FOR_CLOUD)
+          }),
+      )
+      expect(spawns).toEqual([])
+    })
+
+    it("signs the block out when the values find someone else's login and its env can't be read", async () => {
+      let envCalls = 0
+      await withCloud(
+        runbookOf(pinned, DEPLOY),
+        {
+          cloud: cloud({
+            detect: (sources) =>
+              found(
+                ownLogin(sources) ? { ...who("111"), principal: "bob@example.com" } : who("111"),
+              ),
+            env: Effect.suspend(() => {
+              envCalls += 1
+              if (envCalls === 1) return Effect.succeed(cloudEnv("tok-SECRET"))
+              return Effect.fail(
+                envCalls === 2
+                  ? credentialError("notSignedIn", "Sign in first.")
+                  : credentialError("network", "Offline."),
+              )
+            }),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            yield* rb.start("deploy")
+            expect(yield* rb.wait("deploy")).toMatchObject({
+              _tag: "Failed",
+              error: { credential: { block: "cloud", kind: "notSignedIn" } },
+            })
+            expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+              lastError: { kind: "notSignedIn" },
+            })
           }),
       )
       expect(spawns).toEqual([])
