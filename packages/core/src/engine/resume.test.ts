@@ -4544,6 +4544,59 @@ describe("resuming a credential", () => {
     })
   })
 
+  it.each([
+    ["a named login", "octocat", { principal: "octocat" }],
+    [
+      "a token whose user nobody told",
+      "the token typed in",
+      { principal: "the token in git's outputs", unnamed: true as const },
+    ],
+  ])(
+    "takes up %s that was saved with no unnamed key in its identity",
+    async (_case, savedAs, foundAs) => {
+      const on = machine('<GitLogin id="git" form />')
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", {
+            _tag: "SignIn",
+            method: "token",
+            fields: { token: Redacted.make("glpat-SECRET") },
+            targets: { host: "github.com" },
+          })
+          yield* rb.until("git", "Ready")
+        }),
+        { providers: { git: gitForm } },
+      )
+      const row = on.database.events().find(({ kind }) => kind === "credential")!
+      on.database.put({
+        ...row,
+        payload: testCiphertext(
+          `{"provider":"git","source":"token","identity":{"principal":"${savedAs}","kind":"user","method":"token","targets":{"host":{"id":"github.com","name":"GitHub"}}},"values":{"GITHUB_TOKEN":{"value":"tok-SECRET","secret":true,"to":["env"],"file":false}},"pins":{}}`,
+        ),
+      })
+      const identity = { ...GIT_WHO, ...foundAs }
+      const state = await start(
+        on,
+        Effect.flatMap(open, (rb) =>
+          Effect.race(rb.until("git", "Ready"), rb.until("git", "SignedOut")),
+        ),
+        {
+          providers: {
+            git: (): ScriptedProvider => ({
+              ...gitForm(),
+              detect: () => Effect.succeed(Option.some({ identity, source: "token" })),
+            }),
+          },
+        },
+      )
+      expect(state).toMatchObject({ _tag: "Ready", identity })
+    },
+  )
+
   const FROM_KEYS =
     '<Run id="keys" command="deploy" outputs={["url", "secretToken"]} />\n\n<GitLogin id="git" form />'
   const fromKeys = {

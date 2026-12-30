@@ -10517,6 +10517,18 @@ describe("a run that names the block in envFrom", () => {
         ends: "SignedOut",
       },
       {
+        title: "takes the login found again where the one before was saved with words for a name",
+        before: { ...NAMED, principal: "the token typed in" },
+        finds: UNNAMED,
+        ends: "Ready",
+      },
+      {
+        title: "signs out where the login found again is unnamed and the one before had a name",
+        before: NAMED,
+        finds: UNNAMED,
+        ends: "SignedOut",
+      },
+      {
         title: "signs out where the login found again names nobody and the one before did",
         before: NAMED,
         finds: { ...NAMED, principal: "" },

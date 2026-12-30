@@ -827,11 +827,15 @@ const isAnothers = (
   before: Identity,
   values: { readonly [name: string]: SourceValue },
   found: Identity,
-): boolean =>
-  namesNobody(before) || namesNobody(found)
+): boolean => {
+  // A session saved before `unnamed` was there has words in place of a name.
+  if (found.unnamed === true && before.unnamed === undefined && /\s/.test(before.principal))
+    return false
+  return namesNobody(before) || namesNobody(found)
     ? namesNobody(before) !== namesNobody(found)
     : found.principal !== before.principal &&
-      !Object.values(values).some(({ value }) => Redacted.value(value) === found.principal)
+        !Object.values(values).some(({ value }) => Redacted.value(value) === found.principal)
+}
 
 const pickedIn = (
   action: Extract<CredentialAction, { readonly _tag: "CheckAgain" }>,
