@@ -26,6 +26,7 @@ export interface Advice {
 interface PassedTool {
   readonly _tag: "Passed"
   readonly tool: Tool
+  readonly place: Place
   readonly words: string
   readonly ran: boolean
   readonly path: string
@@ -33,6 +34,7 @@ interface PassedTool {
 interface UnneededTool {
   readonly _tag: "NotNeeded"
   readonly tool: Tool
+  readonly place: Place
   readonly words: string
 }
 export interface FaultyTool {
@@ -215,13 +217,19 @@ export function groupsOf(
   const entriesOf = ({ requirement, at, checked }: Placed): ReadonlyArray<Entry> => {
     const instead = checked.find(({ found }) => found.status === "found")?.tool.name
     if (instead !== undefined)
-      return checked.map(({ tool, found }): Entry => {
+      return checked.map(({ tool, place, found }): Entry => {
         if (found.status !== "found")
-          return { _tag: "NotNeeded", tool, words: `Not needed, because ${instead} was found.` }
+          return {
+            _tag: "NotNeeded",
+            tool,
+            place,
+            words: `Not needed, because ${instead} was found.`,
+          }
         const ran = tool.versionArgs !== undefined
         return {
           _tag: "Passed",
           tool,
+          place,
           ran,
           path: found.path,
           words: found.version ?? (ran ? "It runs" : "Found, not run"),

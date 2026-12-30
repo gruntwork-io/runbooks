@@ -370,6 +370,24 @@ describe("Prerequisites' view, from one check to the next", () => {
     expect(expanded()).toBe("false")
   })
 
+  it("gives a tool's row one id in every list, by which the window finds its controls again", () => {
+    const rows = () =>
+      Object.fromEntries(
+        Array.from(document.querySelectorAll("li[data-testid]"), (row) => [
+          row.getAttribute("data-testid"),
+          row.id,
+        ]),
+      )
+    const { rerender } = render(element({ _tag: "Idle" }))
+    const { "any-of-gh-glab": either, ...tools } = rows()
+    expect(new Set([either, ...Object.values(tools)]).size).toBe(6)
+    rerender(element(FAILED, FOUND))
+    fireEvent.click(screen.getByRole("button", { name: /^Nothing to do/ }))
+    expect(rows()).toEqual(tools)
+    rerender(element(FAILED, { tools: { ...FOUND.tools, glab: { status: "missing" } } }))
+    expect(rows()).toEqual({ "any-of-gh-glab": either, ...tools })
+  })
+
   it("takes pass or fail from the findings it shows, not from the status", () => {
     render(element(PASSED, FOUND))
     expect(fineButton()?.getAttribute("aria-expanded")).toBe("false")

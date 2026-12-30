@@ -16,10 +16,13 @@ export type Markdown = {
   readonly [K in NestedMarkdownKey<Props> | StringPropOf<Props>]?: ReactNode
 }
 export interface Row {
-  readonly id: string
   readonly tabIndex: -1
   readonly "aria-label": string
 }
+
+/** One id for a tool in each list that draws it, by which the window finds its controls again. */
+export const rowId = (rows: string, place: ReadonlyArray<number>): string =>
+  `${rows}-${place.join("-")}`
 
 export const CODE = "rounded-none bg-transparent p-0 font-mono text-xs [overflow-wrap:anywhere]"
 export const LINK = "cursor-pointer text-[var(--fgColor-accent)] underline underline-offset-2"
@@ -96,6 +99,7 @@ export function ToolHead({
 export function AnyOf({
   requirement,
   at,
+  rows,
   markdown,
   sign,
   status,
@@ -105,6 +109,7 @@ export function AnyOf({
 }: {
   readonly requirement: Extract<Requirement, { readonly _tag: "AnyOf" }>
   readonly at: number
+  readonly rows: string
   readonly markdown: Markdown
   readonly sign: Sign
   readonly status: "unchecked" | "unmet"
@@ -114,6 +119,7 @@ export function AnyOf({
 }) {
   return (
     <li
+      id={rowId(rows, [at])}
       data-testid={`any-of-${requirement.tools.map(({ name }) => name).join("-")}`}
       data-status={status}
       {...row}
