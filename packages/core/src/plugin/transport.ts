@@ -39,7 +39,7 @@ export const LIMITS = {
   maxStreamItems: 10_000,
   maxStreamBytes: 4 * MAX_LINE_BYTES,
   /** At most the plugin's process group is killed after this: the plugin ends the rest itself. */
-  exitGraceMillis: 5_000,
+  exitGraceMillis: 5_500,
 } as const
 
 export class PluginNotInstalled extends Schema.TaggedError<PluginNotInstalled>()(

@@ -192,8 +192,8 @@ describe("limits", () => {
     expect(kind).toBe("credential")
   })
 
-  /** How long runbooks-plugins gives a plugin to stop what it started once standard input closes: Azure's `az` group. */
-  const PLUGIN_CLEANUP_MILLIS = 3_000
+  /** The longest a runbooks-plugins plugin takes to stop one `az` once standard input closes. */
+  const PLUGIN_CLEANUP_MILLIS = 3_500
 
   it("give a plugin longer to exit than runbooks-plugins gives itself to stop what it started", () => {
     expect(LIMITS.exitGraceMillis).toBeGreaterThanOrEqual(PLUGIN_CLEANUP_MILLIS + 2_000)
