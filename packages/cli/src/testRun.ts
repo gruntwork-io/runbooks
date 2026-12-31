@@ -17,7 +17,13 @@ import {
   SubscriptionRef,
 } from "effect"
 import type { Rpc } from "effect/rpc"
-import { type BlockClass, BlockId, ifClass } from "@runbooks/blocks-core/contract"
+import {
+  type BlockClass,
+  BlockId,
+  ifClass,
+  type NeverStarted,
+  ViewFailed,
+} from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
@@ -248,6 +254,7 @@ interface Ended {
   readonly actual: StepActual
   readonly message?: string | undefined
   readonly exitCode?: number
+  readonly neverStarted?: NeverStarted
   readonly view?: BlockView
 }
 
@@ -318,6 +325,7 @@ function endedWith(status: BlockStatus, view: BlockView, errors: ReadonlyArray<s
             actual: "fail",
             message: error.message,
             ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
+            ...(error.neverStarted === undefined ? {} : { neverStarted: error.neverStarted }),
             view,
           }
         case "CredentialError":
@@ -495,6 +503,28 @@ function runsNothing(kind: BlockClass): boolean {
   }
 }
 
+const decodeViewFailed = Schema.decodeUnknownOption(ViewFailed)
+
+function whyNotShown(view: BlockView): string | undefined {
+  const viewData = ifClass(view, "display")?.viewData
+  switch (viewData?._tag) {
+    case "Read":
+      return viewData.passed === true
+        ? undefined
+        : Option.getOrUndefined(decodeViewFailed(viewData.data))?.message
+    case "ReadFailed":
+      return "What the block shows could not be read."
+    case undefined:
+    case "Waiting":
+    case "Reading":
+    case "TooLarge":
+    case "SessionFull":
+    case "Unencodable":
+    case "TookTooLong":
+      return undefined
+  }
+}
+
 function mayHaveLog(kind: BlockClass | undefined): boolean {
   switch (kind) {
     case "task":
@@ -539,8 +569,23 @@ const runBlock = (
       return signedIn(credentialEnded(looked, errors), expect)
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
-    if (runsNothing(node.class))
-      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
+    if (runsNothing(node.class)) {
+      const outcome = yield* waitFor(s, block, s.timeout)
+      const view =
+        typeof outcome === "string"
+          ? yield* s.client.GetBlock({ session: s.session, block })
+          : outcome
+      const ended = endedAs(view, errors)
+      if (ended.actual !== "success" || view.hidden === true) return ended
+      if (outcome === "timedOut")
+        return {
+          actual: "timeout",
+          message: `What the block shows took longer than ${s.timeout} ms.`,
+          view,
+        } satisfies Ended
+      const message = whyNotShown(view)
+      return message === undefined ? ended : ({ actual: "fail", message, view } satisfies Ended)
+    }
     const task = ifClass(node, "task")
     if (isExternal(node)) {
       const shows = task === undefined ? undefined : yield* showing(s, task, block, expect)
@@ -777,11 +822,22 @@ function verdict(
   implicit: boolean,
 ) {
   if (implicit && ended.actual === "hidden") return { passed: true, message: ended.message }
+  const because = ended.message === undefined ? "" : `: ${ended.message}`
   if (ended.actual !== expect)
-    return {
-      passed: false,
-      message: `Expected ${expect}, got ${ended.actual}${ended.message === undefined ? "" : `: ${ended.message}`}`,
-    }
+    return { passed: false, message: `Expected ${expect}, got ${ended.actual}${because}` }
+  if (expect === "fail") {
+    const { exitCode, neverStarted } = ended
+    if (neverStarted !== undefined && neverStarted.why !== "refused")
+      return {
+        passed: false,
+        message: `Expected the script to fail, but it never started${because}`,
+      }
+    if (step.exit_code !== undefined && exitCode !== step.exit_code)
+      return {
+        passed: false,
+        message: `Expected exit code ${step.exit_code}, ${exitCode === undefined ? "but the block failed without one" : `got ${exitCode}`}${because}`,
+      }
+  }
   if (expect === "config_error" && step.error_contains !== undefined) {
     const wanted = step.error_contains.toLowerCase()
     if (!errors.some((message) => message.toLowerCase().includes(wanted)))
@@ -832,6 +888,7 @@ const runStep = (
         actual: ended.actual,
         passed,
         ...(ended.exitCode === undefined ? {} : { exitCode: ended.exitCode }),
+        ...(ended.neverStarted === undefined ? {} : { neverStarted: ended.neverStarted }),
         durationMillis,
         ...(message === undefined ? {} : { message }),
         outputs: outputsOf(ended.view),

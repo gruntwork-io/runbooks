@@ -117,6 +117,42 @@ describe("the text report", () => {
       ].join("\n"),
     )
   })
+
+  it("says in a step's line that its script never started", () => {
+    const { runbooks, ...rest } = report("", "deploys")
+    const [runbook] = runbooks
+    const [test] = runbook!.tests
+    const text = renderTestReport(
+      {
+        ...rest,
+        runbooks: [
+          {
+            ...runbook!,
+            tests: [
+              {
+                ...test!,
+                steps: [
+                  {
+                    block: "deploy",
+                    expected: "fail",
+                    actual: "fail",
+                    passed: false,
+                    neverStarted: { why: "programMissing", program: "no-such-interpreter" },
+                    durationMillis: 100,
+                    outputs: {},
+                    assertions: [],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      "text",
+      { cwd: "/work", verbose: false },
+    )
+    expect(text).toContain("\n    ✗ deploy: fail, never started (expected fail, 0.10s)\n")
+  })
 })
 
 describe("the text report, given words that hold hidden characters", () => {

@@ -157,6 +157,7 @@ steps:
     assertions: [ ... ]         # array of Assertion objects, optional
     set_outputs: { ... }        # map of strings, optional (form blocks with outputs)
     answer: use                 # a choice's key, optional (a task that asks a question)
+    exit_code: 3                # integer, optional (a task expected to fail)
 ```
 
 | Field | Type | Required | Description |
@@ -169,13 +170,14 @@ steps:
 | `assertions` | array | No | Assertions to run immediately after this step completes. |
 | `set_outputs` | map | No | For a form block that declares outputs, such as an `<Iframe>` with `outputs` or a `<DirPicker>`, the outputs to give it, as if the person had entered them. Each name must be an output the block declares, unless parsing the runbook finds errors in the block's configuration, and each value a string. See [Testing Iframe blocks](#testing-iframe-blocks). |
 | `answer` | string | No | For a block that asks a question before its run, such as a `<GitClone>` whose folder is already there, the step's answer: the key of one of the choices the question offers, as the person chooses in the app. A GitClone's `delete` deletes the folder and clones, and `use` uses it as it is. It is sent ahead, for whatever the run meets. Without it, a step whose run meets the question fails, naming the question and the keys to give, and nothing is done. A step for a block that asks no question can't have it, and a key the question doesn't offer is an error at its line. So is a choice that does more than its block declares, such as one that pushes to a remote repository: only a person gives it, in the app. |
+| `exit_code` | integer | No | For a task such as a `<Command>`, with `expect: fail`: the code its script exits with. The step fails when the script exits with another code, or the block fails without one. `0` is a success and `2` a warning, so either is an error at its line, as is `exit_code` with any other `expect`. |
 
 #### Expected status values
 
 | Status | Description |
 |--------|-------------|
 | `success` | Block completed successfully (exit code 0). |
-| `fail` | Block failed: its script exited with a code other than 0 or 2, or a form refused its values. |
+| `fail` | Block failed: its script exited with a code other than 0 or 2, a form refused its values, or Runbooks refused to start the script for a value it was given, such as an environment variable too big for a process. A script that couldn't start, such as one whose interpreter isn't installed or whose folder is missing, isn't a `fail`: the step fails and says what didn't start. |
 | `warn` | Block completed with warning (exit code 2). |
 | `blocked` | Block is blocked: a block its `dependsOn` or `envFrom` names, or whose outputs it reads, hasn't finished with a success or a warning, or a sign-in block it names was skipped. The block doesn't run. |
 | `ready` | Only for a [pull request block](#testing-pull-request-blocks), which never runs in a test: the block would run now. The step reads the block and doesn't run it. When the block isn't ready, the step fails and says what the block waits for. |
@@ -186,6 +188,8 @@ steps:
 A block that runs past the `timeout` setting is cancelled and gets the status `timeout`. No `expect` value matches it, so the step fails. For `dependsOn` and `showWhenBlock`, it counts as `fail`.
 
 A block with `showWhenBlock`, or inside a `<ShowWhen>`, runs only while its condition holds, as it only shows then in the app. While it's hidden, a step that expects anything but `hidden` or `skip` fails, and a step that expects `hidden` fails once the block shows. In a test without `steps`, a hidden block passes as `hidden`. The [after-a-failure runbook](https://github.com/gruntwork-io/runbooks/tree/main/blocks/show-when/testdata/after-a-failure) tests both.
+
+A `<TemplateInline>` without `generateFile` only shows a preview. Its step fails when its template can't render, and a test without `steps` checks each one that has an `id`. A preview that waits for a value, or that Runbooks stops for taking too long, passes.
 
 #### Block IDs
 
@@ -935,4 +939,30 @@ tests:
 ## Best practices
 
 - Start with one test case and no `steps`, so every block runs in document order. Add inputs, steps, and assertions from there.
-- Cover the failure paths too: `expect: fail` for a script that should exit non-zero, `expect: blocked` with `missing_outputs` for a block whose dependency hasn't run, and `expect: config_error` with `error_contains` for a misconfigured block. A runbook with [configuration errors](#configuration-errors) fails each test case that has no such step.
+- Cover the failure paths too: `expect: fail` with `exit_code` for a script that should refuse, `expect: blocked` with `missing_outputs` for a block whose dependency hasn't run, and `expect: config_error` with `error_contains` for a misconfigured block. A runbook with [configuration errors](#configuration-errors) fails each test case that has no such step.
+
+Give a script's own refusal an exit code of its own, such as 3:
+
+```bash
+#!/usr/bin/env bash
+set -e
+
+replicas=$(jq -r .replicas <<< "$CONFIG")
+if [[ "$replicas" -lt 2 ]]; then
+    echo "Set at least 2 replicas." >&2
+    exit 3
+fi
+```
+
+```yaml
+tests:
+  - name: refuses-one-replica
+    env:
+      CONFIG: '{"replicas": 1}'
+    steps:
+      - block: deploy
+        expect: fail
+        exit_code: 3
+```
+
+Where `jq` isn't installed, this script exits with 127 before it checks anything. `expect: fail` alone passes on that. With `exit_code: 3`, the step fails and names the code it got.

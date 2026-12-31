@@ -223,7 +223,7 @@ describe("runbooks test, on a runbook of commands", () => {
       const at = tested(runbook)
       return () => {
         const { out, cases } = said.of(at)
-        expect(out).toContain("✗ use: fail (expected success")
+        expect(out).toContain("✗ use: fail, never started (expected success")
         expect(testing.stdout + testing.stderr).not.toContain("E2BIG")
         expect(out).toMatch(/environment is \d+ bytes/)
         expect(out).toContain("983040 bytes")

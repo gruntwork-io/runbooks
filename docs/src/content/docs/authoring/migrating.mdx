@@ -31,6 +31,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 - [A copied template has rules of its own](#rules-a-copied-template-can-break): a `partials` file outside the folders Runbooks reads, or a file's name it can't fill in, fails the `<Template>` on **Generate**, not when the runbook opens.
 - [A sign-in block's `expect: skip` looks for a login](#a-sign-in-blocks-expect-skip-looks-for-a-login): a runbook test's step that skipped a sign-in block fails when the block finds a login.
 - [Some test file settings aren't built yet](#some-test-file-settings-arent-built-yet): a runbook test case that uses `cleanup`, a `script` assertion, `working_dir`, `use_temp_working_dir: false` or another `output_path` fails.
+- [A test step fails when nothing ran](#a-test-step-fails-when-nothing-ran): in a runbook test, a step with `expect: fail` whose script never started fails, and so does a step for a `<TemplateInline>` whose template can't render.
 - [A bare `if` decides as a template does](#a-bare-if-decides-as-a-template-does): in a block's text, `{{ if .inputs.X }}` on an unchecked box, `0`, or an empty list or map takes its `{{ else }}` branch.
 - [Inputs](#inputs): in a `map` with an `x-schema`, a template that compares a `bool` or number element with text, such as `{{ if eq $db.enabled "true" }}`, fails to render.
 
@@ -46,6 +47,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | An error on the block |
 | [A runbook test fails on a configuration error](#a-runbook-test-fails-on-a-configuration-error) | The error itself |
 | [Some test file settings aren't built yet](#some-test-file-settings-arent-built-yet) | Nothing: `runbooks test` fails each test case that uses one |
+| [A test step fails when nothing ran](#a-test-step-fails-when-nothing-ran) | Nothing: `runbooks test` fails the step |
 | [`azureTenants` is part of `envFrom`](#azuretenants-is-part-of-envfrom) | An error on the block |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
@@ -296,6 +298,33 @@ See [Configuration errors](/authoring/testing/#configuration-errors).
 ## Some test file settings aren't built yet
 
 Earlier versions ran a test file's `cleanup` steps and `script` assertions, wrote to an `output_path` other than `generated`, and with `use_temp_working_dir: false` ran in the current folder, or in `working_dir` when it was set; they ignored `working_dir` alone. This version doesn't build these yet: a test case that uses one, `working_dir` alone included, fails and says so. See [Testing](/authoring/testing/).
+
+## A test step fails when nothing ran
+
+Earlier versions passed two kinds of step in a [runbook test](/authoring/testing/) that tested nothing:
+
+- A step with `expect: fail` whose script never started, because its interpreter wasn't installed or the folder it runs in was gone. A `<GitClone>` with no git installed is the same.
+- A step for a `<TemplateInline>` whose template can't render. The test filled in only values, `if` and `fromJson`, and left the rest as written, so a misspelled function passed.
+
+Now each fails and says why. A test renders a `<TemplateInline>` as the app does, so a test case without `steps` fails too on a template that can't render:
+
+```text
+deploy: Expected the script to fail, but it never started: Runbooks could not start python3: it isn't installed, or isn't on PATH. Install it and try again.
+preview: Expected success, got fail: template rendering failed: template: template:1: function "uper" not defined
+```
+
+To update:
+
+- If a script never started, install the program the step names where the tests run, or correct the script's first line if it names the wrong one. If the step names a folder, keep that folder until the script has run. To pass only when the script itself fails, give the step the code it exits with:
+
+  ```yaml
+  - block: deploy
+    expect: fail
+    exit_code: 3
+  ```
+
+- If the step is there to show that a program is missing, test a [`<Prerequisites>` block](/authoring/testing/#testing-prerequisites-blocks) that looks for it.
+- If a template can't render, correct it: the block shows the same error in the app. If the step's status is `timeout`, the file took longer to render than the test's [`timeout`](/authoring/testing/#settings-object), so raise that.
 
 ## `azureTenants` is part of `envFrom`
 

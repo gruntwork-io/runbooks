@@ -409,6 +409,30 @@ describe("runbook_test.yml", () => {
     )
   })
 
+  it("takes exit_code only for a task a step expects to fail, and no code that isn't a failure's", () => {
+    const step = (rest: string) => decode(withSteps(`- block: build-it\n  ${rest}`)).message
+    expect(step("expect: fail\n  exit_code: 3")).toBeUndefined()
+    expect(step("exit_code: 3")).toBe(
+      "runbook_test.yml:6:9: tests[0].steps[0].exit_code: exit_code goes with expect: fail",
+    )
+    expect(step("expect: warn\n  exit_code: 2")).toBe(
+      "runbook_test.yml:7:9: tests[0].steps[0].exit_code: exit_code goes with expect: fail",
+    )
+    expect(step("expect: fail\n  exit_code: 0")).toBe(
+      "runbook_test.yml:7:9: tests[0].steps[0].exit_code: a script that exits with 0 succeeds: write expect: success, with no exit_code",
+    )
+    expect(step("expect: fail\n  exit_code: 2")).toBe(
+      "runbook_test.yml:7:9: tests[0].steps[0].exit_code: a script that exits with 2 warns: write expect: warn, with no exit_code",
+    )
+    for (const written of ["one", "1.5", "-1"])
+      expect(step(`expect: fail\n  exit_code: ${written}`)).toStartWith(
+        "runbook_test.yml:7:9: tests[0].steps[0].exit_code: Expected ",
+      )
+    expect(decode(withSteps("- block: config\n  exit_code: 3")).message).toBe(
+      'runbook_test.yml:6:9: tests[0].steps[0].exit_code: A step for <Form> "config" cannot have exit_code',
+    )
+  })
+
   it("sets only the outputs a form declares", () => {
     expect(decode(withSteps("- block: config\n  set_outputs: { regoin: x }")).message).toBe(
       'runbook_test.yml:6:24: tests[0].steps[0].set_outputs.regoin: <Form> "config" declares no output "regoin". It declares "region"',

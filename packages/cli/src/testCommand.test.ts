@@ -18,7 +18,9 @@ import { defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { MAX_ERRORS } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { runScript } from "@runbooks/core/domain/exec/scriptTask"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
   FAKE_SCRIPT,
@@ -796,6 +798,109 @@ tests:
       actual: "success",
       passed: false,
     })
+  })
+
+  const shell = defineTask({
+    name: "Shell",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ command: Schema.String }),
+    children: { kind: "none" },
+    references: {},
+    effects: ["process"],
+    outputs: () => ({}),
+    run: runScript,
+    instruction: () => [],
+  })
+
+  const firstSteps = async (mdx: string, steps: ReadonlyArray<string>) => {
+    runbook(
+      mdx,
+      `version: 1\ntests:\n${steps.map((step, i) => `  - name: t${i}\n    steps: [{ ${step} }]\n`).join("")}`,
+    )
+    const { code, stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+      registry: {
+        ...REGISTRY,
+        Shell: shell,
+        Refused: {
+          ...script,
+          name: "Refused",
+          run: () =>
+            Stream.fail(
+              new TaskFailed({
+                message: "A name the run uses is refused.",
+                neverStarted: { why: "refused" },
+              }),
+            ),
+        },
+      },
+      cwd: folder.path,
+      env: { PATH: process.env["PATH"] ?? "" },
+      fileSystem: Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive),
+    })
+    const { tests } = decodeReport(JSON.parse(stdout)).runbooks[0]!
+    return { code, steps: tests.map((test) => test.steps[0]!) }
+  }
+
+  it("fails a step that expects fail when the script never started, and reports what didn't start whatever the step expects", async () => {
+    const { code, steps } = await firstSteps(
+      '<Shell id="typo" command={`#!/usr/bin/env no-such-interpreter\necho hi`} />',
+      [
+        "block: typo, expect: fail",
+        "block: typo, expect: fail, exit_code: 1",
+        "block: typo, expect: success",
+      ],
+    )
+    expect(code).toBe(1)
+    const notStarted = {
+      actual: "fail",
+      passed: false,
+      neverStarted: { why: "programMissing", program: "no-such-interpreter" },
+    }
+    const message = (expected: string) =>
+      expect.stringContaining(`${expected}: Runbooks could not start no-such-interpreter: `)
+    expect(steps).toMatchObject([
+      { ...notStarted, message: message("Expected the script to fail, but it never started") },
+      { ...notStarted, message: message("Expected the script to fail, but it never started") },
+      { ...notStarted, message: message("Expected success, got fail") },
+    ])
+  })
+
+  it("passes a step that expects fail when Runbooks refused the run, or the run failed with no exit code", async () => {
+    const { code, steps } = await firstSteps(
+      '<Refused id="refused" />\n\n<Script id="no-code" tokenIs="fake-token" />',
+      ["block: refused, expect: fail", "block: no-code, expect: fail"],
+    )
+    expect(steps.map((step) => [step.passed, step.message, step.neverStarted])).toEqual([
+      [true, "A name the run uses is refused.", { why: "refused" }],
+      [true, "The run got another GITHUB_TOKEN.", undefined],
+    ])
+    expect(code).toBe(0)
+  })
+
+  it("passes a step with exit_code only when the script exited with that code", async () => {
+    const { code, steps } = await firstSteps(
+      [
+        '<Shell id="exits" command="exit 3" />',
+        '<Shell id="missing-tool" command="no-such-tool" />',
+        '<Script id="no-code" tokenIs="fake-token" />',
+      ].join("\n\n"),
+      [
+        "block: exits, expect: fail, exit_code: 3",
+        "block: missing-tool, expect: fail, exit_code: 1",
+        "block: no-code, expect: fail, exit_code: 1",
+      ],
+    )
+    expect(steps.map((step) => [step.passed, step.exitCode, step.message])).toEqual([
+      [true, 3, "The script exited with code 3."],
+      [false, 127, "Expected exit code 1, got 127: The script exited with code 127."],
+      [
+        false,
+        undefined,
+        "Expected exit code 1, but the block failed without one: The run got another GITHUB_TOKEN.",
+      ],
+    ])
+    expect(code).toBe(1)
   })
 
   it("fails a step that ends in a warning where it expects success", async () => {

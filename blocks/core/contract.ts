@@ -622,6 +622,9 @@ export interface PassedViewData<P, V> {
 
 export type ViewData<P, V, R> = ReadViewData<P, V, R> | PassedViewData<P, V>
 
+/** What a block's read gives when what the block shows couldn't be made, for a client that draws no view: `runbooks test` fails a display block's step with its message. */
+export const ViewFailed = Schema.TaggedStruct("Failed", { message: Schema.String })
+
 export interface LookupInput {
   readonly gitCredential: Option.Option<GitCredentialRef>
   readonly repository: Option.Option<RepositoryRef>

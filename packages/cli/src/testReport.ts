@@ -34,10 +34,11 @@ function testLines(test: TestCaseReport, verbose: boolean): Line[] {
   if (test.message !== undefined) lines.push(plain(indented(`Error: ${test.message}`, "    ")))
   for (const step of test.steps) {
     if (verbose || !step.passed) {
+      const start = step.neverStarted === undefined ? "" : ", never started"
       const exit = step.exitCode === undefined ? "" : `, exit ${step.exitCode}`
       lines.push(
         plain(
-          `    ${step.passed ? "✓" : "✗"} ${step.block}: ${step.actual} (expected ${step.expected}${exit}, ${seconds(step.durationMillis)})`,
+          `    ${step.passed ? "✓" : "✗"} ${step.block}: ${step.actual}${start} (expected ${step.expected}${exit}, ${seconds(step.durationMillis)})`,
         ),
       )
     }

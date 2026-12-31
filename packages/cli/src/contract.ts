@@ -2,6 +2,7 @@
 import type { Effect } from "effect"
 import { Config, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
+import { NeverStarted } from "@runbooks/blocks-core/contract"
 import { ConfigError, ConfigWarning, MAX_ERRORS } from "@runbooks/core/document/configError"
 import { OutputView } from "@runbooks/core/protocol"
 import { Assertion, ExpectedStatus } from "./testFile.ts"
@@ -216,6 +217,7 @@ export const StepReport = Schema.Struct({
   actual: Schema.Union([StepActual, Schema.String]),
   passed: Schema.Boolean,
   exitCode: Schema.optionalKey(Schema.Int),
+  neverStarted: Schema.optionalKey(NeverStarted),
   durationMillis: Millis,
   message: Schema.optionalKey(Schema.String),
   outputs: Schema.Record(Schema.String, OutputView),

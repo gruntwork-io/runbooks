@@ -186,7 +186,8 @@ A command line that is refused still gets its report when it asked for JSON, wit
 | `expected` | What the step expects of the block: `success`, `fail`, `warn`, `blocked`, `ready`, `skip`, `hidden` or `config_error`. |
 | `actual` | What the block did: one of the `expected` values, or `idle` (it didn't run), `running` (it was still running), `cancelled`, `timeout`, `shown` (a step expected `hidden`, and the block shows), or `missing` (the runbook has no block with that id). New values may come: read `passed` for the verdict, and an `actual` you don't know as a failure. |
 | `passed` | Whether the block did what the step expects. The step's assertions run only when it did. |
-| `exitCode` | The script's exit code, when the block ran one. |
+| `exitCode` | The exit code of the block's script, or of a program it runs such as git, when the block failed with one. A success and a warning have none. |
+| `neverStarted` | What didn't start, when the block failed before its script or program ran. `why` is `programMissing` (the program isn't installed, or isn't on `PATH`), `folderMissing` (the folder it runs in doesn't exist, or isn't a folder), `notPermitted` (the system doesn't let the program run, or the folder be opened), `refused` (Runbooks refused a value or a name it was given, or an environment too big for a process) or `other`. `program` names the program, when Runbooks knows it, and `folder` the folder, when that is what is missing or can't be opened. A step that expects `fail` passes on `refused` and on no other `why`. |
 | `durationMillis` | How long it took. |
 | `message` | Why the step failed, or what the block said, such as the code its script exited with. |
 | `outputs` | The block's outputs, by name: `{ "_tag": "Shown", "value": "..." }`, or `{ "_tag": "Hidden" }` for a sensitive output. A block cancelled after an earlier success lists that success's outputs, which the blocks that read it still use. |
