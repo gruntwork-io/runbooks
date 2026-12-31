@@ -25,6 +25,11 @@ import { testCredentialProviders } from "../test-utils/TestCredentialProviders.t
 import { jsonAround } from "../test-utils/jsonAround.ts"
 import { settle } from "../test-utils/settle.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import {
+  makeHold,
+  type MemorySessionDatabase,
+  memorySessionDatabase,
+} from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -111,39 +116,7 @@ const find = defineTask({
   }),
 })
 
-const stuck = {
-  started: Deferred.makeUnsafe<void>(),
-  stopping: Deferred.makeUnsafe<void>(),
-  release: Deferred.makeUnsafe<void>(),
-  stopped: false,
-}
-
-const stuckTask = defineTask({
-  name: "Stuck",
-  since: "0.1.0",
-  class: "task",
-  props: Schema.Struct({}),
-  children: { kind: "none" },
-  references: {},
-  effects: [],
-  outputs: () => ({}),
-  paths: () => ({}),
-  run: () =>
-    Stream.fromEffectDrain(
-      Deferred.succeed(stuck.started, undefined).pipe(
-        Effect.andThen(Effect.never),
-        Effect.onInterrupt(() =>
-          Deferred.succeed(stuck.stopping, undefined).pipe(
-            Effect.andThen(Deferred.await(stuck.release)),
-            Effect.andThen(Effect.sync(() => (stuck.stopped = true))),
-          ),
-        ),
-      ),
-    ),
-  instruction: () => [],
-})
-
-const registry = { ...TOY_REGISTRY, Find: find, Stuck: stuckTask }
+const registry = { ...TOY_REGISTRY, Find: find }
 
 const GIT_INFO: ProviderInfo = {
   methods: [
@@ -182,7 +155,11 @@ const git = (_config: ProviderConfig) => ({
 
 const served = (
   runbook: string,
-  options: { readonly testClock?: boolean; readonly instructionMode?: true } = {},
+  options: {
+    readonly testClock?: boolean
+    readonly instructionMode?: true
+    readonly database?: MemorySessionDatabase
+  } = {},
 ) =>
   EngineHandlers.pipe(
     Layer.provideMerge(
@@ -203,7 +180,7 @@ const served = (
     Layer.provideMerge(makeTestBoilerplate()),
     Layer.provideMerge(makeTestGitClient()),
     Layer.provide(testCredentialProviders({ git }, [])),
-    Layer.provide(testSessionStore()),
+    Layer.provide(testSessionStore(options)),
     Layer.provide(makeTestFileSystem({ [RUNBOOK]: runbook })),
     Layer.provideMerge(options.testClock === true ? TestClock.layer() : Layer.empty),
   )
@@ -223,6 +200,7 @@ const withLookups = <A, E>(
     readonly testClock?: boolean
     readonly untrusted?: true
     readonly instructionMode?: true
+    readonly database?: MemorySessionDatabase
   } = {},
 ): Promise<A> => {
   seen.length = 0
@@ -349,35 +327,34 @@ describe("a task's lookup, asked by a person", () => {
     )
   })
 
-  it("answers while a reset holds the session until the run it stops has ended", async () => {
-    stuck.started = Deferred.makeUnsafe<void>()
-    stuck.stopping = Deferred.makeUnsafe<void>()
-    stuck.release = Deferred.makeUnsafe<void>()
-    stuck.stopped = false
-    await withLookups('<Stuck id="stuck" />\n\n<Find id="find" />', ({ person, session }) =>
-      Effect.gen(function* () {
-        yield* person.RunBlock({ session, block: blockId("stuck") })
-        yield* Deferred.await(stuck.started)
-        const reset = yield* Effect.forkChild(
-          person.ResetBlock({ session, block: blockId("stuck") }),
-        )
-        yield* Deferred.await(stuck.stopping)
-        const releasing = yield* Effect.forkChild(
-          Effect.sleep("10 seconds").pipe(
-            Effect.andThen(Deferred.succeed(stuck.release, undefined)),
-          ),
-        )
-        const reply = yield* asks(person, session, { ask: "echo" })
-        const stoppedFirst = stuck.stopped
-        yield* Fiber.interrupt(releasing)
-        yield* Deferred.succeed(stuck.release, undefined)
-        yield* Fiber.join(reset)
-        expect({ reply, stoppedFirst }).toEqual({
-          reply: { said: "no credential" },
-          stoppedFirst: false,
-        })
-        expect(stuck.stopped).toBe(true)
-      }),
+  it("answers while a rename holds the session until the database has saved it", async () => {
+    const saving = makeHold()
+    const database = memorySessionDatabase()
+    await withLookups(
+      '<Find id="find" />',
+      ({ person, session }) =>
+        Effect.gen(function* () {
+          database.holding.set("putSession", saving)
+          const renaming = yield* Effect.forkChild(
+            person.RenameSession({ session, name: "renamed" }),
+          )
+          yield* Deferred.await(saving.reached)
+          const releasing = yield* Effect.forkChild(
+            Effect.sleep("10 seconds").pipe(
+              Effect.andThen(Deferred.succeed(saving.release, undefined)),
+            ),
+          )
+          const reply = yield* asks(person, session, { ask: "echo" })
+          const savedFirst = yield* Deferred.isDone(saving.release)
+          yield* Fiber.interrupt(releasing)
+          yield* Deferred.succeed(saving.release, undefined)
+          expect((yield* Fiber.join(renaming))._tag).toBe("Renamed")
+          expect({ reply, savedFirst }).toEqual({
+            reply: { said: "no credential" },
+            savedFirst: false,
+          })
+        }),
+      { database },
     )
   }, 30_000)
 

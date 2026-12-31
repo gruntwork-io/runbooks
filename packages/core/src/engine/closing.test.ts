@@ -309,3 +309,44 @@ describe("an engine that closes while the write of one session's row dies", () =
   })
 })
 
+describe("a stop in a session whose own state change dies", () => {
+  type Command = "cancelBlock" | "resetBlock"
+
+  const personPresses = (session: SessionId, command: Command) =>
+    Effect.map(Engine, (engine) => engine[command]({ session, block: blockId("first") }))
+
+  const personApproves = (session: SessionId, command: Command) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const asked = yield* Effect.provideService(
+        engine[command]({ session, block: blockId("first") }),
+        Caller,
+        { origin: "agent" },
+      )
+      if (typeof asked === "string" || asked._tag !== "AwaitingApproval")
+        return yield* Effect.die(`${command} did not ask`)
+      return engine.resolveApproval({ session, approval: asked.approval, approve: true })
+    })
+
+  it.each([
+    ["a person's CancelBlock", "cancelBlock", personPresses],
+    ["a person's ResetBlock", "resetBlock", personPresses],
+    ["an agent's CancelBlock that the person approves", "cancelBlock", personApproves],
+    ["an agent's ResetBlock that the person approves", "resetBlock", personApproves],
+  ] as const)(
+    "stops its block's script and no other, then ends in the defect: %s",
+    (_, command, by) => {
+      const { layer, broken, stopped } = machine("broken")
+      return asPerson(
+        Effect.gen(function* () {
+          const stop = yield* by(yield* withScriptsRunning("broken"), command)
+          expect(stopped).toEqual(new Set())
+          broken.add("broken")
+          const answer = yield* Effect.exit<unknown, unknown, Caller>(stop)
+          expect(stopped).toEqual(new Set(["broken first"]))
+          expect(Exit.findDefect(answer)).toEqual(Result.succeed(brokeOn("broken")))
+        }).pipe(Effect.provide(layer)),
+      )
+    },
+  )
+})

@@ -29,6 +29,7 @@ import type { Run, Runnable, RunState, Slot, TaskOf } from "../session.ts"
 import type { RunsHost } from "../sessionRuns.ts"
 import { batches, type WindowBounds } from "../window.ts"
 import type { RunRecords } from "./records.ts"
+import type { RunResets } from "./reset.ts"
 
 const cutNote = (cut: number): string =>
   ` … [Runbooks cut the rest of this line: ${cut} characters]`
@@ -107,7 +108,8 @@ interface RunEventsHost
   extends
     Pick<RunsHost, "runAt" | "update" | "updateRunning" | "finishBy" | "repositoryRunOf">,
     Pick<RunsHost, "keepEarlierChanges">,
-    Pick<RunRecords, "isCurrent" | "holderOf" | "postNotice"> {}
+    Pick<RunRecords, "isCurrent" | "holderOf" | "postNotice">,
+    Pick<RunResets, "resetRun"> {}
 
 export interface RunEvents {
   readonly flush: (run: Run, emit: (event: EngineEvent) => void) => void
@@ -125,7 +127,7 @@ export interface RunEvents {
 
 export const makeRunEvents = (host: RunEventsHost): RunEvents => {
   const { runAt, update, updateRunning, finishBy, repositoryRunOf } = host
-  const { isCurrent, holderOf, postNotice, keepEarlierChanges } = host
+  const { isCurrent, holderOf, postNotice, resetRun, keepEarlierChanges } = host
 
   const sayPathNotRead = (run: Run, why: PathNotRead) =>
     update((emit, at) => {
@@ -335,6 +337,7 @@ export const makeRunEvents = (host: RunEventsHost): RunEvents => {
         if (Option.isSome(kept) && isCurrent(run))
           emit({ _tag: "OutputsPublished", block: run.slot.id, outputs: outputsView(kept.value) })
       }
+      if (state.resets && isCurrent(run)) resetRun(run.slot, emit)
     }, run.origin)
 
   return { flush, logRestored, sayPathNotRead, record, recordWrote, recordCopied, finish }

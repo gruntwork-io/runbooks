@@ -1,15 +1,16 @@
 import { ifClass } from "@runbooks/blocks-core/contract"
-import { Effect } from "effect"
+import { Effect, Exit } from "effect"
 import { CredentialAction, type CredentialState } from "../../credential/lifecycle.ts"
 import { type Approval, NEVER_WAITING_CREDENTIAL_ACTIONS, WrongClass } from "../protocol.ts"
 import type { Session } from "../session.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
+import { awaitEnd } from "../sessionRuns/start.ts"
 import type { Asked } from "./asked.ts"
 import { type Asks, OPENED_BY_AGENT } from "./asks.ts"
 import type { RequestChanges } from "./changes.ts"
 import type { Refusals } from "./refusals.ts"
 import type { OpenRequests } from "./requests.ts"
-import type { Waits } from "./waits.ts"
+import { endingOf, type Waits } from "./waits.ts"
 
 const QUESTION_OPEN = { _tag: "Refused", reason: { _tag: "QuestionOpen" } } as const
 
@@ -52,46 +53,79 @@ export const makeCommands = (host: CommandsHost): Commands => {
   const { asksApproval, personAsked, ask, askToStop, withdrawAsked, withdrawAsking } = host
   const { actRefusal, withdraw } = host
 
-  const cancelBlock: Session["cancelBlock"] = (block, origin, subject) =>
-    lock.withPermit(
-      Effect.gen(function* () {
-        yield* notClosing
-        yield* takenNow({ _tag: "CancelBlock" })
-        const asks = yield* asksApproval(origin, "CancelBlock")
-        const slot = yield* taskSlot(block)
-        if (asks && personAsked(slot, subject)) return QUESTION_OPEN
-        if (subject !== undefined)
-          return (yield* withdrawAsked(slot, subject, !asks)) ? "cancelled" : "notAsked"
-        const waited = yield* stopWaiting(slot, "cancel", asks ? "agent" : undefined)
-        const run = runAt(slot.index)
-        if (
-          asks &&
-          ((run?.state._tag === "Running" && run.origin !== "agent") ||
-            personsWait(slot.id) !== undefined)
+  const cancelAfter = (
+    awaited: Effect.Effect<void> | undefined,
+    ...[block, origin, subject]: Parameters<Session["cancelBlock"]>
+  ): ReturnType<Session["cancelBlock"]> =>
+    Effect.gen(function* () {
+      yield* notClosing
+      yield* takenNow({ _tag: "CancelBlock" })
+      const asks = yield* asksApproval(origin, "CancelBlock")
+      const slot = yield* taskSlot(block)
+      if (asks && personAsked(slot, subject)) return Effect.succeed(QUESTION_OPEN)
+      if (subject !== undefined)
+        return Effect.succeed(
+          (yield* withdrawAsked(slot, subject, !asks))
+            ? ("cancelled" as const)
+            : ("notAsked" as const),
         )
-          return yield* askToStop(slot, "cancel")
-        const withdrew = (yield* withdraw(slot, asks)) || (yield* withdrawAsking(slot))
-        return (yield* stop(slot, "keep")) || withdrew || waited ? "cancelled" : "notRunning"
-      }),
-    )
+      const waited = yield* Effect.exit(stopWaiting(slot, "cancel", asks ? "agent" : undefined))
+      const run = runAt(slot.index)
+      const alreadyEnding = endingOf(run)
+      if (
+        asks &&
+        ((run?.state._tag === "Running" && run.origin !== "agent" && alreadyEnding === undefined) ||
+          personsWait(slot.id) !== undefined)
+      ) {
+        yield* waited
+        return alreadyEnding === undefined || alreadyEnding === awaited
+          ? Effect.succeed(yield* askToStop(slot, "cancel"))
+          : Effect.andThen(alreadyEnding, cancelAfter(alreadyEnding, block, origin, subject))
+      }
+      const hadApproval = approvalOf(slot.id) !== undefined
+      const approval = yield* Effect.exit(withdraw(slot, asks))
+      const asking = (Exit.isSuccess(approval) ? approval.value : hadApproval)
+        ? Exit.succeed(false)
+        : yield* Effect.exit(withdrawAsking(slot))
+      const tried = [waited, approval, asking]
+      const ending = yield* stop(slot, "cancel")
+      const cancelled =
+        awaited !== undefined ||
+        ending !== undefined ||
+        tried.some((exit) => Exit.isSuccess(exit) && exit.value)
+      return Effect.as(
+        awaitEnd(tried, ending),
+        cancelled ? ("cancelled" as const) : ("notRunning" as const),
+      )
+    }).pipe(lock.withPermit, Effect.flatten)
 
-  const resetBlock: Session["resetBlock"] = (block, origin) =>
-    lock.withPermit(
-      Effect.gen(function* () {
-        yield* notClosing
-        yield* takenNow({ _tag: "ResetBlock" })
-        const asks = yield* asksApproval(origin, "ResetBlock")
-        const slot = yield* formOrTaskSlot(block)
-        if (asks && (personAsked(slot) || approvalOf(slot.id)?.replaced !== undefined))
-          return QUESTION_OPEN
-        yield* stopWaiting(slot, "reset", asks ? "agent" : undefined)
-        if (asks && holdsPersons(slot)) return yield* askToStop(slot, "reset")
-        yield* withdraw(slot, asks)
-        yield* withdrawAsking(slot)
-        yield* reset(slot)
-        return "reset"
-      }),
-    )
+  const resetAfter = (
+    awaited: Effect.Effect<void> | undefined,
+    ...[block, origin]: Parameters<Session["resetBlock"]>
+  ): ReturnType<Session["resetBlock"]> =>
+    Effect.gen(function* () {
+      yield* notClosing
+      yield* takenNow({ _tag: "ResetBlock" })
+      const asks = yield* asksApproval(origin, "ResetBlock")
+      const slot = yield* formOrTaskSlot(block)
+      if (asks && (personAsked(slot) || approvalOf(slot.id)?.replaced !== undefined))
+        return Effect.succeed(QUESTION_OPEN)
+      const waited = yield* Effect.exit(stopWaiting(slot, "reset", asks ? "agent" : undefined))
+      if (asks && holdsPersons(slot)) {
+        yield* waited
+        const ending = endingOf(runAt(slot.index))
+        return ending === undefined || ending === awaited
+          ? Effect.succeed(yield* askToStop(slot, "reset"))
+          : Effect.andThen(ending, resetAfter(ending, block, origin))
+      }
+      const approval = yield* Effect.exit(withdraw(slot, asks))
+      const asking = yield* Effect.exit(withdrawAsking(slot))
+      const ending = yield* reset(slot)
+      return Effect.as(awaitEnd([waited, approval, asking], ending), "reset" as const)
+    }).pipe(lock.withPermit, Effect.flatten)
+
+  const cancelBlock: Session["cancelBlock"] = (...asked) => cancelAfter(undefined, ...asked)
+  const resetBlock: Session["resetBlock"] = (...asked) => resetAfter(undefined, ...asked)
 
   const actOnCredential: Session["actOnCredential"] = (block, action, origin) =>
     lock.withPermit(

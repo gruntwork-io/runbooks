@@ -5,7 +5,11 @@ import type { ContentHash } from "../document/contentHash.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
-import { type Hold, makeHold } from "../test-utils/TestSessionDatabase.ts"
+import {
+  makeHold,
+  type MemorySessionDatabase,
+  memorySessionDatabase,
+} from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -70,42 +74,19 @@ const scriptsOnly = defineTask({
     } as const),
 })
 
-const slowToStop = (stopping: Hold) =>
-  defineTask({
-    ...script,
-    name: "Slow",
-    run: () =>
-      Stream.fromEffectDrain(
-        Effect.never.pipe(
-          Effect.onInterrupt(() =>
-            Effect.andThen(
-              Deferred.succeed(stopping.reached, undefined),
-              Deferred.await(stopping.release),
-            ),
-          ),
-        ),
-      ),
-  })
-
-const registryWith = (stopping: Hold) => ({
-  ...TOY_REGISTRY,
-  Script: script,
-  Unnamed: unnamed,
-  ScriptsOnly: scriptsOnly,
-  Slow: slowToStop(stopping),
-})
+const registry = { ...TOY_REGISTRY, Script: script, Unnamed: unnamed, ScriptsOnly: scriptsOnly }
 
 const withEngine = <A, E>(
   runbook: string,
   program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>,
   files: Readonly<Record<string, string>> = {},
-  stopping: Hold = makeHold(),
+  database: MemorySessionDatabase = memorySessionDatabase(),
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
       Effect.provide(
         Engine.layer({
-          registry: registryWith(stopping),
+          registry,
           appVersion: "0.31.0",
           workingFolders: "/work",
           stateFolders: "/state",
@@ -116,7 +97,7 @@ const withEngine = <A, E>(
       Effect.provide(testSettingsStore()),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
-      Effect.provide(testSessionStore()),
+      Effect.provide(testSessionStore({ database })),
       Effect.provide(
         Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"])),
       ),
@@ -140,7 +121,7 @@ const opened = Effect.gen(function* () {
       engine.setValues({ ...target(block), values }),
     trust: engine.trustSession({ session, hash: trust.hash }),
     run: (block: string) => engine.runBlock(target(block)),
-    cancel: (block: string) => engine.cancelBlock(target(block)),
+    rename: (name: string) => engine.renameSession({ session, name }),
     write: (file: string, text: string) => files.writeFile(file, text),
     save: (text: string) =>
       Effect.andThen(
@@ -366,27 +347,28 @@ describe("a block's script files", () => {
       { "/rb/before.sh": "echo before\n", "/rb/after.sh": "echo after\n" },
     ))
 
-  it("are read while a locked operation waits, such as a stop waiting for its run to end", async () => {
-    const stopping = makeHold()
+  it("are read while a locked operation waits, such as a rename waiting for the database to save it", async () => {
+    const saving = makeHold()
+    const database = memorySessionDatabase()
     await withEngine(
-      runbookOf('<Slow id="slow" path="slow.sh" />'),
+      runbookOf('<Script id="greet" path="greet.sh" />'),
       Effect.gen(function* () {
         const rb = yield* opened
         yield* rb.trust
-        yield* rb.run("slow")
-        const cancelling = yield* Effect.forkChild(rb.cancel("slow"))
-        yield* Deferred.await(stopping.reached)
+        database.holding.set("putSession", saving)
+        const renaming = yield* Effect.forkChild(rb.rename("renamed"))
+        yield* Deferred.await(saving.reached)
         const read = yield* rb
-          .scriptFiles("slow")
+          .scriptFiles("greet")
           .pipe(
             Effect.timeout("1 second"),
-            Effect.ensuring(Deferred.succeed(stopping.release, undefined)),
+            Effect.ensuring(Deferred.succeed(saving.release, undefined)),
           )
-        expect(read.files).toEqual([fileAt("slow.sh", "bash", "echo slow\n")])
-        expect(yield* Fiber.join(cancelling)).toBe("cancelled")
+        expect(read.files).toEqual([fileAt("greet.sh", "bash", "echo hi\n")])
+        expect((yield* Fiber.join(renaming))._tag).toBe("Renamed")
       }),
-      { "/rb/slow.sh": "echo slow\n" },
-      stopping,
+      { "/rb/greet.sh": "echo hi\n" },
+      database,
     )
   })
 })

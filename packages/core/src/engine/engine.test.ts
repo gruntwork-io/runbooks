@@ -472,6 +472,29 @@ const slowToStop =
       ),
     )
 
+const slowToEnd = () => {
+  const stopping = makeHold()
+  const runs = { started: 0, going: 0, most: 0 }
+  const slow = slowToStop(stopping)
+  const script: Script = (input) =>
+    Stream.suspend(() => {
+      runs.started++
+      runs.most = Math.max(runs.most, ++runs.going)
+      return slow(input)
+    }).pipe(Stream.ensuring(Effect.sync(() => runs.going--)))
+  return {
+    script,
+    runs,
+    told: Deferred.await(stopping.reached),
+    end: Deferred.succeed(stopping.release, undefined),
+  }
+}
+
+const inTime = <A, E, R>(answer: Effect.Effect<A, E, R>) => Effect.timeoutOption(answer, "1 second")
+
+const answersNow = (...asked: ReadonlyArray<Fiber.Fiber<unknown, unknown>>) =>
+  Effect.map(settle, () => asked.map((fiber) => fiber.pollUnsafe()))
+
 const ladder = (length: number) => {
   const ids = Array.from({ length }, (_, k) => `b${k}`)
   const runbook = ids
@@ -1190,7 +1213,7 @@ describe("Engine", () => {
                   ? `${event.block} ${failedWith(event.status) ?? event.status._tag}`
                   : `${event._tag} ${"block" in event ? event.block : ""}`,
               )
-          expect(between(midRun)).toEqual(["a TaskCancelled", "a Idle"])
+          expect(between(midRun)).toEqual(["a Idle"])
           expect(between(afterCancel)).toEqual(["OutputsWithdrawn a", "a Idle", "c Blocked"])
         }),
       )
@@ -1307,7 +1330,7 @@ describe("Engine", () => {
     )
   })
 
-  it("holds the session's lock through a stop that waits on a run: a command that changes values waits for it, and a read does not", async () => {
+  it("takes a command that changes values, and a read, while a stop waits for its run to end", async () => {
     const stopping = makeHold()
     await withEngine(
       `${CONFIG}\n\n<Run id="a" command="slow" />`,
@@ -1318,25 +1341,22 @@ describe("Engine", () => {
         yield* rb.run("a")
         const cancelling = yield* Effect.forkChild(rb.cancel("a"))
         yield* Deferred.await(stopping.reached)
-        const setting = yield* Effect.forkChild(rb.set("config", { count: 4 }))
-        yield* settle
-        expect(statusOf(yield* rb.block("config"))).toEqual({ _tag: "Idle" })
-        expect((yield* rb.view).blocks.length).toBe(2)
-        expect(setting.pollUnsafe()).toBeUndefined()
-        yield* Deferred.succeed(stopping.release, undefined)
-        expect(yield* Fiber.join(cancelling)).toBe("cancelled")
-        yield* Fiber.join(setting)
+        expect(Option.isSome(yield* inTime(rb.set("config", { count: 4 })))).toBe(true)
         expect(fieldsOf(yield* rb.block("config"))?.find((f) => f.name === "count")?.value).toEqual(
           {
             _tag: "Shown",
             value: 4,
           },
         )
+        expect((yield* rb.view).blocks.length).toBe(2)
+        expect(yield* answersNow(cancelling)).toEqual([undefined])
+        yield* Deferred.succeed(stopping.release, undefined)
+        expect(yield* Fiber.join(cancelling)).toBe("cancelled")
       }).pipe(Effect.ensuring(Deferred.succeed(stopping.release, undefined))),
     )
   })
 
-  it("never stops a run asked for after a cancel, though both wait for the session's lock", async () => {
+  it("never stops a run asked for after a cancel, though another block's script is still ending", async () => {
     const stopping = makeHold()
     await withEngine(
       '<Run id="a" command="slow" />\n\n<Run id="b" command="hang" />',
@@ -1357,6 +1377,401 @@ describe("Engine", () => {
         expect((yield* rb.status("b"))?._tag).toBe("Running")
       }).pipe(Effect.ensuring(Deferred.succeed(stopping.release, undefined))),
     )
+  })
+
+  describe("a stop whose script takes its time to end", () => {
+    const PAGE = `${CONFIG}\n\n<Run id="a" command="a" />\n\n<Run id="b" command="b" />`
+    const ANSWERS = { cancel: "cancelled", reset: "reset" } as const
+    type Stop = keyof typeof ANSWERS
+    const STOPS = ["cancel", "reset"] as const
+    const PAIRS = STOPS.flatMap((first) => STOPS.map((second) => [first, second] as const))
+    const ASKERS = ["person", "agent"] as const
+    const as =
+      (origin: Origin) =>
+      <A, E, R>(command: Effect.Effect<A, E, R>) =>
+        Effect.provideService(command, Caller, { origin })
+
+    interface Ending {
+      readonly session: SessionView["session"]
+      readonly rb: SessionCommands
+      readonly write: (text: string) => Effect.Effect<void>
+      readonly a: ReturnType<typeof slowToEnd>
+      readonly b: ReturnType<typeof slowToEnd>
+      readonly stopping: Fiber.Fiber<unknown, unknown>
+    }
+
+    const whileEnding = (
+      stop: Stop,
+      steps: (
+        at: Ending,
+      ) => Effect.Effect<unknown, unknown, Engine | RunbookReloads | Caller | SettingsStore>,
+      {
+        by = "person",
+        also = [],
+        page = PAGE,
+        settings = AGENTS_UNCONFIRMED,
+      }: {
+        readonly by?: Origin
+        readonly also?: ReadonlyArray<string>
+        readonly page?: string
+        readonly settings?: SettingsChange
+      } = {},
+    ) => {
+      const a = slowToEnd()
+      const b = slowToEnd()
+      const files = testFileSystem({ [RUNBOOK]: page })
+      return withEngine(
+        page,
+        { a: a.script, b: b.script },
+        Effect.gen(function* () {
+          const view = yield* open
+          const rb = yield* commandsFor(view)
+          yield* rb.trust
+          for (const block of ["a", ...also]) yield* as(by)(rb.run(block))
+          const stopping = yield* Effect.forkChild(as(by)(rb[stop]("a")))
+          yield* a.told
+          const write = (text: string) => Effect.orDie(files.writeFile(RUNBOOK, text))
+          yield* steps({ session: view.session, rb, write, a, b, stopping })
+        }).pipe(Effect.ensuring(Effect.andThen(a.end, b.end))),
+        "person",
+        memorySessionDatabase(),
+        settings,
+        testCredentialProviders({}, []),
+        Layer.succeed(FileSystem, files),
+      )
+    }
+
+    const eventsOf = (session: SessionView["session"]) =>
+      Effect.flatMap(Engine, (engine) =>
+        Effect.map(
+          engine.readEvents({ session, limit: LIMITS.maxEventPage }),
+          ({ events }) => events,
+        ),
+      )
+
+    const statusesSinceRunning = (session: SessionView["session"]) =>
+      Effect.map(eventsOf(session), (events) => {
+        const seen = statusesOf(events, "a").map((status) => failedWith(status) ?? status._tag)
+        return seen.slice(seen.lastIndexOf("Running") + 1)
+      })
+
+    it("tells another block's script to stop while the first is still ending", async () => {
+      await whileEnding(
+        "cancel",
+        ({ rb, a, b, stopping }) =>
+          Effect.gen(function* () {
+            const second = yield* Effect.forkChild(rb.cancel("b"))
+            expect(Option.isSome(yield* inTime(b.told))).toBe(true)
+            expect(yield* answersNow(stopping, second)).toEqual([undefined, undefined])
+            yield* b.end
+            expect(yield* Fiber.join(second)).toBe("cancelled")
+            expect(yield* answersNow(stopping)).toEqual([undefined])
+            yield* a.end
+            expect(yield* Fiber.join(stopping)).toBe("cancelled")
+          }),
+        { also: ["b"] },
+      )
+    })
+
+    it.each<[string, (at: Ending) => Effect.Effect<unknown, unknown, Engine | Caller>, unknown]>([
+      [
+        "starts another block's run",
+        ({ rb, b }) => Effect.map(Effect.andThen(rb.run("b"), settle), () => b.runs.started),
+        1,
+      ],
+      [
+        "says that a block it is asked to stop isn't running",
+        ({ rb }) => rb.cancel("b"),
+        "notRunning",
+      ],
+      [
+        "marks another block done",
+        ({ session, rb }) =>
+          Effect.gen(function* () {
+            yield* (yield* Engine).markDone({ session, block: blockId("b"), done: true })
+            return summaryIn(yield* rb.view, "b").markedDone
+          }),
+        true,
+      ],
+      [
+        "renames the session",
+        ({ session }) =>
+          Effect.flatMap(Engine, (engine) => engine.renameSession({ session, name: "prod" })),
+        { _tag: "Renamed", name: "prod" },
+      ],
+    ])("%s before the script has ended", async (_does, ask, expected) => {
+      await whileEnding("cancel", (at) =>
+        Effect.gen(function* () {
+          expect(yield* inTime(ask(at))).toEqual(Option.some(expected))
+          expect(yield* answersNow(at.stopping)).toEqual([undefined])
+          yield* at.a.end
+          expect(yield* Fiber.join(at.stopping)).toBe("cancelled")
+        }),
+      )
+    })
+
+    it("turns down what is entered into the block's own form before the script has ended, as while it runs", async () => {
+      await whileEnding(
+        "cancel",
+        ({ rb, a, stopping }) =>
+          Effect.gen(function* () {
+            const rejected = Effect.map(rb.set("a", { region: "eu-west-1" }), (set) => set.rejected)
+            expect(yield* inTime(rejected)).toEqual(
+              Option.some({
+                region: "Not entered, because a is running. Try again when the run ends.",
+              }),
+            )
+            expect(yield* answersNow(stopping)).toEqual([undefined])
+            yield* a.end
+            yield* Fiber.join(stopping)
+            expect((yield* rejected).region).toBeUndefined()
+          }),
+        {
+          page: withFields(
+            '<Ask id="a" command="a">',
+            ["- name: region", "  type: string", "  default: us-east-1"],
+            "</Ask>",
+          ),
+        },
+      )
+    })
+
+    it("puts off a reload, naming the block, and takes it once the script has ended", async () => {
+      await whileEnding("cancel", ({ session, rb, write, a, stopping }) =>
+        Effect.gen(function* () {
+          const reloads = yield* RunbookReloads
+          const has = (view: SessionView) => view.blocks.some(({ block }) => block === blockId("c"))
+          yield* write(`${PAGE}\n\n<Run id="c" command="b" />`)
+          expect(yield* inTime(reloads.reload(session, "read", "watcher"))).toEqual(
+            Option.some({ _tag: "Running", blocks: [blockId("a")] }),
+          )
+          expect(yield* answersNow(stopping)).toEqual([undefined])
+          expect(has(yield* rb.view)).toBe(false)
+          yield* a.end
+          expect(yield* Fiber.join(stopping)).toBe("cancelled")
+          expect(has(yield* eventually(rb.view, has))).toBe(true)
+        }),
+      )
+    })
+
+    it.each(ASKERS.flatMap((by) => STOPS.map((stop) => [by, stop] as const)))(
+      "answers the %s who started the run only once the script has ended, after a %s",
+      async (by, stop) => {
+        await whileEnding(
+          stop,
+          ({ a, stopping }) =>
+            Effect.gen(function* () {
+              expect(yield* answersNow(stopping)).toEqual([undefined])
+              expect(a.runs.going).toBe(1)
+              yield* a.end
+              expect(yield* Fiber.join(stopping)).toBe(ANSWERS[stop])
+              expect(a.runs.going).toBe(0)
+            }),
+          { by },
+        )
+      },
+    )
+
+    it.each(PAIRS)(
+      "answers a %s and a %s sent together once the script has ended, and a reset leaves the block Idle with no failure between",
+      async (first, second) => {
+        await whileEnding(first, ({ session, rb, a, stopping }) =>
+          Effect.gen(function* () {
+            const also = yield* Effect.forkChild(rb[second]("a"))
+            expect(yield* answersNow(stopping, also)).toEqual([undefined, undefined])
+            yield* a.end
+            expect({
+              answers: [yield* Fiber.join(stopping), yield* Fiber.join(also)],
+              statuses: yield* statusesSinceRunning(session),
+            }).toEqual({
+              answers: [ANSWERS[first], ANSWERS[second]],
+              statuses: first === "reset" || second === "reset" ? ["Idle"] : ["TaskCancelled"],
+            })
+          }),
+        )
+      },
+    )
+
+    it.each(ASKERS.flatMap((by) => STOPS.map((stop) => [by, stop] as const)))(
+      "starts a run the %s asks for after a %s once, and only after the last script has ended",
+      async (by, stop) => {
+        await whileEnding(
+          stop,
+          ({ rb, a, stopping }) =>
+            Effect.gen(function* () {
+              const running = yield* Effect.forkChild(as(by)(rb.run("a")))
+              expect(yield* answersNow(stopping, running)).toEqual([undefined, undefined])
+              expect(a.runs).toEqual({ started: 1, going: 1, most: 1 })
+              yield* a.end
+              expect(yield* Fiber.join(stopping)).toBe(ANSWERS[stop])
+              expect((yield* Fiber.join(running))._tag).toBe("Started")
+              yield* settle
+              expect(a.runs).toEqual({ started: 2, going: 1, most: 1 })
+            }),
+          { by },
+        )
+      },
+    )
+
+    it.each(PAIRS)(
+      "refuses a run asked for between a %s and a %s, and starts nothing",
+      async (first, second) => {
+        await whileEnding(first, ({ rb, a, stopping }) =>
+          Effect.gen(function* () {
+            const running = yield* Effect.forkChild(rb.run("a"))
+            yield* settle
+            const last = yield* Effect.forkChild(rb[second]("a"))
+            yield* settle
+            yield* a.end
+            expect(yield* Fiber.join(running)).toEqual({
+              _tag: "Refused",
+              reason: { _tag: "Stopped", action: second },
+            })
+            expect([yield* Fiber.join(stopping), yield* Fiber.join(last)]).toEqual([
+              ANSWERS[first],
+              ANSWERS[second],
+            ])
+            yield* settle
+            expect(a.runs).toEqual({ started: 1, going: 0, most: 1 })
+          }),
+        )
+      },
+    )
+
+    it("asks nobody about an agent's cancel of a run the person is already stopping, and answers it once the script has ended", async () => {
+      await whileEnding(
+        "cancel",
+        ({ session, rb, a, stopping }) =>
+          Effect.gen(function* () {
+            const agents = yield* Effect.forkChild(asAgent(rb.cancel("a")))
+            expect(yield* answersNow(stopping, agents)).toEqual([undefined, undefined])
+            yield* a.end
+            expect(yield* Fiber.join(agents)).toBe("cancelled")
+            expect(tagsOf(yield* eventsOf(session))).not.toContain("ApprovalRequested")
+          }),
+        { settings: { agentAccess: true } },
+      )
+    })
+
+    it("starts a run an agent asks for after its cancel of a run the person is already stopping, once the person approves it", async () => {
+      await whileEnding(
+        "cancel",
+        ({ session, rb, a, stopping }) =>
+          Effect.gen(function* () {
+            const cancelling = yield* Effect.forkChild(asAgent(rb.cancel("a")))
+            yield* settle
+            const running = yield* Effect.forkChild(asAgent(rb.run("a")))
+            expect(yield* answersNow(stopping, cancelling, running)).toEqual([
+              undefined,
+              undefined,
+              undefined,
+            ])
+            yield* a.end
+            expect(yield* Fiber.join(cancelling)).toBe("cancelled")
+            const asked = yield* Fiber.join(running)
+            if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+            const engine = yield* Engine
+            yield* engine.resolveApproval({ session, approval: asked.approval, approve: true })
+            yield* settle
+            expect(a.runs).toEqual({ started: 2, going: 1, most: 1 })
+          }),
+        { settings: { agentAccess: true } },
+      )
+    })
+
+    it("asks about an agent's reset of a run the person is already stopping once the script has ended", async () => {
+      await whileEnding(
+        "cancel",
+        ({ rb, a, stopping }) =>
+          Effect.gen(function* () {
+            const agents = yield* Effect.forkChild(asAgent(rb.reset("a")))
+            expect(yield* answersNow(stopping, agents)).toEqual([undefined, undefined])
+            yield* a.end
+            expect(yield* Fiber.join(agents)).toMatchObject({ _tag: "AwaitingApproval" })
+            expect(failedWith(yield* rb.status("a"))).toBe("TaskCancelled")
+            expect(asTask(yield* rb.block("a")).approval?.action).toBe("reset")
+          }),
+        { settings: { agentAccess: true } },
+      )
+    })
+
+    it("finishes a reset whose client is gone: the block ends Idle", async () => {
+      await whileEnding("reset", ({ rb, a, stopping }) =>
+        Effect.gen(function* () {
+          const leaving = yield* Effect.forkChild(Fiber.interrupt(stopping), {
+            startImmediately: true,
+          })
+          yield* settle
+          yield* a.end
+          yield* Fiber.join(leaving)
+          yield* rb.wait("a", 1000)
+          expect(yield* rb.status("a")).toEqual({ _tag: "Idle" })
+        }),
+      )
+    })
+
+    it("holds a mark done sent right after a reset of a running block", async () => {
+      await whileEnding("reset", ({ session, rb, a, stopping }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const marking = yield* Effect.forkChild(
+            engine.markDone({ session, block: blockId("a"), done: true }),
+          )
+          yield* settle
+          yield* a.end
+          yield* Fiber.join(stopping)
+          yield* Fiber.join(marking)
+          expect(summaryIn(yield* rb.view, "a").markedDone).toBe(true)
+          expect(yield* rb.status("a")).toEqual({ _tag: "Idle" })
+        }),
+      )
+    })
+
+    it("tells every other script to stop at once when the session closes, and closes once all have ended", async () => {
+      await whileEnding(
+        "cancel",
+        ({ rb, a, b }) =>
+          Effect.gen(function* () {
+            const closing = yield* Effect.forkChild(rb.close)
+            expect(Option.isSome(yield* inTime(b.told))).toBe(true)
+            yield* b.end
+            expect(yield* answersNow(closing)).toEqual([undefined])
+            expect([a.runs.going, b.runs.going]).toEqual([1, 0])
+            yield* a.end
+            yield* Fiber.join(closing)
+            expect(a.runs.going).toBe(0)
+          }),
+        { also: ["b"] },
+      )
+    })
+
+    it("tells every other script to stop at once when the engine closes, and closes once all have ended", async () => {
+      const a = slowToEnd()
+      const b = slowToEnd()
+      let told = false
+      await withEngine(
+        PAGE,
+        { a: a.script, b: b.script },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          yield* rb.trust
+          yield* rb.run("a")
+          yield* rb.run("b")
+          yield* Effect.forkChild(rb.cancel("a"))
+          yield* a.told
+          yield* Effect.forkDetach(
+            Effect.gen(function* () {
+              told = Option.isSome(yield* inTime(b.told))
+              yield* b.end
+              yield* settle
+              yield* a.end
+            }),
+          )
+        }),
+      )
+      expect([a.runs.going, b.runs.going]).toEqual([0, 0])
+      expect(told).toBe(true)
+    })
   })
 
   it("ends an event stream asked for after SessionClosed, and a page after it does not wait", async () => {

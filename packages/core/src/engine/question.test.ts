@@ -801,8 +801,8 @@ describe("an agent's choice only the person gives, and a reload that swaps the b
   it("is looked for again in the block the lock then finds: a delete the block it found offered an agent is Forbidden once a reload put one that offers it to the person only in its place, and deletes nothing", async () => {
     const stopping = Effect.runSync(Deferred.make<void>())
     const stopped = Effect.runSync(Deferred.make<void>())
-    const reread = Effect.runSync(Deferred.make<void>())
-    let reading = false
+    const taking = Effect.runSync(Deferred.make<void>())
+    const taken = Effect.runSync(Deferred.make<void>())
     const shell = {
       since: "0.1.0",
       class: "task",
@@ -841,6 +841,11 @@ describe("an agent's choice only the person gives, and a reload that swaps the b
         choices: [{ key: "delete", label: "Delete", personOnly: true, destructive: true }],
         ask: () => Effect.succeed(Option.none()),
       },
+      fields: () =>
+        Effect.as(Effect.andThen(Deferred.succeed(taking, undefined), Deferred.await(taken)), {
+          fields: [],
+          sections: [],
+        }),
       run: (_p, input) =>
         Stream.fromEffectDrain(
           Effect.gen(function* () {
@@ -861,19 +866,21 @@ describe("an agent's choice only the person gives, and a reload that swaps the b
           const cancelling = yield* Effect.forkChild(rb.cancel("hold"))
           yield* Deferred.await(stopping)
           yield* fs.writeFile(RUNBOOK, runbook("Wipe")).pipe(Effect.orDie)
-          reading = true
-          const reloading = yield* Effect.forkChild(rb.reload)
-          yield* Deferred.await(reread)
-          yield* Effect.sleep("50 millis")
+          expect(yield* Effect.timeoutOption(rb.reload, "1 second")).toEqual(
+            Option.some({ _tag: "Running", blocks: [blockId("hold")] }),
+          )
+          yield* Deferred.succeed(stopped, undefined)
+          expect(yield* Fiber.join(cancelling)).toBe("cancelled")
+          yield* Deferred.await(taking)
           const agent = yield* Effect.forkChild(
             Effect.match(asAgent(rb.ask("x", "delete")), {
               onFailure: (refused) => refused,
               onSuccess: (result) => result,
             }),
           )
-          yield* Deferred.succeed(stopped, undefined)
-          expect(yield* Fiber.join(cancelling)).toBe("cancelled")
-          expect((yield* Fiber.join(reloading))._tag).toBe("Reloaded")
+          yield* settle
+          expect(agent.pollUnsafe()).toBeUndefined()
+          yield* Deferred.succeed(taken, undefined)
           const answered = yield* Fiber.join(agent)
           yield* rb.wait("x")
           expect({ answered, kept: yield* fs.exists(marker) }).toEqual({
@@ -885,17 +892,15 @@ describe("an agent's choice only the person gives, and a reload that swaps the b
             kept: true,
           })
           expect((yield* rb.view("x")).tag).toBe("Wipe")
-        }),
-      {
-        blocks: { Hold, Keep, Wipe },
-        reach: (fs) => ({
-          ...fs,
-          readFileUpTo: (file, ...rest) =>
-            Effect.tap(fs.readFileUpTo(file, ...rest), () =>
-              reading && file === RUNBOOK ? Deferred.succeed(reread, undefined) : Effect.void,
+        }).pipe(
+          Effect.ensuring(
+            Effect.andThen(
+              Deferred.succeed(stopped, undefined),
+              Deferred.succeed(taken, undefined),
             ),
-        }),
-      },
+          ),
+        ),
+      { blocks: { Hold, Keep, Wipe } },
     )
   })
 })

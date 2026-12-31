@@ -147,14 +147,19 @@ const stoppingOrder = (seed: number, length = 40) => {
           if (by === undefined) report(`${of} started, and every ask for it was stopped or used`)
           else by.used = true
           if (closed) report(`${of} started in a closed session`)
-          if (live.some((other) => other.step === of)) report(`${of} runs twice`)
+          if (live.some((other) => other.step === of))
+            report(`${of} started before its last script had ended`)
           if (live.length > 0 && (of === "solo" || live.some((other) => other.step === "solo")))
             report(`${of} started beside ${live.map((other) => other.step).join()}`)
           const script = { step: of, ends: Deferred.makeUnsafe<void>() }
           live.push(script)
           const over = Effect.sync(() => void live.splice(live.indexOf(script), 1))
           if (random() < 0.4) yield* over
-          else yield* Effect.ensuring(Deferred.await(script.ends), over)
+          else
+            yield* Deferred.await(script.ends).pipe(
+              Effect.onInterrupt(() => Deferred.await(script.ends)),
+              Effect.ensuring(over),
+            )
           return Stream.empty
         }),
       ),
@@ -193,8 +198,16 @@ const stoppingOrder = (seed: number, length = 40) => {
     yield* engine.trustSession({ session, hash: trust.hash })
     yield* settle
     const at = (block: string) => ({ session, block: blockId(block) })
-    const signIn = (id: SignIn) =>
-      Effect.ignore(engine.actOnCredential({ ...at(id), action: { _tag: "Confirm" } }))
+    const act = (id: SignIn, action: "Confirm" | "SignOut" | "CheckAgain") =>
+      Effect.gen(function* () {
+        const acting = yield* Effect.forkChild(
+          engine.actOnCredential({ ...at(id), action: { _tag: action } }),
+        )
+        yield* settle
+        if (acting.pollUnsafe() === undefined)
+          report(`${action} of ${id} waits for a script to end`)
+      })
+    const signIn = (id: SignIn) => act(id, "Confirm")
     for (const id of SIGN_INS) yield* signIn(id)
     yield* settle
 
@@ -352,14 +365,21 @@ const stoppingOrder = (seed: number, length = 40) => {
       else if (what === "time") yield* TestClock.adjust(pick([500, 5_000, 46_000]))
       else if (what === "signOut") {
         const id = pick(SIGN_INS)
-        yield* Effect.ignore(engine.actOnCredential({ ...at(id), action: { _tag: "SignOut" } }))
-        yield* settle
-        yield* Effect.ignore(engine.actOnCredential({ ...at(id), action: { _tag: "CheckAgain" } }))
-        yield* settle
+        yield* act(id, "SignOut")
+        yield* act(id, "CheckAgain")
         yield* signIn(id)
       } else if (what === "close") {
         closed = true
-        yield* engine.closeSession({ session })
+        const closing = Effect.tap(engine.closeSession({ session }), () =>
+          Effect.sync(() => {
+            if (live.length > 0)
+              report(`the session closed before ${live.length} scripts had ended`)
+          }),
+        )
+        requests.push({
+          what,
+          fiber: yield* Effect.forkChild(closing, { startImmediately: true }),
+        })
         for (const each of asked) each.dead = true
       }
       did.add(`did ${what}`)

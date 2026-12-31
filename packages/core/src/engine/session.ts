@@ -239,7 +239,7 @@ import { makeEnterValues } from "./sessionRequests/enterValues.ts"
 import { makeRequests } from "./sessionRequests.ts"
 import { makeRuns } from "./sessionRuns.ts"
 import { makeShown } from "./sessionShown.ts"
-import { decodeRunId } from "./sessionRuns/start.ts"
+import { awaitEnd, decodeRunId } from "./sessionRuns/start.ts"
 import { keptFindings, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
 import { makeReads } from "./sessionReads.ts"
 import { outputsOfRun } from "./sessionReads/outputs.ts"
@@ -411,6 +411,8 @@ export type RunState =
       repository: Option.Option<string>
       branch: Option.Option<string>
       kept: Option.Option<ReadonlyMap<string, Held<string>>>
+      ending: Effect.Effect<void> | undefined
+      resets: boolean
     }
   | {
       readonly _tag: "Done"
@@ -1835,6 +1837,7 @@ export interface WaitingRun {
   readonly submit: PressedSubmit | undefined
   readonly follows: ReadonlyArray<PressedSubmit>
   behindSubmit: boolean
+  behindStop: boolean
   readonly block: BlockId
   readonly origin: Origin
   readonly startsItself: boolean
@@ -3283,8 +3286,8 @@ const openSession = Effect.fnUntraced(function* (
     settleKeptElsewhere: (index, before, output) => settleKeptElsewhere(index, before, output),
     overtakeWaits: (slot, wait) => overtakeWaits(slot, wait),
   })
-  const { wroteAt, setWritten, turnSeed, clearNotices, logRestored, checkResumed } = sessionRuns
-  const { runReadsOf, gitCredentialFor, start, stop, dropRun } = sessionRuns
+  const { wroteAt, setWritten, turnSeed, logRestored, checkResumed } = sessionRuns
+  const { runReadsOf, gitCredentialFor, start, stop, resetMarks, resetRun } = sessionRuns
   const suggestions = makeSuggestions(scope)
 
   const takenNow = (request: InstructionModeRequest): Effect.Effect<void, InstructionModeOn> =>
@@ -3348,23 +3351,14 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const reset = (slot: Slot) =>
-    Effect.andThen(
-      stop(slot, "drop"),
+    Effect.flatMap(stop(slot, "reset"), (ending) =>
       update((emit) => {
-        const blockRecord = recordAt(slot.index)
-        const { form } = blockRecord
-        if (form !== undefined && form.submit.state !== "never")
-          form.submit = { state: "reset", last: form.submit.last }
-        clearNotices(slot, emit)
-        if (blockRecord.markedDone) {
-          blockRecord.markedDone = false
-          emit(markedDoneChanged(slot))
-        }
-        blockRecord.viewData = undefined
-        blockRecord.held = NOTHING_KEPT
-        blockRecord.wroteNothing = false
-        dropRun(slot, emit)
-      }),
+        resetMarks(slot, emit)
+        if (ending === undefined) resetRun(slot, emit)
+      }).pipe(
+        Effect.exit,
+        Effect.map((marked) => awaitEnd([marked], ending)),
+      ),
     )
 
   const sessionNextFiles = makeNextFiles({
@@ -4010,10 +4004,12 @@ const openSession = Effect.fnUntraced(function* (
           if (closing()) return
           yield* contained(update(denyAll))
           closeState = "closing"
-          yield* Effect.forEach(runbook().slots, (slot) => contained(stop(slot, "keep")), {
-            concurrency: "unbounded",
-            discard: true,
-          })
+          yield* Effect.forEach(
+            runbook().slots,
+            (slot) =>
+              contained(Effect.flatMap(stop(slot, "cancel"), (ending) => awaitEnd([], ending))),
+            { concurrency: "unbounded", discard: true },
+          )
           yield* contained(
             Effect.andThen(FiberMap.clear(nextRenders), Scope.close(scope, Exit.void)),
           )
