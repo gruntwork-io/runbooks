@@ -339,6 +339,12 @@ describe("UNENCODED_PASSWORD", () => {
     expect(gitRemoteWebHost(`https://u:12${mark}pw@github.com/o/r`)).toBeUndefined()
     expect(UNENCODED_PASSWORD).toContain(`${encodeURIComponent(mark)} for ${mark}`)
   })
+
+  it("says how an address with no login writes its later @", () => {
+    expect(gitRemoteWebHost("https://ghe/@acme/tools/x")).toBeUndefined()
+    expect(gitRemoteWebHost("https://ghe/%40acme/tools/x")).toBe("ghe")
+    expect(UNENCODED_PASSWORD).toContain("no login, write its later @ as %40.")
+  })
 })
 
 describe("gitRemoteOwnerRepo", () => {

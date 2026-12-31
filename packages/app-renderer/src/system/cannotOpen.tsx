@@ -16,9 +16,9 @@ type Invalid = Extract<NotOpened["reason"], { readonly _tag: "Invalid" }>
 const titleOf = (notice: LaunchNotice): string => {
   switch (notice._tag) {
     case "NotOpened":
-      return notice.reason._tag === "NotSaved" || notice.name === undefined
-        ? "Can't open this session"
-        : `Can't open ${markedOneLine(notice.name)}`
+      if (notice.reason._tag === "NotSaved") return "Can't open this session"
+      if (notice.name !== undefined) return `Can't open ${markedOneLine(notice.name)}`
+      return notice.remote === true ? "Can't open this runbook" : "Can't open this session"
     case "OthersNotOpened":
       return notice.count === 1
         ? "1 more runbook couldn't be opened"

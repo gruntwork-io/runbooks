@@ -169,6 +169,18 @@ describe("the dialog for a runbook that can't be opened", () => {
     await waitFor(() => expect(focused()).toBe("Close"))
   })
 
+  it("calls a web address it can't name a runbook, not a session", async () => {
+    await launched({
+      _tag: "NotOpened",
+      remote: true,
+      reason: { _tag: "Remote", message: "It has a later @." },
+      retry: "offered",
+    })
+    const shown = await dialog()
+    expect(within(shown).getByRole("heading").textContent).toBe("Can't open this runbook")
+    expect(shown.textContent).toContain("It has a later @.")
+  })
+
   it("lists each error at its line, naming another file, and counts those it doesn't list", async () => {
     await launched(
       invalid(

@@ -77,7 +77,7 @@ const AT_CLEAR_HOST = new RegExp(`@${CLEAR_HOST}(?:/[^/?#]+){2}`, "iu")
 const AT_ANY_HOST = new RegExp(`@(?:${CLEAR_HOST}/.|[^@/?#]+(?:/[^/?#]+){2})`, "iu")
 
 export const UNENCODED_PASSWORD =
-  "Runbooks doesn't take a web address with two @ before its path, with an @ after other text in a part of its path, or with a later @ where its login may end. If the login holds an @, a /, a \\, a ? or a #, percent-encode it: %40 for @, %2F for /, %5C for \\, %3F for ?, %23 for #."
+  "Runbooks doesn't take a web address with two @ before its path, with an @ after other text in a part of its path, or with a later @ where its login may end. If the login holds an @, a /, a \\, a ? or a #, percent-encode it: %40 for @, %2F for /, %5C for \\, %3F for ?, %23 for #. If the address has no login, write its later @ as %40."
 
 /** Whether the login may go on past where a URL parser ends it, as in `https://TOKEN/@host/o/r`. */
 export const hasUnencodedPassword = (raw: string): boolean => {

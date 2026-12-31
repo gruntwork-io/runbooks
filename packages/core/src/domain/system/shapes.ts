@@ -94,7 +94,7 @@ export type NotOpenedReason = typeof NotOpenedReason.Type
 
 export const LaunchNotice = Schema.Union([
   Schema.TaggedStruct("NotOpened", {
-    /** What the title calls it. None for a session that is no longer saved. */
+    /** What the title calls it. None for a session that is no longer saved, or a web address that can't be named. */
     name: Schema.optionalKey(Schema.String),
     /** The path, or the URL without its secrets. */
     from: Schema.optionalKey(Schema.String),

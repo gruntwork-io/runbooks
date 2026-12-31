@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Layer, Queue, Result } from "effect"
+import { Deferred, Effect, Layer, Option, Queue, Result } from "effect"
+import { RpcSerialization, RpcServer } from "effect/rpc"
+import { UNENCODED_PASSWORD } from "@runbooks/core/domain/git/remote-url"
 import { RemoteSourceError } from "@runbooks/core/errors"
 import type { WatchMode } from "@runbooks/core/protocol"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
@@ -23,8 +25,11 @@ import {
   oneBoxAtATime,
   openDropped,
   openFromUrl,
+  serveLaunch,
   watchModeOf,
 } from "./launch.ts"
+import { type Failure, makeLaunchNotices } from "./launchNotices.ts"
+import { testEngine } from "./test-utils/testEngine.ts"
 
 describe("what a launch opens", () => {
   const context = { defaultApp: false, desktop: { home: "/home/me", appFolder: "/opt/Runbooks" } }
@@ -356,6 +361,89 @@ describe("openFromUrl", () => {
     })
     expect(waiting).toEqual([])
   })
+})
+
+describe("serveLaunch", () => {
+  let folder: string
+  beforeEach(() => {
+    folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-serve-launch-")))
+  })
+  afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+  const toldOf = (argument: string) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const later = yield* makeLaterLaunches()
+        const told = yield* Deferred.make<Failure>()
+        const logged: string[] = []
+        const log = (line: string) => void logged.push(line)
+        const noPage = RpcServer.Protocol.of({
+          run: () => Effect.never,
+          disconnects: yield* Queue.bounded<number>(1),
+          send: () => Effect.void,
+          end: () => Effect.void,
+          clientIds: Effect.succeed(new Set<number>()),
+          initialMessage: Effect.succeed(Option.none()),
+          supportsAck: true,
+          supportsTransferables: false,
+          supportsSpanPropagation: true,
+          supportsNotifications: false,
+          codecFor: RpcSerialization.json.codecFor,
+        })
+        const serving = serveLaunch(noPage, {
+          takeFirst: () => ({ argument, startedIn: undefined }),
+          later,
+          watch: "notice",
+          clones: path.join(folder, "clones"),
+          log,
+          show: () => {},
+          mayReplace: () => Effect.succeed(true),
+          notices: {
+            ...makeLaunchNotices({ later, log, box: () => {} }),
+            failed: (_launch, failure) => void Deferred.doneUnsafe(told, Effect.succeed(failure)),
+          },
+        })
+        const { notice, box } = yield* Effect.raceFirst(Deferred.await(told), serving)
+        return { notice, box, logged }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            testEngine(folder),
+            makeTestGitClient(),
+            NodeFileSystemLive,
+            ChildProcessSpawnerLive,
+            makeTestEnvironment({}),
+          ),
+        ),
+      ),
+    )
+
+  it.each([
+    "https://ghe/o/r.git//packages/@acme/tools/runbook.mdx",
+    "https://github.com/o/r?ref=pkg@v1.next/x/y",
+    "git::https://zebrafish/walrus@github.com/o/r.git",
+  ])(
+    "says why %s, whose @ may end a login, wasn't opened, and names no address",
+    async (source) => {
+      expect(await toldOf(source)).toEqual({
+        notice: {
+          _tag: "NotOpened",
+          remote: true,
+          reason: {
+            _tag: "Remote",
+            message: expect.stringContaining("write its later @ as %40"),
+          },
+          retry: "offered",
+        },
+        box: {
+          type: "error",
+          message: "Runbooks could not open this web address",
+          detail: expect.stringMatching(/^Runbooks doesn't take a web address with two @/),
+        },
+        logged: [`Runbooks could not open this web address: ${UNENCODED_PASSWORD}`],
+      })
+    },
+  )
 })
 
 describe("openDropped", () => {
