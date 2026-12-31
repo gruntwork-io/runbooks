@@ -380,6 +380,15 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
       problems.push(
         `${tag}: reads the PATH anew for its run (freshPath), but starts no process (effects)`,
       )
+    const writes = [
+      ...(task.effects.includes("files") ? ["effects"] : []),
+      ...(task.repository === undefined ? [] : ["repository"]),
+      ...(task.renderOutput === undefined ? [] : ["renderOutput"]),
+    ]
+    if (writes.length > 0 && task.writtenNames === undefined)
+      problems.push(
+        `${tag}: writes files or folders (${writes.join(", ")}), but doesn't list their names (writtenNames): give each name, or an empty list when no author or form fills one`,
+      )
     const keys = (task.question?.choices ?? []).map((choice) => choice.key)
     for (const twice of new Set(keys.filter((key, i) => keys.indexOf(key) !== i)))
       problems.push(`${tag}: its question offers ${twice} more than once`)

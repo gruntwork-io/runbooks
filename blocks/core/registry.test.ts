@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
-import { Context, Effect, Option, type Redacted, Schema, Stream } from "effect"
+import { Context, Effect, Option, type Redacted, Result, Schema, Stream } from "effect"
 import {
   type Alias,
   BlockId,
@@ -347,11 +347,40 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("names a task that writes files or folders and leaves out writtenNames, with each member that says it writes, a chooser's variant too", () => {
+    const files = { ...shell, effects: ["files"] as const }
+    const makes = {
+      paths: () => ({ target: { root: "working", path: "repo" } as const }),
+      repository: { path: "target" } as const,
+    }
+    const renders = { renderOutput: () => Effect.void }
+    const every = { ...files, ...makes, ...renders }
+    const broken = {
+      Shell: shell,
+      Listed: { ...every, name: "Listed", writtenNames: () => Result.succeed([]) },
+      Files: { ...files, name: "Files" },
+      Makes: { ...shell, ...makes, name: "Makes" },
+      Renders: { ...shell, ...renders, name: "Renders" },
+      Every: { ...every, name: "Every" },
+      Pick: { ...pick, variants: [pickShown, { ...files, name: "Pick" }] },
+    } satisfies Registry
+    const problem = (tag: string, members: string) =>
+      `${tag}: writes files or folders (${members}), but doesn't list their names (writtenNames): give each name, or an empty list when no author or form fills one`
+    expect(registryProblems(broken)).toEqual([
+      problem("Files", "effects"),
+      problem("Makes", "repository"),
+      problem("Renders", "renderOutput"),
+      problem("Every", "effects, repository, renderOutput"),
+      problem("Pick (task)", "effects"),
+    ])
+  })
+
   it("gives `repository` to a task that names the path it makes one in, and to no other", () => {
     const clone = {
       ...shell,
       name: "Clone",
       paths: () => ({ target: { root: "working", path: "repo" } }),
+      writtenNames: () => Result.succeed([]),
       repository: { path: "target" },
     } satisfies TaskBlock<typeof ShellProps.Type, "at", Clock, "target">
     expect(providesOf(clone)).toEqual(["run", "repository"])
