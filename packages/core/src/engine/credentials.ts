@@ -245,7 +245,7 @@ interface Credential {
   switchChoices: ReadonlyArray<LevelChoice>
   spare: Array<Opened>
   looking: boolean
-  checkingSaved: boolean
+  checkingSaved: SavedCredential | undefined
   sourceSecrets: ReadonlySet<string>
   acting: boolean
   actedAt: number | undefined
@@ -1281,6 +1281,11 @@ export const savedLoginOf = (
   ...savedPins(request),
 })
 
+const withSecrets = (saved: SavedCredential, secrets: ReadonlyArray<string>): SavedCredential => ({
+  ...saved,
+  sourceSecrets: Array.from(new Set([...(saved.sourceSecrets ?? []), ...secrets])),
+})
+
 const readyBefore = (credential: Credential): ToReady | undefined => {
   const { state, choosing } = credential
   return state?._tag === "ChoosingTarget" &&
@@ -1562,7 +1567,7 @@ export function makeCredentials(
     switchChoices: [],
     spare: [],
     looking: false,
-    checkingSaved: false,
+    checkingSaved: undefined,
     sourceSecrets: new Set(),
     acting: false,
     actedAt: undefined,
@@ -1848,6 +1853,7 @@ export function makeCredentials(
       (next._tag === "SigningIn" && (from?._tag === "Switching" || from?._tag === "SigningIn"))
     if (!goesOn) credential.returnTo = undefined
     credential.looking = false
+    credential.checkingSaved = undefined
     host.store.delete(credential.slot.id)
     if (!KEEPS_ANSWERS.includes(next._tag)) dropAnswers(credential)
     const adopt = next._tag === "Ready" || next._tag === "Found" ? next.adopt : undefined
@@ -2225,13 +2231,6 @@ export function makeCredentials(
         ),
         Effect.tap((next) => leavesSignedOut(credential, turn, next)),
         Effect.flatMap((next) => record(credential, turn, next)),
-        Effect.onExit((exit) =>
-          Effect.sync(() => {
-            // A session closed midway keeps the login, and checks it when it is next open.
-            const closed = Exit.hasInterrupts(exit) && credential.turn === turn
-            if (!closed) credential.checkingSaved = false
-          }),
-        ),
         Effect.ensuring(closeSpare(credential)),
         Effect.ensuring(Effect.sync(() => settled.openUnsafe())),
         Effect.andThen(watch(credential, turn)),
@@ -2647,7 +2646,7 @@ export function makeCredentials(
     resuming.delete(id)
     if (saved === undefined || saved.provider !== block.provider)
       return Effect.succeed(Option.none())
-    credential.checkingSaved = true
+    credential.checkingSaved = saved
     const values = Object.fromEntries(
       Object.entries(saved.values).map(([name, { value, secret }]) => [
         name,
@@ -2733,9 +2732,10 @@ export function makeCredentials(
           const { value } = login
           return value._tag === "Ready" ? value : signedOut(credential, yield* opening, value)
         }
-        if (credential.checkingSaved)
+        if (credential.checkingSaved !== undefined)
           yield* host.update((emit) => {
-            credential.checkingSaved = false
+            if (credential.turn !== turn) return
+            credential.checkingSaved = undefined
             emit({ _tag: "SavedLoginRefused", block: credential.slot.id })
           })
         const found = yield* walk(credential, opening, turn).pipe(
@@ -3791,9 +3791,14 @@ export function makeCredentials(
   const retire = (credential: Credential, goesOn: boolean): Effect.Effect<void> => {
     const { slot, call } = credential
     const underWay = signingOut.get(slot.id)
-    const login = goesOn && underWay === undefined ? heldLogin(credential) : undefined
-    if (login !== undefined)
-      resuming.set(slot.id, savedLoginOf(slot, login, login.env, madeWith(credential)))
+    if (goesOn && underWay === undefined) {
+      const login = heldLogin(credential)
+      const checking = credential.checkingSaved
+      if (login !== undefined)
+        resuming.set(slot.id, savedLoginOf(slot, login, login.env, madeWith(credential)))
+      else if (checking !== undefined)
+        resuming.set(slot.id, withSecrets(checking, heldValuesOf(credential)))
+    }
     host.store.delete(slot.id)
     credential.turn += 1
     credential.call = undefined
@@ -4112,7 +4117,7 @@ export function makeCredentials(
     comesBack,
     checkingSavedLogin: (index) => {
       const { state, checkingSaved } = at(index)
-      return state?._tag === "Detecting" && (checkingSaved || comesBack(index))
+      return state?._tag === "Detecting" && (checkingSaved !== undefined || comesBack(index))
     },
 
     refusal: (index, action, origin) => {

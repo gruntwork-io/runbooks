@@ -4802,6 +4802,152 @@ describe("resuming a credential", () => {
     },
   )
 
+  const accountLogin = (props: string) =>
+    `<Form id="form">\n\`\`\`yaml\n- name: account\n  type: string\n- name: region\n  type: string\n\`\`\`\n</Form>\n\n<CloudLogin id="cloud" detect={false} inputsId="form" ${props} />`
+  const FROM_THE_FORM = 'account="{{ .inputs.account }}" region="{{ .inputs.region }}"'
+  const submitAccount = (rb: Effect.Success<typeof open>, account: string, region: string) =>
+    Effect.andThen(rb.set("form", { account, region }), rb.run("form"))
+  const reloadWith = (on: Machine, rb: Effect.Success<typeof open>, props: string) =>
+    Effect.gen(function* () {
+      on.files[RUNBOOK] = accountLogin(props)
+      yield* (yield* RunbookReloads).reload(rb.view.session, "read", "watcher")
+    })
+  const checksHeld = (provider: ScriptedProvider) => {
+    const gate = Deferred.makeUnsafe<void>()
+    let asked = 0
+    return {
+      open: Deferred.succeed(gate, undefined),
+      askedTimes: (times: number) =>
+        eventually(
+          Effect.sync(() => asked),
+          (now) => now >= times,
+        ),
+      cloud: (): ScriptedProvider => ({
+        ...provider,
+        detect: (sources, constraints) => {
+          if (!sources.some(({ kind }) => kind === "values"))
+            return provider.detect!(sources, constraints)
+          asked += 1
+          return Effect.andThen(Deferred.await(gate), provider.detect!(sources, constraints))
+        },
+      }),
+    }
+  }
+  const AGAIN = ["a resume", "a form entry", "a Reload"] as const
+  const CHANGES = ["a form entry its props read", "a Reload that changes the block"] as const
+  const changedWhileChecked = async (
+    on: Machine,
+    first: (typeof AGAIN)[number],
+    second: (typeof CHANGES)[number],
+    account: string,
+  ) => {
+    const checks = checksHeld(heldByCloud.providers.cloud())
+    const held = { ...heldByCloud, providers: { cloud: checks.cloud } }
+    const signedInByHand = Effect.gen(function* () {
+      const rb = yield* open
+      yield* rb.trust
+      yield* submitAccount(rb, "111", "one")
+      expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "SignedOut" })
+      yield* rb.act("cloud", ssoAt("github.com"))
+      expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+      return rb
+    })
+    const changed = (rb: Effect.Success<typeof open>) =>
+      Effect.gen(function* () {
+        yield* checks.askedTimes(1)
+        expect((yield* rb.credential("cloud")).credential).toEqual({ _tag: "Detecting" })
+        if (second === "a form entry its props read") yield* submitAccount(rb, account, "three")
+        else yield* reloadWith(on, rb, `account="${account}" region="three"`)
+        yield* settle
+        yield* checks.open
+        yield* checks.askedTimes(2)
+        return { state: yield* cloudEnds(rb), events: yield* rb.close }
+      })
+    if (first === "a resume") {
+      await start(
+        on,
+        Effect.flatMap(signedInByHand, (rb) => rb.close),
+        heldByCloud,
+      )
+      return start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          return yield* changed(rb)
+        }),
+        held,
+      )
+    }
+    return start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInByHand
+        if (first === "a form entry") yield* submitAccount(rb, "111", "two")
+        else yield* reloadWith(on, rb, `${FROM_THE_FORM} looks`)
+        return yield* changed(rb)
+      }),
+      held,
+    )
+  }
+
+  it.each(AGAIN.flatMap((first) => CHANGES.map((second) => [first, second] as const)))(
+    "keeps the login it checks again after %s through %s",
+    async (first, second) => {
+      const on = machine(accountLogin(FROM_THE_FORM))
+      const kept = await changedWhileChecked(on, first, second, "111")
+      expect(kept.state).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+      expect(kept.events.map(({ event }) => event._tag)).not.toContain("SavedLoginRefused")
+      const resumed = await start(on, openedAndTrusted, heldByCloud)
+      expect(resumed).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+    },
+  )
+
+  it.each(AGAIN.flatMap((first) => CHANGES.map((second) => [first, second] as const)))(
+    "drops the login it checks again after %s once %s asks for another account",
+    async (first, second) => {
+      const on = machine(accountLogin(FROM_THE_FORM))
+      const dropped = await changedWhileChecked(on, first, second, "222")
+      expect(dropped.state).toMatchObject({ _tag: "SignedOut" })
+      expect(dropped.events.map(({ event }) => event._tag)).toContain("SavedLoginRefused")
+      const resumed = await start(on, openedAndTrusted, heldByCloud)
+      expect(resumed).toMatchObject({ _tag: "SignedOut" })
+    },
+  )
+
+  it("hides a sensitive value that only the account output holds, changed again before the login was checked with it", async () => {
+    const on = machine(
+      `${FORM}\n\n<CloudLogin id="cloud" account="111" role="Admin" region="{{ .inputs.token }}" inputsId="form" />`,
+    )
+    const checks = checksHeld({
+      ...cloud(() => true)(),
+      env: outputtingAccount("token-two-SECRET")().env!,
+    })
+    const submitToken = (rb: Effect.Success<typeof open>, token: string) =>
+      Effect.andThen(rb.set("form", { region: "eu-west-1", token }), rb.run("form"))
+    const events = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* submitToken(rb, "token-one-SECRET")
+        yield* rb.until("cloud", "Ready")
+        yield* submitToken(rb, "token-two-SECRET")
+        yield* checks.askedTimes(1)
+        yield* submitToken(rb, "token-three-SECRET")
+        yield* checks.askedTimes(2)
+        yield* checks.open
+        yield* rb.until("cloud", "Ready")
+        return yield* rb.close
+      }),
+      { providers: { cloud: checks.cloud } },
+    )
+    expect(publishedIn(events).at(-1)?.event).toMatchObject({
+      block: "cloud",
+      outputs: { account: { _tag: "Hidden" } },
+    })
+  })
+
   it("keeps a source's value masked in the outputs of the login it held while a target was being chosen", async () => {
     const on = machine(FROM_TENANT_KEY(" levels={{ role: { offersChange: true } }}"))
     const events = await start(
@@ -6498,7 +6644,7 @@ describe("resuming a credential", () => {
       )
     })
 
-    it("stops counting it when a value it reads changes and the check is cancelled", async () => {
+    it("goes on counting it when a value it reads changes and it is checked anew", async () => {
       const PINS_REGION = `${FORM}\n\n<CloudLogin id="cloud" account="111" role="Admin" region="{{ .inputs.region }}" inputsId="form" />`
       const on = machine(PINS_REGION)
       const submit = (region: string) =>
@@ -6515,7 +6661,7 @@ describe("resuming a credential", () => {
         Effect.flatMap(submit("eu-west-1"), ({ rb }) => rb.until("cloud", "Ready")),
         { providers: { cloud: inEnvironment } },
       )
-      const cancelled = await start(
+      const marks = await start(
         on,
         Effect.gen(function* () {
           const { rb, before } = yield* submit("us-east-1")
@@ -6527,7 +6673,7 @@ describe("resuming a credential", () => {
         }),
         { providers: held(Deferred.makeUnsafe()) },
       )
-      expect(cancelled).toEqual([true, undefined])
+      expect(marks).toEqual([true, true])
     })
 
     describe("where the next step's field starts with the sign-in's current item", () => {
