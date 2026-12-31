@@ -5512,7 +5512,7 @@ describe("the token a clone sends", () => {
     expect(await sentFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "not a host" })).toBeUndefined()
   })
 
-  it("sends GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, only to the GitHub Enterprise Server host GH_HOST names, when GITHUB_HOST isn't set", async () => {
+  it("sends GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, only to the GitHub Enterprise Server host GH_HOST names, unless GITHUB_HOST names another host, and sends GITHUB_TOKEN before it to a host both are for", async () => {
     const SERVER = "https://ghe.acme.dev/acme/infra"
     const OTHER = "fake-other-token-for-tests-5c1d"
     const sent = (token: string) => ({ login: `x-access-token:${token}`, helper: "" })
@@ -5538,13 +5538,20 @@ describe("the token a clone sends", () => {
         GH_HOST: "acme.ghe.com",
       }),
     ).toBeUndefined()
-    expect(
-      await sentFor(SERVER, {
-        GH_ENTERPRISE_TOKEN: TOKEN,
-        ...server,
-        GITHUB_HOST: "ghe.acme.dev",
-      }),
-    ).toBeUndefined()
+    const same = { GITHUB_HOST: "ghe.acme.dev" }
+    expect(await sentFor(SERVER, { GH_ENTERPRISE_TOKEN: TOKEN, ...server, ...same })).toEqual(
+      sent(TOKEN),
+    )
+    expect(await sentFor(SERVER, { ...both, ...same })).toEqual(sent(OTHER))
+    expect(await sentFor(REPO_URL, { ...both, ...same })).toBeUndefined()
+    const another = { GITHUB_HOST: "other.acme.dev" }
+    const ANOTHER = "https://other.acme.dev/acme/infra"
+    for (const url of [SERVER, ANOTHER])
+      expect(
+        await sentFor(url, { GH_ENTERPRISE_TOKEN: TOKEN, ...server, ...another }),
+      ).toBeUndefined()
+    expect(await sentFor(SERVER, { ...both, ...another })).toBeUndefined()
+    expect(await sentFor(ANOTHER, { ...both, ...another })).toEqual(sent(OTHER))
   })
 
   it("reads an empty GITHUB_HOST or GITLAB_HOST as unset, and one that names no host as no host", async () => {

@@ -1,15 +1,17 @@
 import { Redacted } from "effect"
 import { BLOCK_ENV, type BlockId, type RunEnv } from "@runbooks/blocks-core/contract"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import {
   DEFAULT_GITHUB_HOST,
   GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
   GITHUB_TOKEN_ENV_VARS,
-  githubEnvBindings,
+  githubHostKind,
   tryNormalizeGitHubHost,
 } from "./github-host.ts"
 import {
   DEFAULT_GITLAB_HOST,
   GITLAB_TOKEN_ENV_VARS,
+  PREFIXED_GITLAB_TOKEN_ENV_VARS,
   tryNormalizeGitLabBaseUrl,
   tryNormalizeGitLabHost,
 } from "./gitlab-host.ts"
@@ -58,102 +60,154 @@ export interface VariablesToken {
   /** Neither a block nor the block's env gave the variable. */
   readonly own: boolean
   readonly host: string | undefined
+  readonly hostVariable: string | undefined
+  /** The address of a GitLab over plain http, for which `host` is undefined. */
+  readonly plainHttp: string | undefined
   readonly isFor: string
 }
 
-const given = (env: RunEnv, name: string): string | undefined => {
-  const held = env[name]
-  const value = held === undefined ? "" : Redacted.value(held).trim()
+type Prefix = EnvPrefix | ""
+
+type Variables = Readonly<Record<string, string | Redacted.Redacted<string> | undefined>>
+
+const given = (env: Variables, name: string): string | undefined => {
+  const held = env[name] ?? ""
+  const value = (Redacted.isRedacted(held) ? Redacted.value(held) : held).trim()
   return value === "" ? undefined : value
+}
+
+const HOST_VARIABLES = {
+  github: ["GITHUB_HOST", "GH_HOST"],
+  gitlab: ["GITLAB_HOST", "GITLAB_URI", "GL_HOST"],
+} as const satisfies Record<GitProvider, ReadonlyArray<string>>
+
+const hostsGiven = (
+  provider: GitProvider,
+  env: Variables,
+  prefix: Prefix,
+): ReadonlyArray<{ readonly variable: string; readonly named: string }> =>
+  HOST_VARIABLES[provider].flatMap((name) => {
+    const variable = `${prefix}${name}`
+    const named = given(env, variable)
+    return named === undefined ? [] : [{ variable, named }]
+  })
+
+export const hostsNamed = (
+  env: Variables,
+  prefix: Prefix = "",
+): { readonly github: ReadonlyArray<string>; readonly gitlab: string | undefined } => {
+  const github = hostsGiven("github", env, prefix).flatMap(
+    ({ named }) => tryNormalizeGitHubHost(named) ?? [],
+  )
+  return {
+    github: [...new Set(github)],
+    gitlab: tryNormalizeGitLabHost(hostsGiven("gitlab", env, prefix)[0]?.named),
+  }
 }
 
 type Binding =
   | { readonly variable: string | undefined; readonly host: string }
-  | { readonly variable: string; readonly none: string }
+  | { readonly variable: string; readonly none: string; readonly plainHttp?: string }
 
-const githubBinding = (env: RunEnv): Binding => {
-  const named = given(env, "GITHUB_HOST")
-  if (named !== undefined) {
-    const host = tryNormalizeGitHubHost(named)
-    return host === undefined
-      ? { variable: "GITHUB_HOST", none: "GITHUB_HOST names none Runbooks can read" }
-      : { variable: "GITHUB_HOST", host }
-  }
-  const ghHost = given(env, "GH_HOST")
-  if (ghHost === undefined) return { variable: undefined, host: DEFAULT_GITHUB_HOST }
-  const { standard, enterprise } = githubEnvBindings({ GH_HOST: ghHost })
-  if (standard === undefined)
-    return { variable: "GH_HOST", none: "GH_HOST names none Runbooks can read" }
-  return enterprise === undefined
-    ? { variable: "GH_HOST", host: standard }
-    : { variable: undefined, host: standard }
+const unreadable = (variable: string): Binding => ({
+  variable,
+  none: `${variable} names none Runbooks can read`,
+})
+
+const githubBinding = (env: Variables, prefix: Prefix): Binding => {
+  const [first] = hostsGiven("github", env, prefix)
+  if (first === undefined) return { variable: undefined, host: DEFAULT_GITHUB_HOST }
+  const { variable, named } = first
+  const host = tryNormalizeGitHubHost(named)
+  if (host === undefined) return unreadable(variable)
+  return variable === `${prefix}GH_HOST` && githubHostKind(host) === "ghes"
+    ? { variable: undefined, host: DEFAULT_GITHUB_HOST }
+    : { variable, host }
 }
 
-const GITLAB_HOSTS = ["GITLAB_HOST", "GITLAB_URI", "GL_HOST"] as const
+const enterpriseBinding = (env: Variables, prefix: Prefix): Binding => {
+  const variable = `${prefix}GH_HOST`
+  const named = given(env, variable)
+  const host = tryNormalizeGitHubHost(named)
+  if (named !== undefined && host === undefined) return unreadable(variable)
+  if (host === undefined || githubHostKind(host) !== "ghes")
+    return { variable, none: `${variable} names no GitHub Enterprise Server` }
+  const standard = githubBinding(env, prefix)
+  if ("none" in standard) return standard
+  return standard.variable === undefined || standard.host === host
+    ? { variable, host }
+    : {
+        variable: standard.variable,
+        none: `${standard.variable} names another host than ${variable}`,
+      }
+}
 
-const gitlabBinding = (env: RunEnv): Binding => {
-  for (const variable of GITLAB_HOSTS) {
-    const named = given(env, variable)
-    if (named === undefined) continue
-    const host = tryNormalizeGitLabHost(named)
-    if (host === undefined) return { variable, none: `${variable} names none Runbooks can read` }
-    if (tryNormalizeGitLabBaseUrl(named)?.startsWith("http://") === true)
-      return {
+const gitlabBinding = (env: Variables, prefix: Prefix): Binding => {
+  const [first] = hostsGiven("gitlab", env, prefix)
+  if (first === undefined) return { variable: undefined, host: DEFAULT_GITLAB_HOST }
+  const { variable, named } = first
+  const host = tryNormalizeGitLabHost(named)
+  if (host === undefined) return unreadable(variable)
+  const baseUrl = tryNormalizeGitLabBaseUrl(named)
+  return baseUrl?.startsWith("http://") === true
+    ? {
         variable,
         none: `${variable} names an instance over plain http:// and the token goes only over https`,
+        plainHttp: baseUrl,
       }
-    return { variable, host }
-  }
-  return { variable: undefined, host: DEFAULT_GITLAB_HOST }
-}
-
-const enterpriseBinding = (env: RunEnv): Binding | undefined => {
-  if (given(env, "GITHUB_HOST") !== undefined) return undefined
-  const ghHost = given(env, "GH_HOST")
-  const { enterprise } = ghHost === undefined ? {} : githubEnvBindings({ GH_HOST: ghHost })
-  return enterprise === undefined ? undefined : { variable: "GH_HOST", host: enterprise }
+    : { variable, host }
 }
 
 interface Kind {
-  readonly provider: GitProvider
   readonly names: ReadonlyArray<string>
   readonly hosts: ReadonlyArray<string>
-  readonly binding: (env: RunEnv) => Binding | undefined
+  readonly binding: (env: Variables, prefix: Prefix) => Binding
 }
 
-const KINDS_OF: Readonly<Record<GitProvider, ReadonlyArray<Omit<Kind, "provider">>>> = {
+const kindsOf = (prefix: Prefix): Readonly<Record<GitProvider, ReadonlyArray<Kind>>> => ({
   github: [
-    {
-      names: GIT_PROVIDER_FACTS.github.tokenVariables,
-      hosts: ["GITHUB_HOST", "GH_HOST"],
-      binding: githubBinding,
-    },
+    { names: GITHUB_TOKEN_ENV_VARS, hosts: HOST_VARIABLES.github, binding: githubBinding },
     { names: GITHUB_ENTERPRISE_TOKEN_ENV_VARS, hosts: ["GH_HOST"], binding: enterpriseBinding },
   ],
   gitlab: [
     {
-      names: GIT_PROVIDER_FACTS.gitlab.tokenVariables,
-      hosts: GITLAB_HOSTS,
+      names: prefix === "" ? GITLAB_TOKEN_ENV_VARS : PREFIXED_GITLAB_TOKEN_ENV_VARS,
+      hosts: HOST_VARIABLES.gitlab,
       binding: gitlabBinding,
     },
   ],
-}
+})
 
-const KINDS: ReadonlyArray<Kind> = GIT_PROVIDERS.flatMap((provider) =>
-  KINDS_OF[provider].map((kind): Kind => ({ provider, ...kind })),
-)
+const kindsRead = (
+  provider: GitProvider,
+  variables: ReadonlyArray<string>,
+  prefix: Prefix,
+): ReadonlyArray<Kind> =>
+  kindsOf(prefix)[provider].map(({ names, hosts, binding }) => ({
+    names: names.filter((name) => variables.includes(name)).map((name) => `${prefix}${name}`),
+    hosts: hosts.map((name) => `${prefix}${name}`),
+    binding,
+  }))
+
+const BLOCK_TOKEN_ENV_VARS: ReadonlyArray<string> = [
+  ...GITHUB_TOKEN_ENV_VARS,
+  ...GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
+  ...GIT_PROVIDER_FACTS.gitlab.tokenVariables,
+]
 
 type EnvSources = ReadonlyMap<string, BlockId | typeof BLOCK_ENV>
 
 const tokenOf = (
-  { provider, names, hosts, binding: bindingOf }: Kind,
-  env: RunEnv,
+  provider: GitProvider,
+  { names, hosts, binding: bindingOf }: Kind,
+  env: Variables,
   envSources: EnvSources,
+  prefix: Prefix,
 ): VariablesToken | undefined => {
   const variable = names.find((name) => given(env, name) !== undefined)
   const token = variable === undefined ? undefined : given(env, variable)
-  const binding = bindingOf(env)
-  if (variable === undefined || token === undefined || binding === undefined) return undefined
+  if (variable === undefined || token === undefined) return undefined
+  const binding = bindingOf(env, prefix)
   const source = envSources.get(variable)
   const found = {
     provider,
@@ -162,37 +216,50 @@ const tokenOf = (
     source: source === BLOCK_ENV ? undefined : source,
     own: source === undefined,
   }
-  if ("none" in binding)
-    return { ...found, host: undefined, isFor: `for no host, as ${binding.none}` }
-  const before =
-    binding.variable === undefined ? hosts : hosts.slice(0, hosts.indexOf(binding.variable))
-  const blanked = before.find(
-    (name) =>
-      env[name] !== undefined && given(env, name) === undefined && envSources.get(name) !== source,
-  )
-  if (blanked !== undefined)
+  const fromAnotherSource = (): string | undefined => {
+    const before =
+      binding.variable === undefined ? hosts : hosts.slice(0, hosts.indexOf(binding.variable))
+    const blanked = before.find(
+      (name) =>
+        env[name] !== undefined &&
+        given(env, name) === undefined &&
+        envSources.get(name) !== source,
+    )
+    if (blanked !== undefined)
+      return `${envSources.get(blanked) ?? "no block"} set ${blanked} blank and ${source ?? "no block"} gave ${variable}`
+    const setBy =
+      binding.variable ??
+      (source === undefined ? hosts.find((name) => envSources.has(name)) : undefined)
+    if (setBy === undefined || envSources.get(setBy) === source) return undefined
+    return `${envSources.get(setBy) ?? "no block"} gave ${setBy} and ${source ?? "no block"} gave ${variable}`
+  }
+  const moved = fromAnotherSource()
+  if ("none" in binding || moved !== undefined)
     return {
       ...found,
       host: undefined,
-      isFor: `for no host, as ${envSources.get(blanked) ?? "no block"} set ${blanked} blank and ${source ?? "no block"} gave ${variable}`,
+      hostVariable: undefined,
+      plainHttp: "none" in binding && moved === undefined ? binding.plainHttp : undefined,
+      isFor: `for no host, as ${"none" in binding ? binding.none : moved}`,
     }
-  const setBy =
-    binding.variable ??
-    (source === undefined ? hosts.find((name) => envSources.has(name)) : undefined)
-  if (setBy === undefined) return { ...found, host: binding.host, isFor: `for ${binding.host}` }
-  const hostSource = envSources.get(setBy)
-  if (hostSource !== source)
-    return {
-      ...found,
-      host: undefined,
-      isFor: `for no host, as ${hostSource ?? "no block"} gave ${setBy} and ${source ?? "no block"} gave ${variable}`,
-    }
-  return { ...found, host: binding.host, isFor: `for ${binding.host}, as ${setBy} says` }
+  return {
+    ...found,
+    host: binding.host,
+    hostVariable: binding.variable,
+    plainHttp: undefined,
+    isFor:
+      binding.variable === undefined
+        ? `for ${binding.host}`
+        : `for ${binding.host}, as ${binding.variable} says`,
+  }
 }
 
 /** A token the runbook gives, blank too, takes the place of the person's own tokens and hosts of its provider. */
-const withoutOwn = (provider: GitProvider, env: RunEnv, envSources: EnvSources): RunEnv => {
-  const kinds = KINDS.filter((kind) => kind.provider === provider)
+const withoutOwn = (
+  kinds: ReadonlyArray<Kind>,
+  env: Variables,
+  envSources: EnvSources,
+): Variables => {
   if (!kinds.some(({ names }) => names.some((name) => envSources.has(name)))) return env
   const variables = new Set(kinds.flatMap(({ names, hosts }) => [...names, ...hosts]))
   return Object.fromEntries(
@@ -201,16 +268,28 @@ const withoutOwn = (provider: GitProvider, env: RunEnv, envSources: EnvSources):
 }
 
 export const variablesTokens = (
-  env: RunEnv,
+  env: Variables,
   envSources: EnvSources,
+  {
+    variables = BLOCK_TOKEN_ENV_VARS,
+    prefix = "",
+  }: { readonly variables?: ReadonlyArray<string>; readonly prefix?: Prefix } = {},
 ): ReadonlyArray<VariablesToken> =>
-  KINDS.flatMap((kind) => {
-    const found = tokenOf(kind, withoutOwn(kind.provider, env, envSources), envSources)
-    return found === undefined ? [] : [found]
+  GIT_PROVIDERS.flatMap((provider) => {
+    const kinds = kindsRead(provider, variables, prefix)
+    const read = withoutOwn(kinds, env, envSources)
+    return kinds.flatMap((kind) => tokenOf(provider, kind, read, envSources, prefix) ?? [])
   })
 
 export const tokensFor = (
   tokens: ReadonlyArray<VariablesToken>,
   hostAs: (provider: GitProvider) => string | undefined,
 ): ReadonlyArray<VariablesToken> =>
-  tokens.filter((token) => token.host !== undefined && token.host === hostAs(token.provider))
+  GIT_PROVIDERS.flatMap((provider) => {
+    const host = hostAs(provider)
+    return (
+      tokens.find(
+        (token) => token.provider === provider && token.host !== undefined && token.host === host,
+      ) ?? []
+    )
+  })

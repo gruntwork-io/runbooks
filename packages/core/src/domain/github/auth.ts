@@ -3,17 +3,9 @@ import { join } from "node:path"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { readYamlData } from "../../document/yamlData.ts"
-import {
-  DEFAULT_GITHUB_HOST,
-  GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
-  GITHUB_TOKEN_ENV_VARS,
-  githubEnvBindings,
-  githubHostKind,
-  tryNormalizeGitHubHost,
-} from "../git/github-host.ts"
+import { DEFAULT_GITHUB_HOST, githubHostKind, tryNormalizeGitHubHost } from "../git/github-host.ts"
 import { orAbsent } from "../git/tolerantFields.ts"
 import { runGh } from "../vcs/forgeCli.ts"
-import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import { isSafeShellWord, shellWord } from "../exec/blockEnv.ts"
 
 export const DEFAULT_GITHUB_OAUTH_CLIENT_ID = "Ov23liDbtds8EmGws3np"
@@ -29,44 +21,6 @@ export const oauthUnavailableMessage = (host: string): string =>
   `Sign-in with GitHub isn't set up for ${host}: it needs the client ID of an OAuth app registered on that instance, ` +
   `and the block's oauthClientId gives none for ${host}. Use a personal access token instead` +
   (isSafeShellWord(host) ? `, or run: gh auth login --hostname ${shellWord(host)}` : ".")
-
-export interface GitHubEnvCredential {
-  readonly token: string
-  readonly envVar: string
-}
-
-/** As gh does, an empty variable counts as unset. */
-const isSetEnvVar = (value: string | undefined): value is string =>
-  value !== undefined && value.trim().length > 0
-
-export const githubEnvTokenVarsForHost = (
-  host: string,
-  env: Record<string, string | undefined>,
-  prefix: EnvPrefix | "" = "",
-): string[] => {
-  const target = tryNormalizeGitHubHost(host)
-  if (!target) return []
-  const bindings = githubEnvBindings(env, prefix)
-  const names =
-    bindings.standard === target
-      ? GITHUB_TOKEN_ENV_VARS
-      : bindings.enterprise === target
-        ? GITHUB_ENTERPRISE_TOKEN_ENV_VARS
-        : []
-  return names.map((name) => `${prefix}${name}`)
-}
-
-export const githubEnvCredentialForHost = (
-  host: string,
-  env: Record<string, string | undefined>,
-  prefix: EnvPrefix | "" = "",
-): GitHubEnvCredential | undefined => {
-  for (const envVar of githubEnvTokenVarsForHost(host, env, prefix)) {
-    const token = env[envVar]
-    if (isSetEnvVar(token)) return { token, envVar }
-  }
-  return undefined
-}
 
 export const detectCliCredentials = (host: string = DEFAULT_GITHUB_HOST) =>
   runGh(["auth", "token", "--hostname", host], GH_CLI_TIMEOUT_MS).pipe(

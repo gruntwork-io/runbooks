@@ -4,16 +4,9 @@ import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type { ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import { readYamlData } from "../../document/yamlData.ts"
-import {
-  DEFAULT_GITLAB_HOST,
-  envTokenHost,
-  GITLAB_TOKEN_ENV_VARS,
-  PREFIXED_GITLAB_TOKEN_ENV_VARS,
-  tryNormalizeGitLabBaseUrl,
-} from "../git/gitlab-host.ts"
+import { DEFAULT_GITLAB_HOST, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
 import { type GlabPermit, runGlab, withGlab } from "../vcs/forgeCli.ts"
-import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import { errorMessage } from "../../errors/message.ts"
 
 const GLAB_CLI_TIMEOUT_MS = 5_000
@@ -21,34 +14,6 @@ const GLAB_CLI_TIMEOUT_MS = 5_000
 const GLAB_STATUS_TIMEOUT_MS = 10_000
 
 const OAUTH_STALENESS_MARGIN_MS = 60_000
-
-/** As glab does, an empty variable counts as unset. */
-const isSetEnvVar = (value: string | undefined): value is string =>
-  value !== undefined && value.trim().length > 0
-
-export interface GitLabEnvCredential {
-  readonly token: string
-  readonly envVar: string
-}
-
-export const detectEnvCredentials = (prefix: EnvPrefix | "" = "") =>
-  Effect.gen(function* () {
-    const env = yield* Environment
-
-    const envVars =
-      prefix === ""
-        ? GITLAB_TOKEN_ENV_VARS
-        : PREFIXED_GITLAB_TOKEN_ENV_VARS.map((name) => `${prefix}${name}`)
-
-    for (const envVar of envVars) {
-      const token = yield* env.get(envVar)
-      if (isSetEnvVar(token)) {
-        return { token, envVar } satisfies GitLabEnvCredential
-      }
-    }
-
-    return undefined
-  })
 
 export type GlabCliRead =
   | { readonly kind: "token"; readonly token: string }
@@ -133,18 +98,6 @@ export const readGlabTokenForHost = (
       }),
     )
   })
-
-export const mayAutoSendEnvToken = (
-  target: string,
-  env: Record<string, string | undefined>,
-  prefix: EnvPrefix | "" = "",
-): boolean => {
-  const bound = envTokenHost(env, prefix)
-  const parsed = tryNormalizeGitLabBaseUrl(target)
-  if (bound === undefined || parsed === undefined) return false
-  const origin = new URL(parsed)
-  return origin.protocol === "https:" && origin.host === bound
-}
 
 /** glab looks in $GLAB_CONFIG_DIR, ~/.config/glab-cli, then adrg/xdg's ConfigHome/glab-cli. */
 export function resolveGlabConfigPaths(opts: {

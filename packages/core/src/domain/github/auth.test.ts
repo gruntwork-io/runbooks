@@ -1,12 +1,6 @@
-import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
-import {
-  detectCliCredentials,
-  detectGhConfigHosts,
-  githubEnvCredentialForHost,
-  resolveGhHostsPath,
-} from "./auth.ts"
+import { detectCliCredentials, detectGhConfigHosts, resolveGhHostsPath } from "./auth.ts"
 import { GH_ENV_OVERRIDES } from "../vcs/forgeCli.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeTestSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
@@ -29,61 +23,6 @@ const stderrFlood: OutputLine[] = Array.from(
     source: "stderr",
   }),
 )
-
-describe("githubEnvCredentialForHost", () => {
-  it("returns GITHUB_TOKEN when set", () => {
-    const env = { GITHUB_TOKEN: "ghp_test123" }
-    const result = githubEnvCredentialForHost("github.com", env)
-    expect(result).toEqual({ token: "ghp_test123", envVar: "GITHUB_TOKEN" })
-  })
-
-  it("falls back to GH_TOKEN when GITHUB_TOKEN is missing", () => {
-    const env = { GH_TOKEN: "gho_fallback" }
-    const result = githubEnvCredentialForHost("github.com", env)
-    expect(result).toEqual({ token: "gho_fallback", envVar: "GH_TOKEN" })
-  })
-
-  it("prefers GITHUB_TOKEN over GH_TOKEN", () => {
-    const env = {
-      GITHUB_TOKEN: "ghp_primary",
-      GH_TOKEN: "gho_secondary",
-    }
-    const result = githubEnvCredentialForHost("github.com", env)
-    expect(result).toEqual({ token: "ghp_primary", envVar: "GITHUB_TOKEN" })
-  })
-
-  it("returns undefined when neither is set", () => {
-    const env = {}
-    const result = githubEnvCredentialForHost("github.com", env)
-    expect(result).toBeUndefined()
-  })
-})
-
-describe("githubEnvCredentialForHost — {env:{prefix}} variant", () => {
-  it("looks up <PREFIX>GITHUB_TOKEN then <PREFIX>GH_TOKEN", () => {
-    const env = {
-      MYAPP_GH_TOKEN: "gho_prefixed",
-      GITHUB_TOKEN: "ghp_ambient",
-    }
-    const result = githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))
-    expect(result).toEqual({ token: "gho_prefixed", envVar: "MYAPP_GH_TOKEN" })
-  })
-
-  it("prefers <PREFIX>GITHUB_TOKEN over <PREFIX>GH_TOKEN", () => {
-    const env = {
-      MYAPP_GITHUB_TOKEN: "ghp_first",
-      MYAPP_GH_TOKEN: "gho_second",
-    }
-    const result = githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))
-    expect(result?.envVar).toBe("MYAPP_GITHUB_TOKEN")
-  })
-
-  it("never falls back to the unprefixed vars", () => {
-    const env = { GITHUB_TOKEN: "ghp_ambient" }
-    const result = githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))
-    expect(result).toBeUndefined()
-  })
-})
 
 describe("detectCliCredentials", () => {
   it("pins the read to github.com and strips ambient tokens from the child env", async () => {

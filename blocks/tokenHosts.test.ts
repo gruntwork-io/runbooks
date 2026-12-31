@@ -3,16 +3,30 @@ import { spawnSync } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Effect, Fiber, Layer, Option, Redacted, Schema, type Scope, Stream } from "effect"
+import {
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Record as Rec,
+  Redacted,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
 import { type CallExpression, type Node, parseSync, Visitor } from "oxc-parser"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
+import { EnvPrefix } from "@runbooks/blocks-core/given"
+import type { ResolvedSource } from "@runbooks/core/credential/provider"
+import { githubHosts, providerOfHost, tokenForHost } from "@runbooks/core/domain/git/hostToken"
+import { gitCredentialUsername } from "@runbooks/core/domain/git/url"
 import { gitCredentialProvider } from "@runbooks/core/domain/gitAuth/live"
 import { oauthClientIdSetting } from "@runbooks/core/domain/gitAuth/request"
 import { type GitHubApiError, type GitLabApiError, OpenRequestExists } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import type { ForgeClientShape } from "@runbooks/core/services/ForgeClient"
+import type { ForgeApiError, ForgeClientShape } from "@runbooks/core/services/ForgeClient"
 import {
   GitClient,
   type GitClientShape,
@@ -155,6 +169,7 @@ interface Place {
 interface Sent {
   readonly call: Call
   readonly to: string
+  readonly token: unknown
   readonly from: ReadonlyArray<Place>
 }
 
@@ -228,13 +243,15 @@ const notingForge = <Client extends object>(sent: Array<Sent>, answers: Client):
   noting(answers, (called, args, from) => {
     const call = called as keyof typeof HOST_AT
     const host = args[HOST_AT[call]]
-    sent.push({ call, to: typeof host === "string" ? hostOf(host) : "nowhere", from })
+    const to = typeof host === "string" ? hostOf(host) : "nowhere"
+    sent.push({ call, to, token: args[0], from })
   })
 
 const notingGit = (sent: Array<Sent>, answers: GitClientShape): GitClientShape =>
   noting(answers, (_call, args, from) => {
     const { auth } = (args.at(-1) ?? {}) as { auth?: { url: string; token?: string } }
-    if (auth?.token !== undefined) sent.push({ call: "auth", to: new URL(auth.url).host, from })
+    if (auth?.token !== undefined)
+      sent.push({ call: "auth", to: new URL(auth.url).host, token: auth.token, from })
   })
 
 interface Started {
@@ -293,21 +310,26 @@ const realGit = (url: string, empty: boolean, started: Array<Started>) => {
   const layer = gitClientOver(spawner.layer, {
     files: Layer.succeed(FileSystem, testFileSystem({}, ["/work/s", REPOSITORY])),
   })
-  const given = () => givenTo([...started, ...spawner.calls.map(asStarted)])
+  const given = (token = TOKEN) => givenTo([...started, ...spawner.calls.map(asStarted)], token)
   return { layer, given, calls: spawner.calls }
 }
 
 const asStarted = ({ args, env = {}, stdin }: RecordedSpawn): Started => ({ args, env, stdin })
 
-const PROBED = ["git.acme.dev", "gitlab.corp.example", "git_lab.corp.example", "other.example"]
+const PROBED = [
+  "git.acme.dev",
+  "acme.ghe.com",
+  "gitlab.corp.example",
+  "git_lab.corp.example",
+  "other.example",
+]
 const WRITTEN = "git's command line or settings"
 
-const BASIC = ["x-access-token", "oauth2"].map((user) =>
-  Buffer.from(`${user}:${TOKEN}`).toString("base64"),
-)
+const basic = (token: string) =>
+  ["x-access-token", "oauth2"].map((user) => Buffer.from(`${user}:${token}`).toString("base64"))
 
 /** git's own answer, with the settings git was started with, to which host it has the token for. */
-const answersFor = (env: Started["env"], host: string) => {
+const answersFor = (env: Started["env"], host: string, token: string) => {
   const count = Number(env.GIT_CONFIG_COUNT ?? 0)
   const settings = Array.from({ length: count }, (_, at) => [
     "-c",
@@ -326,28 +348,28 @@ const answersFor = (env: Started["env"], host: string) => {
     },
     input: `protocol=https\nhost=${host}\n\n`,
     encoding: "utf8",
-  }).stdout.includes(`password=${TOKEN}\n`)
+  }).stdout.includes(`password=${token}\n`)
 }
 
 const answers = new Map<string, ReadonlyArray<string>>()
 
-const hostsGiven = ({ args, env, stdin }: Started): ReadonlyArray<string> => {
+const hostsGiven = ({ args, env, stdin }: Started, token: string): ReadonlyArray<string> => {
   const { RUNBOOKS_GIT_TOKEN: held, ...rest } = env
   const written = [...args, ...Object.values(rest), stdin].some((text) =>
-    [TOKEN, ...BASIC].some((secret) => text?.includes(secret) === true),
+    [token, ...basic(token)].some((secret) => text?.includes(secret) === true),
   )
   if (written) return [WRITTEN]
-  if (held === undefined) return []
+  if (held !== token) return []
   const key = JSON.stringify(env)
   const known =
     answers.get(key) ??
-    [...PROBED, ...Object.values(DEFAULT_HOST)].filter((host) => answersFor(env, host))
+    [...PROBED, ...Object.values(DEFAULT_HOST)].filter((host) => answersFor(env, host, token))
   answers.set(key, known)
   return known
 }
 
-const givenTo = (started: ReadonlyArray<Started>) =>
-  [...new Set(started.flatMap(hostsGiven))].sort()
+const givenTo = (started: ReadonlyArray<Started>, token: string) =>
+  [...new Set(started.flatMap((each) => hostsGiven(each, token)))].sort()
 
 const named = ({ provider, host }: Login) => ({
   block: blockId("login"),
@@ -363,13 +385,19 @@ const repositoryAt = (url: string) => ({
   remoteUrl: Option.some(url),
 })
 
-const inputOf = (login: Login, url: string, values: Readonly<Record<string, FieldValue>>) => ({
-  env: { PATH: Redacted.make(TEST_GIT_PATH) },
+type Variables = Readonly<Record<string, string>>
+
+const redacted = (variables: Variables) => Rec.map(variables, (value) => Redacted.make(value))
+
+type Holds = { readonly login: Login } | { readonly variables: Variables }
+
+const inputOf = (holds: Holds, url: string, values: Readonly<Record<string, FieldValue>>) => ({
+  env: redacted({ PATH: TEST_GIT_PATH, ...("variables" in holds ? holds.variables : {}) }),
   cwd: "/work/s",
   roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
   paths: { clone: REPOSITORY },
   repository: repositoryAt(url),
-  gitCredential: named(login),
+  ...("login" in holds ? { gitCredential: named(holds.login) } : {}),
   values: new Map(Object.entries(values).map(([name, value]) => [name, Redacted.make(value)])),
   outputs: new Map(),
   sensitive: { values: new Set<string>(), outputs: new Map() },
@@ -399,6 +427,28 @@ type Services =
   | FileSystem
   | Scope.Scope
 
+const cloning = (holds: Holds, url: string, answer: Option.Option<"seed"> = Option.none()) =>
+  Stream.runDrain(runGitClone({ ...inputOf(holds, url, { gitUrl: url }), answer }))
+
+const openingRequest = (holds: Holds, url: string) =>
+  Stream.runDrain(
+    runPullRequest({ title: "Open" } as never, {
+      ...inputOf(holds, url, { PRTitle: "Add the VPC", branchName: "add-vpc" }),
+      answer: Option.none(),
+    }),
+  )
+
+const gitAuth = (variables: Variables, settings: Variables = {}) =>
+  Effect.flatMap(gitCredentialProvider, (start) =>
+    start({
+      stateDir: "/state/login",
+      environment: new Map(Object.entries(redacted(variables))),
+      caBundleFile: Option.none(),
+      proxy: Option.none(),
+      settings,
+    }),
+  )
+
 const WAYS: ReadonlyArray<Way> = [
   {
     does: "browsing its repositories",
@@ -426,19 +476,13 @@ const WAYS: ReadonlyArray<Way> = [
   {
     does: "a clone",
     sends: { github: ["auth", "getRepo"], gitlab: ["auth"] },
-    run: (login, url) =>
-      Stream.runDrain(
-        runGitClone({ ...inputOf(login, url, { gitUrl: url }), answer: Option.none() }),
-      ),
+    run: (login, url) => cloning({ login }, url),
   },
   {
     does: "the first push to an empty clone",
     sends: { github: ["auth", "getRepo"], gitlab: ["auth"] },
     emptyClone: true,
-    run: (login, url) =>
-      Stream.runDrain(
-        runGitClone({ ...inputOf(login, url, { gitUrl: url }), answer: Option.some("seed") }),
-      ),
+    run: (login, url) => cloning({ login }, url, Option.some("seed")),
   },
   {
     does: "a request's labels and state",
@@ -459,13 +503,7 @@ const WAYS: ReadonlyArray<Way> = [
       github: ["validateToken", "auth", "createPullRequest", "findOpenPullRequest"],
       gitlab: ["validateToken", "auth", "createPullRequest", "findOpenPullRequest"],
     },
-    run: (login, url) =>
-      Stream.runDrain(
-        runPullRequest({ title: "Open" } as never, {
-          ...inputOf(login, url, { PRTitle: "Add the VPC", branchName: "add-vpc" }),
-          answer: Option.none(),
-        }),
-      ),
+    run: (login, url) => openingRequest({ login }, url),
   },
   {
     does: "its sign-in",
@@ -476,13 +514,7 @@ const WAYS: ReadonlyArray<Way> = [
     picksNoRepository: true,
     run: ({ provider, host }) =>
       Effect.gen(function* () {
-        const login = yield* (yield* gitCredentialProvider)({
-          stateDir: "/state/login",
-          environment: new Map(),
-          caBundleFile: Option.none(),
-          proxy: Option.none(),
-          settings: { [oauthClientIdSetting(host)]: "fake-client" },
-        })
+        const login = yield* gitAuth({}, { [oauthClientIdSetting(host)]: "fake-client" })
         const pins = { provider, host: provider === "github" ? host : `https://${host}` }
         const [method, fields] =
           provider === "github" ? ["oauth", {}] : ["pat", { token: Redacted.make(TOKEN) }]
@@ -496,10 +528,15 @@ const WAYS: ReadonlyArray<Way> = [
   },
 ]
 
-const sentBy = (way: Way, login: Login, originHost: string) => {
+const noted = (
+  run: (url: string) => Effect.Effect<unknown, unknown, Services>,
+  originHost: string,
+  { emptyClone = false }: { readonly emptyClone?: boolean },
+  variables: Variables = {},
+) => {
   const sent: Array<Sent> = []
   const url = `https://${originHost}/acme/infra.git`
-  const git = gitAt(url, way.emptyClone === true, [])
+  const git = gitAt(url, emptyClone, [])
   const services = Layer.mergeAll(
     Layer.succeed(GitHubClient, notingForge(sent, github)),
     Layer.succeed(GitLabClient, notingForge(sent, gitlab)),
@@ -507,25 +544,31 @@ const sentBy = (way: Way, login: Login, originHost: string) => {
       GitClient,
       Effect.gen(function* () {
         const fake = yield* GitClient
-        const { environment, push } = yield* Effect.provide(GitClient, git.layer)
-        return notingGit(sent, { ...fake, environment, push })
+        const { environment, push, cloneSimple, listRemoteRefs } = yield* Effect.provide(
+          GitClient,
+          git.layer,
+        )
+        return notingGit(sent, { ...fake, environment, push, cloneSimple, listRemoteRefs })
       }),
     ).pipe(Layer.provide(git.fake)),
-    makeTestEnvironment({}),
+    makeTestEnvironment(variables),
     makeTestSpawner([]),
     Layer.succeed(
       FileSystem,
-      testFileSystem({}, way.emptyClone === true ? ["/work/s", REPOSITORY] : ["/work/s"]),
+      testFileSystem({}, emptyClone ? ["/work/s", REPOSITORY] : ["/work/s"]),
     ),
   )
   return Effect.runPromise(
-    Effect.scoped(way.run(login, url)).pipe(
+    Effect.scoped(run(url)).pipe(
       Effect.exit,
       Effect.provide(services),
-      Effect.map((exit) => ({ sent, exit, given: git.given() })),
+      Effect.map((exit) => ({ sent, exit, given: git.given(), givenOf: git.given })),
     ),
   )
 }
+
+const sentBy = (way: Way, login: Login, originHost: string) =>
+  noted((url) => way.run(login, url), originHost, way)
 
 const LOGINS: ReadonlyArray<Login> = [
   { provider: "github", host: "git.acme.dev" },
@@ -607,4 +650,151 @@ describe("a git login's token goes only to the login's own host", () => {
         .sort(),
     ).toEqual(OPENING_A_URL)
   })
+})
+
+interface Reader extends Pick<Way, "does" | "emptyClone" | "picksNoRepository"> {
+  readonly readsNo?: ReadonlyArray<string>
+  readonly run: (variables: Variables, url: string) => Effect.Effect<unknown, unknown, Services>
+}
+
+const refusingEach = <Client extends ForgeClientShape<ForgeApiError>>(client: Client): Client => ({
+  ...client,
+  validateToken: (token: string, host?: string) =>
+    Effect.map(client.validateToken(token, host), (checked) => ({
+      ...checked,
+      expiresAt: "2000-01-01T00:00:00Z",
+    })),
+})
+
+const detecting = (source: ResolvedSource, variables: Variables = {}) =>
+  Effect.flatMap(gitAuth(variables), (login) =>
+    login.detect([source], { pins: {}, requirements: [] }),
+  ).pipe(
+    Effect.updateService(GitHubClient, refusingEach),
+    Effect.updateService(GitLabClient, refusingEach),
+  )
+
+const PREFIX = Schema.decodeSync(EnvPrefix)("MYAPP_")
+
+const READERS: ReadonlyArray<Reader> = [
+  {
+    does: "a clone",
+    readsNo: ["GITLAB_ACCESS_TOKEN"],
+    run: (variables, url) => cloning({ variables }, url),
+  },
+  {
+    does: "the first push to an empty clone",
+    emptyClone: true,
+    readsNo: ["GITLAB_ACCESS_TOKEN"],
+    run: (variables, url) => cloning({ variables }, url, Option.some("seed")),
+  },
+  {
+    does: "opening a request",
+    readsNo: ["GITLAB_ACCESS_TOKEN"],
+    run: (variables, url) => openingRequest({ variables }, url),
+  },
+  {
+    does: "GitAuth's detection",
+    picksNoRepository: true,
+    run: (variables) => detecting({ kind: "env", prefix: Option.none() }, variables),
+  },
+  {
+    does: "GitAuth's detection with a prefix",
+    picksNoRepository: true,
+    run: (variables) =>
+      detecting(
+        { kind: "env", prefix: Option.some(PREFIX) },
+        Rec.mapKeys(variables, (name) => `${PREFIX}${name}`),
+      ),
+  },
+  {
+    does: "GitAuth's { block } source",
+    picksNoRepository: true,
+    readsNo: ["GH_ENTERPRISE_TOKEN", "GITLAB_ACCESS_TOKEN"],
+    run: (variables) =>
+      detecting({
+        kind: "values",
+        from: "mint",
+        values: Rec.map(redacted(variables), (value) => ({ value, secret: true })),
+      }),
+  },
+  {
+    does: "opening a runbook",
+    run: (_variables, url) =>
+      Effect.gen(function* () {
+        const { host } = new URL(url)
+        const provider = yield* providerOfHost(host, yield* githubHosts)
+        const token = provider === undefined ? undefined : yield* tokenForHost(provider, host)
+        const auth = {
+          ...(token === undefined ? {} : { token: Redacted.value(token) }),
+          username: gitCredentialUsername(provider),
+        }
+        const git = yield* GitClient
+        yield* Effect.exit(git.listRemoteRefs(url, auth))
+        yield* Effect.exit(git.cloneSimple(url, REPOSITORY, auth))
+      }),
+  },
+]
+
+const SERVER = "git.acme.dev"
+const TENANT = "acme.ghe.com"
+const INSTANCE = "gitlab.corp.example"
+const TARGETS = [...PROBED, ...Object.values(DEFAULT_HOST)]
+
+const EACH_TOKEN = ["GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITLAB_TOKEN"]
+
+const TABLE: ReadonlyArray<
+  readonly [hosts: Variables, sends: Variables, tokens?: ReadonlyArray<string>]
+> = [
+  [{}, { GITHUB_TOKEN: "github.com", GITLAB_TOKEN: "gitlab.com" }],
+  [{ GITHUB_HOST: SERVER }, { GITHUB_TOKEN: SERVER, GITLAB_TOKEN: "gitlab.com" }],
+  [
+    { GH_HOST: SERVER },
+    { GITHUB_TOKEN: "github.com", GH_ENTERPRISE_TOKEN: SERVER, GITLAB_TOKEN: "gitlab.com" },
+  ],
+  [
+    { GITHUB_HOST: SERVER, GH_HOST: "other.example" },
+    { GITHUB_TOKEN: SERVER, GITLAB_TOKEN: "gitlab.com" },
+  ],
+  [
+    { GITHUB_HOST: SERVER, GH_HOST: SERVER },
+    { GITHUB_TOKEN: SERVER, GITLAB_TOKEN: "gitlab.com" },
+  ],
+  [{ GH_HOST: TENANT }, { GITHUB_TOKEN: TENANT, GITLAB_TOKEN: "gitlab.com" }],
+  [{ GITLAB_HOST: INSTANCE }, { GITHUB_TOKEN: "github.com", GITLAB_TOKEN: INSTANCE }],
+  [{ GITLAB_HOST: `http://${INSTANCE}` }, { GITHUB_TOKEN: "github.com" }],
+  [{ GITLAB_HOST: INSTANCE }, { GITLAB_ACCESS_TOKEN: INSTANCE }, ["GITLAB_ACCESS_TOKEN"]],
+]
+
+const MADE_UP = "fake-token-of-"
+
+describe("a token the environment holds goes only to the host it is for", () => {
+  for (const [hosts, sends, tokens = EACH_TOKEN] of TABLE) {
+    const held = Object.fromEntries(tokens.map((name) => [name, `${MADE_UP}${name}`]))
+    const variables = { ...hosts, ...held }
+    const written = Object.entries(hosts).map(([name, host]) => `${name}=${host}`)
+    for (const { does, readsNo = [], run, ...way } of READERS)
+      it(`with ${[...tokens, ...written].join(", ")}, in ${does}`, async () => {
+        const read = Object.entries(sends).filter(([name]) => !readsNo.includes(name))
+        for (const target of way.picksNoRepository === true ? [undefined] : TARGETS) {
+          const { sent, givenOf } = await noted(
+            (url) => run(variables, url),
+            target ?? "other.example",
+            way,
+            variables,
+          )
+          const got = [
+            ...sent.map(({ token, to }) => `${String(token).replace(MADE_UP, "")} to ${to}`),
+            ...Object.entries(held).flatMap(([name, token]) =>
+              givenOf(token).map((to) => `${name} to ${to}`),
+            ),
+          ]
+          const wanted = read.filter(([, host]) => target === undefined || host === target)
+          expect({ target, sent: [...new Set(got)].sort() }).toEqual({
+            target,
+            sent: wanted.map(([name, host]) => `${name} to ${host}`).sort(),
+          })
+        }
+      })
+  }
 })
