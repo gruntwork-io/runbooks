@@ -3483,6 +3483,62 @@ describe("the in-process transport's streams", () => {
   })
 })
 
+describe("the in-process transport's defects", () => {
+  const dying: ReadonlyArray<
+    readonly [string, (client: EngineClient) => Effect.Effect<unknown, unknown>]
+  > = [
+    ["call", (client) => client.GetSession({ session: SESSION })],
+    ["stream", (client) => Stream.runDrain(client.WatchSettings())],
+  ]
+
+  it.each(dying)(
+    "ends the %s that died with its own defect, and no other call or stream of the client",
+    async (_kind, die) => {
+      const asked = Deferred.makeUnsafe<void>()
+      const answer = Deferred.makeUnsafe<void>()
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const source = yield* Queue.unbounded<EventEnvelope>()
+          const agent = yield* makeInProcessClient("agent").pipe(
+            Effect.provide(
+              standIn(
+                EngineProtocol.toLayer({
+                  ...UNUSED,
+                  Events: () => Stream.fromQueue(source),
+                  ReadEvents: () =>
+                    Deferred.succeed(asked, undefined).pipe(
+                      Effect.andThen(Deferred.await(answer)),
+                      Effect.as({ events: [envelope(7)] }),
+                    ),
+                  GetSession: () => Effect.die(new Error("the engine broke")),
+                  WatchSettings: () => Stream.die(new Error("the engine broke")),
+                }),
+              ),
+            ),
+          )
+          const events = yield* agent.Events({ session: SESSION }, { asQueue: true })
+          yield* Queue.offer(source, envelope(1))
+          expect(yield* Queue.take(events)).toEqual(envelope(1))
+          const pending = yield* Effect.forkChild(agent.ReadEvents({ session: SESSION }))
+          yield* Deferred.await(asked)
+
+          expect(defectOf(yield* Effect.exit(die(agent)))).toEqual(new Error("the engine broke"))
+
+          yield* Deferred.succeed(answer, undefined)
+          yield* Queue.offer(source, envelope(2))
+          expect({
+            pending: yield* Fiber.await(pending),
+            stream: yield* Effect.exit(Queue.take(events)),
+          }).toEqual({
+            pending: Exit.succeed({ events: [envelope(7)] }),
+            stream: Exit.succeed(envelope(2)),
+          })
+        }).pipe(Effect.scoped),
+      )
+    },
+  )
+})
+
 describe("a block's instruction", () => {
   const INSTRUCTED = [
     [

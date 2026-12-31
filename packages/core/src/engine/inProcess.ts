@@ -37,7 +37,7 @@ export const makeInProcessClient = Effect.fnUntraced(function* (
     supportsNotifications: false,
     codecFor,
   })
-  yield* RpcServer.make(EngineProtocol).pipe(
+  yield* RpcServer.make(EngineProtocol, { disableFatalDefects: true }).pipe(
     Effect.provideService(RpcServer.Protocol, server),
     Effect.provideService(CallerMiddleware, (effect) =>
       Effect.provideService(effect, Caller, { origin }),
