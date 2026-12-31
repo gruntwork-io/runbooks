@@ -1869,7 +1869,7 @@ describe("FormView's lists and maps", () => {
     })
   })
 
-  it("adds a structured map's entry from its schema's fields, each kept as text", async () => {
+  it("adds a structured map's entry from its schema's fields, each sent by its type", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("AWSAccounts", "map", {
@@ -1895,7 +1895,7 @@ describe("FormView's lists and maps", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }))
     expect(screen.queryByRole("button", { name: "Save Entry" })).toBeNull()
     expect(engine.sent).toEqual([
-      { AWSAccounts: { prod: { email: "ops@example.com", id: "123", enabled: "false" } } },
+      { AWSAccounts: { prod: { email: "ops@example.com", id: 123, enabled: false } } },
     ])
     expect(entries("AWSAccounts")).toEqual([
       "prod: email: ops@example.com, id: 123, enabled: false",
@@ -1904,6 +1904,55 @@ describe("FormView's lists and maps", () => {
     expect(
       within("AWSAccounts").contains(screen.getByRole("group", { name: "AWS Accounts" })),
     ).toBe(true)
+  })
+
+  const inNewEntry = async (
+    schema: NonNullable<Rest<"map">["schema"]>,
+    fill: (labelled: (name: RegExp) => HTMLElement) => void,
+  ) => {
+    const user = userEvent.setup()
+    const engine = lateEngine([field("Accounts", "map", { schema })])
+    engine.page()
+    await user.click(screen.getByRole("button", { name: "Add" }))
+    await user.type(screen.getByRole("textbox", { name: /Entry name/ }), "prod")
+    fill((name) => screen.getByLabelText(name))
+    await user.click(screen.getByRole("button", { name: "Save Entry" }))
+    return engine.sent
+  }
+
+  it.each([
+    ["bool", "true", true],
+    ["list", '["a", 1]', ["a", 1]],
+    ["map", '{"a": [1, 2]}', { a: [1, 2] }],
+    ["int", "1.5", "1.5"],
+    ["list", "a, b", "a, b"],
+    ["map", "[1]", "[1]"],
+  ] as const)(
+    "sends a map's %s element entered as %s by its type, or as typed where it isn't one",
+    async (type, text, value) => {
+      const sent = await inNewEntry({ element: type }, (labelled) =>
+        fireEvent.change(labelled(/^element/), { target: { value: text } }),
+      )
+      expect(sent).toEqual([{ Accounts: { prod: { element: value } } }])
+    },
+  )
+
+  it("leaves out of a map's entry each element typed and then cleared, but for a string", async () => {
+    const schema = {
+      count: "int",
+      ratio: "float",
+      size: "number",
+      tier: "enum",
+      zones: "list",
+      tags: "map",
+      note: "string",
+    } as const
+    const sent = await inNewEntry(schema, (labelled) => {
+      for (const name of Object.keys(schema))
+        for (const text of ["1", ""])
+          fireEvent.change(labelled(new RegExp(`^${name}`)), { target: { value: text } })
+    })
+    expect(sent).toEqual([{ Accounts: { prod: { note: "" } } }])
   })
 
   it("counts a list's and a map's entries, and says a map that can take entries has none yet", async () => {
@@ -1953,7 +2002,7 @@ describe("FormView's lists and maps", () => {
     expect(engine.sent[0]).toEqual({ Endpoint: ["d", "", false] })
   })
 
-  it("draws an element typed `number` as a number box, in a map's entry and a tuple", async () => {
+  it("draws an element typed `number` as a number box, which sends a number, in a map's entry and a tuple", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("Accounts", "map", { schema: { count: "number" } }),
@@ -1966,7 +2015,7 @@ describe("FormView's lists and maps", () => {
     await user.type(screen.getByRole("textbox", { name: /Entry name/ }), "prod")
     await user.type(screen.getByRole("spinbutton", { name: "count (number)" }), "2.5")
     await user.click(screen.getByRole("button", { name: "Save Entry" }))
-    expect(engine.sent.at(-1)).toEqual({ Accounts: { prod: { count: "2.5" } } })
+    expect(engine.sent.at(-1)).toEqual({ Accounts: { prod: { count: 2.5 } } })
   })
 
   it("labels each box of a map's new entry by its own, whatever a field of the schema is named, so a field named key is not the entry's name", async () => {
@@ -1994,6 +2043,32 @@ describe("FormView's lists and maps", () => {
     expect(engine.sent).toEqual([{ Endpoint: [1] }])
     expect(port.value).toBe("1")
   })
+
+  it.each([
+    ["list", "[1, 2]", [1, 2], [3], "[3]"],
+    ["map", '{"a": 1}', { a: 1 }, { b: 2 }, '{"b":2}'],
+    ["list", "a, b", "a, b", [3], "[3]"],
+  ] as const)(
+    "sends a tuple's %s element typed as %s as what it holds, and shows it as typed until another value is held",
+    async (type, text, value, other, otherText) => {
+      const tuple = (held?: FieldValue) =>
+        field("Pair", "list", {
+          items: { _tag: "Tuple", schema: { "0": type } },
+          ...(held === undefined ? {} : { value: shown([held]) }),
+        })
+      const engine = lateEngine([tuple()])
+      engine.page()
+      const element = box(`Enter a ${type}`)
+      fireEvent.change(element, { target: { value: text } })
+      expect(engine.sent).toEqual([{ Pair: [value] }])
+      expect(element.value).toBe(text)
+      await engine.answer()
+      await engine.show([tuple(value)], 1)
+      expect(element.value).toBe(text)
+      await engine.show([tuple(other)], 2)
+      expect(element.value).toBe(otherText)
+    },
+  )
 
   it("shows a read-only tuple's values in controls that can't change, and an options list's as chips with no picker", async () => {
     const user = userEvent.setup()

@@ -109,7 +109,7 @@ export {
 
 export { BlockId, ifClass, MachineEffect, TargetNoun } from "@runbooks/blocks-core/contract"
 export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
-export { emptyValueOf, PathKind } from "@runbooks/blocks-core/form"
+export { emptyValueOf, PathKind, readText } from "@runbooks/blocks-core/form"
 
 export {
   approvalOf,

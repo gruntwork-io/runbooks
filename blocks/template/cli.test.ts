@@ -816,6 +816,64 @@ describe("runbooks test, on a template with a `float` field given a whole number
   })
 })
 
+describe("runbooks test, on a template with a map whose entries have an `x-schema`", () => {
+  const rendersEntries = (ids: Readonly<Record<string, number>>) => {
+    const entries = Object.entries(ids)
+    const blocks = entries.map(
+      ([name, id]) =>
+        `${name} {\n  id = ${id}\n  deletion_protection = false\n  # can be deleted\n}\n`,
+    )
+    const json = entries.map(([name, id]) => `"${name}":{"deletion_protection":false,"id":${id}}`)
+    return equalFiles("t", { "main.tf": blocks.join(""), "a.json": `{${json.join(",")}}\n` })
+  }
+  const databases = tested("map-elements", {
+    "runbook.mdx": '<Template id="t" path="t" />\n',
+    "t/boilerplate.yml": [
+      "variables:",
+      "  - name: Databases",
+      "    type: map",
+      "    x-schema: { id: int, deletion_protection: bool }",
+      '    default: { dev: { id: "443", deletion_protection: "false" } }',
+      "",
+    ].join("\n"),
+    "t/main.tf": [
+      "{{ range $name, $database := .Databases }}{{ $name }} {",
+      "  id = {{ $database.id }}",
+      "  deletion_protection = {{ $database.deletion_protection }}",
+      "  # {{ if $database.deletion_protection }}is protected{{ else }}can be deleted{{ end }}",
+      "}",
+      "{{ end }}",
+    ].join("\n"),
+    "t/a.json": "{{ toJson .Databases }}\n",
+    "runbook_test.yml": [
+      "version: 1",
+      "tests:",
+      "  - name: default",
+      "    steps:",
+      rendersEntries({ dev: 443 }),
+      "  - name: given",
+      "    inputs:",
+      "      t.Databases:",
+      "        dev: { id: 1, deletion_protection: false }",
+      "        prod: { id: 2, deletion_protection: false }",
+      "    steps:",
+      rendersEntries({ dev: 1, prod: 2 }),
+      "  - name: wrong",
+      "    inputs:",
+      "      t.Databases:",
+      "        dev: { id: 1, deletion_protection: false }",
+      "        prod: { id: abc, deletion_protection: false }",
+      "    steps:",
+      step("t"),
+    ].join("\n"),
+  })
+  it("renders each element as its type, from a quoted default and from the test's inputs, and fails on one that doesn't fit", () => {
+    const { out, cases } = testSaid.of(databases)
+    expect(cases).toEqual(["✓ default", "✓ given", "✗ wrong"])
+    expect(out).toContain('Expected a whole number for "id" in "prod" of "Databases".')
+  })
+})
+
 describe("runbooks test, on a template given a value that uses an output", () => {
   // The testdata's runbook, whose `whoami` gives `account_id`, with a second template after it.
   const run = (steps: string, name: string) => {

@@ -246,7 +246,14 @@ inputs:
   project.Name: "my-project"    # string literal
   config.Port: 8080             # integer literal
   config.Enabled: true          # boolean literal
+  config.Databases:             # map with an x-schema
+    prod:
+      enabled: false
+      port: 5432
+  config.Endpoint: ["db.example.com", 5432]   # list with an x-schema
 ```
+
+Give each element of a `map` or `list` with an [`x-schema`](/authoring/boilerplate/#x-schema) as a value of its type: `enabled: false` for a `bool`, not `enabled: "false"`, and a `list` with all its elements.
 
 A value its variable's type refuses, such as text for a `list` variable, or one that breaks a [validation](/authoring/boilerplate/#validation-types) such as `length(1, 64)`, leaves the block needing input, as it would in the app's form. A step that expects that block to fail passes. Otherwise the step of that block, or of a block waiting for it, fails and names the input and why: `show: Expected success, got blocked: Waiting for config. The test's input config.Tags is invalid: Expected a list.`
 
@@ -317,7 +324,7 @@ The `fuzz` object specifies how to generate random values.
 | `count` | integer | `list`, `map` | Exact number of items/entries. Overrides `minCount`/`maxCount`. `0` gives an empty list or map. At most 100. |
 | `minCount` | integer | `list`, `map` | Minimum items/entries. Default: 2, or `maxCount` when only a smaller `maxCount` is set. At most 100. |
 | `maxCount` | integer | `list`, `map` | Maximum items/entries. Must be at least `minCount`. Default: `minCount + 3` for lists, `minCount + 2` for maps. At most 100. |
-| `schema` | array | `map` | Field names for nested map values (generates `map[string]map[string]string`). At most 100 names. |
+| `schema` | array | `map` | Field names for nested map values (generates `map[string]map[string]string`). At most 100 names. Every value is text, so a name whose [`x-schema`](/authoring/boilerplate/#x-schema) type isn't `string` makes the input invalid: give that variable [literal values](#literal-values). |
 
 A size over its limit fails the `runbook_test.yml` at its line, as a value of the wrong type does, so no test case of the runbook runs: `runbook_test.yml:6:31: tests[0].inputs["config.region"].fuzz.length: at most 1024, ...`. With the limits, a `list`, or a `map` without `schema`, is under 105 KB as JSON text, so a script can read it from one environment variable. A default can go past a limit: a lone `minLength: 1024` draws strings of 1024 to 1034 characters.
 

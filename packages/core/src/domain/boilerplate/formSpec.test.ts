@@ -3,6 +3,7 @@ import path from "node:path"
 import { Result } from "effect"
 import {
   type Field,
+  type FieldValue,
   LengthRule,
   MAX_PATTERN_CHARS,
   MAX_VALUE_DEPTH,
@@ -402,6 +403,31 @@ describe("a boilerplate config's form", () => {
       ].join("\n"),
     )
     expect(spec.fields.map((field) => field.default)).toEqual([["10"], [10]])
+  })
+
+  it.each<[type: string, written: string, read: FieldValue]>([
+    ["string", "123", "123"],
+    ["string", '"123"', "123"],
+    ["string", "1e21", 1e21],
+    ["string", "true", true],
+    ["int", "443", 443],
+    ["int", '"443"', 443],
+    ["int", '"web"', "web"],
+    ["int", '"{{ .Port }}"', "{{ .Port }}"],
+    ["float", '"1.5"', 1.5],
+    ["bool", "false", false],
+    ["bool", '"false"', false],
+    ["bool", '"no"', "no"],
+  ])("reads the %s element %s of a map's and a tuple's default", (type, written, value) => {
+    const { spec, problems } = read(
+      [
+        "variables:",
+        `  - { name: Entries, type: map, x-schema: { it: ${type} }, default: { a: { it: ${written} } } }`,
+        `  - { name: Row, type: list, x-schema: { "0": ${type} }, default: [${written}] }`,
+      ].join("\n"),
+    )
+    expect(problems).toEqual([])
+    expect(spec.fields.map((field) => field.default)).toEqual([{ a: { it: value } }, [value]])
   })
 
   it("takes options from a block's output, which the engine reads once the block runs", () => {

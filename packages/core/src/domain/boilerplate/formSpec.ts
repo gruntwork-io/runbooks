@@ -9,7 +9,9 @@ import {
   type FormSpec,
   LengthRule,
   MAX_VALUE_DEPTH,
+  numberAsText,
   type Options,
+  readElements,
   SUGGEST_PRINCIPAL,
   type Suggest,
   suggestOf,
@@ -296,7 +298,8 @@ function fieldOf(
         }
     }
   })()
-  return { field, order }
+  if (field.default === undefined) return { field, order }
+  return { field: { ...field, default: readElements(field, field.default) }, order }
 }
 
 interface SuggestSite {
@@ -529,11 +532,6 @@ function schemaPlaced(
       `\`x-schema-instance-label\` is only for a map field, and "${shown}" has the type ${type}: remove it`,
     )
 }
-
-const numberAsText = <A>(value: A): A | string =>
-  typeof value === "number" && Number.isFinite(value) && !String(value).includes("e")
-    ? String(value)
-    : value
 
 function defaultOf(
   raw: unknown,

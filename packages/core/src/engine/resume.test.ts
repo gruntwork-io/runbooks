@@ -1086,6 +1086,83 @@ describe("resuming a session", () => {
     expect(resumed.deploy.status).toEqual({ _tag: "Idle" })
   })
 
+  it("reads the elements an earlier version saved as text by their types, and shows the error of one that doesn't fit", async () => {
+    const on = machine(
+      [
+        '<Form id="databases">',
+        "```yaml",
+        "- { name: region, type: string }",
+        "- { name: entries, type: map, schema: { protected: bool, port: int } }",
+        "```",
+        "</Form>",
+        '<Form id="network">',
+        "```yaml",
+        "- { name: zone, type: string }",
+        "- { name: ports, type: list, items: { _tag: Tuple, schema: { '0': int, '1': int } } }",
+        "```",
+        "</Form>",
+        '<Run id="deploy" command="deploy" inputsId="databases" env={{ PROTECTED: "{{ .inputs.entries.prod.protected }}" }} />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("databases", {
+          region: "eu-west-1",
+          entries: { prod: { protected: false, port: 443 } },
+        })
+        yield* rb.set("network", { zone: "a", ports: [80, 8080] })
+        for (const block of ["databases", "network", "deploy"]) yield* rb.run(block)
+        yield* rb.close
+      }),
+    )
+    const savedAsText = [
+      ['{"protected":false,"port":443}', '{"protected":"false","port":"443"}'],
+      ["[80,8080]", '["80","web"]'],
+    ] as const
+    for (const [typed, text] of savedAsText) {
+      const holding = on.database.events().flatMap((row) => {
+        const json = Option.getOrThrow(testPlaintext(row.payload))
+        return json.includes(typed) ? [{ row, json }] : []
+      })
+      expect(holding).toHaveLength(1)
+      for (const { row, json } of holding)
+        on.database.put({ ...row, payload: testCiphertext(json.replace(typed, text)) })
+    }
+
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return {
+          problems: rb.view.resumed?.problems,
+          databases: yield* rb.form("databases"),
+          network: yield* rb.form("network"),
+          deploy: yield* rb.task("deploy"),
+        }
+      }),
+    )
+    const done = { _tag: "Done", outcome: "success" } as const
+    expect(resumed.problems).toEqual([])
+    expect(valuesOf(resumed.databases.fields)).toEqual({
+      region: { _tag: "Shown", value: "eu-west-1" },
+      entries: { _tag: "Shown", value: { prod: { protected: false, port: 443 } } },
+    })
+    expect(valuesOf(resumed.network.fields)).toEqual({
+      zone: { _tag: "Shown", value: "a" },
+      ports: { _tag: "Shown", value: [80, "web"] },
+    })
+    expect(resumed.network.fields?.map(({ error }) => error)).toEqual([
+      undefined,
+      'Expected a whole number for element 2 of "Ports".',
+    ])
+    expect(resumed.network.status).toEqual({ _tag: "NeedsInput", fields: ["ports"] })
+    expect([resumed.databases.status, resumed.deploy.status]).toEqual([done, done])
+    expect(resumed.deploy.canRun).toEqual({ _tag: "Ready" })
+  })
+
   it("opens a session a newer version saved with nothing of it taken back", async () => {
     const on = machine(FORM_AND_DEPLOY)
     await start(on, fillAndDeploy)

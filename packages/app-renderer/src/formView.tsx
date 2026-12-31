@@ -35,6 +35,7 @@ import {
   fieldLabel,
   markedInvisible,
   markedOneLine,
+  readText,
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
@@ -976,6 +977,42 @@ function NumberBox({
   )
 }
 
+function ElementTextBox({
+  id,
+  type,
+  value,
+  disabled,
+  locked,
+  invalid,
+  onChange,
+}: {
+  readonly id: string
+  readonly type: ElementType
+  readonly value: FieldValue | undefined
+  readonly disabled: boolean
+  readonly locked: boolean
+  readonly invalid: boolean
+  readonly onChange: (value: FieldValue) => void
+}) {
+  const [typed, setTyped] = useState<string>()
+  const shown =
+    typed !== undefined && Equal.equals(readText(type, typed), value) ? typed : textOf(value)
+  return (
+    <input
+      type="text"
+      id={id}
+      value={shown}
+      disabled={disabled}
+      readOnly={locked}
+      aria-invalid={invalid}
+      onChange={(event) => {
+        setTyped(event.target.value)
+        onChange(readText(type, event.target.value))
+      }}
+    />
+  )
+}
+
 function SecretControl({ id, field, locked, onChange }: ControlProps) {
   const [typed, setTyped] = useState("")
   const held = field.value?._tag === "Hidden"
@@ -1415,8 +1452,9 @@ function EntriesControl({
   const save = (key: string, values: Readonly<Record<string, string>>) => {
     if (locked) return
     const entry = schema.flatMap(([name, type]) => {
-      const set = typedIn(values, name) ?? (type === "bool" ? "false" : undefined)
-      return set === undefined ? [] : [[name, set] as const]
+      const text = typedIn(values, name) ?? (type === "bool" ? "false" : undefined)
+      const unset = text === undefined || (text === "" && type !== "string")
+      return unset ? [] : [[name, readText(type, text)] as const]
     })
     onChange({ ...map, [key.trim()]: Object.fromEntries(entry) })
     setAdding(undefined)
@@ -1571,14 +1609,14 @@ function TupleControl({
                 <option value="false">false</option>
               </select>
             ) : (
-              <input
-                type="text"
+              <ElementTextBox
                 id={elementId}
-                value={textOf(item)}
+                type={type}
+                value={item}
                 disabled={isReadOnly(field)}
-                readOnly={locked}
-                aria-invalid={field.error !== undefined}
-                onChange={(event) => set(index, event.target.value)}
+                locked={locked}
+                invalid={field.error !== undefined}
+                onChange={(next) => set(index, next)}
               />
             )}
           </div>

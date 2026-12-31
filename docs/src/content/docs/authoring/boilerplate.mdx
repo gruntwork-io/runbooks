@@ -805,6 +805,8 @@ A `map` variable collects key-value pairs where each value is a string. When eac
 
 Each map entry renders with those three fields. A field's type sets its control: `bool` renders a true/false dropdown, `int`, `float` and `number` render a number input, and any other type renders a text input.
 
+In a `default`, quote an account ID: `id: "012345678901"`. An unquoted number is read as a number first, as in any `default`, so an ID that starts with 0 changes. Runbooks doesn't warn about it in an element.
+
 On a `list` variable, `x-schema` makes the list a fixed-length tuple. Its keys are the element positions, `"0"`, `"1"` and so on, and its values are the element types, with the same controls as a map's fields:
 
 ```yaml
@@ -817,6 +819,13 @@ On a `list` variable, `x-schema` makes the list a fixed-length tuple. Its keys a
 ```
 
 The form renders one input per element, in position order.
+
+Each element of a map's entry or a tuple has the type its `x-schema` gives it, in a template and in a script: a `bool` is true or false, an `int`, `float` or `number` is a number, and a `string` is text. So `{{ if }}` takes a `bool` that is `false` as false, and `toJson` writes a number without quotes.
+
+- A `default` is read by the type: `"443"` and `443` are both 443 for an `int`, and `"false"` is `false` for a `bool`. One that doesn't read as its type, such as `"web"` for an `int`, shows an error at the field.
+- A value that a person, an AI agent or a [runbook test](/authoring/testing/#literal-values) gives must be of the type. Text such as `"false"` for a `bool` is an error that names the field, the element and the type: `Expected true or false for "enabled" in "prod" of "Databases".`
+- A tuple with too few or too many elements is an error, and so is a map's entry that isn't a map. With `default: []`, a tuple may stay empty, which leaves it unset.
+- An element nobody fills in is `false` for a `bool`. Any other is `""` in a tuple, and is left out of a map's entry.
 
 A list is either a multi-select or a tuple, so an `x-schema` beside [`x-options`](#x-options) does nothing, and Runbooks shows a warning at its line: remove one of them. An `x-schema` on a variable that isn't a `list` or a `map`, or one with no keys on a `list`, does nothing either, with a warning.
 
