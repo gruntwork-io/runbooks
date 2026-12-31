@@ -324,7 +324,7 @@ describe("runbook_test.yml", () => {
       '<Form> "config" cannot be expected to be warn. Expected one of "success", "fail", "skip", "config_error"',
     )
     expect(decode(withSteps("- block: intro\n  expect: fail")).message).toContain(
-      '<Note> "intro" cannot be expected to be fail',
+      '<Note> "intro" cannot be expected to be fail. Expected one of "success", "skip", "hidden", "config_error"',
     )
     expect(decode(withSteps("- block: build-it\n  env_prefix: TEST_")).message).toBe(
       'runbook_test.yml:6:9: tests[0].steps[0].env_prefix: A step for <Run> "build-it" cannot have env_prefix',

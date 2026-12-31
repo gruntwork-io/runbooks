@@ -3917,12 +3917,123 @@ tests:
     expect(code).toBe(0)
   })
 
-  it("passes a hidden task in a test that lists no steps, as the app does not show it", async () => {
+  const HIDDEN_DISPLAYS = [
+    "# Hidden displays",
+    '<Script id="check" exit={1} />',
+    '<Script id="pick" outputs={["P=b"]} />',
+    '<When id="for-a" of="pick" key="P" is={["a"]}>',
+    '<Note id="note-in-when" title="Note" />',
+    '<Gauge id="gauge-in-when" value="1" />',
+    "</When>",
+    '<Run id="fix" command="fix" showWhenBlock={{ id: "check", status: "success" }}>',
+    '<Note id="note-in-task" title="Note" />',
+    '<Gauge id="gauge-in-task" value="1" />',
+    "</Run>",
+    '<When id="for-b" of="pick" key="P" is={["b"]}>',
+    '<Gauge id="gauge-shown" value="1" />',
+    "</When>",
+    '<Note id="note-shown" title="Note" />',
+  ].join("\n\n")
+
+  const displaySteps = (steps: ReadonlyArray<readonly [block: string, expect: string]>) =>
+    [
+      "version: 1",
+      "tests:",
+      ...steps.flatMap(([block, expected]) => [
+        `  - name: ${block} ${expected}`,
+        "    steps:",
+        "      - block: check",
+        "        expect: fail",
+        "      - block: pick",
+        `      - block: ${block}`,
+        `        expect: ${expected}`,
+      ]),
+      "",
+    ].join("\n")
+
+  const IN_WHEN =
+    'It is inside <When id="for-a">, which shows only when pick.P is "a", and it is "b".'
+  const IN_TASK =
+    'It is inside <Run id="fix">, which shows only when check succeeds, and check ended in fail.'
+  const HIDDEN_BY = [
+    ["note-in-when", IN_WHEN],
+    ["gauge-in-when", IN_WHEN],
+    ["note-in-task", IN_TASK],
+    ["gauge-in-task", IN_TASK],
+    ["for-a", 'It shows only when pick.P is "a", and it is "b".'],
+  ] as const
+
+  it.each(HIDDEN_BY)(
+    "fails a step that expects the hidden display block %s to succeed, and says why it is hidden",
+    async (block, why) => {
+      runbook(HIDDEN_DISPLAYS, displaySteps([[block, "success"]]))
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(test!.message).toBe(`${block}: Expected success, got hidden: ${why}`)
+      expect(code).toBe(1)
+    },
+  )
+
+  it("passes a step that expects a hidden display block to be hidden, or skips it", async () => {
+    runbook(
+      HIDDEN_DISPLAYS,
+      displaySteps(
+        HIDDEN_BY.flatMap(([block]) => [[block, "hidden"] as const, [block, "skip"] as const]),
+      ),
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    const { tests } = decodeReport(JSON.parse(stdout)).runbooks[0]!
+    expect(tests.map((test) => [test.outcome, test.steps[2]?.actual])).toEqual(
+      HIDDEN_BY.flatMap(() => [
+        ["passed", "hidden"],
+        ["passed", "skip"],
+      ]),
+    )
+    expect(code).toBe(0)
+  })
+
+  it("fails a step that expects a display block that shows to be hidden", async () => {
+    runbook(
+      HIDDEN_DISPLAYS,
+      displaySteps([
+        ["note-shown", "hidden"],
+        ["gauge-shown", "hidden"],
+        ["for-b", "hidden"],
+      ]),
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    const { tests } = decodeReport(JSON.parse(stdout)).runbooks[0]!
+    expect(tests.map((test) => test.message)).toEqual([
+      "note-shown: Expected hidden, got shown: It has no showWhenBlock and is inside no block that hides it.",
+      "gauge-shown: Expected hidden, got shown: Every block around it shows it.",
+      'for-b: Expected hidden, got shown: It shows only when pick.P is "b", and that holds now.',
+    ])
+    expect(code).toBe(1)
+  })
+
+  it.each(["note-in-when", "note-in-task"])(
+    "passes a step that expects the configuration error of the hidden display block %s",
+    async (block) => {
+      runbook(
+        HIDDEN_DISPLAYS.replace(`<Note id="${block}"`, `<Note id="${block}" type="loud"`),
+        displaySteps([[block, "config_error"]]),
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(test!.steps[2]).toMatchObject({ block, actual: "config_error", passed: true })
+      expect(code).toBe(0)
+    },
+  )
+
+  it("passes a hidden task and the block in it in a test that lists no steps, as the app does not show them", async () => {
     runbook(
       [
         "# Implicit",
         '<Script id="check" />',
         '<Script id="fix" showWhenBlock={{ id: "check", status: "fail" }} />',
+        '<Run id="mend" command="mend" showWhenBlock={{ id: "check", status: "fail" }}>',
+        '<Note id="how" title="How" />',
+        "</Run>",
         '<Script id="after" />',
       ].join("\n\n"),
       "version: 1\ntests:\n  - name: every block\n",
@@ -3935,6 +4046,8 @@ tests:
     ).toEqual([
       ["check", "success", "success", true],
       ["fix", "success", "hidden", true],
+      ["mend", "success", "hidden", true],
+      ["how", "success", "hidden", true],
       ["after", "success", "success", true],
     ])
     expect(seen.runs).toBe(2)

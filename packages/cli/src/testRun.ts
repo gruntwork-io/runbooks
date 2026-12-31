@@ -570,13 +570,16 @@ const runBlock = (
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
     if (runsNothing(node.class)) {
+      const shows = errors.length > 0 ? undefined : yield* showing(s, node, block, expect)
+      if (shows !== undefined) return shows
       const outcome = yield* waitFor(s, block, s.timeout)
       const view =
         typeof outcome === "string"
           ? yield* s.client.GetBlock({ session: s.session, block })
           : outcome
       const ended = endedAs(view, errors)
-      if (ended.actual !== "success" || view.hidden === true) return ended
+      if (ended.actual !== "success") return ended
+      if (view.hidden === true) return hiddenEnd(view)
       if (outcome === "timedOut")
         return {
           actual: "timeout",

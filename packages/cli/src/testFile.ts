@@ -47,7 +47,7 @@ interface KindRules {
 }
 
 export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
-  display: { expects: ["success", "skip", "config_error"], keys: ["error_contains"] },
+  display: { expects: ["success", "skip", "hidden", "config_error"], keys: ["error_contains"] },
   form: {
     expects: ["success", "fail", "skip", "config_error"],
     keys: ["error_contains", "assertions", "set_outputs"],
