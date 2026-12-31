@@ -28,7 +28,7 @@ import type {
   TestReport,
 } from "./contract.ts"
 import { openingProblems } from "./openingProblems.ts"
-import { findRunbooks, TEST_FILE } from "./runbookPaths.ts"
+import { findNamedRunbooks, TEST_FILE } from "./runbookPaths.ts"
 import { boundTestFile, isFuzzInput, readTestFile, targetsOf, type TestFile } from "./testFile.ts"
 import { renderTestReport } from "./testReport.ts"
 import { type Loaded, millisSince, runTests } from "./testRun.ts"
@@ -64,38 +64,31 @@ const causeText = (cause: unknown) => (cause instanceof Error ? cause.message : 
 const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
-    const found = new Set<string>()
-    const untested = new Set<string>()
-    for (const pattern of paths) {
-      const files = yield* findRunbooks([pattern], cwd).pipe(
-        Effect.catchIf(
-          (failure) => failure._tag === "NoRunbooks",
-          () => Effect.succeed([]),
-        ),
+    const { files, emptyPatterns } = yield* findNamedRunbooks(paths, cwd)
+    for (const pattern of emptyPatterns)
+      yield* Console.error(
+        `warning: ${describeFailure({ _tag: "NoRunbooks", patterns: [pattern] }, "test", cwd)}`,
       )
-      for (const file of files) {
-        if (found.has(file)) continue
-        const tested = yield* fs.stat(path.join(path.dirname(file), TEST_FILE)).pipe(
-          Effect.as(true),
-          Effect.catchTags({
-            FileNotFoundError: () => Effect.succeed(false),
-            FileReadError: () => Effect.succeed(true),
-          }),
-        )
-        if (tested) found.add(file)
-        else untested.add(file)
-      }
+    const found: string[] = []
+    const untested: string[] = []
+    for (const file of files) {
+      const tested = yield* fs.stat(path.join(path.dirname(file), TEST_FILE)).pipe(
+        Effect.as(true),
+        Effect.catchTags({
+          FileNotFoundError: () => Effect.succeed(false),
+          FileReadError: () => Effect.succeed(true),
+        }),
+      )
+      if (tested) found.push(file)
+      else untested.push(file)
     }
-    const [first, ...rest] = [...untested].sort()
-    if (found.size === 0)
-      return yield* Effect.fail<CliFailure>(
-        first === undefined
-          ? { _tag: "NoRunbooks", patterns: [...paths] }
-          : { _tag: "NoTestFiles", runbooks: [first, ...rest] },
-      )
-    if (first !== undefined)
+    const [first, ...rest] = untested.sort()
+    if (first !== undefined) {
+      if (found.length === 0)
+        return yield* Effect.fail<CliFailure>({ _tag: "NoTestFiles", runbooks: [first, ...rest] })
       yield* Console.error(`warning: ${untestedWords([first, ...rest], cwd)}`)
-    return [...found].sort()
+    }
+    return found.sort()
   })
 
 const load = <R extends Registry>(file: string, options: TestOptions<R>) =>

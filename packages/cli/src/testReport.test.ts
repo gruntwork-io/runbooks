@@ -52,6 +52,53 @@ describe("the junit report", () => {
     expect(xml).not.toContain("\u001b")
     expect(xml).not.toContain("\u0007")
   })
+
+  const parsed = (of: TestReport) =>
+    Bun.XML.parse(renderTestReport(of, "junit", { cwd: "/work", verbose: false }))
+
+  it("has the failure of a run that tested nothing as the error of a suite of its own", () => {
+    const words = "There is no file or folder at no<where."
+    const counts = { "@tests": "1", "@failures": "0", "@errors": "1", "@skipped": "0" }
+    const named = { "@name": "runbooks test", "@time": "0.000" }
+    expect(
+      parsed({
+        version: 1,
+        outcome: "failed",
+        runbooks: [],
+        summary: { runbooks: 0, passed: 0, failed: 0, skipped: 0, warnings: 0 },
+        failure: { _tag: "PathNotFound", path: "no<where" },
+      }),
+    ).toEqual({
+      testsuites: {
+        ...counts,
+        "@time": "0.000",
+        testsuite: {
+          ...named,
+          ...counts,
+          testcase: {
+            ...named,
+            "@classname": "runbooks test",
+            error: { "@message": words, "@type": "PathNotFound", "#text": words },
+          },
+        },
+      },
+    })
+  })
+
+  it("counts a cancelled run's failure beside its runbooks' tests, whose suites have no error", () => {
+    const cancelled = parsed({ ...report("one", "deploys"), failure: { _tag: "Cancelled" } })
+    expect(cancelled).toMatchObject({
+      testsuites: {
+        "@tests": "2",
+        "@failures": "1",
+        "@errors": "1",
+        testsuite: [
+          { "@name": "/work/rb/runbook.mdx", "@tests": "1", "@failures": "1", "@errors": "0" },
+          { "@name": "runbooks test", testcase: { error: { "@type": "Cancelled" } } },
+        ],
+      },
+    })
+  })
 })
 
 describe("the fuzz seed", () => {

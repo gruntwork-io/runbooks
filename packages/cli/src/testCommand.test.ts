@@ -677,6 +677,53 @@ tests:
     ])
   })
 
+  it.each(["text", "json"])(
+    "warns of each folder/... that holds no runbook beside one that does, leaving the %s report as it is",
+    async (output) => {
+      runbook(BUILD, BUILD_TEST)
+      for (const name of ["empty", "bare"]) mkdirSync(path.join(folder.path, name))
+      const untimed = (stdout: string) =>
+        stdout.replace(/[\d.]+(?=s\b)|(?<="durationMillis": )[\d.]+/g, "0")
+      const alone = await runTest(["rb/...", "--output", output])
+      expect(alone.stderr).toBe("")
+      const run = await runTest(["empty/...", "rb/...", "bare/...", "--output", output])
+      expect(run.stderr.split("\n")).toEqual([
+        "warning: No runbook found in empty/....",
+        "warning: No runbook found in bare/....",
+      ])
+      expect(untimed(run.stdout)).toBe(untimed(alone.stdout))
+      expect(run.code).toBe(0)
+    },
+  )
+
+  it("warns of a folder/... that holds no runbook beside one whose runbook has no test file", async () => {
+    runbook(BUILD, BUILD_TEST)
+    for (const name of ["empty", "bare"]) mkdirSync(path.join(folder.path, name))
+    writeFileSync(path.join(folder.path, "bare/runbook.mdx"), "# Bare\n")
+    const untested = "bare/runbook.mdx has no runbook_test.yml next to it, so it was not tested."
+    const some = await runTest(["rb/...", "bare/...", "empty/..."])
+    expect(some.stderr.split("\n")).toEqual([
+      "warning: No runbook found in empty/....",
+      `warning: ${untested}`,
+    ])
+    expect(some.code).toBe(0)
+    const none = await runTest(["bare/...", "empty/...", "--output", "json"])
+    expect(none.stderr.split("\n")).toEqual(["warning: No runbook found in empty/....", untested])
+    expect(decodeReport(JSON.parse(none.stdout)).failure).toMatchObject({ _tag: "NoTestFiles" })
+    expect(none.code).toBe(1)
+  })
+
+  it("fails with no warning when every folder/... holds no runbook", async () => {
+    for (const name of ["empty", "bare"]) mkdirSync(path.join(folder.path, name))
+    const { code, stdout, stderr } = await runTest(["empty/...", "bare/...", "--output", "json"])
+    expect(code).toBe(1)
+    expect(stderr).toBe("No runbook found in empty/..., bare/....")
+    expect(decodeReport(JSON.parse(stdout)).failure).toEqual({
+      _tag: "NoRunbooks",
+      patterns: ["empty/...", "bare/..."],
+    })
+  })
+
   it("fails a step that does not end as it expects, with that step's log only", async () => {
     runbook(DEPLOY, DEPLOY_TEST)
     const { code, stdout } = await runTest(["rb"])
@@ -1606,7 +1653,7 @@ tests:
     const junit = await runTest(["build", "deploy", "--output", "junit"])
     expect(junit.code).toBe(1)
     expect(junit.stdout).toStartWith(
-      '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites tests="2" failures="1" skipped="0"',
+      '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites tests="2" failures="1" errors="0" skipped="0"',
     )
     expect(junit.stdout).toContain('<testcase name="happy" classname="build"')
     expect(junit.stdout).toContain('<testcase name="deploys" classname="deploy"')

@@ -402,6 +402,34 @@ describe("runbooks validate", () => {
     })
   })
 
+  it.each(["text", "json"])(
+    "warns of each folder/... that holds no runbook beside one that does, leaving the %s report as it is",
+    async (output) => {
+      runbook("good", GOOD)
+      for (const name of ["empty", "bare"]) mkdirSync(path.join(folder.path, name))
+      const alone = await validate(["good/...", "--output", output])
+      expect(alone.stderr).toBe("")
+      const run = await validate(["empty/...", "good/...", "bare/...", "--output", output])
+      expect(run.stderr.split("\n")).toEqual([
+        "warning: No runbook found in empty/....",
+        "warning: No runbook found in bare/....",
+      ])
+      expect(run.stdout).toBe(alone.stdout)
+      expect(run.code).toBe(EXIT.success)
+    },
+  )
+
+  it("fails with no warning when every folder/... holds no runbook", async () => {
+    for (const name of ["empty", "bare"]) mkdirSync(path.join(folder.path, name))
+    const run = await validate(["empty/...", "bare/...", "--output", "json"])
+    expect(run.code).toBe(EXIT.failure)
+    expect(run.stderr).toBe("No runbook found in empty/..., bare/....")
+    expect(decodeReport(run.stdout).failure).toEqual({
+      _tag: "NoRunbooks",
+      patterns: ["empty/...", "bare/..."],
+    })
+  })
+
   it("stops at a folder that holds more entries than it looks through", async () => {
     runbook("big/a", GOOD)
     const big = path.join(folder.path, "big")

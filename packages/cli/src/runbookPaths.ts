@@ -78,27 +78,42 @@ const runbooksOf = (
     return [runbook]
   })
 
+interface Named {
+  readonly files: ReadonlyArray<string>
+  readonly emptyPatterns: ReadonlyArray<string>
+}
+
 export const findNamedFiles = (
   patterns: ReadonlyArray<string>,
   cwd: string,
-): Effect.Effect<ReadonlyArray<string>, CliFailure, FileSystem> =>
+): Effect.Effect<Named, CliFailure, FileSystem> =>
   Effect.gen(function* () {
     const found = new Set<string>()
-    for (const pattern of patterns)
-      for (const runbook of yield* runbooksOf(pattern, cwd)) found.add(runbook)
+    const empty = new Set<string>()
+    for (const pattern of patterns) {
+      const runbooks = yield* runbooksOf(pattern, cwd)
+      if (runbooks.length === 0) empty.add(pattern)
+      for (const runbook of runbooks) found.add(runbook)
+    }
     if (found.size === 0)
       return yield* Effect.fail<CliFailure>({ _tag: "NoRunbooks", patterns: [...patterns] })
-    return [...found]
+    return { files: [...found], emptyPatterns: [...empty] }
+  })
+
+export const findNamedRunbooks = (
+  patterns: ReadonlyArray<string>,
+  cwd: string,
+): Effect.Effect<Named, CliFailure, FileSystem> =>
+  Effect.gen(function* () {
+    const named = yield* findNamedFiles(patterns, cwd)
+    const refused = named.files.find((file) => !isRunbookFile(file))
+    if (refused !== undefined)
+      return yield* Effect.fail<CliFailure>({ _tag: "NotARunbook", path: refused })
+    return named
   })
 
 export const findRunbooks = (
   patterns: ReadonlyArray<string>,
   cwd: string,
 ): Effect.Effect<ReadonlyArray<string>, CliFailure, FileSystem> =>
-  Effect.gen(function* () {
-    const files = yield* findNamedFiles(patterns, cwd)
-    const refused = files.find((file) => !isRunbookFile(file))
-    if (refused !== undefined)
-      return yield* Effect.fail<CliFailure>({ _tag: "NotARunbook", path: refused })
-    return files
-  })
+  Effect.map(findNamedRunbooks(patterns, cwd), ({ files }) => files)

@@ -745,6 +745,8 @@ runbooks test ./runbooks/... --output junit --output-file results.xml
 
 The file is written before the command exits, including when tests fail. If it can't be written, the CLI prints the error and writes the report to stdout instead.
 
+A run that tested nothing, such as one given a path that doesn't exist, still writes a report. It has one test case, `runbooks test`, whose `<error>` holds the reason. See [JUnit](/commands/cli-reference/#junit).
+
 ## Out-of-order testing
 
 To run blocks in a different order than the runbook defines them, list them under `steps`. Steps run in the order listed, and a block listed more than once runs once per step, each time with that step's expectation.
