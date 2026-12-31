@@ -4649,6 +4649,191 @@ describe("resuming a credential", () => {
     })
   })
 
+  const asksHost = defineCredential({
+    ...TOY_REGISTRY.CloudLogin,
+    request: (props) => ({
+      ...TOY_REGISTRY.CloudLogin.request(props),
+      levels: { host: { look: { label: "Host" } }, role: { offersChange: true } },
+    }),
+  })
+  const ON_GITHUB: Identity = { ...WHO, targets: { ...WHO.targets, host: GIT_HOSTS[0]! } }
+  const heldByCloud = {
+    registry: { ...REGISTRY, CloudLogin: asksHost },
+    providers: {
+      cloud: (): ScriptedProvider => ({
+        env: Effect.succeed(CLOUD_ENV),
+        detect: (sources, { pins }) =>
+          pins?.account === "222"
+            ? Effect.fail(
+                new CredentialError({ kind: "pinMismatch", message: "The block pins another." }),
+              )
+            : Effect.succeed(
+                sources.some(({ kind }) => kind === "values")
+                  ? Option.some({ identity: ON_GITHUB, source: "values" })
+                  : Option.none(),
+              ),
+        info: {
+          ...CLOUD_INFO,
+          methods: [{ name: "sso", label: "SSO", fields: [] }],
+          levels: [
+            { name: "host", label: "Host", chosen: "beforeSignIn" },
+            { name: "account", label: "Account", chosen: "afterSignIn" },
+            { name: "role", label: "Role", chosen: "afterSignIn", reach: true },
+          ],
+        },
+        targets: (level) =>
+          Effect.succeed(level === "host" ? GIT_HOSTS : [{ id: "ReadOnly", name: "ReadOnly" }]),
+        signIn: (_method, _fields, { pins }) =>
+          pins?.host === "gitlab.com"
+            ? Stream.never
+            : Stream.make({ _tag: "SignedIn", identity: ON_GITHUB }),
+        select: () =>
+          Effect.fail(
+            new CredentialError({
+              kind: "interactionRequired",
+              message: "Sign in first.",
+              interaction: { level: "role", id: "ReadOnly", name: "ReadOnly" },
+            }),
+          ),
+        signInTo: () => Stream.never,
+      }),
+    },
+  }
+  const ssoAt = (host: string): CredentialAction => ({
+    _tag: "SignIn",
+    method: "sso",
+    fields: {},
+    targets: { host },
+  })
+  const TO_READ_ONLY = { level: "role", id: "ReadOnly" }
+  const HELD_IN = {
+    Switching: [{ _tag: "Switch", level: "host" }],
+    SigningIn: [{ _tag: "Switch", level: "host" }, ssoAt("gitlab.com")],
+    ChoosingTarget: [{ _tag: "ChangeTarget", level: "role" }],
+    SigningInTo: [
+      { _tag: "ChangeTarget", level: "role" },
+      { _tag: "ChooseTarget", ...TO_READ_ONLY },
+      { _tag: "SignInTo", ...TO_READ_ONLY },
+    ],
+  } satisfies Partial<Record<CredentialStateTag, ReadonlyArray<CredentialAction>>>
+  const loginWith = (at: keyof typeof HELD_IN, props: string) =>
+    `${FORM}\n\n<CloudLogin id="cloud" detect={false} inputsId="form"${props}${at === "Switching" || at === "SigningIn" ? ' role="Admin"' : ""} />`
+  const submitRegion = (rb: Effect.Success<typeof open>, region: string) =>
+    Effect.andThen(rb.set("form", { region, token: "form-SECRET" }), rb.run("form"))
+  const cloudEnds = (rb: Effect.Success<typeof open>) =>
+    Effect.map(
+      eventually(
+        rb.credential("cloud"),
+        ({ credential }) => credential?._tag === "Ready" || credential?._tag === "SignedOut",
+      ),
+      ({ credential }) => credential,
+    )
+  const openedAndTrusted = Effect.gen(function* () {
+    const rb = yield* open
+    yield* rb.trust
+    return yield* cloudEnds(rb)
+  })
+  const holdingLogin = (at: keyof typeof HELD_IN) =>
+    Effect.gen(function* () {
+      const rb = yield* open
+      yield* rb.trust
+      yield* submitRegion(rb, "111")
+      expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "SignedOut" })
+      yield* rb.act("cloud", ssoAt("github.com"))
+      expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+      for (const action of HELD_IN[at]) {
+        expect(yield* rb.act("cloud", action)).toEqual({ _tag: "Accepted" })
+        yield* settle
+      }
+      expect((yield* rb.credential("cloud")).credential).toMatchObject({ _tag: at })
+      return rb
+    })
+
+  it.each([
+    ["Switching", "a Reload that changes the block"],
+    ["Switching", "a form entry its props read"],
+    ["SigningIn", "a Reload that changes the block, let through by Cancel"],
+    ["SigningIn", "a form entry its props read"],
+    ["ChoosingTarget", "a Reload that changes the block"],
+    ["ChoosingTarget", "a form entry its props read"],
+    ["SigningInTo", "a form entry its props read"],
+  ] as const)("keeps the login it held while %s through %s", async (at, change) => {
+    const block = loginWith(at, ' account="111" region="{{ .inputs.region }}"')
+    const on = machine(block)
+    const kept = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* holdingLogin(at)
+        if (change === "a form entry its props read") yield* submitRegion(rb, "222")
+        else {
+          on.files[RUNBOOK] = block.replace("{{ .inputs.region }}", "222")
+          yield* (yield* RunbookReloads).reload(rb.view.session, "read", "watcher")
+          if (at === "SigningIn")
+            expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+        }
+        const state = yield* cloudEnds(rb)
+        yield* rb.close
+        return state
+      }),
+      heldByCloud,
+    )
+    expect(kept).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+    const resumed = await start(on, openedAndTrusted, heldByCloud)
+    expect(resumed).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+  })
+
+  it.each(["Switching", "SigningIn", "ChoosingTarget", "SigningInTo"] as const)(
+    "drops the login it held while %s once the block pins another account",
+    async (at) => {
+      const on = machine(loginWith(at, ' account="{{ .inputs.region }}"'))
+      const dropped = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* holdingLogin(at)
+          yield* submitRegion(rb, "222")
+          return { state: yield* cloudEnds(rb), events: yield* rb.close }
+        }),
+        heldByCloud,
+      )
+      expect(dropped.state).toMatchObject({ _tag: "SignedOut" })
+      expect(dropped.events.map(({ event }) => event._tag)).toContain("SavedLoginRefused")
+      const resumed = await start(on, openedAndTrusted, heldByCloud)
+      expect(resumed).toMatchObject({ _tag: "SignedOut" })
+    },
+  )
+
+  it("keeps a source's value masked in the outputs of the login it held while a target was being chosen", async () => {
+    const on = machine(FROM_TENANT_KEY(" levels={{ role: { offersChange: true } }}"))
+    const events = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* readyFromKey
+        yield* rb.act("cloud", { _tag: "SignOut" })
+        yield* rb.act("cloud", signInWithSso)
+        expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "Ready", source: "sso" })
+        yield* rb.act("cloud", { _tag: "ChangeTarget", level: "role" })
+        yield* rb.until("cloud", "ChoosingTarget")
+        on.files[RUNBOOK] = FROM_TENANT_KEY(
+          ' region="eu-west-1" levels={{ role: { offersChange: true } }}',
+        )
+        yield* (yield* RunbookReloads).reload(rb.view.session, "read", "watcher")
+        expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "Ready", source: "sso" })
+        return yield* rb.close
+      }),
+      {
+        providers: {
+          cloud: signingInWith({
+            signIn: () => Stream.make({ _tag: "SignedIn", identity: WHO } as const),
+            targets: () => Effect.succeed([{ id: "ReadOnly", name: "ReadOnly" }]),
+            env: outputtingAccount("held-tenant-SECRET")().env!,
+          }),
+        },
+      },
+    )
+    expect(publishedIn(events)).toHaveLength(4)
+    expect(JSON.stringify(events)).not.toContain("held-tenant-SECRET")
+  })
+
   it.each([
     ["a named login", "octocat", { principal: "octocat" }],
     [

@@ -1281,6 +1281,15 @@ export const savedLoginOf = (
   ...savedPins(request),
 })
 
+const readyBefore = (credential: Credential): ToReady | undefined => {
+  const { state, choosing } = credential
+  return state?._tag === "ChoosingTarget" &&
+    Option.isSome(choosing) &&
+    choosing.value._tag === "Accept"
+    ? choosing.value.from
+    : undefined
+}
+
 const savedReady = (saved: SavedCredential): ToReady => ({
   _tag: "Ready",
   identity: saved.identity,
@@ -1666,10 +1675,12 @@ export function makeCredentials(
   ]
 
   const savedSecretsOf = (credential: Credential): ReadonlySet<string> => {
-    const env = host.store.get(credential.slot.id)
+    const login = heldLogin(credential)
+    if (login === undefined) return credential.sourceSecrets
+    const { env, ...state } = login
     return new Set([
       ...credential.sourceSecrets,
-      ...givenTo(credential).filter((value) => showsAny(env, [credential.state], [value])),
+      ...givenTo(credential).filter((value) => showsAny(env, [state], [value])),
     ])
   }
 
@@ -3750,13 +3761,10 @@ export function makeCredentials(
   const reopen = (credential: Credential) =>
     Effect.andThen(host.rereadTrust, closeOpened(credential))
 
-  const readyBefore = (credential: Credential): ToReady | undefined => {
-    const { state, choosing } = credential
-    return state?._tag === "ChoosingTarget" &&
-      Option.isSome(choosing) &&
-      choosing.value._tag === "Accept"
-      ? choosing.value.from
-      : undefined
+  const heldLogin = (credential: Credential): ToReady | undefined => {
+    const { state, returnTo } = credential
+    if (state?._tag === "Ready") return readyOf(credential, state)
+    return returnTo ?? readyBefore(credential)
   }
 
   const checkAgain = (credential: Credential, open: OpenProvider) =>
@@ -3781,11 +3789,11 @@ export function makeCredentials(
     )
 
   const retire = (credential: Credential, goesOn: boolean): Effect.Effect<void> => {
-    const { slot, state, call } = credential
-    const env = host.store.get(slot.id)
+    const { slot, call } = credential
     const underWay = signingOut.get(slot.id)
-    if (state?._tag === "Ready" && env !== undefined && goesOn && underWay === undefined)
-      resuming.set(slot.id, savedLoginOf(slot, state, env, madeWith(credential)))
+    const login = goesOn && underWay === undefined ? heldLogin(credential) : undefined
+    if (login !== undefined)
+      resuming.set(slot.id, savedLoginOf(slot, login, login.env, madeWith(credential)))
     host.store.delete(slot.id)
     credential.turn += 1
     credential.call = undefined
