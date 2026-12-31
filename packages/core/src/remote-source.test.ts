@@ -264,6 +264,20 @@ describe("parseRemoteSource", () => {
     expect(failure.url).not.toContain(PASSWORD)
   })
 
+  it.each(
+    ["/", "/-/", "//", "?", "#"].flatMap((mark) => [
+      `https://zebrafish${mark}walrus@github.com/o/r`,
+      `https://zebrafish${mark}@github.com/o/r//sub?ref=main`,
+      `git::https://zebrafish${mark}@github.com/o/r.git`,
+      `git::https://capybara:8841${mark}walrus@github.com/o/r.git//sub?ref=main`,
+    ]),
+  )("says to percent-encode the login of %s, and shows no part of it", (input) => {
+    const failure = Effect.runSync(Effect.flip(parseRemoteSource(input)))
+    expect(failure.message).toBe(UNENCODED_PASSWORD)
+    expect(failure.url).toContain("github.com/o/r")
+    expect(failure.url).not.toMatch(/zebrafish|walrus|capybara|8841/i)
+  })
+
   it.each([
     "https://github.com/o/r//runbooks/foo@1/x?ref=main",
     "git::https://github.com/o/r//runbooks/foo@1/x?ref=main",

@@ -93,6 +93,15 @@ describe("stripUrlCredentials", () => {
     [`https://u:${TOKEN}@ss@host/r`, "https://[REDACTED]/@host/r"],
     [` https://us/${TOKEN}@host/r?x=1`, "https://[REDACTED]/@host/r"],
     [`ht\ttps://us/${TOKEN}@host/r`, "https://[REDACTED]/@host/r"],
+    [`https://${TOKEN}/@github.com/o/r`, "https://[REDACTED]/@github.com/o/r"],
+    [`https://${TOKEN}\\@github.com/o/r`, "https://[REDACTED]/@github.com/o/r"],
+    [`https://us/-/${TOKEN}@github.com/o/r`, "https://[REDACTED]/@github.com/o/r"],
+    [`https://u:12/-/${TOKEN}@github.com/o/r`, "https://[REDACTED]/@github.com/o/r"],
+    [`https://us?${TOKEN}@github.com/o/r`, "https://[REDACTED]/@github.com/o/r"],
+    [`https://u:12?${TOKEN}@github.com/o/r`, "https://[REDACTED]/@github.com/o/r"],
+    [`https://${TOKEN}#@github.com/o/r`, "https://[REDACTED]/@github.com/o/r"],
+    [`https://u:12#${TOKEN}@github.com/o/r`, "https://[REDACTED]/@github.com/o/r"],
+    [`git::https://us?${TOKEN}@github.com/o/r`, "git::https://[REDACTED]/@github.com/o/r"],
   ])("shows nothing before the last @ of an address it refuses: %s", (address, shown) => {
     expect(stripUrlCredentials(address)).toBe(shown)
   })

@@ -57,19 +57,47 @@ const BRACKETED_HOST_PORT = new RegExp(`^(${NAME}):(\\d{1,5})$`)
 export const hidesHost = (user: string, path: string): boolean =>
   /%(?:2f|5b)/i.test(user) || /(?:@|%40)(?:\[|%5b)/i.test(path)
 
-const WEB_ADDRESS = /^https?:[/\\]+([^/\\?#]*)([^?#]*)/i
+const WEB_ADDRESS = /^https?:\/{1,2}([^/?#]*)([^]*)$/i
 
 const REF_OR_FOLDER_IN_PATH =
-  /\/-\/.*$|^(\/[^/]+\/[^/]+)\/(?:tree|blob)\/.*$|^((?:\/[^/]+){2,})\/\/.*$/
+  /^((?:\/[^/?#]+){2,}?)\/-?\/.*$|^(\/[^/?#]+\/[^/?#]+)\/(?:tree|blob)\/.*$/
+
+const REF_IN_PATH =
+  /^((?:\/[^/?#]+){2,}?)\/-\/(?:tree|blob)\/.*$|^(\/[^/?#]+\/[^/?#]+)\/(?:tree|blob)\/.*$/
+
+const NO_REPOSITORY = /^(?:\/+[^/?#]+)?\/*(?:[?#]|$)/
+
+const MAY_BE_HOST = /^(?:\[[^\]]*\]|[^:[\]]+)(?::\d{0,5})?$/
+
+const LABEL = "[\\p{L}\\p{M}\\p{N}_-]+"
+const CLEAR_HOST = `(?:(?:${LABEL}\\.)+(?=\\p{L})${LABEL}\\.?|\\d{1,3}(?:\\.\\d{1,3}){3}|localhost|\\[[\\da-f:.]+\\])(?::\\d{0,5})?`
+
+const IS_CLEAR_HOST = new RegExp(`^${CLEAR_HOST}$`, "iu")
+const AT_CLEAR_HOST = new RegExp(`@${CLEAR_HOST}(?:/[^/?#]+){2}`, "iu")
+const AT_ANY_HOST = new RegExp(`@(?:${CLEAR_HOST}/.|[^@/?#]+(?:/[^/?#]+){2})`, "iu")
 
 export const UNENCODED_PASSWORD =
-  "Runbooks doesn't take a web address with two @ before its path, or with an @ after other text in a part of its path. If the password holds an @ or a /, percent-encode it: %40 for @, %2F for /."
+  "Runbooks doesn't take a web address with two @ before its path, with an @ after other text in a part of its path, or with a later @ where its login may end. If the login holds an @, a /, a \\, a ? or a #, percent-encode it: %40 for @, %2F for /, %5C for \\, %3F for ?, %23 for #."
 
+/** Whether the login may go on past where a URL parser ends it, as in `https://TOKEN/@host/o/r`. */
 export const hasUnencodedPassword = (raw: string): boolean => {
-  const address = raw.replace(/[\t\n\r]/g, "").trim()
-  const [, authority = "", path = ""] = WEB_ADDRESS.exec(address) ?? []
-  const segments = path.replace(/\\/g, "/")
-  return /@.*@/.test(authority) || /[^/]@/.test(segments.replace(REF_OR_FOLDER_IN_PATH, "$1$2"))
+  const address = raw
+    .replace(/[\t\n\r]/g, "")
+    .trim()
+    .replace(/\\/g, "/")
+  const [, authority = "", rest = ""] = WEB_ADDRESS.exec(address) ?? []
+  if (/@.*@/.test(authority)) return true
+  if (!rest.includes("@")) return false
+  const host = authority.slice(authority.indexOf("@") + 1)
+  const repository = rest.replace(REF_OR_FOLDER_IN_PATH, "$1$2")
+  return (
+    !MAY_BE_HOST.test(host) ||
+    NO_REPOSITORY.test(rest) ||
+    /^[^?#]*[^/?#]@/.test(repository) ||
+    (IS_CLEAR_HOST.test(host)
+      ? AT_CLEAR_HOST.test(repository)
+      : AT_ANY_HOST.test(rest.replace(REF_IN_PATH, "$1$2")))
+  )
 }
 
 const withPort = (hostname: string, port: string | undefined): string =>

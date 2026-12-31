@@ -1841,13 +1841,22 @@ describe("a clone", () => {
     `https://us/${TOKEN}:pw@github.com/acme/infra.git`,
     `https://u:12/${TOKEN}@github.com/acme/infra.git`,
     `https://u:p@${TOKEN}@github.com/acme/infra.git`,
-  ])("refuses %s before any git runs, saying to percent-encode the password", async (gitUrl) => {
-    const [ended, spawns] = await withSession(
+    `https://me:${TOKEN}/@ghe/acme/infra.git`,
+    ...["/", "?", "#", "/-/"].flatMap((mark) =>
+      [`zebrafish${mark}walrus`, `zebrafish${mark}`, `8841${mark}walrus`].flatMap((token) => [
+        `https://${token}@github.com/acme/infra.git`,
+        `https://capybara:${token}@github.com/acme/infra.git`,
+      ]),
+    ),
+  ])("refuses %s before any git runs, saying to percent-encode the login", async (gitUrl) => {
+    const [ended, log, spawns] = await withSession(
       '<GitClone id="c" title="Clone" />',
       (s) =>
         Effect.gen(function* () {
           yield* s.set("c", { gitUrl, localPath: "x" })
-          return [yield* s.run("c"), s.spawns.length] as const
+          const end = yield* s.run("c")
+          const lines = (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []
+          return [end, lines, s.spawns.length] as const
         }),
       REMOTE,
     )
@@ -1861,13 +1870,14 @@ describe("a clone", () => {
 
   it.each([
     [`https://me:${TOKEN}@github.com`, '"https://github.com/"'],
-    [`https://me:${TOKEN}/@github.com/acme/infra.git`, '"https://[REDACTED]/@github.com/'],
     [`me:${TOKEN}@github.com/acme/infra`, '"github.com/acme/infra"'],
   ])("never shows the password that %s holds", async (gitUrl, named) => {
     const ended = await withSession('<GitClone id="c" title="Clone" />', (s) =>
       Effect.andThen(s.set("c", { gitUrl, localPath: "x" }), s.run("c")),
     )
-    expect(JSON.stringify(ended)).not.toContain(TOKEN)
+    expect(JSON.stringify([ended, log])).not.toMatch(
+      new RegExp(`${TOKEN}|zebrafish|walrus|capybara|8841`, "i"),
+    )
     expect(ended).toMatchObject({ error: { message: expect.stringContaining(named) } })
   })
 

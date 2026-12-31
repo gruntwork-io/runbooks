@@ -47,6 +47,8 @@ The block's form has these fields. The `prefilled*` props set their starting val
 
 The URL must be HTTPS (or HTTP), such as `https://github.com/acme/infra`, or SSH in git's short form, such as `git@github.com:acme/infra.git` or `gitlab@gitlab.example.com:group/sub/infra.git`, and must name an owner and a repository. Any other URL, such as a `file://` URL or a path, fails the run before any git runs.
 
+In the login of an `https://` or `http://` URL, as in `https://user:token@host/owner/repo`, write `@` as `%40`, `/` as `%2F`, `\` as `%5C`, `?` as `%3F` and `#` as `%23`. A URL whose login holds one of them as it is fails the run before anything is sent, and the message shows none of the URL. A URL with no login can fail too, when an `@` later in it could end one: write that `@` as `%40`.
+
 A ref that starts with `-` fails the run, since no git ref does, and so does a Repo Path that is absolute or has a `..` part.
 
 ## Browsing repositories
