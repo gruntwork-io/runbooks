@@ -97,23 +97,31 @@ export interface ForgeAnswer {
   readonly bytes: number
 }
 
+interface ForgeRequest extends Omit<RequestInit, "headers"> {
+  readonly headers?: Readonly<Record<string, string>>
+}
+
 export interface ForgeHttp<E> {
-  readonly send: (url: string, init?: RequestInit) => Effect.Effect<ForgeAnswer, E>
+  readonly send: (url: string, init?: ForgeRequest) => Effect.Effect<ForgeAnswer, E>
   readonly ok: (answer: ForgeAnswer) => Effect.Effect<ForgeAnswer, E>
   readonly decode: <A>(
     schema: Schema.Codec<A, unknown>,
     answer: ForgeAnswer,
     what: string,
   ) => Effect.Effect<A, E>
-  readonly tooManyPages: (what: string) => Effect.Effect<never, E>
   readonly list: <A, B>(
     what: string,
     item: Schema.Codec<A, unknown>,
     pages: (
       readPage: (answer: ForgeAnswer) => Effect.Effect<ReadonlyArray<A>, E>,
+      tooManyPages: Effect.Effect<never, E>,
     ) => Effect.Effect<B, E>,
   ) => Effect.Effect<B, E>
 }
+
+/** Node's fetch drops white space around a value, and quotes one it refuses for any of these. */
+const unsendable = (value: string): boolean =>
+  /[^\t\x20-\x7e\x80-\xff]/.test(value.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, ""))
 
 class BodyTooLong extends Error {}
 
@@ -140,7 +148,13 @@ async function readBody(response: Response): Promise<{ text: string; bytes: numb
   }
 }
 
-class RedirectRefused extends Error {}
+class RedirectRefused extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
 
 const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 
@@ -148,7 +162,7 @@ const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 async function fetchWithinOrigin(
   forge: string,
   url: string,
-  init: RequestInit,
+  init: ForgeRequest,
   signal: AbortSignal,
 ): Promise<Response> {
   const { origin, protocol } = new URL(url)
@@ -168,14 +182,17 @@ async function fetchWithinOrigin(
     })()
     if (next?.origin !== origin || protocol !== "https:")
       throw new RedirectRefused(
+        response.status,
         `${forge} at ${origin} redirected a request ${next === undefined ? "to no URL" : `to ${next.origin}`}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
       )
     if (method !== "GET" && method !== "HEAD" && response.status !== 307 && response.status !== 308)
       throw new RedirectRefused(
+        response.status,
         `${forge} at ${origin} answered a ${method} request with ${response.status}, which would resend it as a GET: Runbooks follows only a 307 or 308 for it.`,
       )
     if (followed === FORGE_HTTP.maxRedirects)
       throw new RedirectRefused(
+        response.status,
         `${forge} at ${origin} redirected a request more than ${FORGE_HTTP.maxRedirects} times.`,
       )
     at = next.href
@@ -190,6 +207,8 @@ export const makeForgeHttp = <E>(
   const minutes = Math.round(FORGE_HTTP.listMillis / 60_000)
   const mebibytes = (bytes: number) => Math.round(bytes / (1024 * 1024))
   const count = (n: number) => n.toLocaleString("en-US")
+  const unusable = (status: number, message: string) =>
+    error({ status, message, answer: "unusable" })
 
   const ok: ForgeHttp<E>["ok"] = (answer) =>
     answer.ok
@@ -209,7 +228,7 @@ export const makeForgeHttp = <E>(
 
   const decode: ForgeHttp<E>["decode"] = (schema, answer, what) => {
     const unreadable = () =>
-      error({ status: 0, message: `${forge} answered with ${what} this app cannot read.` })
+      unusable(answer.status, `${forge} answered with ${what} this app cannot read.`)
     return Effect.try({ try: (): unknown => JSON.parse(answer.body), catch: unreadable }).pipe(
       Effect.flatMap((json) =>
         Schema.decodeUnknownEffect(schema)(json).pipe(Effect.mapError(unreadable)),
@@ -219,57 +238,68 @@ export const makeForgeHttp = <E>(
 
   return {
     send: (url, init = {}) =>
-      Effect.tryPromise({
-        try: async (signal) => {
-          const response = await fetchWithinOrigin(forge, url, init, signal)
-          const { text, bytes } = await readBody(response)
-          return {
-            status: response.status,
-            ok: response.ok,
-            statusText: response.statusText,
-            headers: response.headers,
-            body: text,
-            bytes,
-          }
-        },
-        catch: (cause) =>
-          cause instanceof BodyTooLong
-            ? error({
+      Effect.suspend(() => {
+        if (Object.values(init.headers ?? {}).some(unsendable))
+          return Effect.fail(
+            error({
+              status: 0,
+              answer: "neverAsked",
+              message: `Runbooks sent ${forge} no request: the token has a character that a request can't carry.`,
+            }),
+          )
+        let answered: number | undefined
+        return Effect.tryPromise({
+          try: async (signal) => {
+            const response = await fetchWithinOrigin(forge, url, init, signal)
+            answered = response.status
+            const { text, bytes } = await readBody(response)
+            return {
+              status: response.status,
+              ok: response.ok,
+              statusText: response.statusText,
+              headers: response.headers,
+              body: text,
+              bytes,
+            }
+          },
+          catch: (cause) => {
+            if (cause instanceof RedirectRefused) return unusable(cause.status, cause.message)
+            if (answered === undefined)
+              return error({
                 status: 0,
-                message: `${forge} answered with more than ${mebibytes(FORGE_HTTP.maxBodyBytes)} MiB.`,
+                message: transportReason(cause),
+                kind: classifyTlsError(cause),
               })
-            : cause instanceof RedirectRefused
-              ? error({ status: 0, message: cause.message })
-              : error({
-                  status: 0,
-                  message: transportReason(cause),
-                  kind: classifyTlsError(cause),
-                }),
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: FORGE_HTTP.requestMillis,
-          orElse: () =>
-            Effect.fail(
-              error({
-                status: 0,
-                message: `${forge} did not answer within ${seconds} seconds.`,
-                kind: "network",
-              }),
-            ),
-        }),
-      ),
+            return unusable(
+              answered,
+              cause instanceof BodyTooLong
+                ? `${forge} answered with more than ${mebibytes(FORGE_HTTP.maxBodyBytes)} MiB.`
+                : `${forge}'s answer broke off: ${transportReason(cause)}`,
+            )
+          },
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: FORGE_HTTP.requestMillis,
+            orElse: () =>
+              Effect.fail(
+                answered === undefined
+                  ? error({
+                      status: 0,
+                      message: `${forge} did not answer within ${seconds} seconds.`,
+                      kind: "network",
+                    })
+                  : unusable(
+                      answered,
+                      `${forge}'s answer wasn't complete within ${seconds} seconds.`,
+                    ),
+              ),
+          }),
+        )
+      }),
 
     ok,
 
     decode,
-
-    tooManyPages: (what) =>
-      Effect.fail(
-        error({
-          status: 0,
-          message: `${forge} listed more than ${FORGE_HTTP.maxPages} pages of ${what}.`,
-        }),
-      ),
 
     list: (what, item, pages) =>
       Effect.suspend(() => {
@@ -277,15 +307,16 @@ export const makeForgeHttp = <E>(
         let listed = 0
         let pagesRead = 0
         let itemsRead = 0
+        let status = 0
         const counted = (answer: ForgeAnswer) => {
           listed += answer.bytes
           return listed <= FORGE_HTTP.maxListBytes
             ? Effect.succeed(answer)
             : Effect.fail(
-                error({
-                  status: 0,
-                  message: `${forge} listed more than ${mebibytes(FORGE_HTTP.maxListBytes)} MiB of ${what}.`,
-                }),
+                unusable(
+                  answer.status,
+                  `${forge} listed more than ${mebibytes(FORGE_HTTP.maxListBytes)} MiB of ${what}.`,
+                ),
               )
         }
         const readPage = (answer: ForgeAnswer) =>
@@ -296,22 +327,27 @@ export const makeForgeHttp = <E>(
               Effect.sync(() => {
                 pagesRead++
                 itemsRead += items.length
+                status = answer.status
               }),
             ),
           )
-        return pages(readPage).pipe(
+        const tooManyPages = Effect.suspend(() =>
+          Effect.fail(
+            unusable(status, `${forge} listed more than ${FORGE_HTTP.maxPages} pages of ${what}.`),
+          ),
+        )
+        return pages(readPage, tooManyPages).pipe(
           Effect.timeoutOrElse({
             duration: FORGE_HTTP.listMillis,
-            orElse: () =>
-              Effect.fail(
-                error({
-                  status: 0,
-                  message:
-                    `${forge} took more than ${minutes} minutes to list ${what}: Runbooks read ` +
-                    `${count(pagesRead)} pages (${count(itemsRead)} ${what}), so the list is ` +
-                    `incomplete. Try again.`,
-                }),
-              ),
+            orElse: () => {
+              const message =
+                `${forge} took more than ${minutes} minutes to list ${what}: Runbooks read ` +
+                `${count(pagesRead)} pages (${count(itemsRead)} ${what}), so the list is ` +
+                `incomplete. Try again.`
+              return Effect.fail(
+                pagesRead === 0 ? error({ status: 0, message }) : unusable(status, message),
+              )
+            },
           }),
         )
       }),

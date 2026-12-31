@@ -17,8 +17,10 @@ import type {
 } from "@runbooks/core/protocol"
 import {
   eachOnce,
+  isNotARunbook,
   markedInvisible,
   markedOneLine,
+  NOT_A_RUNBOOK,
   runbookNameOf,
   scriptsRunningIn,
   tallyProblems,
@@ -187,15 +189,17 @@ export interface Switched {
 
 type Invalid = Extract<OpenResult, { readonly _tag: "Invalid" }>
 
-const hasErrors = ({ errors }: Invalid, so: string) =>
+const invalid = ({ errors }: Invalid, so: string) =>
   said(
-    `The runbook has errors${so}: ${errors.map((error) => markedInvisible(error.message)).join(" ")}`,
+    isNotARunbook(errors)
+      ? `Can't open ${markedOneLine(runbookNameOf(errors[0].location.file))}: ${NOT_A_RUNBOOK}`
+      : `The runbook has errors${so}: ${errors.map((error) => markedInvisible(error.message)).join(" ")}`,
   )
 
 const opened = (result: OpenResult, so: string): Switched | Said =>
   result._tag === "Opened"
     ? { _tag: "Switched", session: result.session.session }
-    : hasErrors(result, so)
+    : invalid(result, so)
 
 const unreadable = (error: RunbookUnreadable, so: string) =>
   said(
@@ -222,7 +226,7 @@ export const resuming = (
       from: target.path,
       runbook: target.path,
       reason,
-      retry: "offered",
+      retry: reason._tag === "NotARunbook" ? "none" : "offered",
     },
   })
   return engine
@@ -237,12 +241,16 @@ export const resuming = (
         if (result._tag === "Opened") return opened(result, so)
         const { errors } = result
         return {
-          ...hasErrors(result, so),
-          ...because({
-            _tag: "Invalid",
-            errors: eachOnce(errors),
-            count: tallyProblems(errors).errors,
-          }),
+          ...invalid(result, so),
+          ...because(
+            isNotARunbook(errors)
+              ? { _tag: "NotARunbook" }
+              : {
+                  _tag: "Invalid",
+                  errors: eachOnce(errors),
+                  count: tallyProblems(errors).errors,
+                },
+          ),
         }
       }),
       Effect.catchTags({

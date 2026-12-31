@@ -1,10 +1,13 @@
 /** A template renders as boilerplate renders it, with boilerplate's functions. */
-import { Predicate, Result, Schema } from "effect"
+import { Predicate, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import {
+  type ElementType,
   type Field,
-  FieldValue,
+  type FieldValue,
+  mapElements,
   type OptionsSource,
+  readText,
   templateText,
 } from "@runbooks/blocks-core/form"
 import { fillWithin } from "../document/fill.ts"
@@ -699,14 +702,15 @@ function combine(
     const all = new Set(templatesIn(shape).map((template) => template.index))
     return { value: { _tag: "Ready", value: hold(field.sensitive, shapeText(shape)) }, kept: all }
   }
+  const read = typeof result === "string" ? readText(field.type, result) : result
   return {
-    value: {
-      _tag: "Ready",
-      value: hold(sensitive, typeof result === "string" ? asType(field, result) : result),
-    },
+    value: { _tag: "Ready", value: hold(sensitive, mapElements(field, read, readElement)) },
     kept,
   }
 }
+
+const readElement = (type: ElementType, element: FieldValue): FieldValue =>
+  typeof element === "string" ? readText(type, element) : element
 
 function shapeText(shape: Shape): FieldValue {
   switch (shape._tag) {
@@ -795,27 +799,6 @@ export const linkedValue = (
   value: FieldValue,
   lookup: LinkLookup,
 ): Linked<Held<FieldValue>> => readTemplate(field, value, lookup).value
-
-function asType(field: Field, text: string): FieldValue {
-  switch (field.type) {
-    case "string":
-    case "enum":
-      return text
-    case "int":
-      return /^-?\d+$/.test(text) && Number.isFinite(Number(text)) ? Number(text) : text
-    case "float": {
-      const number = text.trim() === "" ? Number.NaN : Number(text)
-      return Number.isFinite(number) ? number : text
-    }
-    case "bool":
-      return text === "true" ? true : text === "false" ? false : text
-    case "list":
-    case "map":
-      return Result.getOrElse(decodeValue(text), () => text)
-  }
-}
-
-const decodeValue = Schema.decodeUnknownResult(Schema.fromJsonString(FieldValue))
 
 export const waitMessages = (
   outputs: ReadonlyMap<BlockId, string>,

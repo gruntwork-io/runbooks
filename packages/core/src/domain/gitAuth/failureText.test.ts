@@ -84,6 +84,7 @@ interface Answer {
   readonly status: number
   readonly tls?: true
   readonly rateLimited?: true
+  readonly answer?: "unusable" | "neverAsked"
   readonly writtenBy: string
 }
 
@@ -93,6 +94,8 @@ const ANSWERS: ReadonlyArray<Answer> = [
   { label: "400", status: 400, writtenBy: REFUSAL_OF },
   { label: "404", status: 404, writtenBy: REFUSAL_OF },
   { label: "502", status: 502, writtenBy: REFUSAL_OF },
+  { label: "an answer it can't use", status: 200, answer: "unusable", writtenBy: REFUSAL_OF },
+  { label: "a request never sent", status: 0, answer: "neverAsked", writtenBy: REFUSAL_OF },
   {
     label: "a certificate it can't trust",
     status: 0,
@@ -107,17 +110,19 @@ const ANSWERS: ReadonlyArray<Answer> = [
   },
 ]
 
-const failureOf = (answer: Answer, message: string): ForgeFailure =>
-  answer.tls === true
-    ? { status: 0, message, kind: "tls" }
-    : {
-        status: answer.status,
-        message,
-        ...(answer.rateLimited === true && {
-          rateLimited: true,
-          retryAfterMillis: RetryAfterMillis.make(12 * 60_000),
-        }),
-      }
+const failureOf = (answer: Answer, message: string): ForgeFailure => {
+  if (answer.tls === true) return { status: 0, message, kind: "tls" }
+  if (answer.answer === "unusable") return { status: answer.status, message, answer: "unusable" }
+  if (answer.answer === "neverAsked") return { status: 0, message, answer: "neverAsked" }
+  return {
+    status: answer.status,
+    message,
+    ...(answer.rateLimited === true && {
+      rateLimited: true,
+      retryAfterMillis: RetryAfterMillis.make(12 * 60_000),
+    }),
+  }
+}
 
 const deviceFlowError = async (answer: Answer, message: string, deviceCode: string) => {
   const provider = await opened({

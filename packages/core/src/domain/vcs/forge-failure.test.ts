@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Option } from "effect"
-import { GitHubApiError, GitLabApiError, RetryAfterMillis } from "../../errors/index.ts"
+import {
+  type ForgeFailure,
+  GitHubApiError,
+  GitLabApiError,
+  RetryAfterMillis,
+} from "../../errors/index.ts"
 import type { ForgeApiError } from "../../services/ForgeClient.ts"
 import type { SystemTrustShape } from "../../services/SystemTrust.ts"
 import {
@@ -274,6 +279,22 @@ describe("lookupFailureText", () => {
     ).toBe(`${AT} could not be reached: connect ECONNREFUSED`)
   })
 
+  it("gives the reason alone for an answer Runbooks couldn't use, whatever its status, and for a request it never sent", () => {
+    const said = (failure: ForgeFailure) =>
+      lookupFailureText(new GitLabApiError(failure), {
+        at: AT,
+        trust: trusted,
+        scopeHint: " The token needs the read_api scope.",
+      })
+    const tooLong = "GitLab answered with more than 8 MiB."
+    const notSent = 'invalid GitLab instance URL: "ftp://gitlab.example.com"'
+    const statuses = [200, 302, 403, 502]
+    expect(
+      statuses.map((status) => said({ status, message: tooLong, answer: "unusable" })),
+    ).toEqual(statuses.map(() => `${AT}: ${tooLong}`))
+    expect(said({ status: 0, message: notSent, answer: "neverAsked" })).toBe(`${AT}: ${notSent}`)
+  })
+
   it("adds the scope hint to a refusal (401 or 403) alone, and only when it is given", () => {
     const hint = " The token needs the read_api scope."
     const said = (status: number, scopeHint?: string) =>
@@ -309,6 +330,8 @@ describe("lookupFailureText", () => {
       new GitHubApiError({ status: 401, message: `Bad credentials ${secret}` }),
       new GitHubApiError({ status: 429, message: `Bearer ${secret}`, rateLimited: true }),
       new GitHubApiError({ status: 0, message: `bad ${secret}`, kind: "tls" }),
+      new GitHubApiError({ status: 302, message: `sent to /${secret}`, answer: "unusable" }),
+      new GitHubApiError({ status: 0, message: `bad host ${secret}`, answer: "neverAsked" }),
     ]
     for (const error of echoed)
       expect(

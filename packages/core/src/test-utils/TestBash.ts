@@ -1,9 +1,9 @@
 import { Deferred, Effect, Stream } from "effect"
-import { SpawnError } from "../errors/index.ts"
+import type { StartFailure } from "../errors/index.ts"
 import { scopedSpawner } from "../services/ProcessSpawner.ts"
 import type { OutputLine, ProcessSpawnerShape } from "../services/ProcessSpawner.ts"
 import type { testFileSystem } from "./TestFileSystem.ts"
-import { KILLED_EXIT_CODE } from "./TestSpawner.ts"
+import { KILLED_EXIT_CODE, refusedStart } from "./TestSpawner.ts"
 
 export interface BashSpawn {
   readonly command: string
@@ -21,7 +21,7 @@ export interface BashDoes {
   readonly exports?: ReadonlyArray<string>
   readonly prints?: ReadonlyArray<OutputLine>
   readonly exit?: number | "never"
-  readonly spawnFails?: Error
+  readonly spawnFails?: StartFailure & { readonly cause?: Error }
 }
 
 export const testBash = (
@@ -45,8 +45,10 @@ export const testBash = (
       }
       spawns.push(spawn)
       const plan = does(spawn)
-      if (plan.spawnFails !== undefined)
-        return yield* new SpawnError({ command: program, cause: plan.spawnFails })
+      if (plan.spawnFails !== undefined) {
+        const { cause, ...failure } = plan.spawnFails
+        return yield* refusedStart(program, failure, cause)
+      }
       const write = (name: string, lines: ReadonlyArray<string> | undefined) =>
         lines === undefined
           ? Effect.void

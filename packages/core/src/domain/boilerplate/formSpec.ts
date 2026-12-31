@@ -1,21 +1,31 @@
 import { Array as Arr, Function, Option, Predicate, Result, Schema } from "effect"
-import type { IgnoredSetting, RunbookTexts, WrittenAt } from "@runbooks/blocks-core/contract"
+import type {
+  IgnoredSetting,
+  IgnoredSettingCode,
+  RunbookTexts,
+  WrittenAt,
+} from "@runbooks/blocks-core/contract"
 import {
-  ElementType,
+  AuthorElementType,
+  type ElementType,
   type ElementTypes,
   type Field,
   type FieldType,
   FieldValue,
   type FormSpec,
   LengthRule,
+  mapElements,
   MAX_VALUE_DEPTH,
+  numberAsText,
   type Options,
+  readElements,
   SUGGEST_PRINCIPAL,
   type Suggest,
   suggestOf,
   type Validation,
   ValidationKind,
 } from "@runbooks/blocks-core/form"
+import { ignoredSettingMessage } from "../../document/configError.ts"
 import { nameTooLong } from "../../document/nameLimit.ts"
 import { nearest } from "../../document/nearest.ts"
 import { writtenIn } from "../../document/yamlData.ts"
@@ -48,7 +58,7 @@ import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
 export interface ConfigRead {
   readonly spec: FormSpec
   readonly problems: ReadonlyArray<ConfigProblem>
-  readonly warnings: ReadonlyArray<ConfigProblem & { readonly code?: "numberDefault" }>
+  readonly warnings: ReadonlyArray<ConfigProblem & { readonly code?: IgnoredSettingCode }>
 }
 
 const IGNORED_SETTING: IgnoredAs = "warnings"
@@ -61,7 +71,15 @@ type Raw = { readonly [key: string]: unknown }
 const isAbsent = (value: unknown): value is null | undefined =>
   value === undefined || value === null
 
-const ELEMENT_TYPES: ReadonlySet<string> = new Set(ElementType.literals)
+const ELEMENT_TYPES: ReadonlySet<string> = new Set(AuthorElementType.literals)
+const LIKELY_ELEMENT_TYPES = new Map<string, typeof AuthorElementType.Type>([
+  ["boolean", "bool"],
+  ["integer", "int"],
+  ["double", "float"],
+  ["text", "string"],
+  ["array", "list"],
+  ["object", "map"],
+])
 const VALIDATION_KINDS: ReadonlySet<string> = new Set(ValidationKind.literals)
 const decodeValue = Schema.decodeUnknownResult(FieldValue)
 
@@ -142,7 +160,10 @@ export function readBoilerplateForm(
     else indexOf.set(name, index)
     const one = fieldOf(raw, name, ["variables", index], report, ignored)
     read.push(one)
-    found.warnings.push(...numberNotes(raw, one.field, ["variables", index], written))
+    found.warnings.push(
+      ...numberNotes(raw, one.field, ["variables", index], written),
+      ...elementTypeNotes(raw["x-schema"], one.field, ["variables", index, "x-schema"]),
+    )
   })
   const fields = [...read].sort((a, b) => a.order - b.order).map(({ field }) => field)
   for (const { variable, condition, message } of showWhenProblems(fields))
@@ -176,19 +197,74 @@ const variableHoldsText = (raw: Raw): boolean => {
 
 function numberNotes(raw: Raw, field: Field, at: Path, written: WrittenAt): ConfigRead["warnings"] {
   if (!isAbsent(raw["sensitive"]) && raw["sensitive"] !== false) return []
-  if (!variableHoldsText(raw)) return []
-  const texts: ReadonlyArray<unknown> = [field.default].flat()
-  return [raw["default"]].flat().flatMap((_, index) => {
-    const path = [...at, "default", ...(Array.isArray(raw["default"]) ? [index] : [])]
+  const held = elementTypesOf(field) === undefined ? ownTexts(raw, field) : elementTexts(field)
+  return held.flatMap(({ text, within, element }) => {
+    const path = [...at, "default", ...within]
     const source = written(path)
-    const text = texts[index]
     if (typeof text !== "string") return []
     if (source === undefined || source === text) return []
     const shown = saidInCode(source)
     const quoted = shown === source ? `"${source}"` : "it in quotes"
-    const message = `the default of the field "${said(field.name)}" is written \`${shown}\`, which YAML reads as the number ${text}. Write ${quoted} to keep it as written`
+    const message = `the default of ${element}the field "${said(field.name)}" is written \`${shown}\`, which YAML reads as the number ${text}. Write ${quoted} to keep it as written`
     return [{ path, message, code: "numberDefault" as const }]
   })
+}
+
+interface HeldText {
+  readonly text: FieldValue | undefined
+  readonly within: Path
+  readonly element: string
+}
+
+function ownTexts(raw: Raw, field: Field): ReadonlyArray<HeldText> {
+  if (!variableHoldsText(raw)) return []
+  const texts = [field.default].flat()
+  return [raw["default"]].flat().map((_, index) => ({
+    text: texts[index],
+    within: Array.isArray(raw["default"]) ? [index] : [],
+    element: "",
+  }))
+}
+
+function elementTexts(field: Field): ReadonlyArray<HeldText> {
+  const texts: HeldText[] = []
+  if (field.default !== undefined)
+    mapElements(field, field.default, (type, text, path) => {
+      const element =
+        path.length === 1
+          ? `element ${path[0] + 1} of `
+          : `"${said(path[1])}" in "${said(path[0])}" of `
+      if (type === "string" || type === "enum") texts.push({ text, within: path, element })
+      return text
+    })
+  return texts
+}
+
+function elementTypesOf(field: Field): ElementTypes | undefined {
+  if (field.type === "map") return field.schema
+  return field.type === "list" && field.items?._tag === "Tuple" ? field.items.schema : undefined
+}
+
+function elementTypeNotes(raw: unknown, field: Field, at: Path): ConfigRead["warnings"] {
+  const schema = elementTypesOf(field)
+  if (schema === undefined || !Predicate.isReadonlyObject(raw)) return []
+  return Object.entries(raw).flatMap(([key, type]) => {
+    if (schema[key] !== "unknown") return []
+    const likely = typeof type === "string" ? likelyElementType(type) : undefined
+    const instead = likely === undefined ? "" : `: write \`${likely}\``
+    const types = [...ELEMENT_TYPES].map((known) => `\`${known}\``).join(", ")
+    const message = `the element "${said(key)}" in the \`x-schema\` of the field "${said(field.name)}" has ${elementTypeWritten(type)}, which Runbooks doesn't know, so its values aren't checked${instead}. The types are ${types}`
+    return [{ path: [...at, key], message, code: "unknownElementType" as const }]
+  })
+}
+
+const likelyElementType = (written: string): string | undefined =>
+  LIKELY_ELEMENT_TYPES.get(written.toLowerCase()) ?? nearest(written, ELEMENT_TYPES)
+
+function elementTypeWritten(type: unknown): string {
+  if (Array.isArray(type)) return "a list for its type"
+  if (Predicate.isObject(type)) return "a map for its type"
+  return `the type \`${saidInCode(String(type)) || '""'}\``
 }
 
 function fieldOf(
@@ -296,7 +372,8 @@ function fieldOf(
         }
     }
   })()
-  return { field, order }
+  if (field.default === undefined) return { field, order }
+  return { field: { ...field, default: readElements(field, field.default) }, order }
 }
 
 interface SuggestSite {
@@ -530,11 +607,6 @@ function schemaPlaced(
     )
 }
 
-const numberAsText = <A>(value: A): A | string =>
-  typeof value === "number" && Number.isFinite(value) && !String(value).includes("e")
-    ? String(value)
-    : value
-
 function defaultOf(
   raw: unknown,
   at: Path,
@@ -698,8 +770,9 @@ function schemaOf(raw: unknown, at: Path, shown: string, report: Report): Elemen
 }
 
 function elementTypeOf(raw: unknown): ElementType {
+  if (isAbsent(raw)) return "string"
   const lower = typeof raw === "string" ? raw.toLowerCase() : ""
-  return ELEMENT_TYPES.has(lower) ? (lower as ElementType) : "string"
+  return ELEMENT_TYPES.has(lower) ? (lower as ElementType) : "unknown"
 }
 
 function foldedOf(
@@ -818,7 +891,7 @@ export function boilerplateFileIn(
 
 export interface FileRead {
   readonly spec: FormSpec
-  readonly warnings: ReadonlyArray<FileProblem & { readonly code?: "numberDefault" }>
+  readonly warnings: ReadonlyArray<FileProblem & { readonly code?: IgnoredSettingCode }>
 }
 
 const invalidIn = (file: string, why: string) => `The YAML in ${file} isn't valid: ${why}`
@@ -829,8 +902,8 @@ export function readBoilerplateFile(
   ignoredAs: IgnoredAs = IGNORED_SETTING,
 ): Result.Result<FileRead, Arr.NonEmptyReadonlyArray<FileProblem>> {
   const invalid = (why: string) => invalidIn(file, why)
-  const ignored = (setting: string, code?: string) =>
-    `The YAML in ${file} has ${code ? "a number to check" : "a setting that does nothing"}: ${setting}`
+  const ignored = (setting: string, code?: IgnoredSettingCode) =>
+    ignoredSettingMessage(file, setting, code)
   const parsed = parseConfigText(text)
   if (Result.isFailure(parsed))
     return Result.fail(

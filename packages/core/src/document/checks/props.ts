@@ -2,6 +2,7 @@ import { Option } from "effect"
 import { withFullStop } from "../../cut-text.ts"
 import { said } from "../../domain/boilerplate/said.ts"
 import { credentialPropOf, refusalsOfAdding, writtenSchema } from "../blockProps.ts"
+import { ignoredSettingMessage } from "../configError.ts"
 import {
   andList,
   blockIdOf,
@@ -154,10 +155,9 @@ export function* ignoredSettings({ file, blocks, ignored }: RunbookFacts): Gener
       const offset =
         yaml === undefined ? undefined : nodeAt(yaml.doc.contents, setting.path)?.range?.[0]
       const at = yaml === undefined || offset === undefined ? undefined : yaml.lines.linePos(offset)
-      const has = setting.code === undefined ? "a setting that does nothing" : "a number to check"
       yield warning(
         setting.code ?? "ignoredSetting",
-        `The YAML in <${node.tag}> has ${has}: ${setting.message}.`,
+        ignoredSettingMessage(`<${node.tag}>`, `${setting.message}.`, setting.code),
         yaml === undefined || at === undefined
           ? node.span
           : pointSpan(yaml.start.line + at.line, yaml.start.column - 1 + at.col),

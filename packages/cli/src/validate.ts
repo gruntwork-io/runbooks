@@ -10,7 +10,7 @@ import { describeFailure } from "./cliFailure.ts"
 import { groupLines, shownPath } from "./configProblems.ts"
 import { type CliFailure, type ValidateArgs, ValidateReport } from "./contract.ts"
 import { openingProblems, type ProblemsOf } from "./openingProblems.ts"
-import { findRunbooks } from "./runbookPaths.ts"
+import { findNamedFiles } from "./runbookPaths.ts"
 
 export interface ValidateOptions<R extends Registry> {
   readonly registry: R
@@ -81,13 +81,17 @@ export const validate = <R extends Registry>(
   Effect.gen(function* () {
     const checked: Checked[] = []
     let failure: CliFailure | undefined
-    const files = yield* Effect.result(findRunbooks(args.paths, options.cwd))
-    if (files._tag === "Failure") failure = files.failure
+    const named = yield* Effect.result(findNamedFiles(args.paths, options.cwd))
+    if (named._tag === "Failure") failure = named.failure
     else {
+      for (const pattern of named.success.emptyPatterns)
+        yield* Console.error(
+          `warning: ${describeFailure({ _tag: "NoRunbooks", patterns: [pattern] }, "validate", options.cwd)}`,
+        )
       const checking = yield* Effect.result(
         Effect.gen(function* () {
           const problemsOf = yield* openingProblems(options)
-          for (const file of files.success) {
+          for (const file of named.success.files) {
             if (yield* Deferred.isDone(options.stop))
               return yield* Effect.fail<CliFailure>({ _tag: "Cancelled" })
             checked.push(yield* check(file, problemsOf, options))

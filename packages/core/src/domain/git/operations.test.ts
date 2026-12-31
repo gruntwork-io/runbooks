@@ -1,19 +1,25 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
-import { couldNotStart, deleteBranch, noRepositoryIn, openRequest } from "./operations.ts"
-import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
-import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
+import {
+  couldNotStart,
+  deleteBranch,
+  gitCouldNotStart,
+  gitUnread,
+  gitUnreadIn,
+  noRepositoryIn,
+  openRequest,
+} from "./operations.ts"
 import { repositoryChangeSummary } from "../files/changes.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import {
   type ForgeFailure,
   GitError,
-  FileReadError,
   GitHubApiError,
   GitLabApiError,
   OpenRequestExists,
   PullRequestAlreadyOpen,
   SpawnError,
+  type StartFailure,
 } from "../../errors/index.ts"
 import type { PushAuth, PushOptions } from "../../services/GitClient.ts"
 
@@ -836,39 +842,118 @@ describe("a git command that fails", () => {
   })
 })
 
-describe("why git could not start in the repository's folder", () => {
-  const files = testFileSystem({ "/work/file": "" }, ["/work/repo"], { "/work/link": "/work/repo" })
-  const unstatable: FileSystemShape = {
-    ...files,
-    stat: (path) => Effect.fail(new FileReadError({ path, cause: { code: "EACCES" } })),
+describe("why git could not start", () => {
+  const folder = "/work/repo"
+  const LEAD = "Runbooks could not read the origin."
+  const reasons: ReadonlyArray<readonly [string, StartFailure, string]> = [
+    [
+      "a file is in the folder's place",
+      { why: "folderMissing", folder, fileInItsPlace: true },
+      "Move away the file that is in the place of the repository's folder, clone the repository again, then try again: the folder was /work/repo.",
+    ],
+    [
+      "the folder is gone",
+      { why: "folderMissing", folder, fileInItsPlace: false },
+      "The repository's folder is gone. Clone the repository again, then try again. The folder was /work/repo.",
+    ],
+    [
+      "git may not enter the folder",
+      { why: "notPermitted", folder },
+      "Check that you can read the repository's folder and the folders above it, then try again: the folder was /work/repo.",
+    ],
+    [
+      "git is missing",
+      { why: "programMissing" },
+      "Runbooks could not start git. Install Git and try again.",
+    ],
+    [
+      "git may not be run",
+      { why: "notPermitted" },
+      "Runbooks could not start git: you aren't allowed to run it.",
+    ],
+    ["there is another reason", { why: "other" }, "Runbooks could not start git: EAGAIN."],
+  ]
+  const notStarted = (failure: StartFailure) =>
+    new SpawnError({ command: "git", cause: { code: "EAGAIN" }, failure })
+
+  it.each(reasons)("is told where %s", (_reason, failure, told) => {
+    expect(couldNotStart(notStarted(failure))).toBe(told)
+  })
+
+  it.each([
+    [
+      { why: "folderMissing", folder, fileInItsPlace: true },
+      ": a file is in the place of the folder it runs in: /work/repo.",
+    ],
+    [
+      { why: "folderMissing", folder, fileInItsPlace: false },
+      ": the folder it runs in is gone: /work/repo.",
+    ],
+    [
+      { why: "notPermitted", folder },
+      ": it can't open the folder it runs in: /work/repo. Check that you can read it and the folders above it, then try again.",
+    ],
+    [{ why: "notPermitted" }, ": you aren't allowed to run it."],
+    [{ why: "programMissing" }, ". Install Git and try again."],
+    [{ why: "other" }, ": EAGAIN."],
+  ] satisfies ReadonlyArray<readonly [StartFailure, string]>)(
+    "is told of what git was to do, for %p",
+    (failure, told) => {
+      const lead = "Runbooks could not start git to clone acme/infra"
+      expect(gitCouldNotStart(notStarted(failure), lead)).toBe(`${lead}${told}`)
+    },
+  )
+
+  it.each(reasons)("follows the lead of a read where %s", (_reason, failure, told) => {
+    expect(gitUnread(LEAD, [])(notStarted(failure))).toBe(`${LEAD} ${told}`)
+  })
+
+  it.each(reasons)("follows the lead of a read in a folder where %s", (_reason, failure, told) => {
+    expect(gitUnreadIn("/work", LEAD, [])(notStarted(failure))).toBe(`${LEAD} ${told}`)
+  })
+})
+
+describe("the commit's author, when the answer to the token's check can't be used", () => {
+  const unusable = { status: 401, message: "Not JSON", answer: "unusable" } as const
+  const request = {
+    owner: "acme",
+    repo: "infra",
+    title: "Change",
+    baseBranch: "main",
+    headBranch: "runbook/1",
+    commitMessage: "Change",
+    repoPath: "/repo",
+    remoteUrl: "https://github.com/acme/infra.git",
   }
-  const why = (folder: string, code: string, fs: FileSystemShape = files) =>
-    Effect.runPromise(
-      couldNotStart(new SpawnError({ command: "git", cause: { code } }), folder).pipe(
-        Effect.provideService(FileSystem, fs),
-      ),
-    )
-  const unreadable = (folder: string) =>
-    `Check that you can read the repository's folder and the folders above it, then try again: the folder was ${folder}.`
-  const install = "Runbooks could not start git. Install Git and try again."
 
-  it("says a file is in the folder's place", async () => {
-    expect(await why("/work/file", "ENOTDIR")).toBe(
-      "Move away the file that is in the place of the repository's folder, clone the repository again, then try again: the folder was /work/file.",
-    )
-  })
-
-  it("says to check the folder can be read, where it can't be looked at or git may not enter it", async () => {
-    expect(await why("/work/repo", "ENOENT", unstatable)).toBe(unreadable("/work/repo"))
-    expect(await why("/work/repo", "EACCES")).toBe(unreadable("/work/repo"))
-  })
-
-  it("says the folder is gone where there is none", async () => {
-    expect(await why("/work/gone", "ENOENT")).toStartWith("The repository's folder is gone.")
-  })
-
-  it("says to install Git where the folder, or a link to it, is there", async () => {
-    expect(await why("/work/repo", "ENOENT")).toBe(install)
-    expect(await why("/work/link", "ENOENT")).toBe(install)
-  })
+  it.each(["github", "gitlab"] as const)(
+    "is git's own identity for %s, though the answer's status is 401",
+    async (provider) => {
+      const authors: Array<string | undefined> = []
+      const opened = () =>
+        Effect.succeed({ url: "https://forge/1", number: 1, branch: "runbook/1" })
+      const layer = makeTestLayer({
+        git: {
+          getCurrentBranch: () => Effect.succeed("main"),
+          getRemoteUrl: () => Effect.succeed("git@gitlab.com:acme/infra.git"),
+          status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
+          createBranch: () => Effect.void,
+          stageAll: () => Effect.void,
+          commit: (_path, _message, options) =>
+            Effect.sync(() => void authors.push(options?.author?.name)),
+          push: () => Effect.void,
+        },
+        github: {
+          validateToken: () => Effect.fail(new GitHubApiError(unusable)),
+          createPullRequest: opened,
+        },
+        gitlab: {
+          validateToken: () => Effect.fail(new GitLabApiError(unusable)),
+          createPullRequest: opened,
+        },
+      })
+      await Effect.runPromise(openRequest(provider, "tok", request).pipe(Effect.provide(layer)))
+      expect(authors).toEqual([undefined])
+    },
+  )
 })

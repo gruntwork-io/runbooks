@@ -737,12 +737,15 @@ describe("a command that cannot run", () => {
   it("fails a run whose script could not start by the error's code, never quoting the environment", async () => {
     const status = await withSession('<Command id="c" command="echo hi" />', (s) => s.run("c"), {
       does: () => ({
-        spawnFails: Object.assign(
-          new Error(
-            "The argument 'options.env['TOKEN']' must be a string without null bytes. Received 'hunter2\\x00'",
+        spawnFails: {
+          why: "other",
+          cause: Object.assign(
+            new Error(
+              "The argument 'options.env['TOKEN']' must be a string without null bytes. Received 'hunter2\\x00'",
+            ),
+            { code: "ERR_INVALID_ARG_VALUE" },
           ),
-          { code: "ERR_INVALID_ARG_VALUE" },
-        ),
+        },
       }),
     })
     expect(status).toMatchObject({

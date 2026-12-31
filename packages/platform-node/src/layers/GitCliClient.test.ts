@@ -26,7 +26,7 @@ import {
   ProcessSpawner,
 } from "@runbooks/core/services/ProcessSpawner"
 import type { OutputLine, SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
-import { GitError } from "@runbooks/core/errors"
+import { FileWriteError, GitError } from "@runbooks/core/errors"
 import { isNoCheckout, isNoOrigin } from "@runbooks/core/domain/git/failure"
 import { deleteBranch, openRequest } from "@runbooks/core/domain/git/operations"
 import {
@@ -40,8 +40,12 @@ import { NodeFileSystemLive } from "./NodeFileSystem.ts"
 import { ProcessEnvironmentLive } from "./ProcessEnvironment.ts"
 import { settle } from "@runbooks/core/test-utils/settle"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
-import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { testFileSystem, withTestGit } from "@runbooks/core/test-utils/TestFileSystem"
+import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
+import {
+  TEST_GIT_PATH,
+  testFileSystem,
+  withTestGit,
+} from "@runbooks/core/test-utils/TestFileSystem"
 import {
   gitClientOver,
   makeTestGitHubClient,
@@ -1934,7 +1938,11 @@ describe("GitCliClientLive's git version, asked of a spawner", () => {
     const spawner = answering()
     expect(await startedWith(spawner, [{ Path: "/a" }])).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "SpawnError", cause: { code: "ENOENT" } },
+      failure: {
+        _tag: "SpawnError",
+        cause: { code: "ENOENT" },
+        failure: { why: "programMissing" },
+      },
     })
     expect(spawner.calls).toEqual([])
   })
@@ -2278,6 +2286,61 @@ describe("GitCliClientLive's empty folder, where a git with no repository runs",
       expect(folders.every(({ during }) => during)).toBe(true)
       expect(folders.filter(({ after }) => after)).toEqual([])
     }
+  })
+})
+
+describe("GitCliClientLive, where git can't start to read the config for a token", () => {
+  const url = "https://example.test/r"
+  const auth = { token: "fake-token-0001" }
+  const environment = (client: GitClientShape) =>
+    client.environment({ PATH: TEST_GIT_PATH }, { auth: { ...auth, url }, sshCommandFrom: "/repo" })
+
+  const failureOf = (
+    spawner: ReturnType<typeof makeRecordingSpawner>,
+    operation: (client: GitClientShape) => Effect.Effect<unknown, unknown>,
+    files: FileSystemShape = testFileSystem(),
+  ) =>
+    Effect.runPromise(
+      Effect.flatMap(GitClient, operation).pipe(
+        Effect.flip,
+        Effect.provide(gitClientOver(spawner.layer, { files: Layer.succeed(FileSystem, files) })),
+      ),
+    )
+
+  it.each([
+    { why: "programMissing" },
+    { why: "folderMissing", folder: "/t/gone", fileInItsPlace: false },
+    { why: "notPermitted", folder: "/t/locked" },
+    { why: "notPermitted" },
+    { why: "other" },
+  ] as const)("fails with %j", async (failure) => {
+    const spawner = makeRecordingSpawner(() => failure, { answersGitVersion: true })
+    expect(await failureOf(spawner, (client) => client.listRemoteRefs(url, auth))).toMatchObject({
+      _tag: "SpawnError",
+      failure,
+    })
+    expect(await failureOf(spawner, environment)).toMatchObject({ _tag: "SpawnError", failure })
+  })
+
+  it("says that it can't make a temporary folder, and doesn't take git for missing", async () => {
+    const files: FileSystemShape = {
+      ...testFileSystem(),
+      mkdtemp: (prefix) =>
+        Effect.fail(new FileWriteError({ path: prefix, cause: new Error("read-only") })),
+    }
+    const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 1 }), {
+      answersGitVersion: true,
+    })
+    for (const operation of [
+      (client: GitClientShape) => client.listRemoteRefs(url),
+      (client: GitClientShape) => client.listRemoteRefs(url, auth),
+      environment,
+    ])
+      expect(await failureOf(spawner, operation, files)).toMatchObject({
+        _tag: "SpawnError",
+        failure: { why: "other" },
+        reason: "it can't make a temporary folder",
+      })
   })
 })
 

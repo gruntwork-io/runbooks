@@ -54,8 +54,6 @@ packages/core/src/domain/boilerplate/formSpec.ts no-unsafe-type-assertion
 packages/core/src/domain/boilerplate/formSpec.ts no-unsafe-type-assertion
 packages/core/src/domain/boilerplate/goAliases.ts no-unsafe-type-assertion
 packages/core/src/domain/boilerplate/showWhen.ts no-unsafe-type-assertion
-packages/core/src/domain/gitlab/auth.ts no-unsafe-type-assertion
-packages/core/src/domain/gitlab/auth.ts no-unsafe-type-assertion
 packages/core/src/domain/plan/summary.ts no-unsafe-return
 packages/core/src/domain/plan/summary.ts no-unsafe-type-assertion
 packages/core/src/domain/plan/summary.ts no-unsafe-type-assertion

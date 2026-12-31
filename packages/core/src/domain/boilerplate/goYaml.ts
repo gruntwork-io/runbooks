@@ -94,13 +94,18 @@ type Held = (whole: bigint) => number | string
 const heldWhole: Held = (whole) =>
   String(Number(whole)) === String(whole) ? Number(whole) : String(whole)
 
-/** Text only where the variable holds text, or where a number too large to hold exactly is told to the person. */
+const typesItsElements = (variable: YAMLMap): boolean => {
+  const schema = variable.get("x-schema") ?? null
+  return schema !== null && !(isMap(schema) && schema.items.length === 0)
+}
+
+/** Text only where the variable or its elements may hold text, or where a number too large to hold exactly is told to the person. */
 const heldIn = (variable: YAMLMap): Held => {
   const type = variable.get("type")
   const holdsNumbers =
-    type === "map" ||
     type === "float" ||
-    (type === "list" && (variable.get("x-options") ?? null) === null)
+    (type === "map" && !typesItsElements(variable)) ||
+    (type === "list" && (variable.get("x-options") ?? null) === null && !typesItsElements(variable))
   return holdsNumbers ? Number : heldWhole
 }
 

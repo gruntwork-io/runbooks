@@ -123,6 +123,24 @@ describe("runbooks test", () => {
     expect(ran.stdout).toContain("✓ planted")
     expect(ran.status).toBe(0)
   })
+
+  it.each([
+    { argv: ["notes.txt"], type: "NotARunbook" },
+    { argv: ["notes.txt", "--nope"], type: "BadFlag" },
+  ])("given $argv, has in its junit report the $type that stderr says", async ({ argv, type }) => {
+    writeFileSync(path.join(folder.path, "notes.txt"), "Some notes.\n")
+    const { code, stdout, stderr } = await runCliForTest(["test", ...argv, "--output", "junit"], {
+      registry: blocks,
+      cwd: folder.path,
+    })
+    expect(code).toBe(EXIT.failure)
+    const words = stderr.split("\n").at(-1)
+    expect(Bun.XML.parse(stdout)).toMatchObject({
+      testsuites: {
+        testsuite: { testcase: { error: { "@type": type, "@message": words, "#text": words } } },
+      },
+    })
+  })
 })
 
 describe("a TMPDIR runbooks can't make a folder in", () => {

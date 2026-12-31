@@ -111,6 +111,7 @@ export const lookupFailureText = (
   const certificate = certificateFailureText(error, at, "try again", trust, secret)
   if (certificate !== undefined) return certificate
   const said = quoted(error.message, secret)
+  if (error.answer !== undefined) return `${at}: ${said}`
   if (error.status === 0) return `${at} could not be reached: ${said}`
   const scope = error.status === 401 || error.status === 403 ? (scopeHint ?? "") : ""
   return `${at} answered ${error.status}${said === "" ? "" : `: ${said}`}${scope}`

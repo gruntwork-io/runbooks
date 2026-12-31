@@ -1,4 +1,4 @@
-import { Clock, Effect, Option, Predicate, Redacted, Result, Stream } from "effect"
+import { Clock, Effect, Option, Redacted, Stream } from "effect"
 import {
   type RepositoryRef,
   type RunEnv,
@@ -8,8 +8,8 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { tagLogLine } from "@runbooks/core/domain/exec/logChannels"
 import { withFullStop } from "@runbooks/core/cut-text"
+import { neverStartedOf, type SpawnError, startFailureCode } from "@runbooks/core/errors"
 import { LIMITS } from "@runbooks/core/protocol"
-import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { type CutLine, linesCut, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import {
   type CheckFindings,
@@ -72,22 +72,7 @@ export function parseLookupOutput(lines: ReadonlyArray<string>): ReadonlyMap<str
 const revealed = (env: RunEnv): Record<string, string> =>
   Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)]))
 
-const notStarted = ({
-  _tag,
-  cause,
-  reason,
-}: {
-  readonly _tag: string
-  readonly cause?: unknown
-  readonly reason?: string
-}): ProbeOutcome => {
-  if (reason !== undefined) return { _tag: "Refused", sentence: reason }
-  const code =
-    Predicate.isObjectOrArray(cause) && "code" in cause && typeof cause.code === "string"
-      ? cause.code
-      : _tag
-  return { _tag: "CouldNotRun", code }
-}
+type BashRun = Extract<ProbeOutcome, { readonly _tag: "Ran" | "TimedOut" }>
 
 export interface Keep {
   readonly lines: number
@@ -105,15 +90,14 @@ export const runBash = (
   input: Pick<TaskInput, "cwd" | "env">,
   timeoutMs: number,
   keep: Keep,
-): Effect.Effect<ProbeOutcome, never, ProcessSpawner> =>
+): Effect.Effect<BashRun, SpawnError, ProcessSpawner> =>
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ProcessSpawner
-      const spawned = yield* Effect.result(
-        spawner.spawn("bash", [...args], { cwd: input.cwd, env: revealed(input.env) }),
-      )
-      if (Result.isFailure(spawned)) return notStarted(spawned.failure)
-      const running = spawned.success
+      const running = yield* spawner.spawn("bash", [...args], {
+        cwd: input.cwd,
+        env: revealed(input.env),
+      })
       const ran = Effect.gen(function* () {
         const { lines, more } = yield* Stream.runFold(
           linesCut(running.output, LIMITS.maxLogLineLength),
@@ -134,48 +118,56 @@ export const runBash = (
       })
       return yield* Effect.map(
         Effect.timeoutOption(ran, timeoutMs),
-        Option.getOrElse((): ProbeOutcome => ({ _tag: "TimedOut", afterMillis: timeoutMs })),
+        Option.getOrElse((): BashRun => ({ _tag: "TimedOut", afterMillis: timeoutMs })),
       )
     }),
   )
 
-function lookupFailed(run: Exclude<ProbeOutcome, { readonly _tag: "Ran" }>): TaskFailed {
-  const none = "No tool was checked."
-  switch (run._tag) {
-    case "TimedOut":
-      return new TaskFailed({
-        message: `${NOT_CHECKED}: bash took more than ${run.afterMillis / 1000} seconds to look for them. ${none} Check again.`,
-      })
-    case "CouldNotRun":
-      return new TaskFailed({
-        message: `${NOT_CHECKED}, because it couldn't start bash (${run.code}). ${none}`,
-      })
-    case "Refused":
-      return new TaskFailed({
-        message: `${NOT_CHECKED}, because it couldn't start bash: ${withFullStop(run.sentence)} ${none}`,
-      })
-  }
-}
-
 type CheckInput = Pick<TaskInput, "cwd" | "env"> & { readonly repository?: RepositoryRef }
 
-const lookupStopped = (
-  run: Exclude<ProbeOutcome, { readonly _tag: "Ran" }>,
-  { cwd, repository }: CheckInput,
-): Effect.Effect<never, TaskFailed, FileSystem> =>
-  Effect.gen(function* () {
-    if (run._tag === "CouldNotRun" && repository !== undefined) {
-      const fs = yield* FileSystem
-      if (!(yield* fs.exists(cwd)))
-        return yield* new TaskFailed({ message: "The repository's folder is no longer there." })
-    }
-    return yield* lookupFailed(run)
+const NO_TOOL = "No tool was checked."
+
+function whyNotStarted(error: SpawnError, { repository }: CheckInput): string {
+  if (error.failure.why === "folderMissing") {
+    const folder = `${repository === undefined ? "session" : "repository"}'s folder`
+    return error.failure.fileInItsPlace
+      ? `A file is in the place of the ${folder}.`
+      : `The ${folder} is no longer there.`
+  }
+  const why =
+    error.reason === undefined
+      ? ` (${startFailureCode(error)}).`
+      : `: ${withFullStop(error.reason)}`
+  return `${NOT_CHECKED}, because it couldn't start bash${why} ${NO_TOOL}`
+}
+
+const neverStarted = (error: SpawnError, input: CheckInput): TaskFailed =>
+  new TaskFailed({
+    message: whyNotStarted(error, input),
+    neverStarted: neverStartedOf(error),
   })
+
+const probeTool = (
+  path: string,
+  versionArgs: ReadonlyArray<string>,
+  input: CheckInput,
+): Effect.Effect<ProbeOutcome, TaskFailed, ProcessSpawner> =>
+  Effect.catch(
+    runBash(probeArgs(path, versionArgs), input, PROBE_TIMEOUT_MS, { lines: PROBE_LINES_KEPT }),
+    (error): Effect.Effect<ProbeOutcome, TaskFailed> => {
+      if (error.failure.why === "folderMissing") return Effect.fail(neverStarted(error, input))
+      return Effect.succeed(
+        error.reason === undefined
+          ? { _tag: "CouldNotRun", code: startFailureCode(error) }
+          : { _tag: "Refused", sentence: error.reason },
+      )
+    },
+  )
 
 export const runCheck = (
   list: ToolList,
   input: CheckInput,
-): Stream.Stream<TaskEvent<string, CheckFindings>, TaskFailed, FileSystem | ProcessSpawner> =>
+): Stream.Stream<TaskEvent<string, CheckFindings>, TaskFailed, ProcessSpawner> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const tools = allTools(list)
@@ -184,8 +176,11 @@ export const runCheck = (
         input,
         LOOKUP_TIMEOUT_MS,
         { lines: tools.length, stdoutOnly: true },
-      )
-      if (lookup._tag !== "Ran") return yield* lookupStopped(lookup, input)
+      ).pipe(Effect.mapError((error) => neverStarted(error, input)))
+      if (lookup._tag === "TimedOut")
+        return yield* new TaskFailed({
+          message: `${NOT_CHECKED}: bash took more than ${lookup.afterMillis / 1000} seconds to look for them. ${NO_TOOL} Check again.`,
+        })
       const paths = parseLookupOutput(lookup.lines.map(({ line }) => line))
       const checked = yield* Effect.forEach(
         tools,
@@ -193,11 +188,8 @@ export const runCheck = (
           const path = paths.get(tool.name)
           return path === undefined || tool.versionArgs === undefined
             ? Effect.succeed(checkTool(tool, path, undefined))
-            : Effect.map(
-                runBash(probeArgs(path, tool.versionArgs), input, PROBE_TIMEOUT_MS, {
-                  lines: PROBE_LINES_KEPT,
-                }),
-                (run) => checkTool(tool, path, run),
+            : Effect.map(probeTool(path, tool.versionArgs, input), (run) =>
+                checkTool(tool, path, run),
               )
         },
         { concurrency: PROBE_CONCURRENCY },

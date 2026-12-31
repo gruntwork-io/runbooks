@@ -1,4 +1,5 @@
 import { Order, Schema } from "effect"
+import type { IgnoredSettingCode } from "@runbooks/blocks-core/contract"
 import { markedOneLine } from "./invisible.ts"
 
 export const Position = Schema.Struct({
@@ -21,6 +22,7 @@ export const Location = Schema.Struct({
 export type Location = typeof Location.Type
 
 export const RunbookErrorCode = Schema.Literals([
+  "notARunbook",
   "syntax",
   "notAllowed",
   "unknownBlock",
@@ -90,6 +92,7 @@ export const ConfigWarningCode = Schema.Literals([
   "unknownProp",
   "ignoredSetting",
   "numberDefault",
+  "unknownElementType",
   "referenceInScript",
   "unknownField",
   "unnamedGitCredential",
@@ -115,6 +118,7 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   unknownProp: "props a block doesn't take",
   ignoredSetting: "ignored settings",
   numberDefault: "number defaults not kept as written",
+  unknownElementType: "unknown `x-schema` types",
   referenceInScript: "references in scripts",
   unknownField: "`env` values that read a field no form has",
   unnamedGitCredential: "blocks that name no git credential",
@@ -122,6 +126,18 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   unnamedRepository: "scripts that read `$REPO_FILES` and name no repository",
   notCopied: "files left out of scripts' copy of the runbook's folder",
 }
+
+const TO_CHECK: Readonly<Record<IgnoredSettingCode, string>> = {
+  numberDefault: "a number to check",
+  unknownElementType: "a type to check",
+}
+
+export const ignoredSettingMessage = (
+  yaml: string,
+  setting: string,
+  code?: IgnoredSettingCode,
+): string =>
+  `The YAML in ${yaml} has ${code === undefined ? "a setting that does nothing" : TO_CHECK[code]}: ${setting}`
 
 export const MAX_BUILT_PER_SOURCE = MAX_WARNINGS + 1
 

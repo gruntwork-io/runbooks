@@ -18,7 +18,9 @@ import { defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { MAX_ERRORS } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { runScript } from "@runbooks/core/domain/exec/scriptTask"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
   FAKE_SCRIPT,
@@ -675,6 +677,53 @@ tests:
     ])
   })
 
+  it.each(["text", "json"])(
+    "warns of each folder/... that holds no runbook beside one that does, leaving the %s report as it is",
+    async (output) => {
+      runbook(BUILD, BUILD_TEST)
+      for (const name of ["empty", "bare"]) mkdirSync(path.join(folder.path, name))
+      const untimed = (stdout: string) =>
+        stdout.replace(/[\d.]+(?=s\b)|(?<="durationMillis": )[\d.]+/g, "0")
+      const alone = await runTest(["rb/...", "--output", output])
+      expect(alone.stderr).toBe("")
+      const run = await runTest(["empty/...", "rb/...", "bare/...", "--output", output])
+      expect(run.stderr.split("\n")).toEqual([
+        "warning: No runbook found in empty/....",
+        "warning: No runbook found in bare/....",
+      ])
+      expect(untimed(run.stdout)).toBe(untimed(alone.stdout))
+      expect(run.code).toBe(0)
+    },
+  )
+
+  it("warns of a folder/... that holds no runbook beside one whose runbook has no test file", async () => {
+    runbook(BUILD, BUILD_TEST)
+    for (const name of ["empty", "bare"]) mkdirSync(path.join(folder.path, name))
+    writeFileSync(path.join(folder.path, "bare/runbook.mdx"), "# Bare\n")
+    const untested = "bare/runbook.mdx has no runbook_test.yml next to it, so it was not tested."
+    const some = await runTest(["rb/...", "bare/...", "empty/..."])
+    expect(some.stderr.split("\n")).toEqual([
+      "warning: No runbook found in empty/....",
+      `warning: ${untested}`,
+    ])
+    expect(some.code).toBe(0)
+    const none = await runTest(["bare/...", "empty/...", "--output", "json"])
+    expect(none.stderr.split("\n")).toEqual(["warning: No runbook found in empty/....", untested])
+    expect(decodeReport(JSON.parse(none.stdout)).failure).toMatchObject({ _tag: "NoTestFiles" })
+    expect(none.code).toBe(1)
+  })
+
+  it("fails with no warning when every folder/... holds no runbook", async () => {
+    for (const name of ["empty", "bare"]) mkdirSync(path.join(folder.path, name))
+    const { code, stdout, stderr } = await runTest(["empty/...", "bare/...", "--output", "json"])
+    expect(code).toBe(1)
+    expect(stderr).toBe("No runbook found in empty/..., bare/....")
+    expect(decodeReport(JSON.parse(stdout)).failure).toEqual({
+      _tag: "NoRunbooks",
+      patterns: ["empty/...", "bare/..."],
+    })
+  })
+
   it("fails a step that does not end as it expects, with that step's log only", async () => {
     runbook(DEPLOY, DEPLOY_TEST)
     const { code, stdout } = await runTest(["rb"])
@@ -796,6 +845,109 @@ tests:
       actual: "success",
       passed: false,
     })
+  })
+
+  const shell = defineTask({
+    name: "Shell",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ command: Schema.String }),
+    children: { kind: "none" },
+    references: {},
+    effects: ["process"],
+    outputs: () => ({}),
+    run: runScript,
+    instruction: () => [],
+  })
+
+  const firstSteps = async (mdx: string, steps: ReadonlyArray<string>) => {
+    runbook(
+      mdx,
+      `version: 1\ntests:\n${steps.map((step, i) => `  - name: t${i}\n    steps: [{ ${step} }]\n`).join("")}`,
+    )
+    const { code, stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+      registry: {
+        ...REGISTRY,
+        Shell: shell,
+        Refused: {
+          ...script,
+          name: "Refused",
+          run: () =>
+            Stream.fail(
+              new TaskFailed({
+                message: "A name the run uses is refused.",
+                neverStarted: { why: "refused" },
+              }),
+            ),
+        },
+      },
+      cwd: folder.path,
+      env: { PATH: process.env["PATH"] ?? "" },
+      fileSystem: Layer.mergeAll(NodeFileSystemLive, ChildProcessSpawnerLive),
+    })
+    const { tests } = decodeReport(JSON.parse(stdout)).runbooks[0]!
+    return { code, steps: tests.map((test) => test.steps[0]!) }
+  }
+
+  it("fails a step that expects fail when the script never started, and reports what didn't start whatever the step expects", async () => {
+    const { code, steps } = await firstSteps(
+      '<Shell id="typo" command={`#!/usr/bin/env no-such-interpreter\necho hi`} />',
+      [
+        "block: typo, expect: fail",
+        "block: typo, expect: fail, exit_code: 1",
+        "block: typo, expect: success",
+      ],
+    )
+    expect(code).toBe(1)
+    const notStarted = {
+      actual: "fail",
+      passed: false,
+      neverStarted: { why: "programMissing", program: "no-such-interpreter" },
+    }
+    const message = (expected: string) =>
+      expect.stringContaining(`${expected}: Runbooks could not start no-such-interpreter: `)
+    expect(steps).toMatchObject([
+      { ...notStarted, message: message("Expected the script to fail, but it never started") },
+      { ...notStarted, message: message("Expected the script to fail, but it never started") },
+      { ...notStarted, message: message("Expected success, got fail") },
+    ])
+  })
+
+  it("passes a step that expects fail when Runbooks refused the run, or the run failed with no exit code", async () => {
+    const { code, steps } = await firstSteps(
+      '<Refused id="refused" />\n\n<Script id="no-code" tokenIs="fake-token" />',
+      ["block: refused, expect: fail", "block: no-code, expect: fail"],
+    )
+    expect(steps.map((step) => [step.passed, step.message, step.neverStarted])).toEqual([
+      [true, "A name the run uses is refused.", { why: "refused" }],
+      [true, "The run got another GITHUB_TOKEN.", undefined],
+    ])
+    expect(code).toBe(0)
+  })
+
+  it("passes a step with exit_code only when the script exited with that code", async () => {
+    const { code, steps } = await firstSteps(
+      [
+        '<Shell id="exits" command="exit 3" />',
+        '<Shell id="missing-tool" command="no-such-tool" />',
+        '<Script id="no-code" tokenIs="fake-token" />',
+      ].join("\n\n"),
+      [
+        "block: exits, expect: fail, exit_code: 3",
+        "block: missing-tool, expect: fail, exit_code: 1",
+        "block: no-code, expect: fail, exit_code: 1",
+      ],
+    )
+    expect(steps.map((step) => [step.passed, step.exitCode, step.message])).toEqual([
+      [true, 3, "The script exited with code 3."],
+      [false, 127, "Expected exit code 1, got 127: The script exited with code 127."],
+      [
+        false,
+        undefined,
+        "Expected exit code 1, but the block failed without one: The run got another GITHUB_TOKEN.",
+      ],
+    ])
+    expect(code).toBe(1)
   })
 
   it("fails a step that ends in a warning where it expects success", async () => {
@@ -1194,7 +1346,7 @@ tests:
         "    inputs: { cfg.tags: abc, cfg.port: eighty }",
         "    steps: [{ block: cfg }]",
         "  - name: fuzzed",
-        "    inputs: { cfg.tags: { fuzz: { type: list, count: 2 } } }",
+        "    inputs: { cfg.port: { fuzz: { type: list, count: 2 } } }",
         "    steps: [{ block: show }]",
         "  - name: refused",
         "    inputs: { cfg.port: eighty }",
@@ -1213,10 +1365,69 @@ tests:
         "failed",
         `cfg: Expected success, got fail: Needs input: tags, port, zone. ${tags} ${port}`,
       ],
-      ["fuzzed", "failed", `show: Expected success, got blocked: Waiting for cfg. ${tags}`],
+      ["fuzzed", "failed", `show: Expected success, got blocked: Waiting for cfg. ${port}`],
       ["refused", "passed", undefined],
     ])
     expect(seen.runs).toBe(0)
+  })
+
+  it("enters a fuzzed list or map as a value its field takes, each element of its type, and as JSON text in a text field", async () => {
+    runbook(
+      [
+        `<Form id="my-cfg">
+\`\`\`yaml
+- name: tags
+  type: list
+- name: labels
+  type: map
+- name: databases
+  type: map
+  schema: { port: int, protect: bool }
+- name: endpoint
+  type: list
+  items: { _tag: Tuple, schema: { "0": string, "1": int } }
+- name: levels
+  type: list
+  items: { _tag: Choices, options: { _tag: Listed, values: [low, high] } }
+- name: text
+  type: string
+\`\`\`
+</Form>`,
+        `<Script id="show" inputsId="my-cfg" env={{ ${["tags", "labels", "databases", "endpoint", "levels", "text"].map((name) => `${name.toUpperCase()}: "{{ .inputs.${name} }}"`).join(", ")} }} reportsEnv={["TAGS", "LABELS", "DATABASES", "ENDPOINT", "LEVELS", "TEXT"]} />`,
+      ].join("\n\n"),
+      `version: 1
+tests:
+  - name: drawn
+    inputs:
+      my-cfg.tags: { fuzz: { type: list, count: 2 } }
+      my_cfg.labels: { fuzz: { type: map, count: 1 } }
+      my_cfg.databases: { fuzz: { type: map, count: 1 } }
+      my_cfg.endpoint: { fuzz: { type: list } }
+      my_cfg.levels: { fuzz: { type: list, count: 1 } }
+      my_cfg.text: { fuzz: { type: list, count: 1 } }
+    steps: [{ block: show }]
+    assertions:
+      - { type: output_matches, block: show, output: tags, pattern: '^\\["\\w+","\\w+"\\]$' }
+      - { type: output_matches, block: show, output: labels, pattern: '^\\{"\\w+":"\\w+"\\}$' }
+      - { type: output_matches, block: show, output: databases, pattern: '^\\{"\\w+":\\{"port":\\d+,"protect":(true|false)\\}\\}$' }
+      - { type: output_matches, block: show, output: endpoint, pattern: '^\\["\\w+",\\d+\\]$' }
+      - { type: output_matches, block: show, output: levels, pattern: '^\\["(low|high)"\\]$' }
+      - { type: output_matches, block: show, output: text, pattern: '^\\["\\w+"\\]$' }
+  - name: named
+    inputs:
+      my_cfg.databases: { fuzz: { type: map, count: 1, schema: [port, note] } }
+      my_cfg.tags: { fuzz: { type: list } }
+      my-cfg.tags: [last]
+    steps: [{ block: my_cfg }]
+`,
+    )
+    const run = await runTest(["rb", "--verbose", "--fuzz-seed", "7"])
+    expect(run.stdout).toContain("Results: 2 passed, 0 failed, 0 skipped")
+    expect(run.stderr).toMatch(/ my-cfg\.endpoint = \["\w+",\d+\]$/mu)
+    expect(run.stderr).toMatch(/ my_cfg\.databases = \{"\w+":\{"port":\d+,"note":"\w+"\}\}$/mu)
+    expect(run.stderr).toMatch(/ my_cfg\.tags = \["last"\]$/mu)
+    const again = await runTest(["rb", "--verbose", "--fuzz-seed", "7"])
+    expect(again.stderr).toBe(run.stderr)
   })
 
   it("fails a fuzz value whose size is over its cap as its runbook's config test, at its line, drawing and running nothing", async () => {
@@ -1442,7 +1653,7 @@ tests:
     const junit = await runTest(["build", "deploy", "--output", "junit"])
     expect(junit.code).toBe(1)
     expect(junit.stdout).toStartWith(
-      '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites tests="2" failures="1" skipped="0"',
+      '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites tests="2" failures="1" errors="0" skipped="0"',
     )
     expect(junit.stdout).toContain('<testcase name="happy" classname="build"')
     expect(junit.stdout).toContain('<testcase name="deploys" classname="deploy"')
@@ -3706,12 +3917,123 @@ tests:
     expect(code).toBe(0)
   })
 
-  it("passes a hidden task in a test that lists no steps, as the app does not show it", async () => {
+  const HIDDEN_DISPLAYS = [
+    "# Hidden displays",
+    '<Script id="check" exit={1} />',
+    '<Script id="pick" outputs={["P=b"]} />',
+    '<When id="for-a" of="pick" key="P" is={["a"]}>',
+    '<Note id="note-in-when" title="Note" />',
+    '<Gauge id="gauge-in-when" value="1" />',
+    "</When>",
+    '<Run id="fix" command="fix" showWhenBlock={{ id: "check", status: "success" }}>',
+    '<Note id="note-in-task" title="Note" />',
+    '<Gauge id="gauge-in-task" value="1" />',
+    "</Run>",
+    '<When id="for-b" of="pick" key="P" is={["b"]}>',
+    '<Gauge id="gauge-shown" value="1" />',
+    "</When>",
+    '<Note id="note-shown" title="Note" />',
+  ].join("\n\n")
+
+  const displaySteps = (steps: ReadonlyArray<readonly [block: string, expect: string]>) =>
+    [
+      "version: 1",
+      "tests:",
+      ...steps.flatMap(([block, expected]) => [
+        `  - name: ${block} ${expected}`,
+        "    steps:",
+        "      - block: check",
+        "        expect: fail",
+        "      - block: pick",
+        `      - block: ${block}`,
+        `        expect: ${expected}`,
+      ]),
+      "",
+    ].join("\n")
+
+  const IN_WHEN =
+    'It is inside <When id="for-a">, which shows only when pick.P is "a", and it is "b".'
+  const IN_TASK =
+    'It is inside <Run id="fix">, which shows only when check succeeds, and check ended in fail.'
+  const HIDDEN_BY = [
+    ["note-in-when", IN_WHEN],
+    ["gauge-in-when", IN_WHEN],
+    ["note-in-task", IN_TASK],
+    ["gauge-in-task", IN_TASK],
+    ["for-a", 'It shows only when pick.P is "a", and it is "b".'],
+  ] as const
+
+  it.each(HIDDEN_BY)(
+    "fails a step that expects the hidden display block %s to succeed, and says why it is hidden",
+    async (block, why) => {
+      runbook(HIDDEN_DISPLAYS, displaySteps([[block, "success"]]))
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(test!.message).toBe(`${block}: Expected success, got hidden: ${why}`)
+      expect(code).toBe(1)
+    },
+  )
+
+  it("passes a step that expects a hidden display block to be hidden, or skips it", async () => {
+    runbook(
+      HIDDEN_DISPLAYS,
+      displaySteps(
+        HIDDEN_BY.flatMap(([block]) => [[block, "hidden"] as const, [block, "skip"] as const]),
+      ),
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    const { tests } = decodeReport(JSON.parse(stdout)).runbooks[0]!
+    expect(tests.map((test) => [test.outcome, test.steps[2]?.actual])).toEqual(
+      HIDDEN_BY.flatMap(() => [
+        ["passed", "hidden"],
+        ["passed", "skip"],
+      ]),
+    )
+    expect(code).toBe(0)
+  })
+
+  it("fails a step that expects a display block that shows to be hidden", async () => {
+    runbook(
+      HIDDEN_DISPLAYS,
+      displaySteps([
+        ["note-shown", "hidden"],
+        ["gauge-shown", "hidden"],
+        ["for-b", "hidden"],
+      ]),
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    const { tests } = decodeReport(JSON.parse(stdout)).runbooks[0]!
+    expect(tests.map((test) => test.message)).toEqual([
+      "note-shown: Expected hidden, got shown: It has no showWhenBlock and is inside no block that hides it.",
+      "gauge-shown: Expected hidden, got shown: Every block around it shows it.",
+      'for-b: Expected hidden, got shown: It shows only when pick.P is "b", and that holds now.',
+    ])
+    expect(code).toBe(1)
+  })
+
+  it.each(["note-in-when", "note-in-task"])(
+    "passes a step that expects the configuration error of the hidden display block %s",
+    async (block) => {
+      runbook(
+        HIDDEN_DISPLAYS.replace(`<Note id="${block}"`, `<Note id="${block}" type="loud"`),
+        displaySteps([[block, "config_error"]]),
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(test!.steps[2]).toMatchObject({ block, actual: "config_error", passed: true })
+      expect(code).toBe(0)
+    },
+  )
+
+  it("passes a hidden task and the block in it in a test that lists no steps, as the app does not show them", async () => {
     runbook(
       [
         "# Implicit",
         '<Script id="check" />',
         '<Script id="fix" showWhenBlock={{ id: "check", status: "fail" }} />',
+        '<Run id="mend" command="mend" showWhenBlock={{ id: "check", status: "fail" }}>',
+        '<Note id="how" title="How" />',
+        "</Run>",
         '<Script id="after" />',
       ].join("\n\n"),
       "version: 1\ntests:\n  - name: every block\n",
@@ -3724,6 +4046,8 @@ tests:
     ).toEqual([
       ["check", "success", "success", true],
       ["fix", "success", "hidden", true],
+      ["mend", "success", "hidden", true],
+      ["how", "success", "hidden", true],
       ["after", "success", "success", true],
     ])
     expect(seen.runs).toBe(2)

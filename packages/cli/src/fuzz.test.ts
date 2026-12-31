@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
 import path from "node:path"
 import { Arbitrary, Effect, Random, Result } from "effect"
+import type { FieldView } from "@runbooks/core/protocol"
 import { between, holds, oneOf } from "@runbooks/core/test-utils/holds"
 import { fuzzValue } from "./fuzz.ts"
 import { type FuzzConfig, FUZZ_LIMITS } from "./testFile.ts"
@@ -14,11 +15,11 @@ const MANY = Array.from({ length: 400 }, (_, i) => i)
 const whole = (lo: number, hi: number) =>
   new Set(Array.from({ length: hi - lo + 1 }, (_, i) => lo + i))
 
-const drawn = (config: FuzzConfig, seed: number | string = 0) =>
-  Effect.runSync(Effect.result(fuzzValue(config).pipe(Random.withSeed(seed))))
+const drawn = (config: FuzzConfig, seed: number | string = 0, field?: FieldView) =>
+  Effect.runSync(Effect.result(fuzzValue(config, field).pipe(Random.withSeed(seed))))
 
-function draw(config: FuzzConfig, seed: number | string = 0): unknown {
-  const result = drawn(config, seed)
+function draw(config: FuzzConfig, seed: number | string = 0, field?: FieldView): unknown {
+  const result = drawn(config, seed, field)
   if (Result.isFailure(result)) throw new Error(`no value: ${result.failure.message}`)
   return result.success
 }
@@ -435,6 +436,162 @@ describe("list and map", () => {
       expect(refusal({ type, minLength: 6, maxLength: 3 })).toBe(
         `fuzz ${type}: maxLength (3) is less than minLength (6)`,
       )
+    }
+  })
+})
+
+describe("list and map, for the field they are entered in", () => {
+  const common = {
+    name: "value",
+    description: { type: "root", children: [] },
+    required: false,
+    sensitive: false,
+    linkedDefault: false,
+    validations: [],
+    reviewed: true,
+    unresolved: [],
+  } as const
+  const plainList: FieldView = { ...common, type: "list" }
+  const plainMap: FieldView = { ...common, type: "map" }
+  const types = {
+    "0": "string",
+    "1": "int",
+    "2": "float",
+    "3": "number",
+    "4": "bool",
+    "5": "enum",
+    "6": "list",
+    "7": "map",
+    "8": "unknown",
+  } as const
+  const tuple: FieldView = { ...plainList, items: { _tag: "Tuple", schema: types } }
+  const typedMap: FieldView = { ...plainMap, schema: types }
+  const choices = (options?: ReadonlyArray<string>): FieldView => ({
+    ...plainList,
+    items: { _tag: "Choices", ...(options === undefined ? {} : { options }) },
+  })
+
+  const word = expect.stringMatching(/^\w{5,15}$/u)
+  const elements = [
+    word,
+    expect.any(Number),
+    expect.any(Number),
+    expect.any(Number),
+    expect.any(Boolean),
+    word,
+    [word],
+    expect.any(Object),
+    word,
+  ]
+
+  it("a tuple gets an element of each position's type, whatever the count", () => {
+    const wholes = new Set<unknown>()
+    const flags = new Set<unknown>()
+    for (const seed of MANY)
+      for (const config of [
+        { type: "list" },
+        { type: "list", count: 2 },
+        { type: "list", minCount: 20, maxCount: 20 },
+      ] satisfies ReadonlyArray<FuzzConfig>) {
+        const value = draw(config, seed, tuple) as ReadonlyArray<unknown>
+        expect(value).toEqual(elements)
+        expect(Object.entries(value[7] as object)).toEqual([[word, word]])
+        expect(Number.isInteger(value[1])).toBe(true)
+        for (const size of value.slice(1, 4)) {
+          expect(size).toBeGreaterThanOrEqual(0)
+          expect(size).toBeLessThanOrEqual(100)
+        }
+        wholes.add(value[1])
+        flags.add(value[4])
+      }
+    expect(wholes.size).toBeGreaterThan(50)
+    expect(flags).toEqual(new Set([true, false]))
+  })
+
+  it("a tuple's text has the length asked for", () => {
+    const pair: FieldView = {
+      ...plainList,
+      items: { _tag: "Tuple", schema: { "0": "string", "1": "int" } },
+    }
+    expect(draw({ type: "list", minLength: 3, maxLength: 3 }, 0, pair)).toEqual([
+      expect.stringMatching(/^\w{3}$/u),
+      expect.any(Number),
+    ])
+  })
+
+  it("a list of choices gets `count` of its options, none twice, and all of them at most", () => {
+    const options = ["dev", "stage", "prod", "ops"]
+    const firsts = new Set<string | undefined>()
+    for (const seed of SEEDS) {
+      const picked = draw({ type: "list", count: 2 }, seed, choices(options)) as string[]
+      expect(new Set(picked).size).toBe(2)
+      expect(options).toEqual(expect.arrayContaining(picked))
+      firsts.add(picked[0])
+      expect((draw({ type: "list", count: 9 }, seed, choices(options)) as string[]).sort()).toEqual(
+        [...options].sort(),
+      )
+    }
+    expect(firsts).toEqual(new Set(options))
+    expect(draw({ type: "list", count: 0 }, 0, choices(options))).toEqual([])
+    expect(draw({ type: "list", count: 2 }, 0, choices([]))).toEqual([])
+  })
+
+  it("a list of any items, or of options not known yet, gets `count` text items", () => {
+    for (const field of [plainList, choices()]) {
+      expect(draw({ type: "list", count: 2 }, 0, field)).toEqual([word, word])
+      expect(draw({ type: "list", count: 0 }, 0, field)).toEqual([])
+    }
+  })
+
+  it("a map of any values gets `count` entries of text, or with a schema a map of its names to text", () => {
+    const flat = draw({ type: "map", count: 2 }, 0, plainMap) as object
+    expect(Object.entries(flat)).toEqual([
+      [word, word],
+      [word, word],
+    ])
+    expect(draw({ type: "map", count: 0 }, 0, plainMap)).toEqual({})
+    const nested = draw({ type: "map", count: 1, schema: ["port"] }, 0, plainMap) as object
+    expect(Object.values(nested)).toEqual([{ port: word }])
+  })
+
+  it("a map whose field types its elements gets each of them of its type, or those its schema names", () => {
+    for (const seed of SEEDS) {
+      const every = draw({ type: "map", count: 2 }, seed, typedMap) as object
+      expect(Object.keys(every)).toEqual([word, word])
+      for (const entry of Object.values(every)) {
+        expect(entry).toEqual(Object.fromEntries(elements.entries()))
+        expect(Number.isInteger(entry["1"])).toBe(true)
+      }
+      const config: FuzzConfig = { type: "map", count: 1, schema: ["1", "4", "note"] }
+      expect(Object.values(draw(config, seed, typedMap) as object)).toEqual([
+        { "1": expect.any(Number), "4": expect.any(Boolean), note: word },
+      ])
+    }
+    expect(draw({ type: "map", count: 0 }, 0, typedMap)).toEqual({})
+  })
+
+  it("a field of another type gets the value drawn for no field", () => {
+    const textField: FieldView = { ...common, type: "string" }
+    for (const [config, field] of [
+      [{ type: "list" }, textField],
+      [{ type: "list" }, typedMap],
+      [{ type: "map" }, textField],
+      [{ type: "map" }, tuple],
+      [{ type: "map", schema: ["port"] }, textField],
+    ] satisfies ReadonlyArray<readonly [FuzzConfig, FieldView]>)
+      expect(draw(config, 3, field)).toEqual(draw(config, 3))
+  })
+
+  it("is the same for the same seed, and differs across seeds", () => {
+    for (const [config, field] of [
+      [{ type: "list" }, tuple],
+      [{ type: "list" }, plainList],
+      [{ type: "list" }, choices(["dev", "stage", "prod", "ops", "lab", "demo"])],
+      [{ type: "map" }, typedMap],
+      [{ type: "map" }, plainMap],
+    ] satisfies ReadonlyArray<readonly [FuzzConfig, FieldView]>) {
+      expect(draw(config, "abc", field)).toEqual(draw(config, "abc", field))
+      expect(draw(config, "abc", field)).not.toEqual(draw(config, "abd", field))
     }
   })
 })

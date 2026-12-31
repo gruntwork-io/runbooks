@@ -109,7 +109,7 @@ export {
 
 export { BlockId, ifClass, MachineEffect, TargetNoun } from "@runbooks/blocks-core/contract"
 export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
-export { emptyValueOf, PathKind } from "@runbooks/blocks-core/form"
+export { emptyValueOf, PathKind, readText } from "@runbooks/blocks-core/form"
 
 export {
   approvalOf,
@@ -187,6 +187,7 @@ export { gitRemoteWebHost } from "../domain/git/remote-url.ts"
 
 export { markedOneLineWithin } from "../document/invisible.ts"
 export { fileIn, place } from "../document/place.ts"
+export { NOT_A_RUNBOOK } from "../document/runbookFile.ts"
 
 export {
   eachOnce,
@@ -2363,6 +2364,9 @@ export const unreadableReason = ({
   if (missing === true) return { _tag: "Missing" }
   return said === undefined ? { _tag: "Failed", message } : { _tag: "Unreadable", message: said }
 }
+
+export const isNotARunbook = (errors: ReadonlyArray<ConfigError>): boolean =>
+  errors.some(({ code }) => code === "notARunbook")
 
 export class GetLaunchNotice extends Rpc.make("GetLaunchNotice", {
   success: Schema.NullOr(LaunchNotice),

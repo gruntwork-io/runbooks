@@ -20,7 +20,7 @@ import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { asTask, statusOf } from "../test-utils/views.ts"
+import { asDisplay, asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
 import {
   Caller,
@@ -150,6 +150,12 @@ const commandsFor = (view: SessionView) =>
       submit: (block: string) => engine.runBlock(target(block)),
       run: (block: string) => engine.runBlock(target(block)),
       status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
+      wait: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 1_000 }),
+      valueOf: (block: string, field: string) =>
+        Effect.map(engine.getBlock(target(block)), (got) => {
+          const value = asForm(got).fields?.find(({ name }) => name === field)?.value
+          return value?._tag === "Shown" ? value.value : undefined
+        }),
       viewData,
       viewDataOnce: (index: number, done: (got: ViewDataView | undefined) => boolean) =>
         eventually(viewData(index), done),
@@ -203,6 +209,16 @@ const CONFIG = form("config", [
 
 const snippet = (attributes: string, template: string) =>
   [`<Snippet ${attributes}>`, "```hcl", template, "```", "</Snippet>"].join("\n")
+
+const waitedOver = (rb: Effect.Success<typeof open>, gate: Latch.Latch) =>
+  Effect.gen(function* () {
+    const waiting = yield* Effect.forkChild(rb.wait("shown"))
+    yield* settle
+    const endedEarly = waiting.pollUnsafe() !== undefined
+    yield* gate.open
+    const { block, timedOut } = yield* Fiber.join(waiting)
+    return { endedEarly, timedOut, viewData: asDisplay(block).viewData }
+  })
 
 describe("a block's view data", () => {
   it("sends its view the props it keeps as written unfilled, and its others filled, before trust and after", async () => {
@@ -413,6 +429,71 @@ describe("a block's view data", () => {
           if (template !== "") started.push(now)
           return fakeRender(template, variables)
         }),
+    )
+  })
+
+  it.each([
+    ["other data", "in {{ .inputs.region }}", "in us-east-1", "in eu-west-1"],
+    ["the data it shows already", "in a region", "in a region", "in a region"],
+  ])(
+    "is waited for on its display block until the read of its new values ends, when that gives %s",
+    async (_, template, before, after) => {
+      const gate = Latch.makeUnsafe(true)
+      await withViewData(
+        [CONFIG, snippet('id="shown" inputsId="config"', template)].join("\n\n"),
+        () =>
+          Effect.gen(function* () {
+            const rb = yield* open
+            yield* rb.trust
+            yield* rb.submit("config")
+            yield* rb.viewDataOnce(1, isRendered(before))
+            yield* gate.close
+            yield* rb.set("config", { region: "eu-west-1" })
+            expect(yield* waitedOver(rb, gate)).toEqual({
+              endedEarly: false,
+              timedOut: false,
+              viewData: rendered("snippet.txt", after),
+            })
+          }),
+        heldBy(gate),
+      )
+    },
+  )
+
+  it("is waited for on its display block while a value it reads renders", async () => {
+    const UPPER = "{{ .name | upper }}"
+    const gate = Latch.makeUnsafe(true)
+    await withViewData(
+      [
+        form("src", [
+          "- name: name",
+          "  type: string",
+          "  default: web",
+          "- name: label",
+          "  type: string",
+          `  default: "${UPPER}"`,
+        ]),
+        snippet('id="shown" inputsId="src"', "{{ .inputs.label }}"),
+      ].join("\n\n"),
+      () =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.submit("src")
+          yield* rb.viewDataOnce(1, isRendered("WEB"))
+          yield* gate.close
+          yield* Effect.forkChild(rb.set("src", { name: "api" }))
+          yield* eventually(rb.valueOf("src", "name"), (value) => value === "api")
+          expect(yield* waitedOver(rb, gate)).toEqual({
+            endedEarly: false,
+            timedOut: false,
+            viewData: rendered("snippet.txt", "API"),
+          })
+        }),
+      (template, variables) =>
+        template === UPPER
+          ? Effect.as(gate.await, String(variables["name"]).toUpperCase())
+          : Effect.succeed(fakeRender(template, variables)),
     )
   })
 

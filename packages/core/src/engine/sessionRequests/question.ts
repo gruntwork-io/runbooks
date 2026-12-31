@@ -119,6 +119,7 @@ export const sameQuestion = (a: QuestionView, b: QuestionView): boolean =>
 const subjectTooLong = (length: number): TaskFailed =>
   new TaskFailed({
     message: `The block asked a question about a subject of ${length.toLocaleString("en-US")} characters, more than the ${LIMITS.maxQuestionChars.toLocaleString("en-US")} a question's subject may have, so nothing of the block's ran. A subject is never cut, as an answer names it.`,
+    neverStarted: { why: "other" },
   })
 
 export const personOnly = (slot: Slot, choice: string): boolean =>

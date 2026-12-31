@@ -34,10 +34,11 @@ function testLines(test: TestCaseReport, verbose: boolean): Line[] {
   if (test.message !== undefined) lines.push(plain(indented(`Error: ${test.message}`, "    ")))
   for (const step of test.steps) {
     if (verbose || !step.passed) {
+      const start = step.neverStarted === undefined ? "" : ", never started"
       const exit = step.exitCode === undefined ? "" : `, exit ${step.exitCode}`
       lines.push(
         plain(
-          `    ${step.passed ? "✓" : "✗"} ${step.block}: ${step.actual} (expected ${step.expected}${exit}, ${seconds(step.durationMillis)})`,
+          `    ${step.passed ? "✓" : "✗"} ${step.block}: ${step.actual}${start} (expected ${step.expected}${exit}, ${seconds(step.durationMillis)})`,
         ),
       )
     }
@@ -114,7 +115,9 @@ const xml = (value: string) =>
     .replace(/"/gu, "&quot;")
     .replace(/'/gu, "&apos;")
 
-function junit(report: TestReport): string {
+const RUN_SUITE = "runbooks test"
+
+function junit(report: TestReport, cwd: string): string {
   const properties =
     report.fuzzSeed === undefined
       ? []
@@ -138,11 +141,19 @@ function junit(report: TestReport): string {
     if (problems.length > 0) cases.push(`    <system-err>${xml(problems.join("\n"))}</system-err>`)
     const failures = runbook.tests.filter((t) => t.outcome === "failed").length
     const skipped = runbook.tests.filter((t) => t.outcome === "skipped").length
-    return `  <testsuite name="${xml(runbook.path)}" tests="${runbook.tests.length}" failures="${failures}" skipped="${skipped}" time="${(runbook.durationMillis / 1000).toFixed(3)}">\n${[...properties, ...cases].join("\n")}\n  </testsuite>`
+    return `  <testsuite name="${xml(runbook.path)}" tests="${runbook.tests.length}" failures="${failures}" errors="0" skipped="${skipped}" time="${(runbook.durationMillis / 1000).toFixed(3)}">\n${[...properties, ...cases].join("\n")}\n  </testsuite>`
   })
+  if (report.failure !== undefined) {
+    const words = xml(describeFailure(report.failure, "test", cwd))
+    const testcase = `    <testcase name="${RUN_SUITE}" classname="${RUN_SUITE}" time="0.000">\n      <error message="${words}" type="${report.failure._tag}">${words}</error>\n    </testcase>`
+    suites.push(
+      `  <testsuite name="${RUN_SUITE}" tests="1" failures="0" errors="1" skipped="0" time="0.000">\n${[...properties, testcase].join("\n")}\n  </testsuite>`,
+    )
+  }
   const { passed, failed, skipped } = report.summary
+  const errors = report.failure === undefined ? 0 : 1
   const time = report.runbooks.reduce((n, r) => n + r.durationMillis, 0)
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites tests="${passed + failed + skipped}" failures="${failed}" skipped="${skipped}" time="${(time / 1000).toFixed(3)}">\n${suites.join("\n")}\n</testsuites>\n`
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites tests="${passed + failed + skipped + errors}" failures="${failed}" errors="${errors}" skipped="${skipped}" time="${(time / 1000).toFixed(3)}">\n${suites.join("\n")}\n</testsuites>\n`
 }
 
 const encode = Schema.encodeSync(TestReport)
@@ -156,7 +167,7 @@ export function renderTestReport(
     case "json":
       return `${JSON.stringify(encode(report), null, 2)}\n`
     case "junit":
-      return junit(report)
+      return junit(report, options.cwd)
     case "text":
       return `${text(report, options.cwd, options.verbose)}\n`
     default: {

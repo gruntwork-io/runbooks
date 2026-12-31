@@ -12,6 +12,8 @@ import {
   deleting,
   focusAfterDelete,
   groupByRunbook,
+  resetting,
+  resuming,
   scriptRunning,
   sessionMenuRecent,
 } from "./savedSessions.ts"
@@ -70,6 +72,56 @@ describe("what a delete that stops halfway says", () => {
     expect(await saidFor({ ...folderKept, message: "The disk is full." }, "darwin")).toContain(
       "couldn't be deleted: The disk is full. The session is still listed.",
     )
+  })
+})
+
+describe("a saved session whose file isn't a runbook", () => {
+  const target: SavedSessionSummary = {
+    session: "00000000-0000-7000-8000-000000000001" as SessionId,
+    name: sessionName("calm-cedar"),
+    path: "/work/notes/todo.txt",
+    createdAt: DateTime.makeUnsafe(0),
+    usedAt: DateTime.makeUnsafe(0),
+    runbookFound: true,
+  }
+  const WORDS =
+    "This isn't a runbook. A runbook is a .mdx or .md file, or a folder that has a runbook.mdx."
+  const start = { line: 1, column: 1 }
+  const refused = {
+    _tag: "Invalid",
+    errors: [
+      {
+        _tag: "ConfigError",
+        code: "notARunbook",
+        message: WORDS,
+        location: { file: target.path, span: { start, end: start } },
+      },
+    ],
+    warnings: [],
+  }
+  const saidOf = (ask: (client: EngineClient) => ReturnType<typeof resuming>) =>
+    Effect.runPromise(
+      Effect.scoped(Effect.flatMap(makeEngineClient(fakeMain(() => refused).bridge), ask)),
+    )
+
+  it("is refused in the core's words, with no retry, when the window switches to it", async () => {
+    expect(await saidOf((client) => resuming(client, target, undefined))).toMatchObject({
+      _tag: "Said",
+      message: `Can't open todo.txt: ${WORDS}`,
+      notOpened: {
+        name: "todo.txt",
+        from: target.path,
+        reason: { _tag: "NotARunbook" },
+        retry: "none",
+      },
+    })
+  })
+
+  it("is refused in the core's words when it is reset", async () => {
+    expect(await saidOf((client) => resetting(client, target))).toEqual({
+      _tag: "Said",
+      message: `Can't open todo.txt: ${WORDS}`,
+    })
   })
 })
 

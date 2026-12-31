@@ -127,6 +127,20 @@ interface Computer {
   readonly kills: () => number
 }
 
+const failingToStart = (
+  usual: Computer,
+  script: string,
+  start: Pick<SpawnError, "cause" | "failure" | "reason">,
+): Computer => ({
+  ...usual,
+  spawner: {
+    spawn: (command, args, options) =>
+      args[1] === script
+        ? Effect.fail(new SpawnError({ command, ...start }))
+        : usual.spawner.spawn(command, args, options),
+  },
+})
+
 function computer(
   installed: Readonly<Record<string, Installed>>,
   {
@@ -149,6 +163,7 @@ function computer(
             cause: Object.assign(new Error("spawn bash ENOENT in /home/someone/secret"), {
               code: "ENOENT",
             }),
+            failure: { why: reason === undefined ? "programMissing" : "other" },
             ...(reason === undefined ? {} : { reason }),
           }),
         )
@@ -528,6 +543,7 @@ describe("a resumed session", () => {
             _tag: "TaskFailed",
             message:
               "Runbooks couldn't check the tools, because it couldn't start bash (ENOENT). No tool was checked.",
+            neverStarted: { why: "programMissing", program: "bash" },
           },
         },
         line: "Runbooks couldn't check the tools, because it couldn't start bash (ENOENT). No tool was checked.",
@@ -1252,22 +1268,11 @@ describe("what it keeps of what a tool printed", () => {
     { reason: "the bash on PATH is WSL's", why: ": the bash on PATH is WSL's." },
     { reason: undefined, why: " (EACCES)." },
   ])("says Runbooks couldn't start a tool, as$why", async ({ reason, why }) => {
-    const usual = computer(USUAL)
-    const on: Computer = {
-      ...usual,
-      spawner: {
-        spawn: (command, args, options) =>
-          args[1] === PROBE_SCRIPT
-            ? Effect.fail(
-                new SpawnError({
-                  command,
-                  cause: Object.assign(new Error("spawn bash"), { code: "EACCES" }),
-                  ...(reason === undefined ? {} : { reason }),
-                }),
-              )
-            : usual.spawner.spawn(command, args, options),
-      },
-    }
+    const on = failingToStart(computer(USUAL), PROBE_SCRIPT, {
+      cause: Object.assign(new Error("spawn bash"), { code: "EACCES" }),
+      failure: { why: "notPermitted" },
+      ...(reason === undefined ? {} : { reason }),
+    })
     const [view, outputs] = await withSession(
       versioned(["tofu"], "\n    optional: true"),
       (s) => Effect.andThen(s.run("tools"), Effect.all([s.block("tools"), s.outputs])),
@@ -1282,10 +1287,6 @@ describe("what it keeps of what a tool printed", () => {
 })
 
 describe("a check that names a repository", () => {
-  const gone = "The repository's folder is no longer there."
-  const noBash =
-    "Runbooks couldn't check the tools, because it couldn't start bash (ENOENT). No tool was checked."
-
   it("waits for the block that gives it, runs in its folder, and says the folder in its findings", async () => {
     const [waiting, ended, view, spawns] = await withSession(
       [
@@ -1309,27 +1310,77 @@ describe("a check that names a repository", () => {
     expect(folder).toEndWith("/infra")
     expect(asTask(view).findings).toMatchObject({ folder })
   })
+})
 
-  it.each([
-    { is: "gone", folders: [], message: gone },
-    { is: "there and bash can't run", folders: ["/work/s/infra"], message: noBash },
-  ])("fails when the repository's folder is $is", async ({ folders, message }) => {
-    const list = Schema.decodeUnknownSync(ToolListYaml)({ tools: ["git"] })
-    const repository = {
-      block: blockId("clone"),
-      path: "/work/s/infra",
-      remoteUrl: Option.none(),
-      branch: Option.none(),
-    }
-    const input = { cwd: repository.path, env: {}, repository }
-    const exit = await Effect.runPromise(
-      Stream.runCollect(runCheck(list, input)).pipe(
-        Effect.provideService(ProcessSpawner, computer({}, { bash: false }).spawner),
-        Effect.provideService(FileSystem, testFileSystem({}, folders)),
+describe("a check that can't start bash", () => {
+  const folder = "/work/s/infra"
+  const repository = {
+    block: blockId("clone"),
+    path: folder,
+    remoteUrl: Option.none(),
+    branch: Option.none(),
+  }
+  const ends = (
+    script: string,
+    start: Parameters<typeof failingToStart>[2],
+    at: { readonly repository?: typeof repository } = {},
+  ) =>
+    Effect.runPromise(
+      Stream.runCollect(
+        runCheck(
+          Schema.decodeUnknownSync(ToolListYaml)({ tools: [{ name: "tofu", version: ">= 1" }] }),
+          { cwd: folder, env: { PATH: Redacted.make("/usr/bin") }, ...at },
+        ),
+      ).pipe(
+        Effect.provideService(
+          ProcessSpawner,
+          failingToStart(computer(USUAL), script, start).spawner,
+        ),
         Effect.exit,
       ),
     )
-    expect(exit).toEqual(Exit.fail(new TaskFailed({ message })))
+
+  describe.each([
+    ["the lookup", LOOKUP_SCRIPT],
+    ["a tool's version command", PROBE_SCRIPT],
+  ])("at %s", (_at, script) => {
+    it.each([
+      ["The repository's folder is no longer there.", "ENOENT", false, { repository }],
+      ["A file is in the place of the repository's folder.", "ENOTDIR", true, { repository }],
+      ["The session's folder is no longer there.", "ENOENT", false, {}],
+      ["A file is in the place of the session's folder.", "ENOTDIR", true, {}],
+    ] as const)("says of its folder: %s", async (message, code, fileInItsPlace, at) => {
+      const start = {
+        cause: Object.assign(new Error("spawn bash"), { code }),
+        failure: { why: "folderMissing", folder, fileInItsPlace },
+      } as const
+      expect(await ends(script, start, at)).toEqual(
+        Exit.fail(
+          new TaskFailed({
+            message,
+            neverStarted: { why: "folderMissing", program: "bash", folder },
+          }),
+        ),
+      )
+    })
+  })
+
+  it.each([
+    [" (ENOENT).", { failure: { why: "programMissing" }, cause: { code: "ENOENT" } }],
+    [" (EACCES).", { failure: { why: "notPermitted", folder }, cause: { code: "EACCES" } }],
+    [
+      ": the bash on PATH is WSL's.",
+      { failure: { why: "other" }, cause: new Error("WSL"), reason: "the bash on PATH is WSL's" },
+    ],
+  ] as const)("says why, in a folder that is there%s", async (why, start) => {
+    expect(await ends(LOOKUP_SCRIPT, start, { repository })).toEqual(
+      Exit.fail(
+        new TaskFailed({
+          message: `Runbooks couldn't check the tools, because it couldn't start bash${why} No tool was checked.`,
+          neverStarted: { ...start.failure, program: "bash" },
+        }),
+      ),
+    )
   })
 })
 

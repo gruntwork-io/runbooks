@@ -182,7 +182,7 @@ The block shows its file as it does outside instruction mode. With `generateFile
 
 ## Testing
 
-A runbook's tests run Generate as a step, `- block: <id>`, and check the file with `file_equals` or `file_contains`, at its `outputPath` in the generated folder. A block without `generateFile` passes as `success`. See [Testing](/authoring/testing/).
+A runbook's tests run Generate as a step, `- block: <id>`, and check the file with `file_equals` or `file_contains`, at its `outputPath` in the generated folder. A block without `generateFile` passes as `success`, unless its template can't be rendered or takes longer than the test file's `timeout` setting: then its step fails, with the reason. See [Testing](/authoring/testing/).
 
 ## What's different from earlier versions
 

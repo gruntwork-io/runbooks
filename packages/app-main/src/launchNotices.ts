@@ -1,10 +1,10 @@
 import path from "node:path"
 import { Deferred, Effect, Queue } from "effect"
 import type { LaunchNotice } from "@runbooks/core/protocol"
+import { RUNBOOK_FILE } from "@runbooks/core/document/runbookFile"
 import type { FirstLaunch } from "@runbooks/core/domain/system/firstLaunch"
 import { isRemoteSource } from "@runbooks/core/remote-source"
 import { type Launch, type LaunchBox, MAX_WAITING_LAUNCHES, stopped, waitToOpen } from "./launch.ts"
-import { RUNBOOK_FILE } from "./runbookFile.ts"
 
 export type NotOpenedNotice = Extract<LaunchNotice, { readonly _tag: "NotOpened" }>
 

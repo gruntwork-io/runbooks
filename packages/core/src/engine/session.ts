@@ -236,6 +236,7 @@ import { makeNextFiles } from "./sessionNextFiles.ts"
 import { makeReload } from "./sessionReload.ts"
 import { giveTimeAgain, NEW, reloadedRecord } from "./sessionReload/records.ts"
 import { makeEnterValues } from "./sessionRequests/enterValues.ts"
+import { makeIsMoving } from "./sessionRequests/waits.ts"
 import { makeRequests } from "./sessionRequests.ts"
 import { makeRuns } from "./sessionRuns.ts"
 import { makeShown } from "./sessionShown.ts"
@@ -2761,21 +2762,6 @@ const openSession = Effect.fnUntraced(function* (
 
   const startingOver = new Set<BlockId>()
 
-  const isMoving = (block: BlockId): boolean => {
-    const slot = runbook().slots.find((candidate) => candidate.id === block)
-    return (
-      slot !== undefined &&
-      closeState !== "closed" &&
-      (statusOf(slot)?._tag === "Running" ||
-        requestOf(block) !== undefined ||
-        checkingSignIns(block) !== undefined ||
-        pendingRunOf(block).starting !== undefined ||
-        records.get(slot.index)?.nextFiles?.shown._tag === "Rendering" ||
-        startingOver.has(block) ||
-        (isReloading() && runbook().credentialSlotAt.has(slot.index)))
-    )
-  }
-
   const startWith = (index: number): HeldRequest | undefined => {
     const slot = runbook().slotAt.get(index)
     if (
@@ -3012,6 +2998,7 @@ const openSession = Effect.fnUntraced(function* (
           }
           return { _tag: "Message", message: shownFailure }
         })
+        yield* PubSub.publish(changed, undefined)
         if (failed !== undefined) {
           const block = `${node.tag} ${node.id === undefined ? `at block index ${index}` : `"${node.id}"`}`
           yield* Effect.logWarning(
@@ -3457,8 +3444,7 @@ const openSession = Effect.fnUntraced(function* (
     acceptsOf,
     failedCheck,
   })
-  const { requestOf, liveWaits, letThroughWaits, checkingSignIns, pendingRunOf, overtakeWaits } =
-    sessionRequests
+  const { liveWaits, letThroughWaits, checkingSignIns, overtakeWaits } = sessionRequests
   const { withdrawAtReload, approvalChanges, askingChanges, renewedApprovals, denyAll } =
     sessionRequests
   const { runBlock, acceptNextFiles, cancelBlock, resetBlock, actOnCredential } = sessionRequests
@@ -3513,6 +3499,17 @@ const openSession = Effect.fnUntraced(function* (
   const { heldChanges, runbookOnDiskChanges, reloadView, documentsTaken, isReloading } =
     sessionReload
   const { letThrough, fromDisk, reloadFiles } = sessionReload
+
+  const isMoving = makeIsMoving({
+    ...sessionReads,
+    ...sessionRequests,
+    closed: () => closeState === "closed",
+    runbook,
+    records,
+    startingOver,
+    isReloading,
+    viewDataAskOf,
+  })
 
   const contained = closingOn(() => secretsHeld(options.secrets, store, records))
   const session: Session = sessionRequests.ordered({

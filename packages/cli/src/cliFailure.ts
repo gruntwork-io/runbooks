@@ -1,4 +1,5 @@
 import { markedInvisible } from "@runbooks/core/document/invisible"
+import { NOT_A_RUNBOOK } from "@runbooks/core/document/runbookFile"
 import { shownPath } from "./configProblems.ts"
 import type { CliFailure, CommandName } from "./contract.ts"
 import { TEST_FILE } from "./runbookPaths.ts"
@@ -35,6 +36,8 @@ function failureWords(failure: CliFailure, command: CommandName, cwd: string): s
       return untestedWords(failure.runbooks, cwd)
     case "PathNotFound":
       return `There is no file or folder at ${failure.path}.`
+    case "NotARunbook":
+      return `${shownPath(failure.path, cwd)}: ${NOT_A_RUNBOOK}`
     case "Unreadable":
       return `${failure.path} could not be read: ${failure.message}`
     case "TooManyFiles":

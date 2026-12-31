@@ -1,15 +1,19 @@
 import { Array as Arr, Function, Predicate, Redacted, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls } from "@runbooks/blocks-core/contract"
 import {
+  type ElementType,
   emptyValueOf,
   type Field,
   FieldValue,
   type FormSpec,
   type ListedOptions,
+  mapElements,
   optionsOf,
+  readElements,
   type Section,
   suggestOf,
   templateText,
+  tooLargeToKeep,
   type Validation,
 } from "@runbooks/blocks-core/form"
 import type { TreeNode } from "../document/tree.ts"
@@ -204,38 +208,96 @@ const shownOf = (listed: ListedOptions): ShownOptions => ({
 
 const optionsFromOutput = (field: Field): boolean => optionsOf(field)?._tag === "FromOutput"
 
-const tooLargeToKeep = (text: string): boolean =>
-  /^-?\d+$/.test(text) && !Number.isSafeInteger(Number(text)) && String(Number(text)) !== text
+interface Misfit {
+  readonly says: string
+  /** What stands between that and the element it is about. */
+  readonly about: " for " | ": "
+}
+
+const expected = (what: string): Misfit => ({ says: `Expected ${what}`, about: " for " })
+
+const TOO_LARGE: Misfit = {
+  says: "This number is too large for Runbooks to keep exactly",
+  about: ": ",
+}
+
+function misfitOf(
+  type: ElementType,
+  value: FieldValue,
+  listed: ReadonlyArray<string> = [],
+): Misfit | undefined {
+  switch (type) {
+    case "string":
+      return typeof value === "string" ? undefined : expected("text")
+    case "int":
+      if (Number.isInteger(value)) return undefined
+      return typeof value === "string" && tooLargeToKeep(value)
+        ? TOO_LARGE
+        : expected("a whole number")
+    case "float":
+    case "number":
+      return typeof value === "number" ? undefined : expected("a number")
+    case "bool":
+      return typeof value === "boolean" ? undefined : expected("true or false")
+    case "enum":
+      if (listed.length === 0) return misfitOf("string", value)
+      return typeof value === "string" && listed.includes(value)
+        ? undefined
+        : expected(`one of: ${listed.join(", ")}`)
+    case "list":
+      return Array.isArray(value) ? undefined : expected("a list")
+    case "map":
+      return Predicate.isObject(value) ? undefined : expected("a map of names to values")
+    case "unknown":
+      return undefined
+  }
+}
 
 function typeError(
   field: Field,
   options: ShownOptions | undefined,
-  value: FieldValue,
+  held: Held<FieldValue>,
 ): string | undefined {
-  switch (field.type) {
-    case "string":
-      return typeof value === "string" ? undefined : "Expected text."
-    case "int":
-      if (Number.isInteger(value)) return undefined
-      return typeof value === "string" && tooLargeToKeep(value)
-        ? "This number is too large for Runbooks to keep exactly."
-        : "Expected a whole number."
-    case "float":
-      return typeof value === "number" ? undefined : "Expected a number."
-    case "bool":
-      return typeof value === "boolean" ? undefined : "Expected true or false."
-    case "enum": {
-      const listed = options?.options ?? []
-      if (typeof value === "string" && listed.length === 0) return undefined
-      return typeof value === "string" && listed.includes(value)
-        ? undefined
-        : `Expected one of: ${listed.join(", ")}.`
-    }
-    case "list":
-      return Array.isArray(value) ? undefined : "Expected a list."
-    case "map":
-      return Predicate.isObject(value) ? undefined : "Expected a map of names to values."
+  const misfit = misfitOf(field.type, reveal(held), options?.options)
+  return misfit === undefined ? elementError(field, held) : `${misfit.says}.`
+}
+
+function elementError(field: Field, held: Held<FieldValue>): string | undefined {
+  const value = reveal(held)
+  const label = `"${fieldLabel(field.name)}"`
+  const error = ({ says, about }: Misfit, element: string) =>
+    `${says}${about}${element} of ${label}.`
+  const entryNamed = (entry: string) =>
+    held.sensitive ? `entry ${Object.keys(value).indexOf(entry) + 1}` : `"${said(entry)}"`
+
+  if (field.type === "list" && field.items?._tag === "Tuple" && Array.isArray(value)) {
+    const count = Object.keys(field.items.schema).length
+    const leftUnset = value.length === 0 && sameValue(field.default, [])
+    if (value.length !== count && !leftUnset)
+      return `Expected ${count} ${count === 1 ? "element" : "elements"} for ${label}, not ${value.length}.`
   }
+  if (field.type === "map" && field.schema !== undefined && Predicate.isObject(value))
+    for (const [entry, inside] of Object.entries(value)) {
+      const misfit = misfitOf("map", inside)
+      if (misfit !== undefined) return error(misfit, entryNamed(entry))
+    }
+
+  const errors: Array<string> = []
+  mapElements(field, value, (type, element, path) => {
+    const notFilledIn = element === "" && type !== "bool"
+    const misfit = errors.length > 0 || notFilledIn ? undefined : misfitOf(type, element)
+    if (misfit !== undefined)
+      errors.push(
+        error(
+          misfit,
+          path.length === 1
+            ? `element ${path[0] + 1}`
+            : `"${said(path[1])}" in ${entryNamed(path[0])}`,
+        ),
+      )
+    return element
+  })
+  return errors[0]
 }
 
 function outsideOptions(
@@ -256,13 +318,17 @@ function outsideOptions(
 const fieldError = (
   field: Field,
   options: ShownOptions | undefined,
-  value: FieldValue | undefined,
+  held: Held<FieldValue> | undefined,
 ): string | undefined =>
-  (value === undefined ? undefined : typeError(field, options, value)) ??
-  (value === undefined || options === undefined || !optionsFromOutput(field)
+  (held === undefined ? undefined : typeError(field, options, held)) ??
+  (held === undefined || options === undefined || !optionsFromOutput(field)
     ? undefined
-    : outsideOptions(field, options, value)) ??
-  validateVariableValue(field, value, fieldLabel(field.name))
+    : outsideOptions(field, options, reveal(held))) ??
+  validateVariableValue(
+    field,
+    held === undefined ? undefined : reveal(held),
+    fieldLabel(field.name),
+  )
 
 const ruleView = (rule: Validation): ValidationView =>
   rule.kind === "regex"
@@ -531,11 +597,7 @@ function checkOnce(
             ? options.error
             : gives._tag === "Waiting" || gives._tag === "Rendering"
               ? undefined
-              : fieldError(
-                  field,
-                  shown,
-                  gives.value === undefined ? undefined : reveal(gives.value),
-                )
+              : fieldError(field, shown, gives.value)
     const error = wrong === undefined ? undefined : markedOneLine(wrong)
     const result = {
       ...entry,
@@ -793,6 +855,10 @@ const holdingText = (entry: Entry, text: string): Entry => {
   }
 }
 
+/** A value the field starts with stays as it is, so that the field still holds its start. */
+const restoredValue = (field: Field, saved: FieldValue): FieldValue =>
+  sameValue(saved, startOf(field)) ? saved : readElements(field, saved)
+
 export const restoreValues = (form: Form, saved: SavedValues): Form =>
   form.map((entry) => {
     const { field } = entry
@@ -800,7 +866,7 @@ export const restoreValues = (form: Form, saved: SavedValues): Form =>
     if (value === undefined || field.locked || field.hidden) return entry
     const restored: Entry = {
       ...entry,
-      value: value === null ? undefined : fill(field, value),
+      value: value === null ? undefined : fill(field, restoredValue(field, value)),
       entered: NONE_ENTERED,
       reviewed: false,
     }

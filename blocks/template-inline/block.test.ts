@@ -1764,6 +1764,12 @@ describe("TemplateInline's file path, filled at a run", () => {
     "  type: map",
     "  default:",
     "    name: ana",
+    "- name: N",
+    "  type: int",
+    "  default: 3",
+    "- name: On",
+    "  type: bool",
+    "  default: true",
     "```",
     "</Form>",
   ].join("\n")
@@ -1783,6 +1789,15 @@ describe("TemplateInline's file path, filled at a run", () => {
           }
         }),
     )
+
+  it.each([
+    ["node-{{ .inputs.N }}.txt", /\/generated\/node-3\.txt$/],
+    ["{{ .inputs.On }}.txt", /\/generated\/true\.txt$/],
+  ])("writes the path %s that an int or a bool fills", async (written, file) => {
+    const { ended, files } = await generated(written)
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(files).toEqual([{ path: expect.stringMatching(file), change: "created" }])
+  })
 
   it("refuses a run whose path reads a key a map field lacks, naming the field, and writes nothing", async () => {
     const { ended, wrote } = await generated("{{ .inputs.M.k }}/f.txt")

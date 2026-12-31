@@ -35,7 +35,13 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BlockView, EngineClient, RunResult, SessionId } from "@runbooks/core/protocol"
-import { FileReadError, FileWriteError, GitHubApiError, SpawnError } from "@runbooks/core/errors"
+import {
+  FileReadError,
+  FileWriteError,
+  GitHubApiError,
+  SpawnError,
+  type StartFailure,
+} from "@runbooks/core/errors"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import type { GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import {
@@ -200,6 +206,7 @@ interface World {
   readonly reaches?: Checkout["reaches"]
   readonly identity?: { readonly name: string; readonly email: string }
   readonly unreadableConfig?: boolean
+  readonly cannotStart?: (args: ReadonlyArray<string>) => StartFailure | undefined
 }
 
 interface GitSpawn {
@@ -478,13 +485,21 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
           return yield* new SpawnError({
             command,
             cause: Object.assign(new Error(`spawn ${command} EACCES`), { code: "EACCES" }),
+            failure: { why: "notPermitted", folder: options?.cwd ?? "" },
           })
         const fault =
           args[0] === "-C"
             ? world.checkouts?.[fromWorking(args[1] ?? "")]?.fails?.[args.slice(2).join(" ")]
             : undefined
-        if (fault === "cannotStart")
-          return yield* new SpawnError({ command, cause: new Error("spawn git EAGAIN") })
+        const notStarted = (failure: StartFailure) =>
+          new SpawnError({
+            command,
+            cause: Object.assign(new Error(`spawn ${command} EAGAIN`), { code: "EAGAIN" }),
+            failure,
+          })
+        if (fault === "cannotStart") return yield* notStarted({ why: "other" })
+        const failure = world.cannotStart?.(args)
+        if (failure !== undefined) return yield* notStarted(failure)
         const { stdout, stderr, exitCode, silent } =
           fault === undefined
             ? yield* respond(args, options?.cwd)
@@ -4689,7 +4704,7 @@ describe("a local checkout", () => {
       [
         "folder",
         { enterable: false },
-        "Runbooks can't run git in infra-live: git could not start there.",
+        "Runbooks can't run git in infra-live: it can't open the folder it runs in: /work/",
       ],
     ] as const) {
       const ended = await withSession(
@@ -6439,7 +6454,13 @@ describe("an SSH URL on the host of the git credential the block names", () => {
     const fs = testFileSystem({}, ["/work/s"])
     const noGit = Layer.succeed(ProcessSpawner, {
       spawn: (command: string) =>
-        Effect.fail(new SpawnError({ command, cause: new Error(`spawn ${command} ENOENT`) })),
+        Effect.fail(
+          new SpawnError({
+            command,
+            cause: new Error(`spawn ${command} ENOENT`),
+            failure: { why: "programMissing" },
+          }),
+        ),
     })
     const failed = await Effect.runPromise(
       Effect.flip(
@@ -6466,9 +6487,10 @@ describe("an SSH URL on the host of the git credential the block names", () => {
         ),
       ).pipe(Effect.scoped, Effect.provide(withGitClient(fs, noGit))),
     )
-    expect(failed.message).toBe(
-      "Runbooks could not start git to read your git config. Install Git and try again.",
-    )
+    expect(failed).toMatchObject({
+      message: "Runbooks could not start git to read your git config. Install Git and try again.",
+      neverStarted: { why: "programMissing", program: `${TEST_GIT_PATH}/git` },
+    })
   })
 })
 
@@ -7210,7 +7232,9 @@ describe("a git that fails in a GitClone", () => {
   const BAD_CONFIG = "fatal: bad boolean config value 'maybe' for 'core.ignorecase'"
   const BAD_REMOTE = "fatal: bad boolean config value 'maybe' for 'remote.origin.prune'"
   const CORRUPT = `fatal: loose object ${"a".repeat(40)} (stored in .git/objects/aa/a) is corrupt`
-  const NO_START = /Runbooks could not start \S*git\. Install Git and try again\./
+  const NO_START = /Runbooks could not start \S*git: EAGAIN\./
+  const PROGRAM = `${TEST_GIT_PATH}/git`
+  const CLONE = `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`
   const PACKS = "rev-parse --path-format=absolute --git-path objects/pack"
   const URLS = "config --local -z --get-regexp ^remote\\..*\\.url$"
   const PARTIAL_KEYS =
@@ -7239,6 +7263,144 @@ describe("a git that fails in a GitClone", () => {
       `${ran}Runbooks stopped it: `,
     )
     expect((await local({ fails: { [TOP]: "cannotStart" } })).message).toMatch(NO_START)
+  })
+
+  it("says why git didn't start to clone, in words and as data, and to install Git only where there is none", async () => {
+    for (const [failure, why, neverStarted] of [
+      [
+        { why: "programMissing" },
+        ". Install Git and try again.",
+        { why: "programMissing", program: PROGRAM },
+      ],
+      [
+        { why: "folderMissing", folder: "/work/gone", fileInItsPlace: false },
+        ": the folder it runs in is gone: /work/gone.",
+        { why: "folderMissing", program: PROGRAM, folder: "/work/gone" },
+      ],
+      [
+        { why: "notPermitted" },
+        ": you aren't allowed to run it.",
+        { why: "notPermitted", program: PROGRAM },
+      ],
+      [{ why: "other" }, ": EAGAIN.", { why: "other", program: PROGRAM }],
+    ] as const) {
+      const ended = await withSession(CLONE, (s) => s.run("c"), {
+        ...REMOTE,
+        cannotStart: (args) => (args[0] === "clone" ? failure : undefined),
+      })
+      expect(ended, failure.why).toMatchObject({
+        _tag: "Failed",
+        error: { message: `Runbooks could not start git to clone ${REPO_URL}${why}`, neverStarted },
+      })
+    }
+  })
+
+  it("marks no clone that git ran and refused as never started", async () => {
+    const ended = await withSession(CLONE, (s) => s.run("c"), {})
+    expect(ended).toMatchObject({ _tag: "Failed", error: { exitCode: 128 } })
+    expect(ended).not.toHaveProperty("error.neverStarted")
+  })
+
+  it("keeps why git didn't start where it can't remove the folder it made for the clone", async () => {
+    const ended = await withSession(
+      CLONE,
+      (s) => s.run("c"),
+      { ...REMOTE, cannotStart: (args) => (args[0] === "clone" ? { why: "other" } : undefined) },
+      {
+        served: (fs) => ({
+          rm: (at, options) =>
+            at.endsWith("/infra")
+              ? Effect.fail(new FileWriteError({ path: at, cause: new Error("EBUSY") }))
+              : fs.rm(at, options),
+        }),
+      },
+    )
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: {
+        message: expect.stringContaining("so it is still there"),
+        neverStarted: { why: "other", program: PROGRAM },
+      },
+    })
+  })
+
+  it("says why git didn't start to look at a checkout or a clone, as data too", async () => {
+    const other = { why: "other", program: PROGRAM }
+    expect((await local({ fails: { [TOP]: "cannotStart" } })).end).toMatchObject({
+      error: { neverStarted: other },
+    })
+    const cloned = await withSession(CLONE, (s) => s.run("c"), {
+      ...REMOTE,
+      cannotStart: (args) => (args[1] === "--resolve-git-dir" ? { why: "other" } : undefined),
+    })
+    expect(cloned).toMatchObject({
+      error: { message: expect.stringMatching(NO_START), neverStarted: other },
+    })
+  })
+
+  it("says why git can't start in a checkout, as data too", async () => {
+    const lead = "Runbooks can't run git in infra-live"
+    const closed = await local({ enterable: false })
+    expect(closed.message).toMatch(
+      /: it can't open the folder it runs in: \/\S+\/infra-live\. Check that you can read it and the folders above it, then try again\.$/,
+    )
+    expect(closed.message).toStartWith(lead)
+    expect(closed.end).toMatchObject({
+      error: {
+        neverStarted: {
+          why: "notPermitted",
+          program: PROGRAM,
+          folder: expect.stringMatching(/\/infra-live$/),
+        },
+      },
+    })
+    const none = await withSession(
+      LOCAL,
+      (s) =>
+        Effect.andThen(
+          s.fs.mkdir(`${s.working}/infra-live`, { recursive: true }),
+          Effect.andThen(s.run("c"), s.status("c")),
+        ),
+      {
+        checkouts: { "infra-live": {} },
+        cannotStart: (args) => (args[0] === "config" ? { why: "programMissing" } : undefined),
+      },
+    )
+    expect(none).toMatchObject({
+      error: {
+        message: `${lead}. Install Git and try again.`,
+        neverStarted: { why: "programMissing", program: PROGRAM },
+      },
+    })
+  })
+
+  it("marks a default branch it creates as never started only where git made no commit", async () => {
+    const creating = (command: "commit" | "push") =>
+      withSession(
+        CLONE,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.run("c")
+            yield* s.ask("c")
+            yield* s.ask("c", "seed", `${s.working}/infra`)
+            return yield* s.wait("c")
+          }),
+        {
+          remotes: { [REPO_URL]: { commits: false } },
+          cannotStart: (args) => (args.includes(command) ? { why: "other" } : undefined),
+        },
+      )
+    expect(await creating("commit")).toMatchObject({
+      error: {
+        message: "Runbooks could not start git to make the first commit on main: EAGAIN.",
+        neverStarted: { why: "other", program: PROGRAM },
+      },
+    })
+    const pushed = await creating("push")
+    expect(messageOf(pushed)).toBe(
+      `Runbooks could not start git to push main to ${REPO_URL}: EAGAIN.`,
+    )
+    expect(pushed).not.toHaveProperty("error.neverStarted")
   })
 
   it("says git didn't finish where the top folder takes too long", async () => {

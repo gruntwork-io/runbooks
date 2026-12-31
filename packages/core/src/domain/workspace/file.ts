@@ -1,6 +1,7 @@
 import path from "path"
 import { Effect } from "effect"
 
+import { RUNBOOK_FILE } from "../../document/runbookFile.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { FileNotFoundError, FileReadError } from "../../errors/index.ts"
 
@@ -38,7 +39,7 @@ export const resolveRunbookPath = (
     const stat = yield* fs.stat(inputPath)
 
     if (stat.isDirectory) {
-      const fullPath = path.join(inputPath, "runbook.mdx")
+      const fullPath = path.join(inputPath, RUNBOOK_FILE)
       const exists = yield* fs.exists(fullPath)
 
       if (!exists) {

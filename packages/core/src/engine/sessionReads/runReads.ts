@@ -146,7 +146,10 @@ export const makeRunReads = (host: RunReadsHost): RunReads => {
     )
     return refused === undefined
       ? undefined
-      : new TaskFailed({ message: withoutSensitiveValues(refused.message, reads) })
+      : new TaskFailed({
+          message: withoutSensitiveValues(refused.message, reads),
+          neverStarted: { why: "refused" },
+        })
   }
 
   const readsFor = (slot: Slot): TaskReads => {

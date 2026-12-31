@@ -39,6 +39,7 @@ type StepKey =
   | "assertions"
   | "set_outputs"
   | "answer"
+  | "exit_code"
 
 interface KindRules {
   readonly expects: ReadonlyArray<ExpectedStatus>
@@ -46,14 +47,14 @@ interface KindRules {
 }
 
 export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
-  display: { expects: ["success", "skip", "config_error"], keys: ["error_contains"] },
+  display: { expects: ["success", "skip", "hidden", "config_error"], keys: ["error_contains"] },
   form: {
     expects: ["success", "fail", "skip", "config_error"],
     keys: ["error_contains", "assertions", "set_outputs"],
   },
   task: {
     expects: ["success", "fail", "warn", "blocked", "skip", "hidden", "config_error"],
-    keys: ["error_contains", "missing_outputs", "assertions", "answer"],
+    keys: ["error_contains", "missing_outputs", "assertions", "answer", "exit_code"],
   },
   credential: {
     expects: ["success", "fail", "blocked", "skip", "config_error"],
@@ -229,6 +230,7 @@ const STEP_FIELDS = {
   assertions: Schema.Array(Assertion),
   set_outputs: Schema.Record(Text, Schema.String),
   answer: Schema.String,
+  exit_code: Count,
 } satisfies { readonly [K in StepKey]: Schema.Top }
 
 const allowedKeys: ReadonlyArray<StepKey> = [
@@ -382,6 +384,14 @@ function asksOf(block: AnyBlock): Pick<Target, "takesInputs" | "choices" | "exte
 
 const quoted = (values: ReadonlyArray<string>) => values.map((v) => `"${v}"`).join(", ")
 
+function exitCodeIssue(code: number, expect: ExpectedStatus): string | undefined {
+  if (expect !== "fail") return "exit_code goes with expect: fail"
+  if (code === 0)
+    return "a script that exits with 0 succeeds: write expect: success, with no exit_code"
+  if (code === 2) return "a script that exits with 2 warns: write expect: warn, with no exit_code"
+  return undefined
+}
+
 type Issue = { readonly path: ReadonlyArray<PropertyKey>; readonly issue: string }
 
 function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target): Issue[] {
@@ -412,6 +422,10 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
       path: [...at, "missing_outputs"],
       issue: "missing_outputs goes with expect: blocked",
     })
+  if (step.exit_code !== undefined && rules.keys.includes("exit_code")) {
+    const issue = exitCodeIssue(step.exit_code, expect)
+    if (issue !== undefined) issues.push({ path: [...at, "exit_code"], issue })
+  }
   if (step.answer !== undefined && rules.keys.includes("answer"))
     if (target.choices.length === 0)
       issues.push({

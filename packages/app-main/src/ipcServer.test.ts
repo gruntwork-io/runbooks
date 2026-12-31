@@ -22,6 +22,7 @@ import * as registry from "@runbooks/blocks"
 import { blocksOf } from "@runbooks/blocks-core/registry"
 import { ConfigError } from "@runbooks/core/document/configError"
 import { MAX_RUNBOOK_BYTES } from "@runbooks/core/document/load"
+import { NOT_A_RUNBOOK } from "@runbooks/core/document/runbookFile"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
@@ -37,6 +38,7 @@ import {
   type WatchMode,
 } from "@runbooks/core/protocol"
 import type { GitClient } from "@runbooks/core/services/GitClient"
+import { SessionDatabase } from "@runbooks/core/services/SessionDatabase"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
@@ -44,6 +46,7 @@ import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
+import { nodeSessionDatabase } from "@runbooks/platform-node/layers/NodeSessionDatabase"
 import { FROM_PAGE, MAX_PAGE_MESSAGE, TO_PAGE } from "./bridge.ts"
 import { DROPPED as DROP } from "./dropped.ts"
 import { appEngine } from "./engine.ts"
@@ -1867,35 +1870,58 @@ describe("the session a launch shows", () => {
     expect(logged).toEqual([])
   })
 
-  it("still opens a saved session of a file that isn't named as a runbook, however it is asked for", async () => {
+  it("refuses a saved session of a file that isn't a runbook, however it is asked for, and keeps it until it is deleted", async () => {
     const todo = path.join(folder, "todo.txt")
     writeFileSync(todo, "# Water the plants\n")
-    const saved = await asPerson({ startedIn: folder, launchedFrom: "/work/elsewhere" }, (person) =>
+    const launched = await startApp({ argument: one(), startedIn: folder, launchedFrom: folder })
+    const { session } = launched.sessions[0]!
+    const database = nodeSessionDatabase(path.join(folder, "user data", "v1", "sessions", "db"))
+    const { name } = await Effect.runPromise(
       Effect.gen(function* () {
-        yield* person.LaunchRunbook({ path: todo, launchedFrom: folder, watch: "notice" })
-        return (yield* person.ListSavedSessions({})).sessions
-      }),
+        const { session: read, putSession } = yield* SessionDatabase
+        const row = Option.getOrThrow(yield* read(session))
+        yield* putSession({ ...row, runbook: todo })
+        return row
+      }).pipe(Effect.provide(database)),
     )
-    expect(saved).toMatchObject([{ path: todo, runbookFound: true }])
-    expect(recentSessionsOf(saved)).toEqual(saved)
-    const { session, name } = saved[0]!
+
     for (const launch of [
       { startedIn: folder, launchedFrom: folder },
       { session: { id: session, name, path: todo }, startedIn: undefined },
+      { argument: todo, startedIn: folder },
     ])
-      expect((await startApp(launch)).sessions).toEqual([{ session, file: todo }])
-    const again = await asPerson({ startedIn: folder, launchedFrom: "/work/elsewhere" }, (person) =>
+      expect((await startApp(launch)).sessions).toEqual([])
+    const notice: NotOpenedNotice = {
+      _tag: "NotOpened",
+      name: "todo.txt",
+      from: todo,
+      reason: { _tag: "NotARunbook" },
+      retry: "none",
+    }
+    expect(kept).toEqual([notice, notice, notice])
+
+    const elsewhere = { startedIn: folder, launchedFrom: "/work/elsewhere" }
+    const asked = await asPerson(elsewhere, (person) =>
       Effect.gen(function* () {
-        const resumed = yield* person.ResumeSession({ session })
-        const reset = yield* person.ResetSession({ session })
-        return { resumed, reset, open: yield* person.ListSessions() }
+        const byPath = { path: todo, launchedFrom: folder, watch: "notice" } as const
+        return {
+          launched: yield* person.LaunchRunbook(byPath),
+          resumed: yield* person.ResumeSession({ session }),
+          reset: yield* Effect.flip(person.ResetSession({ session })),
+          open: yield* person.ListSessions(),
+          saved: (yield* person.ListSavedSessions({})).sessions,
+          deleted: yield* person.DeleteSavedSession({ session }),
+          left: (yield* person.ListSavedSessions({})).sessions,
+        }
       }),
     )
-    expect(again.resumed._tag).toBe("Opened")
-    expect(again.reset._tag).toBe("Opened")
-    expect(again.open.map(({ path: file }) => file)).toEqual([todo])
-    expect(again.open[0]?.session).not.toBe(session)
-    expect([told, logged, kept]).toEqual([[], [], []])
+    const refused = { _tag: "Invalid", errors: [{ message: NOT_A_RUNBOOK }] }
+    expect(asked).toMatchObject({ launched: refused, resumed: refused })
+    expect(asked.reset).toEqual(new UnknownSession({ session }))
+    expect(asked.open).toEqual([])
+    expect(recentSessionsOf(asked.saved)).toMatchObject([{ session, name, path: todo }])
+    expect(asked.deleted).toEqual({ _tag: "Deleted" })
+    expect(asked.left).toEqual([])
   })
 
   it("shows the welcome screen, and says nothing, when no session was launched from its folder", async () => {

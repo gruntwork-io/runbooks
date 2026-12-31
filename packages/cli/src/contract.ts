@@ -2,6 +2,7 @@
 import type { Effect } from "effect"
 import { Config, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
+import { NeverStarted } from "@runbooks/blocks-core/contract"
 import { ConfigError, ConfigWarning, MAX_ERRORS } from "@runbooks/core/document/configError"
 import { OutputView } from "@runbooks/core/protocol"
 import { Assertion, ExpectedStatus } from "./testFile.ts"
@@ -175,6 +176,7 @@ export const CliFailure = Schema.Union([
   Schema.TaggedStruct("NoRunbooks", { patterns: Schema.Array(Schema.String) }),
   Schema.TaggedStruct("NoTestFiles", { runbooks: Schema.NonEmptyArray(Schema.String) }),
   Schema.TaggedStruct("PathNotFound", { path: Schema.String }),
+  Schema.TaggedStruct("NotARunbook", { path: Schema.String }),
   Schema.TaggedStruct("Unreadable", { path: Schema.String, message: Schema.String }),
   Schema.TaggedStruct("TooManyFiles", { path: Schema.String, limit: Schema.Int }),
   Schema.TaggedStruct("TestCaseNotFound", { name: Schema.String, runbooks: Schema.Int }),
@@ -215,6 +217,7 @@ export const StepReport = Schema.Struct({
   actual: Schema.Union([StepActual, Schema.String]),
   passed: Schema.Boolean,
   exitCode: Schema.optionalKey(Schema.Int),
+  neverStarted: Schema.optionalKey(NeverStarted),
   durationMillis: Millis,
   message: Schema.optionalKey(Schema.String),
   outputs: Schema.Record(Schema.String, OutputView),

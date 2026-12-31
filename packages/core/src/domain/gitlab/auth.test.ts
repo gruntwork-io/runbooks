@@ -141,6 +141,23 @@ describe("detectCliCredentialsForHost — the three exit contracts", () => {
     expect(result).toEqual({ kind: "not-installed" })
   })
 
+  it.each([
+    { why: "folderMissing", folder: "/", fileInItsPlace: false },
+    { why: "notPermitted" },
+    { why: "other" },
+  ] as const)(
+    "a glab that is there and can't start is absent, not not-installed: %j",
+    async (failure) => {
+      const { layer } = makeRecordingSpawner(() => failure)
+      const result = await Effect.runPromise(
+        detectCliCredentialsForHost(HOST).pipe(
+          Effect.provide(Layer.merge(layer, makeTestEnvironment())),
+        ),
+      )
+      expect(result).toEqual({ kind: "absent" })
+    },
+  )
+
   it("any other failure mode degrades to absent — never breakage", async () => {
     const { layer } = makeRecordingSpawner(() => ({
       lines: [{ line: "some unexpected error", source: "stderr" }],

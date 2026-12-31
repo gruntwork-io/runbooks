@@ -16,7 +16,11 @@ const http = makeForgeHttp("GitHub", (fields) => new GitHubApiError(fields))
 
 const notGitHubName = (problem: string) =>
   Effect.fail(
-    new GitHubApiError({ status: 400, message: `${problem} Runbooks sent GitHub no request.` }),
+    new GitHubApiError({
+      status: 0,
+      answer: "neverAsked",
+      message: `${problem} Runbooks sent GitHub no request.`,
+    }),
   )
 
 const ownerSegment = (owner: string): Effect.Effect<string, GitHubApiError> => {
@@ -38,7 +42,8 @@ const resolveHost = (host?: string): Effect.Effect<string, GitHubApiError> => {
     ? Effect.succeed(normalized)
     : Effect.fail(
         new GitHubApiError({
-          status: 400,
+          status: 0,
+          answer: "neverAsked",
           message: `invalid GitHub host: ${JSON.stringify(host)}`,
         }),
       )
@@ -120,7 +125,7 @@ const paginate = <A>(
   what: string,
   past: "truncate" | "fail",
 ): Effect.Effect<{ items: A[]; truncated: boolean }, GitHubApiError> =>
-  http.list(what, item, (readPage) =>
+  http.list(what, item, (readPage, tooManyPages) =>
     Effect.gen(function* () {
       const sep = baseUrl.includes("?") ? "&" : "?"
       const results: A[] = []
@@ -130,7 +135,7 @@ const paginate = <A>(
         results.push(...items)
         if (items.length < PER_PAGE) return { items: results, truncated: false }
       }
-      return past === "fail" ? yield* http.tooManyPages(what) : { items: results, truncated: true }
+      return past === "fail" ? yield* tooManyPages : { items: results, truncated: true }
     }),
   )
 

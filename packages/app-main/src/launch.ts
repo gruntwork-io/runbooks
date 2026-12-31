@@ -4,6 +4,7 @@ import type { RpcClientError, RpcServer } from "effect/rpc"
 import { cutText } from "@runbooks/core/cut-text"
 import type { ConfigError } from "@runbooks/core/document/configError"
 import { cleanedError } from "@runbooks/core/document/foundErrors"
+import { isRunbookFile, NOT_A_RUNBOOK, RUNBOOK_FILE } from "@runbooks/core/document/runbookFile"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import type { FileNotFoundError, FileReadError, RemoteSourceError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
@@ -13,6 +14,7 @@ import {
   type EngineClient,
   type EngineServed,
   type Forbidden,
+  isNotARunbook,
   markedOneLine,
   type NotOpenedReason,
   runbookNameOf,
@@ -36,7 +38,6 @@ import { DROPPED, type Dropped } from "./dropped.ts"
 import { isAppPage, serveEngineToPage, type WindowContents } from "./ipcServer.ts"
 import type { LaunchNotices, NotOpenedNotice } from "./launchNotices.ts"
 import { resolveRemoteRunbook } from "./remoteRunbook.ts"
-import { isRunbookFile, NOT_A_RUNBOOK, RUNBOOK_FILE } from "./runbookFile.ts"
 import { type DesktopFolders, launchFolder } from "./sessions/launchFolder.ts"
 import type { ScriptsClient } from "./system/stopQuestion.ts"
 
@@ -675,6 +676,11 @@ const openLaunch = (
         shownChanged: shownAfter?.session !== shownBefore?.session,
       } satisfies Outcome
     }
+    if (isNotARunbook(result.errors))
+      return yield* Effect.fail<LaunchProblem>({
+        _tag: "NotARunbook",
+        path: result.errors[0].location.file,
+      })
     return say({
       _tag: "Refused",
       what: argument === undefined || isRemoteSource(argument) ? shown : (runbook ?? shown),

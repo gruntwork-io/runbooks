@@ -42,8 +42,15 @@ const refusalOf =
     const limited = rateLimitText(error, at, RETRY, { secret })
     if (limited !== undefined) return new CredentialError({ kind: "network", message: limited })
     const said = quoted(error.message, secret)
-    if (error.kind === "network" || error.status === 0 || error.status >= 500)
+    if (error.answer !== undefined)
+      return new CredentialError({ kind: "network", message: `${at}: ${said}` })
+    if (error.kind === "network" || error.status === 0)
       return new CredentialError({ kind: "network", message: `${at} did not answer: ${said}` })
+    if (error.status >= 500)
+      return new CredentialError({
+        kind: "network",
+        message: `${at} answered ${error.status}${said === "" ? "" : `: ${said}`}`,
+      })
     if (error.status === 401 || error.status === 403)
       return new CredentialError({ kind: "accessDenied", message: `${at} refused the token.` })
     if (error.status === 400)

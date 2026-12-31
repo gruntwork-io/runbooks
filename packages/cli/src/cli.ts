@@ -31,12 +31,12 @@ import {
   type CommandName,
   EXIT,
   makeCli,
-  TestReport,
   ValidateReport,
   variableOf,
 } from "./contract.ts"
 import { mcp, type McpEnd } from "./mcp.ts"
 import { test } from "./testCommand.ts"
+import { renderTestReport } from "./testReport.ts"
 import { validate } from "./validate.ts"
 
 export interface CliOptions<R extends Registry = Registry> {
@@ -123,12 +123,16 @@ const presenterFor = (
     }),
 })
 
+type AskedReport =
+  | { readonly command: "test"; readonly output: "json" | "junit" }
+  | { readonly command: "validate"; readonly output: "json" }
+
 /** effect's parser gives no flag's value on a line it refused, so --output is read from argv. */
-function jsonCommand(
+function askedReport(
   commandPath: ReadonlyArray<string>,
   argv: ReadonlyArray<string>,
   env: Readonly<Record<string, string>>,
-): "test" | "validate" | undefined {
+): AskedReport | undefined {
   const command = commandPath[1]
   if (command !== "test" && command !== "validate") return undefined
   const flags = flagsIn(argv)
@@ -137,7 +141,8 @@ function jsonCommand(
     if (arg === "--output") output = flags[i + 1]
     else if (arg.startsWith("--output=")) output = arg.slice("--output=".length)
   })
-  return output === "json" ? command : undefined
+  if (output === "json") return { command, output }
+  return command === "test" && output === "junit" ? { command, output } : undefined
 }
 
 export function refusedName(error: CliError.CliError): string {
@@ -176,16 +181,29 @@ function badFlag(
   }
 }
 
-const refusedReport = (command: "test" | "validate", failure: CliFailure): unknown =>
-  command === "validate"
-    ? Schema.encodeSync(ValidateReport)({ version: 1, outcome: "invalid", runbooks: [], failure })
-    : Schema.encodeSync(TestReport)({
-        version: 1,
-        outcome: "failed",
-        runbooks: [],
-        summary: { runbooks: 0, passed: 0, failed: 0, skipped: 0, warnings: 0 },
-        failure,
-      })
+const refusedReport = (asked: AskedReport, failure: CliFailure, cwd: string): string =>
+  asked.command === "validate"
+    ? JSON.stringify(
+        Schema.encodeSync(ValidateReport)({
+          version: 1,
+          outcome: "invalid",
+          runbooks: [],
+          failure,
+        }),
+        null,
+        2,
+      )
+    : renderTestReport(
+        {
+          version: 1,
+          outcome: "failed",
+          runbooks: [],
+          summary: { runbooks: 0, passed: 0, failed: 0, skipped: 0, warnings: 0 },
+          failure,
+        },
+        asked.output,
+        { cwd, verbose: false },
+      ).trimEnd()
 
 const BUILT_IN_FLAGS = GlobalFlag.BuiltIns.filter((flag) => flag !== GlobalFlag.Wizard)
 
@@ -263,11 +281,11 @@ export const runCli = <R extends Registry>(
       McpMessageTooLarge: () => Effect.succeed(EXIT.messageTooLarge),
       ShowHelp: ({ commandPath, errors }) =>
         Effect.gen(function* () {
-          const command = jsonCommand(commandPath, argv, options.env)
-          if (command !== undefined && errors.length > 0) {
+          const asked = askedReport(commandPath, argv, options.env)
+          if (asked !== undefined && errors.length > 0) {
             const failure = badFlag(errors, argv, options.env)
-            yield* Console.error(describeFailure(failure, command, options.cwd))
-            yield* Console.log(JSON.stringify(refusedReport(command, failure), null, 2))
+            yield* Console.error(describeFailure(failure, asked.command, options.cwd))
+            yield* Console.log(refusedReport(asked, failure, options.cwd))
           }
           return EXIT.failure
         }),

@@ -161,7 +161,11 @@ export type OptionsSource = typeof OptionsSource.Type
 export const Options = Schema.Union([ListedOptions, OptionsSource])
 export type Options = typeof Options.Type
 
-export const ElementType = Schema.Literals([...FieldType.literals, "number"])
+/** The types an author may give an element. */
+export const AuthorElementType = Schema.Literals([...FieldType.literals, "number"])
+
+/** "unknown" is an element whose author gave it no such type: nothing reads or checks its value. */
+export const ElementType = Schema.Literals([...AuthorElementType.literals, "unknown"])
 export type ElementType = typeof ElementType.Type
 
 export const ElementTypes = Schema.Record(Schema.String, ElementType)
@@ -369,4 +373,90 @@ export function isTemplateTrue(value: FieldValue): boolean {
   if (typeof value === "number") return value !== 0
   if (typeof value === "string") return value !== ""
   return Array.isArray(value) ? value.length > 0 : Object.keys(value).length > 0
+}
+
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(FieldValue))
+
+const readJson = (text: string, fits: (value: FieldValue) => boolean): FieldValue =>
+  Option.getOrElse(Option.filter(decodeJson(text), fits), () => text)
+
+/** Whether a number can't keep these digits of a whole number. */
+export const tooLargeToKeep = (text: string): boolean =>
+  /^-?\d+$/.test(text) && !Number.isSafeInteger(Number(text)) && String(Number(text)) !== text
+
+/** What a text says as a value of the type, or the text itself where it doesn't read as one. */
+export function readText(type: ElementType, text: string): FieldValue {
+  switch (type) {
+    case "string":
+    case "enum":
+    case "unknown":
+      return text
+    case "int":
+      return /^-?\d+$/.test(text) && !tooLargeToKeep(text) ? Number(text) : text
+    case "float":
+    case "number": {
+      const number = text.trim() === "" ? Number.NaN : Number(text)
+      return Number.isFinite(number) ? number : text
+    }
+    case "bool":
+      return text === "true" ? true : text === "false" ? false : text
+    case "list":
+      return readJson(text, Array.isArray)
+    case "map":
+      return readJson(text, Predicate.isObject)
+  }
+}
+
+/** A number as its text, or as it is where JavaScript writes it with an exponent. */
+export const numberAsText = <A>(value: A): A | string =>
+  typeof value === "number" && Number.isFinite(value) && !String(value).includes("e")
+    ? String(value)
+    : value
+
+const readElement = (type: ElementType, element: FieldValue): FieldValue => {
+  if (typeof element === "string") return readText(type, element)
+  return type === "string" || type === "enum" ? numberAsText(element) : element
+}
+
+/** The value with each element read as the type its field's schema names, or as it is where it doesn't read as one. */
+export const readElements = (field: Field, value: FieldValue): FieldValue =>
+  mapElements(field, value, readElement)
+
+/** Where an element is: its position in a tuple, or its entry in a map and its key in that entry. */
+type ElementPath = readonly [position: number] | readonly [entry: string, key: string]
+
+/** The value with each element whose type its field's schema names as `read` gives it. */
+export function mapElements(
+  field: Field,
+  value: FieldValue,
+  read: (type: ElementType, element: FieldValue, path: ElementPath) => FieldValue,
+): FieldValue {
+  const unlessTooDeep = (mapped: FieldValue) => (nestsTooDeep(mapped) ? value : mapped)
+  if (field.type === "list" && field.items?._tag === "Tuple" && Array.isArray(value)) {
+    const types = Object.values(field.items.schema)
+    return unlessTooDeep(
+      value.map((element: FieldValue, at) => {
+        const type = types[at]
+        return type === undefined ? element : read(type, element, [at])
+      }),
+    )
+  }
+  if (field.type === "map" && field.schema !== undefined && Predicate.isObject(value)) {
+    const types = new Map(Object.entries(field.schema))
+    const readEntry = (entry: string, inside: FieldValue): FieldValue =>
+      !Predicate.isObject(inside)
+        ? inside
+        : Object.fromEntries(
+            Object.entries(inside).map(([key, element]) => {
+              const type = types.get(key)
+              return [key, type === undefined ? element : read(type, element, [entry, key])]
+            }),
+          )
+    return unlessTooDeep(
+      Object.fromEntries(
+        Object.entries(value).map(([entry, inside]) => [entry, readEntry(entry, inside)]),
+      ),
+    )
+  }
+  return value
 }

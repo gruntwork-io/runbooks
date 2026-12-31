@@ -120,7 +120,7 @@ In [instruction mode](/intro/instruction-mode/), nothing runs, so no output or r
 
 ## Testing
 
-[Runbook tests](/authoring/testing/) follow `<ShowWhen>` and `showWhenBlock` as the app does. A block that runs and is hidden, from the blocks that ran before it, doesn't run and is `hidden`, with why, such as `It shows only when check_plan succeeds, and check_plan ended in fail.` A step that expects anything but `hidden` or `skip` fails while it's hidden, and a step that expects `hidden` fails once it shows. In a test without `steps`, a hidden block passes as `hidden`. See [Expected status values](/authoring/testing/#expected-status-values).
+[Runbook tests](/authoring/testing/) follow `<ShowWhen>` and `showWhenBlock` as the app does. A block that runs and is hidden, from the blocks that ran before it, doesn't run and is `hidden`, with why, such as `It shows only when check_plan succeeds, and check_plan ended in fail.` A hidden block that only shows something, such as an `<Admonition>`, is `hidden` too, or `config_error` when it's misconfigured. A step on a `hidden` block fails unless it expects `hidden` or `skip`, and a step that expects `hidden` fails once the block shows. In a test without `steps`, a hidden block passes as `hidden`. See [Expected status values](/authoring/testing/#expected-status-values).
 
 ```yaml
 steps:
@@ -132,7 +132,7 @@ steps:
     expect: hidden
 ```
 
-A step can name a `<ShowWhen>` by its `id`. It expects `success` when the block is configured, or `config_error`, with `error_contains`, when it isn't.
+A step can name a `<ShowWhen>` by its `id`. It expects `success` while its content shows, `hidden` while it doesn't, or `config_error`, with `error_contains`, when it's misconfigured.
 
 ## Changes from earlier versions
 
@@ -140,7 +140,7 @@ A step can name a `<ShowWhen>` by its `id`. It expects `success` when the block 
 - A misconfigured `<ShowWhen>` shows as any misconfigured block does: a red frame with its ID badge, then each error with its line, such as `Line 13: …`, and its content inside the frame. Earlier versions showed an "Invalid ShowWhen" box, with an alert icon, a title and the message, above its content.
 - An `output` that names an output its block doesn't declare is a configuration error. Earlier versions showed or hid by `whenUnknown` and said nothing.
 - A block hidden by `showWhenBlock` or a `<ShowWhen>` can't be started by an agent either. Earlier versions let an agent run it.
-- In a runbook test, only a block that runs, such as a Command, Check or Finish, is `hidden` inside a `<ShowWhen>` that hides it. A sign-in block, such as `<AwsAuth>`, or a `<DirPicker>` inside one runs as its step says. Earlier versions reported every block in it but `<Inputs>` as `hidden`, and didn't run it.
+- In a runbook test, a block that runs, such as a Command, Check or Finish, or one that only shows something, such as an `<Admonition>`, is `hidden` inside a `<ShowWhen>` that hides it. A sign-in block, such as `<AwsAuth>`, or a `<DirPicker>` inside one runs as its step says. Earlier versions reported every block in it but `<Inputs>` as `hidden`, and didn't run it.
 - A `<ShowWhen>` can't read an output its block declares sensitive, and a value held as a secret compares as `<redacted>`. Earlier versions compared the secret itself.
 - In instruction mode, a `<ShowWhen>`'s line writes the block ID with underscores: `Only when git_auth.GIT_PROVIDER is "gitlab":` for `output="git-auth.GIT_PROVIDER"`. Earlier versions wrote the ID as `output` has it (`git-auth.GIT_PROVIDER`).
 - In instruction mode, a block with `showWhenBlock` gives its condition in a line under its title, ending in a colon, naming the other block by its title, or its ID where it has none (`Only when Wait for the plan fails:`). Earlier versions put `Only when "check-plan" fails.` in front of its description.

@@ -7,6 +7,7 @@ import * as nodePath from "node:path"
 import { Effect, Layer } from "effect"
 import { GitError } from "@runbooks/core/errors"
 import { parseRemoteSource } from "@runbooks/core/remote-source"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
 import {
   ERROR_TEXT_BOUNDS,
   ProcessSpawner,
@@ -1172,6 +1173,59 @@ describe("resolveRemoteRunbook (real git)", () => {
     )
     expect(spawns.some((s) => s.args[0] === "ls-remote")).toBe(true)
     expect(spawns.some((s) => s.args[0] === "clone")).toBe(false)
+  }, 30_000)
+
+  describe("with no git on PATH", () => {
+    let savedPath: string | undefined
+
+    beforeAll(() => {
+      const bin = nodePath.join(root, "no-git")
+      nodeFs.mkdirSync(bin)
+      savedPath = process.env.PATH
+      process.env.PATH = bin
+    })
+
+    afterAll(() => {
+      process.env.PATH = savedPath
+    })
+
+    it.each([
+      ["clone", "git::https://github.com/org/repo.git//runbooks/vpc"],
+      ["clone with a token", "git::https://git.example.com/org/repo.git//runbooks/vpc"],
+      ["ref lookup", "https://github.com/org/repo/tree/main/runbooks/vpc"],
+      ["ref lookup with a token", "https://git.example.com/org/repo/tree/main/runbooks/vpc"],
+    ])("a %s says to install Git", async (_step, source) => {
+      const err = await openError(source)
+      expect(err.message).toBe(
+        "failed to download runbook: Runbooks could not start git. Install Git and try again.",
+      )
+    })
+  })
+
+  it("names the clone's folder when it is gone before git starts, and doesn't take git for missing", async () => {
+    let folder = ""
+    const err = await Effect.runPromise(
+      Effect.gen(function* () {
+        const files = yield* FileSystem
+        return yield* resolveRemoteRunbook(
+          "git::https://git.example.com/org/repo.git//runbooks/vpc",
+          clones,
+        ).pipe(
+          Effect.provideService(FileSystem, {
+            ...files,
+            mkdir: (made) =>
+              Effect.sync(() => {
+                folder = made
+              }),
+          }),
+          Effect.flip,
+        )
+      }).pipe(Effect.provide(testLayer)),
+    )
+    expect(nodePath.dirname(folder)).toBe(clones)
+    expect(err.message).toBe(
+      `failed to download runbook: Runbooks could not start git: the folder it runs in is gone: ${folder}.`,
+    )
   }, 30_000)
 
   describe("a git whose failure floods its error", () => {

@@ -1,10 +1,9 @@
 import path from "node:path"
 import { Effect } from "effect"
+import { isRunbookFile, RUNBOOK_FILE } from "@runbooks/core/document/runbookFile"
 import type { FileNotFoundError, FileReadError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { CliFailure } from "./contract.ts"
-
-export const RUNBOOK_FILE = "runbook.mdx"
 
 export const TEST_FILE = "runbook_test.yml"
 
@@ -79,15 +78,42 @@ const runbooksOf = (
     return [runbook]
   })
 
+interface Named {
+  readonly files: ReadonlyArray<string>
+  readonly emptyPatterns: ReadonlyArray<string>
+}
+
+export const findNamedFiles = (
+  patterns: ReadonlyArray<string>,
+  cwd: string,
+): Effect.Effect<Named, CliFailure, FileSystem> =>
+  Effect.gen(function* () {
+    const found = new Set<string>()
+    const empty = new Set<string>()
+    for (const pattern of patterns) {
+      const runbooks = yield* runbooksOf(pattern, cwd)
+      if (runbooks.length === 0) empty.add(pattern)
+      for (const runbook of runbooks) found.add(runbook)
+    }
+    if (found.size === 0)
+      return yield* Effect.fail<CliFailure>({ _tag: "NoRunbooks", patterns: [...patterns] })
+    return { files: [...found], emptyPatterns: [...empty] }
+  })
+
+export const findNamedRunbooks = (
+  patterns: ReadonlyArray<string>,
+  cwd: string,
+): Effect.Effect<Named, CliFailure, FileSystem> =>
+  Effect.gen(function* () {
+    const named = yield* findNamedFiles(patterns, cwd)
+    const refused = named.files.find((file) => !isRunbookFile(file))
+    if (refused !== undefined)
+      return yield* Effect.fail<CliFailure>({ _tag: "NotARunbook", path: refused })
+    return named
+  })
+
 export const findRunbooks = (
   patterns: ReadonlyArray<string>,
   cwd: string,
 ): Effect.Effect<ReadonlyArray<string>, CliFailure, FileSystem> =>
-  Effect.gen(function* () {
-    const found = new Set<string>()
-    for (const pattern of patterns)
-      for (const runbook of yield* runbooksOf(pattern, cwd)) found.add(runbook)
-    if (found.size === 0)
-      return yield* Effect.fail<CliFailure>({ _tag: "NoRunbooks", patterns: [...patterns] })
-    return [...found]
-  })
+  Effect.map(findNamedRunbooks(patterns, cwd), ({ files }) => files)

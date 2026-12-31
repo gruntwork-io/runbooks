@@ -273,19 +273,21 @@ export class PropError extends Schema.TaggedError<PropError>()("PropError", {
 
 export type WrittenAt = (path: ReadonlyArray<PropertyKey>) => string | undefined
 
+export type IgnoredSettingCode = "numberDefault" | "unknownElementType"
+
 export type IgnoredSetting =
   | {
       readonly _tag: "InChildren"
       readonly path: ReadonlyArray<PropertyKey>
       readonly message: string
-      readonly code?: "numberDefault"
+      readonly code?: IgnoredSettingCode
     }
   | {
       readonly _tag: "InFile"
       readonly prop: string
       readonly at: NonNullable<PropError["at"]>
       readonly message: string
-      readonly code?: "numberDefault"
+      readonly code?: IgnoredSettingCode
     }
 
 export type PropErrors = Arr.NonEmptyReadonlyArray<PropError>
@@ -319,11 +321,29 @@ export type CredentialErrorKind = typeof CredentialErrorKind.Type
 export const CredentialFailure = Schema.Struct({ block: BlockId, kind: CredentialErrorKind })
 export type CredentialFailure = typeof CredentialFailure.Type
 
+export const NeverStarted = Schema.Union([
+  Schema.Struct({ why: Schema.Literal("programMissing"), program: Schema.String }),
+  Schema.Struct({
+    why: Schema.Literal("folderMissing"),
+    program: Schema.String,
+    folder: Schema.String,
+  }),
+  Schema.Struct({
+    why: Schema.Literal("notPermitted"),
+    program: Schema.String,
+    folder: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({ why: Schema.Literal("refused") }),
+  Schema.Struct({ why: Schema.Literal("other"), program: Schema.optionalKey(Schema.String) }),
+])
+export type NeverStarted = typeof NeverStarted.Type
+
 export class TaskFailed extends Schema.TaggedError<TaskFailed>()("TaskFailed", {
   message: Schema.String,
   exitCode: Schema.optionalKey(Schema.Int),
   verdict: Schema.optionalKey(Schema.Literal(true)),
   credential: Schema.optionalKey(CredentialFailure),
+  neverStarted: Schema.optionalKey(NeverStarted),
 }) {}
 
 export class TaskCancelled extends Schema.TaggedError<TaskCancelled>()("TaskCancelled", {}) {}
@@ -601,6 +621,9 @@ export interface PassedViewData<P, V> {
 }
 
 export type ViewData<P, V, R> = ReadViewData<P, V, R> | PassedViewData<P, V>
+
+/** What a block's read gives when what the block shows couldn't be made, for a client that draws no view: `runbooks test` fails a display block's step with its message. */
+export const ViewFailed = Schema.TaggedStruct("Failed", { message: Schema.String })
 
 export interface LookupInput {
   readonly gitCredential: Option.Option<GitCredentialRef>

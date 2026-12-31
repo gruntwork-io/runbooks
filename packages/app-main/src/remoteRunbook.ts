@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto"
 import path from "node:path"
 import { Effect, Redacted } from "effect"
+import { isRunbookFile, NOT_A_RUNBOOK, RUNBOOK_FILE } from "@runbooks/core/document/runbookFile"
 import { isSafeShellWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { isGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { githubHostKind, isGitHubHost } from "@runbooks/core/domain/git/github-host"
 import type { GitProvider } from "@runbooks/core/domain/git/providers"
 import { githubHosts, providerOfHost, tokenForHost } from "@runbooks/core/domain/git/hostToken"
+import { gitCouldNotStart } from "@runbooks/core/domain/git/operations"
 import { gitCredentialUsername } from "@runbooks/core/domain/git/url"
 import { installCliNote } from "@runbooks/core/domain/gitAuth/request"
 import { redactSecrets, registerSecret } from "@runbooks/core/domain/vcs/redact"
@@ -20,7 +22,6 @@ import {
 } from "@runbooks/core/remote-source"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient } from "@runbooks/core/services/GitClient"
-import { isRunbookFile, NOT_A_RUNBOOK } from "./runbookFile.ts"
 import type { Environment } from "@runbooks/core/services/Environment"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { LAYOUT_FOLDER } from "./system/userData.ts"
@@ -73,6 +74,8 @@ export interface ClassifiedCloneError {
 }
 
 type Transport = "https" | "http" | "ssh"
+
+const notDownloaded = (why: string): string => `failed to download runbook: ${why}`
 
 export function classifyCloneError(opts: {
   host: string
@@ -150,14 +153,9 @@ export function classifyCloneError(opts: {
       return {
         kind: "unknown",
         // git's stderr can echo a URL with a token in it.
-        hint: `failed to download runbook: ${redactSecrets(stderr) || "unknown error"}`,
+        hint: notDownloaded(redactSecrets(stderr) || "unknown error"),
       }
   }
-}
-
-function stderrOf(failure: GitError | SpawnError): string {
-  if (failure._tag === "GitError") return failure.stderr
-  return `${failure.command} could not start: ${failure.cause instanceof Error ? failure.cause.message : String(failure.cause)}`
 }
 
 export const clonesFolder = (userData: string): string =>
@@ -210,15 +208,18 @@ export const resolveRemoteRunbook = (
       Effect.fail(
         new RemoteSourceError({
           url: shown,
-          message: classifyCloneError({
-            host,
-            owner,
-            repo,
-            stderr: stderrOf(failure),
-            hadToken: token !== undefined,
-            provider,
-            transport,
-          }).hint,
+          message:
+            failure._tag === "SpawnError"
+              ? notDownloaded(gitCouldNotStart(failure, "Runbooks could not start git"))
+              : classifyCloneError({
+                  host,
+                  owner,
+                  repo,
+                  stderr: failure.stderr,
+                  hadToken: token !== undefined,
+                  provider,
+                  transport,
+                }).hint,
         }),
       )
 
@@ -267,7 +268,7 @@ export const resolveRemoteRunbook = (
           () =>
             new RemoteSourceError({
               url: shown,
-              message: `no runbook.mdx in ${inRepo ? `"${inRepo}"` : "the root"} of ${repoLabel}${at}`,
+              message: `no ${RUNBOOK_FILE} in ${inRepo ? `"${inRepo}"` : "the root"} of ${repoLabel}${at}`,
             }),
         ),
       )

@@ -1,8 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Schema, Stream } from "effect"
-import { PermissionBits, RunbookPath, type TaskInput } from "@runbooks/blocks-core/contract"
-import { FileWriteError, SpawnError } from "../../errors/index.ts"
-import { FileSystem } from "../../services/FileSystem.ts"
+import {
+  type NeverStarted,
+  PermissionBits,
+  RunbookPath,
+  type TaskInput,
+} from "@runbooks/blocks-core/contract"
+import { FileWriteError, SpawnError, type StartFailure } from "../../errors/index.ts"
+import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { ProcessSpawner, scopedSpawner } from "../../services/ProcessSpawner.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
@@ -172,40 +177,156 @@ describe("scriptProblem", () => {
   })
 })
 
+interface Outcome {
+  readonly message: string
+  readonly neverStarted: NeverStarted | undefined
+}
+
+const failureOf = async (
+  props: ScriptProps,
+  spawner: Layer.Layer<ProcessSpawner>,
+  { input = {}, fs = {} }: { input?: Partial<TaskInput>; fs?: Partial<FileSystemShape> } = {},
+): Promise<Outcome> => {
+  const files = Layer.succeed(FileSystem, { ...testFileSystem({}), ...fs })
+  const failed = await Effect.runPromise(
+    Stream.runDrain(runScript(props, { ...INPUT, ...input })).pipe(
+      Effect.flip,
+      Effect.provide(Layer.merge(spawner, files)),
+    ),
+  )
+  return { message: failed.message, neverStarted: failed.neverStarted }
+}
+
 describe("a script whose program does not start", () => {
-  const failure = async (program: string, reason?: string) => {
-    const layer = Layer.succeed(
-      ProcessSpawner,
-      scopedSpawner((command) =>
-        Effect.fail(
-          new SpawnError({
-            command,
-            cause: Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }),
-            ...(reason === undefined ? {} : { reason }),
-          }),
+  const refused = (program: string, failure: StartFailure, reason?: string) =>
+    failureOf(
+      { command: `#!/usr/bin/env ${program}\n` },
+      Layer.succeed(
+        ProcessSpawner,
+        scopedSpawner((command) =>
+          Effect.fail(
+            new SpawnError({
+              command,
+              cause: Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }),
+              failure,
+              ...(reason === undefined ? {} : { reason }),
+            }),
+          ),
         ),
       ),
     )
-    const failed = await Effect.runPromise(
-      Stream.runDrain(runScript({ command: `#!/usr/bin/env ${program}\n` }, INPUT)).pipe(
-        Effect.flip,
-        Effect.provide(Layer.merge(layer, Layer.succeed(FileSystem, testFileSystem({})))),
-      ),
-    )
-    return failed.message
-  }
 
   it("says how to install a pwsh that is not there", async () => {
-    expect(await failure("pwsh")).toContain("PowerShell 7 isn't installed, or isn't on PATH.")
-  })
-
-  it("says the code of any other program", async () => {
-    expect(await failure("python3")).toBe("Runbooks could not start python3: ENOENT.")
-  })
-
-  it("gives the reason when there is one", async () => {
-    expect(await failure("pwsh", "WSL has no bash")).toBe(
-      "Runbooks could not start pwsh: WSL has no bash.",
+    const { message, neverStarted } = await refused("pwsh", { why: "programMissing" })
+    expect(message).toStartWith(
+      "Runbooks could not start pwsh: PowerShell 7 isn't installed, or isn't on PATH. Install it and try again: https://learn.microsoft.com/",
     )
+    expect(neverStarted).toEqual({ why: "programMissing", program: "pwsh" })
+  })
+
+  it("says to install any other program that is not there", async () => {
+    expect(await refused("python3", { why: "programMissing" })).toEqual({
+      message:
+        "Runbooks could not start python3: it isn't installed, or isn't on PATH. Install it and try again.",
+      neverStarted: { why: "programMissing", program: "python3" },
+    })
+  })
+
+  it.each(["bash", "pwsh"])("names the folder %s can't run in", async (program) => {
+    const folder = "/work/infra"
+    const lead = `Runbooks could not start ${program}:`
+    const gone = { why: "folderMissing", program, folder } as const
+    expect(await refused(program, { why: "folderMissing", folder, fileInItsPlace: false })).toEqual(
+      { message: `${lead} the folder it runs in is gone: ${folder}.`, neverStarted: gone },
+    )
+    expect(await refused(program, { why: "folderMissing", folder, fileInItsPlace: true })).toEqual({
+      message: `${lead} a file is in the place of the folder it runs in: ${folder}.`,
+      neverStarted: gone,
+    })
+    expect(await refused(program, { why: "notPermitted", folder })).toEqual({
+      message: `${lead} it can't open the folder it runs in: ${folder}. Check that you can read it and the folders above it, then try again.`,
+      neverStarted: { why: "notPermitted", program, folder },
+    })
+  })
+
+  it("says that a program may not be run", async () => {
+    expect(await refused("python3", { why: "notPermitted" })).toEqual({
+      message: "Runbooks could not start python3: you aren't allowed to run it.",
+      neverStarted: { why: "notPermitted", program: "python3" },
+    })
+  })
+
+  it("gives the code of any other failure, or its reason when there is one", async () => {
+    const neverStarted = { why: "other", program: "pwsh" } as const
+    expect(await refused("pwsh", { why: "other" })).toEqual({
+      message: "Runbooks could not start pwsh: ENOENT.",
+      neverStarted,
+    })
+    expect(await refused("pwsh", { why: "other" }, "WSL has no bash")).toEqual({
+      message: "Runbooks could not start pwsh: WSL has no bash.",
+      neverStarted,
+    })
+  })
+})
+
+describe("whether a script that failed had started", () => {
+  const path = Schema.decodeSync(RunbookPath)("deploy.sh")
+  const full = (at: string) =>
+    Effect.fail(new FileWriteError({ path: at, cause: { code: "ENOSPC" } }))
+  const copied: Partial<TaskInput> = {
+    files: new Map([[path, "exit 3"]]),
+    runbookFolder: {
+      path: "/rb",
+      files: Option.some(
+        new Map([[path, { bytes: new Uint8Array(), mode: PermissionBits.make(0o644) }]]),
+      ),
+      placeOf: (place) => place,
+    },
+  }
+
+  it.each<[string, ScriptProps, Partial<TaskInput>, Partial<FileSystemShape>, string]>([
+    [
+      "its file was not read",
+      { path },
+      {},
+      {},
+      "deploy.sh was not read when the runbook opened, so it cannot run.",
+    ],
+    [
+      "its folder is not made",
+      { command: "exit 3" },
+      {},
+      { mkdtemp: full },
+      "Runbooks could not make a folder for the script: ENOSPC.",
+    ],
+    [
+      "the runbook's folder is not copied",
+      { path },
+      copied,
+      { mkdir: full },
+      "Runbooks could not copy the runbook's folder: ENOSPC.",
+    ],
+    [
+      "it is not written",
+      { command: "exit 3" },
+      {},
+      { writeFile: full },
+      "Runbooks could not write the script: ENOSPC.",
+    ],
+  ])("had not when %s", async (_what, props, input, fs, message) => {
+    const { layer, calls } = makeRecordingSpawner(() => ({ lines: [], exitCode: 3 }))
+    expect(await failureOf(props, layer, { input, fs })).toEqual({
+      message,
+      neverStarted: { why: "other" },
+    })
+    expect(calls).toEqual([])
+  })
+
+  it("had when the script exits with a code", async () => {
+    const { layer } = makeRecordingSpawner(() => ({ lines: [], exitCode: 3 }))
+    expect(await failureOf({ command: "exit 3" }, layer)).toEqual({
+      message: "The script exited with code 3.",
+      neverStarted: undefined,
+    })
   })
 })
