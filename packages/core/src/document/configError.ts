@@ -21,6 +21,7 @@ export const Location = Schema.Struct({
 export type Location = typeof Location.Type
 
 export const RunbookErrorCode = Schema.Literals([
+  "notARunbook",
   "syntax",
   "notAllowed",
   "unknownBlock",

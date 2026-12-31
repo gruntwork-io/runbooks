@@ -117,8 +117,9 @@ describe("ConfigError", () => {
 })
 
 describe("the codes that refuse a runbook", () => {
-  it("are the eight of a runbook's own text, size and names, and no code of a block", () => {
+  it("are the nine of a runbook's own file, text, size and names, and no code of a block", () => {
     expect(RunbookErrorCode.literals.filter(refusesRunbook)).toEqual([
+      "notARunbook",
       "syntax",
       "notAllowed",
       "unknownBlock",

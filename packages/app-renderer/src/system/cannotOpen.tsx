@@ -1,7 +1,7 @@
 import { CheckIcon, Copy } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { fileIn, type LaunchNotice, markedOneLine } from "@runbooks/core/protocol"
+import { fileIn, type LaunchNotice, markedOneLine, NOT_A_RUNBOOK } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
@@ -46,7 +46,7 @@ const reasonText = (notice: NotOpened): string => {
     case "NoRunbookInFolder":
       return "This folder has no runbook.mdx. Open a folder that has one, or a .mdx or .md file."
     case "NotARunbook":
-      return "This isn't a runbook. A runbook is a .mdx or .md file, or a folder that has a runbook.mdx."
+      return NOT_A_RUNBOOK
     case "Unreadable":
       return `Runbooks can't read ${from}: ${markedOneLine(reason.message)}`
     case "UnknownFolder":

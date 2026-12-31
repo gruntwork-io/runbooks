@@ -4,25 +4,38 @@ import type { RunbookPath } from "@runbooks/blocks-core/contract"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import type { FileNotFoundError, FileReadError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
-import { ConfigError } from "./configError.ts"
+import { ConfigError, type RunbookErrorCode } from "./configError.ts"
 import type { ParseResult } from "./document.ts"
 import { type FileFact, readRunbookFile, readRunbookFolder } from "./files.ts"
 import { startParse } from "./parse.ts"
+import { isRunbookFile, NOT_A_RUNBOOK } from "./runbookFile.ts"
 
 export const MAX_RUNBOOK_BYTES = 256 * 1024
 
-const tooLarge = (file: string, size: number): ParseResult => ({
+const refused = (
+  file: string,
+  error: {
+    readonly code: RunbookErrorCode
+    readonly message: string
+    readonly expected?: string
+  },
+): ParseResult => ({
   _tag: "Invalid",
   errors: [
     new ConfigError({
-      code: "tooLarge",
-      message: `The runbook is ${size} bytes, over the ${MAX_RUNBOOK_BYTES} bytes (${MAX_RUNBOOK_BYTES / 1024} KiB) a runbook file may hold. Move long scripts and templates into files its blocks name, or split it into more than one runbook.`,
+      ...error,
       location: { file, span: { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } } },
-      expected: `at most ${MAX_RUNBOOK_BYTES} bytes`,
     }),
   ],
   warnings: [],
 })
+
+const tooLarge = (file: string, size: number): ParseResult =>
+  refused(file, {
+    code: "tooLarge",
+    message: `The runbook is ${size} bytes, over the ${MAX_RUNBOOK_BYTES} bytes (${MAX_RUNBOOK_BYTES / 1024} KiB) a runbook file may hold. Move long scripts and templates into files its blocks name, or split it into more than one runbook.`,
+    expected: `at most ${MAX_RUNBOOK_BYTES} bytes`,
+  })
 
 interface LoadOptions {
   readonly appVersion: string
@@ -41,6 +54,10 @@ export const readRunbook = (
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const head = yield* fs.readFileUpTo(file, MAX_RUNBOOK_BYTES)
+    if (!isRunbookFile(file)) {
+      const parsed = refused(file, { code: "notARunbook", message: NOT_A_RUNBOOK })
+      return { text: undefined, parsed }
+    }
     if (head.truncated)
       return { text: undefined, parsed: tooLarge(file, (yield* fs.stat(file)).size) }
     const parse = startParse(head.text, registry, { file, appVersion: options.appVersion })

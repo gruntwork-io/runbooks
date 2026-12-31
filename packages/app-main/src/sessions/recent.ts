@@ -1,4 +1,5 @@
 import { Effect, FiberSet, type Queue, type Scope, Semaphore } from "effect"
+import { isRunbookFile } from "@runbooks/core/document/runbookFile"
 import { RecentSessions } from "@runbooks/core/domain/system/recentSessions"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { isContainedIn } from "@runbooks/core/path-validation"
@@ -9,7 +10,6 @@ import {
   shownSession,
 } from "@runbooks/core/protocol"
 import { type Launch, waitToOpen } from "../launch.ts"
-import { isRunbookFile } from "../runbookFile.ts"
 import type { StopQuestion } from "../system/stopQuestion.ts"
 
 export interface RecentChanges {

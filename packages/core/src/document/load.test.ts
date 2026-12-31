@@ -4,8 +4,8 @@ import { Array as Arr, Effect, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
 import { ONLY_MARKS_DONE, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
 import { goRegexRule } from "../domain/boilerplate/goRegex.ts"
-import { FileNotFoundError } from "../errors/index.ts"
-import { FileSystem } from "../services/FileSystem.ts"
+import { FileNotFoundError, FileReadError } from "../errors/index.ts"
+import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { errorsOf } from "../test-utils/blockNode.ts"
 import { recordFileSystem, type ServiceCall } from "../test-utils/ServiceCalls.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -369,15 +369,83 @@ describe("loadRunbook", () => {
     expect(String(full.hash.runbook)).toBe(sha256(`${heading}${"a".repeat(CAP - heading.length)}`))
   })
 
-  it("fails only when the runbook itself can't be read", async () => {
-    const failure = await Effect.runPromise(
-      loadRunbook(RUNBOOK, TOY_REGISTRY, { appVersion: "0.31.0" }).pipe(
-        Effect.flip,
-        Effect.provide(makeTestFileSystem({})),
+  const openedAs = async (file: string, text: string) => {
+    const calls: ServiceCall[] = []
+    const fs = recordFileSystem(testFileSystem({ [file]: text, "/rb/a.sh": "echo hi\n" }), calls)
+    const result = await Effect.runPromise(
+      loadRunbook(file, TOY_REGISTRY, { appVersion: "0.31.0" }).pipe(
+        Effect.provideService(FileSystem, fs),
       ),
     )
-    expect(failure).toBeInstanceOf(FileNotFoundError)
+    return { result, touched: new Set(calls.map(({ args: [path] }) => path)) }
+  }
+
+  it.each([
+    "/rb/runbook.mdx",
+    "/rb/notes.md",
+    "/rb/UP.MD",
+    "/rb/x.MdX",
+    "/rb/notes.txt.mdx",
+    "/rb/..md",
+    "C:\\rb\\runbook.mdx",
+  ])("opens %j, a .mdx or .md file", async (file) => {
+    expect((await openedAs(file, "# Hi\n")).result._tag).toBe("Parsed")
   })
+
+  it.each([
+    "/rb/notes.txt",
+    "/rb/runbook",
+    "/rb/mdx",
+    "/rb/.md",
+    "/rb/.MDX",
+    "/rb/a.mdx.txt",
+    "/rb/a.mdxx",
+    "/rb/a.mdx.",
+    "/rb/a.mdx ",
+    "/rb.mdx/notes",
+    "C:\\rb.mdx\\notes",
+    "C:\\rb\\.mdx",
+  ])("refuses %j, which isn't a runbook, before parsing it", async (file) => {
+    const { result } = await openedAs(file, "<Nope />\n")
+    expect(result).toMatchObject({ _tag: "Invalid", warnings: [] })
+    expect(configErrors(result)).toEqual([
+      expect.objectContaining({
+        code: "notARunbook",
+        message:
+          "This isn't a runbook. A runbook is a .mdx or .md file, or a folder that has a runbook.mdx.",
+        location: { file, span: { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } } },
+      }),
+    ])
+  })
+
+  it("reads no file that a file which isn't a runbook names", async () => {
+    const text = '<Run id="a" path="a.sh" />\n'
+    expect((await openedAs(RUNBOOK, text)).touched).toContain("/rb/a.sh")
+    expect((await openedAs("/rb/notes.txt", text)).touched).toEqual(new Set(["/rb/notes.txt"]))
+  })
+
+  it("says that a file isn't a runbook, not that it is too large", async () => {
+    const { result } = await openedAs("/rb/notes.txt", "a".repeat(CAP + 1))
+    expect(configErrors(result).map(({ code }) => code)).toEqual(["notARunbook"])
+  })
+
+  it.each([RUNBOOK, "/rb/notes.txt", "/rb/docs"])(
+    "fails when %j can't be read, whatever its name",
+    async (file) => {
+      const failureOn = (fs: FileSystemShape) =>
+        Effect.runPromise(
+          loadRunbook(file, TOY_REGISTRY, { appVersion: "0.31.0" }).pipe(
+            Effect.flip,
+            Effect.provideService(FileSystem, fs),
+          ),
+        )
+      expect(await failureOn(testFileSystem())).toBeInstanceOf(FileNotFoundError)
+
+      const isAFolder = new FileReadError({ path: file, cause: new Error("EISDIR") })
+      const folder = { ...testFileSystem(), readFileUpTo: () => Effect.fail(isAFolder) }
+      expect(await failureOn(folder)).toBe(isAFolder)
+    },
+  )
 })
 
 describe("the runbook's folder, read for its scripts' copy", () => {

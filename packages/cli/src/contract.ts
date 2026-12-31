@@ -175,6 +175,7 @@ export const CliFailure = Schema.Union([
   Schema.TaggedStruct("NoRunbooks", { patterns: Schema.Array(Schema.String) }),
   Schema.TaggedStruct("NoTestFiles", { runbooks: Schema.NonEmptyArray(Schema.String) }),
   Schema.TaggedStruct("PathNotFound", { path: Schema.String }),
+  Schema.TaggedStruct("NotARunbook", { path: Schema.String }),
   Schema.TaggedStruct("Unreadable", { path: Schema.String, message: Schema.String }),
   Schema.TaggedStruct("TooManyFiles", { path: Schema.String, limit: Schema.Int }),
   Schema.TaggedStruct("TestCaseNotFound", { name: Schema.String, runbooks: Schema.Int }),

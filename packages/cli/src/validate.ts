@@ -10,7 +10,7 @@ import { describeFailure } from "./cliFailure.ts"
 import { groupLines, shownPath } from "./configProblems.ts"
 import { type CliFailure, type ValidateArgs, ValidateReport } from "./contract.ts"
 import { openingProblems, type ProblemsOf } from "./openingProblems.ts"
-import { findRunbooks } from "./runbookPaths.ts"
+import { findNamedFiles } from "./runbookPaths.ts"
 
 export interface ValidateOptions<R extends Registry> {
   readonly registry: R
@@ -81,7 +81,7 @@ export const validate = <R extends Registry>(
   Effect.gen(function* () {
     const checked: Checked[] = []
     let failure: CliFailure | undefined
-    const files = yield* Effect.result(findRunbooks(args.paths, options.cwd))
+    const files = yield* Effect.result(findNamedFiles(args.paths, options.cwd))
     if (files._tag === "Failure") failure = files.failure
     else {
       const checking = yield* Effect.result(

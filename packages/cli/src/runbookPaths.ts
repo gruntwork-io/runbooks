@@ -1,10 +1,9 @@
 import path from "node:path"
 import { Effect } from "effect"
+import { isRunbookFile, RUNBOOK_FILE } from "@runbooks/core/document/runbookFile"
 import type { FileNotFoundError, FileReadError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { CliFailure } from "./contract.ts"
-
-export const RUNBOOK_FILE = "runbook.mdx"
 
 export const TEST_FILE = "runbook_test.yml"
 
@@ -79,7 +78,7 @@ const runbooksOf = (
     return [runbook]
   })
 
-export const findRunbooks = (
+export const findNamedFiles = (
   patterns: ReadonlyArray<string>,
   cwd: string,
 ): Effect.Effect<ReadonlyArray<string>, CliFailure, FileSystem> =>
@@ -90,4 +89,16 @@ export const findRunbooks = (
     if (found.size === 0)
       return yield* Effect.fail<CliFailure>({ _tag: "NoRunbooks", patterns: [...patterns] })
     return [...found]
+  })
+
+export const findRunbooks = (
+  patterns: ReadonlyArray<string>,
+  cwd: string,
+): Effect.Effect<ReadonlyArray<string>, CliFailure, FileSystem> =>
+  Effect.gen(function* () {
+    const files = yield* findNamedFiles(patterns, cwd)
+    const refused = files.find((file) => !isRunbookFile(file))
+    if (refused !== undefined)
+      return yield* Effect.fail<CliFailure>({ _tag: "NotARunbook", path: refused })
+    return files
   })

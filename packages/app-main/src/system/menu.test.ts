@@ -729,9 +729,7 @@ describe("the runbook the window shows", () => {
         const reloads = yield* RunbookReloads
         yield* person.ChangeSettings({ changes: { agentAccess: true } })
         const agent = yield* makeInProcessClient("agent")
-        const runbookOf = (name: string) =>
-          path.join(folder, name, name === "first" ? "todo.txt" : "runbook.mdx")
-        writeFileSync(runbookOf("first"), "# The first runbook\n")
+        const runbookOf = (name: string) => path.join(folder, name, "runbook.mdx")
         const first = yield* person.OpenSession({ path: runbookOf("first") })
         const second = yield* agent.OpenSession({ path: runbookOf("second") })
         if (first._tag !== "Opened" || second._tag !== "Opened") throw new Error("did not open")

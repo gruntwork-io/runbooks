@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import path from "node:path"
 import { Effect, Redacted } from "effect"
+import { isRunbookFile, NOT_A_RUNBOOK, RUNBOOK_FILE } from "@runbooks/core/document/runbookFile"
 import { isSafeShellWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { isGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
@@ -20,7 +21,6 @@ import {
 } from "@runbooks/core/remote-source"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient } from "@runbooks/core/services/GitClient"
-import { isRunbookFile, NOT_A_RUNBOOK } from "./runbookFile.ts"
 import type { Environment } from "@runbooks/core/services/Environment"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { LAYOUT_FOLDER } from "./system/userData.ts"
@@ -267,7 +267,7 @@ export const resolveRemoteRunbook = (
           () =>
             new RemoteSourceError({
               url: shown,
-              message: `no runbook.mdx in ${inRepo ? `"${inRepo}"` : "the root"} of ${repoLabel}${at}`,
+              message: `no ${RUNBOOK_FILE} in ${inRepo ? `"${inRepo}"` : "the root"} of ${repoLabel}${at}`,
             }),
         ),
       )

@@ -46,6 +46,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY, toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
 import { runbookHash } from "@runbooks/core/document/parse"
+import { NOT_A_RUNBOOK } from "@runbooks/core/document/runbookFile"
 import { INVISIBLE_CHARACTER, MAX_MARKS, markedInvisible } from "@runbooks/core/document/invisible"
 import { HOSTILE_NAME, isGivenAsName } from "../test-utils/hostileName.ts"
 import { AGENT_RESULTS } from "./agentViews.ts"
@@ -1787,11 +1788,15 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("opens for an agent a runbook in a file that isn't .mdx or .md, which the app refuses a person", async () => {
+  it("refuses an agent a file that isn't .mdx or .md, as the app refuses a person, and opens no session", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const opened = await call(mcp, "open_session", { path: PLAIN })
-      expect(opened.isError).toBe(false)
-      expect(opened.structured?.["result"]?.session?.path).toBe(PLAIN)
+      expect(opened.structured?.["result"]).toMatchObject({
+        _tag: "Invalid",
+        errors: [{ message: NOT_A_RUNBOOK }],
+      })
+      const listed = await call(mcp, "list_sessions", {})
+      expect(listed.structured).toEqual({ result: [] })
     })
   })
 

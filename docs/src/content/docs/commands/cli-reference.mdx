@@ -27,7 +27,7 @@ Runs the tests in each runbook's `runbook_test.yml`. [Testing runbooks](/authori
 runbooks test [flags] <paths...>
 ```
 
-Each path is a runbook file or a folder. End a folder with `/...` to test every runbook under it. A runbook with no `runbook_test.yml` next to it isn't tested, and a warning says so. When none has one, the command fails.
+Each path is a runbook file or a folder. End a folder with `/...` to test every runbook under it. A runbook with no `runbook_test.yml` next to it isn't tested, and a warning says so. When none has one, the command fails. A path to a file that isn't a `.mdx` or `.md` file stops the command before it opens any runbook.
 
 | Flag | Variable | Default | What it does |
 |------|----------|---------|--------------|
@@ -54,7 +54,7 @@ It checks the fields an `env` value reads (`unknownField`) against each form's f
 runbooks validate [flags] <paths...>
 ```
 
-The paths are the same as for `runbooks test`.
+The paths are the same as for `runbooks test`, but a file that isn't a `.mdx` or `.md` file doesn't stop the command: it is reported as invalid, with the error `notARunbook`, and the others are still checked.
 
 | Flag | Variable | Default | What it does |
 |------|----------|---------|--------------|
@@ -78,7 +78,7 @@ Serves the MCP tools on stdio until the client closes stdin, then exits `0`. A m
 runbooks mcp [flags] [runbooks...]
 ```
 
-Without `--app`, it opens and trusts each runbook you name, as you, before it serves anything. If one doesn't open, it says why on stderr, serves nothing, and fails.
+Without `--app`, it opens and trusts each runbook you name, as you, before it serves anything. If one doesn't open, it says why on stderr, serves nothing, and fails. A file that isn't a `.mdx` or `.md` file stops it before it opens any.
 
 | Flag | Variable | Default | What it does |
 |------|----------|---------|--------------|
@@ -96,7 +96,7 @@ The program itself has no `open`, as the test runner of 0.35.0 had none. It answ
 | Code | Meaning |
 |------|---------|
 | `0` | It did what was asked: every test passed, every runbook is valid, or the MCP client closed stdin. `--help` and `--version` exit 0 too. |
-| `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, or none that did has a test file, `--test` named no test case, a flag was wrong, `runbooks test` or `runbooks validate` couldn't make its temporary folder, the command doesn't exist (such as `open`), a runbook given to `runbooks mcp` didn't open, runbooks were given with `--app`, or `--user-data-dir` without it. With `--output json`, the report's `failure` says which, but a command that doesn't exist writes no report. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
+| `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, or none that did has a test file, `runbooks test` or `runbooks mcp` was given a file that isn't a runbook, `--test` named no test case, a flag was wrong, `runbooks test` or `runbooks validate` couldn't make its temporary folder, the command doesn't exist (such as `open`), a runbook given to `runbooks mcp` didn't open, runbooks were given with `--app`, or `--user-data-dir` without it. With `--output json`, the report's `failure` says which, but a command that doesn't exist writes no report. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
 | `2` | `runbooks mcp` closed the connection on a message over 4 MiB, which it refuses, and served no more. The 4 MiB is what it holds unread at once, a message not yet ended and the chunk read after it, so a message just under 4 MiB can reach it. |
 | `127` | The installed `runbooks` command didn't find the app or the program in it, such as after the app moved, or couldn't mount an AppImage to run the program. It says so on stderr, and writes no report. |
 | `129` | The terminal closed before the command could stop in order, as when `runbooks mcp` was still opening its runbooks. |
@@ -259,6 +259,7 @@ The app, `runbooks validate`, `runbooks test` and an AI agent get the errors the
 |---------|--------|------|
 | `NoRunbooks` | `patterns` | No runbook matched the paths given. |
 | `NoTestFiles` | `runbooks` | Runbooks matched the paths given, and none has a `runbook_test.yml` next to it. `runbooks` holds their paths, as `path` does for a runbook that was tested. |
+| `NotARunbook` | `path` | A path given to `runbooks test` names a file that isn't a `.mdx` or `.md` file, so no runbook was opened. `runbooks validate` lists such a file in `runbooks` instead, with the error `notARunbook`. |
 | `PathNotFound` | `path` | A path names no file or folder. |
 | `Unreadable` | `path`, `message` | A runbook exists but couldn't be read. |
 | `TooManyFiles` | `path`, `limit` | A folder given with `/...` holds more files and folders than the command looks through. |
