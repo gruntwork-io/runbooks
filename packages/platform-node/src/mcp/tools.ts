@@ -112,7 +112,9 @@ const answer = (structured: Record<string, unknown>, isError: boolean): CallTool
   }
 }
 
-export const faultAnswer = (fault: McpFault): CallToolResult => answer({ error: fault }, true)
+export const faultAnswer = (
+  fault: McpFault | { readonly _tag: "VersionsDiffer"; readonly message: string },
+): CallToolResult => answer({ error: fault }, true)
 
 const isInstructionModeOn = Schema.is(InstructionModeOn)
 
@@ -175,10 +177,20 @@ export function makeMcpServer(
   served: ToolsServed,
 ): McpServer {
   const calls = new Map(COMMANDS.map(([tag, rpc]) => [tag, callOf(client, rpc, tag)]))
-  return makeToolServer((tag, args, signal) => calls.get(tag)!(args, signal), version, served)
+  return makeToolServer(
+    (tag, args, signal) => calls.get(tag)!(args, signal),
+    version,
+    served,
+    "checked",
+  )
 }
 
-export function makeToolServer(call: ToolCall, version: string, served: ToolsServed): McpServer {
+export function makeToolServer(
+  call: ToolCall,
+  version: string,
+  served: ToolsServed,
+  answers: "checked" | "asGiven",
+): McpServer {
   const server = new McpServer(
     { name: "runbooks", version },
     {
@@ -196,7 +208,9 @@ export function makeToolServer(call: ToolCall, version: string, served: ToolsSer
         title,
         description,
         inputSchema: standardOf(inputSchemaOf(tag, rpc), true),
-        outputSchema: standardOf(Schema.Struct({ result: resultSchemaOf(tag, rpc) }), false),
+        ...(answers === "checked"
+          ? { outputSchema: standardOf(Schema.Struct({ result: resultSchemaOf(tag, rpc) }), false) }
+          : {}),
         annotations: { title, ...hints },
       },
       (args, ctx) => call(tag, args, ctx.mcpReq.signal),
