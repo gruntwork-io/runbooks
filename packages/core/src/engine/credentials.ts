@@ -247,6 +247,7 @@ interface Credential {
   spare: Array<Opened>
   looking: boolean
   checkingSaved: SavedCredential | undefined
+  loginRefused?: boolean
   sourceSecrets: ReadonlySet<string>
   acting: boolean
   actedAt: number | undefined
@@ -1417,6 +1418,8 @@ export interface Credentials {
   readonly comesBack: (index: number) => boolean
   /** Whether the login it `comesBack` with is checked now. It isn't signed in yet. */
   readonly checkingSavedLogin: (index: number) => boolean
+  /** Whether its provider refused the login it held, and it has not been `Ready` since. */
+  readonly loginRefused: (index: number) => boolean
   readonly enter: (
     startWith: (index: number) => HeldRequest | undefined,
     emit: (event: EngineEvent) => void,
@@ -1683,7 +1686,7 @@ export function makeCredentials(
 
   const loginToSave = (credential: Credential): SavedCredential | undefined => {
     const { slot, request, sourceSecrets, checkingSaved } = credential
-    if (signingOut.has(slot.id)) return undefined
+    if (signingOut.has(slot.id) || credential.loginRefused) return undefined
     const login = heldLogin(credential)
     if (login === undefined)
       return checkingSaved && withSecrets(checkingSaved, heldValuesOf(credential))
@@ -1869,6 +1872,7 @@ export function makeCredentials(
       if (Option.isSome(left)) credential.spare.push(left.value)
     }
     if (next._tag === "Ready") {
+      credential.loginRefused = false
       host.store.set(credential.slot.id, next.env)
       state = {
         _tag: "Ready",
@@ -2672,7 +2676,8 @@ export function makeCredentials(
         const checked = yield* foundAgain(credential, opened, values, saved)
         if (checked._tag === "Found") return Option.some(checked.ready)
         if (checked._tag === "Another") yield* leaves(opened)
-        if (checked._tag !== "Unchecked") return Option.none()
+        credential.loginRefused = checked._tag !== "Unchecked"
+        if (credential.loginRefused) return Option.none()
         return uncheckedLogin(saved, requestOf(credential), yield* Clock.currentTimeMillis)
       }),
     )
@@ -2947,6 +2952,7 @@ export function makeCredentials(
       const found = yield* foundFrom(credential, opened, from)
       if (found._tag === "Found") return found.ready
       if (found._tag === "Another") return signedOut(credential, opened, found.error)
+      if (found._tag === "Refused") yield* host.update(() => (credential.loginRefused = true))
       const none = Object.fromEntries((identity.noTarget ?? []).map((name) => [name, null]))
       const { pins } = revealRequest(requestOf(credential))
       // With no level left to ask, `accept` selects the pins for whoever is signed in.
@@ -4120,6 +4126,7 @@ export function makeCredentials(
       const { state, checkingSaved } = at(index)
       return state?._tag === "Detecting" && (checkingSaved !== undefined || comesBack(index))
     },
+    loginRefused: (index) => at(index).loginRefused === true,
 
     refusal: (index, action, origin) => {
       const credential = at(index)

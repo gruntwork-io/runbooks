@@ -71,6 +71,7 @@ interface SavedBlock {
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
   readonly kept: string | undefined
+  readonly loginRefused: boolean
   readonly signingOut: boolean
   readonly actedAt: number | undefined
   readonly entered: EnteredOutputs | undefined
@@ -99,6 +100,7 @@ const NOTHING_SAVED: SavedBlock = {
   credential: undefined,
   env: undefined,
   kept: undefined,
+  loginRefused: false,
   signingOut: false,
   actedAt: undefined,
   entered: undefined,
@@ -171,7 +173,10 @@ export interface SavingHost {
     "document" | "slots" | "blockIndices" | "credentialSlotAt" | "fileHashes"
   >
   readonly recordOf: (index: number) => SavedRecord | undefined
-  readonly credentials: Pick<Credentials, "stateOf" | "loginToSave" | "actedAt" | "signingOut">
+  readonly credentials: Pick<
+    Credentials,
+    "stateOf" | "loginToSave" | "loginRefused" | "actedAt" | "signingOut"
+  >
   readonly store: Pick<CredentialStore, "get">
   readonly sessionName: () => SessionName
   readonly ticks: () => ReadonlyMap<TickKey, boolean>
@@ -252,6 +257,7 @@ const savedNow = (
     kept: credential
       ? JSON.stringify(credentials.loginToSave(slot.index)?.sourceSecrets)
       : undefined,
+    loginRefused: credential && credentials.loginRefused(slot.index),
     signingOut: credential && credentials.signingOut(slot.index),
     actedAt: credential ? credentials.actedAt(slot.index) : undefined,
     entered: blockRecord?.entered,
@@ -323,6 +329,7 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
     state: CredentialState | undefined,
     files: Readonly<Record<string, string>>,
   ): Effect.Effect<SaveOutcome | void, SessionDatabaseError> | undefined => {
+    if (credentials.loginRefused(slot.index)) return logins.drop(slot.id)
     const login = credentials.loginToSave(slot.index)
     switch (state?._tag) {
       case "Ready":
@@ -523,19 +530,20 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
             mark({ markedDone }),
           )
         const credential = runbook().credentialSlotAt.get(slot.index)
-        const { credential: login, env, kept, signingOut, actedAt } = now
+        const { credential: login, env, kept, loginRefused, signingOut, actedAt } = now
         if (
           credential !== undefined &&
           (login !== last.credential ||
             env !== last.env ||
             kept !== last.kept ||
+            loginRefused !== last.loginRefused ||
             signingOut !== last.signingOut)
         ) {
           // While a sign-out is under way, a crash or a close must open the session signed out.
           const loginWrite = signingOut
             ? logins.drop(slot.id)
             : credentialWrite(credential, login, files)
-          const marked = mark({ credential: login, env, kept, signingOut, actedAt })
+          const marked = mark({ credential: login, env, kept, loginRefused, signingOut, actedAt })
           if (loginWrite === undefined) marked()
           else writeState(loginWrite, marked)
         }
