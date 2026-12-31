@@ -69,6 +69,10 @@ A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` start
 
 A branch name git wouldn't take for a new branch fails the run before any git runs, and the message says why: one that starts with `-`, holds a space, `..`, `~`, `^`, `:`, `?`, `*`, `[` or `\`, or ends with `.lock`, for example. In `prefilledBranchName`, such a name is a configuration error.
 
+**Branch Name** and **Base Branch** can't read a sensitive value: a branch's name is shown with its repository, so it can't hold a secret. In `prefilledBranchName`, one that does is a configuration error, naming the field, the text and the value it reads. Text typed in the form that reads one, such as `{{ .inputs.Token }}`, fails the run before the block asks anything or starts git. So does a name that reads an output a script marks sensitive as it runs, which is known only then. Name the branch from a value that isn't sensitive.
+
+The title, the description, the commit message and the labels can read a sensitive value. The block sends it to the git host, where people read it.
+
 ### Labels
 
 With `gitAuthId`, once the block can run (the repository is there and the login is signed in), the block asks the provider for the repository's labels, as the account the login signs in as, and **Labels** is a dropdown of them: sorted by name without regard to case, each once, the first 1,000, with a note when the repository has more. The provider is asked for at most 100 pages of 100 labels: a repository with more than 10,000 has the first 10,000 the provider returns sorted and cut the same way, with the same note. The user picks labels from it and removes one with its **X**. While the labels load, **Labels** is the list the user types, and it stays usable.
@@ -304,6 +308,7 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 - An empty **Commit Message** is "Changes from runbook". Before, it was `Changes from runbook "<the runbook's name>"`.
 - A change that leads into a `.git` folder, or a symbolic link Runbooks can't follow, fails the run before anything is committed. Before, the block committed it.
 - A branch name git wouldn't take fails the run before any git runs, and in `prefilledBranchName` it is a configuration error. Before, git refused it when the user clicked.
+- A **Branch Name** that reads a sensitive value is refused (see [The form](#the-form)). Before, the block used it, and pushed the branch with the value in its name.
 - On GitHub, an `origin` that names no GitHub owner and repository, such as `git@github.com:../../user/keys.git`, fails the run before anything is committed. Before, the block pushed the branch, then sent the request, with the token, to whatever API path the owner and repository made.
 - While it creates the request, the button beside **Create Pull Request** says **Stop**. Before, it said **Cancel**.
 - **Git Push** and **or create another** stand in the step's row of buttons, under the card. Before, they were in the card.

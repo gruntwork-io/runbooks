@@ -12,8 +12,8 @@ import {
   Stream,
 } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, defineTask, type NameRead } from "@runbooks/blocks-core/contract"
-import { DEFAULT_POLICY, references, templateOf, writtenOf } from "../document/valueTemplate.ts"
+import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
+import { nameReadsOf } from "../document/valueReads.ts"
 import type { ScriptedProvider } from "../test-utils/TestCredentialProviders.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -121,13 +121,6 @@ const mark = defineTask({
     ),
 })
 
-const readsOf = (text: string): ReadonlyArray<NameRead> =>
-  references(templateOf(text, DEFAULT_POLICY)).map(({ reference }) => ({
-    written: writtenOf(reference),
-    source:
-      reference._tag === "Output" ? reference : { _tag: "Input", name: reference.path.join(".") },
-  }))
-
 const save = defineTask({
   name: "Save",
   since: "0.1.0",
@@ -146,7 +139,7 @@ const save = defineTask({
     ),
   writtenNames: (_p, _files, fieldTexts) => {
     const text = fieldTexts.get("Folder") ?? ""
-    return Result.succeed([{ text, prop: "folder" as const, reads: readsOf(text) }])
+    return Result.succeed([{ text, prop: "folder" as const, reads: nameReadsOf(text) }])
   },
   run: (_p, input) => {
     const folder = textOf(Redacted.value(input.values.get("Folder")!))
@@ -175,6 +168,40 @@ const saveAsking = defineTask({
   },
 })
 
+const fetchRef = defineTask({
+  name: "FetchRef",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ ref: Schema.String }),
+  children: { kind: "none" },
+  references: {},
+  effects: ["files"],
+  outputs: () => ({}),
+  fields: (p) =>
+    Effect.succeed(
+      toyFormSpec([
+        { name: "ref", type: "string", default: p.ref },
+        { name: "adopt", type: "string" },
+      ]),
+    ),
+  writtenNames: (_p, _files, fieldTexts) => {
+    const ref = fieldTexts.get("ref") ?? ""
+    const adopt = fieldTexts.get("adopt") ?? ""
+    return Result.succeed([
+      {
+        text: ref,
+        prop: "ref" as const,
+        field: "Ref",
+        kind: "branch" as const,
+        reads: nameReadsOf(ref),
+      },
+      { text: adopt, field: "Adopt Checkout", reads: nameReadsOf(adopt) },
+    ])
+  },
+  run: () => Stream.empty,
+  instruction: () => [],
+})
+
 const REGISTRY = {
   ...TOY_REGISTRY,
   CloudLogin: {
@@ -192,6 +219,7 @@ const REGISTRY = {
   Mark: mark,
   Save: save,
   SaveAsking: saveAsking,
+  FetchRef: fetchRef,
 }
 
 const cloud = (): ScriptedProvider => {
@@ -1736,6 +1764,8 @@ describe("a folder named in a task's own form", () => {
   ])
   const saving = (tag: "Save" | "SaveAsking", folder: string) =>
     page('<Mark id="up" />', FROM, `<${tag} id="gen" inputsId="src" folder="${folder}" />`)
+  const fetching = (ref: string) =>
+    page('<Mark id="up" />', FROM, `<FetchRef id="gen" inputsId="src" ref="${ref}" />`)
   const ran = (rb: Rb, answers: unknown) =>
     Effect.gen(function* () {
       const { engine, session, target } = rb
@@ -1816,8 +1846,8 @@ describe("a folder named in a task's own form", () => {
   })
 
   const DEFAULT = "{{ .outputs.up.v }}"
-  const fromMarked = (values: Entered) =>
-    test(saving("Save", DEFAULT), (rb) =>
+  const fromMarked = (runbook: string, values: Entered) =>
+    test(runbook, (rb) =>
       Effect.gen(function* () {
         yield* rb.submit("src")
         yield* rb.give("")
@@ -1830,7 +1860,7 @@ describe("a folder named in a task's own form", () => {
     ["is no longer asked for, whatever was typed", { Folder: "lib", Custom: false }],
   ] as const)
     it(`is refused when its default reads an output its script marks sensitive, and it ${name}`, async () => {
-      const { status, readable } = await fromMarked(values)
+      const { status, readable } = await fromMarked(saving("Save", DEFAULT), values)
       expect(status).toMatchObject(refusedFor(DEFAULT, ".outputs.up.v"))
       expect(readable).not.toContain(TOKEN)
     })
@@ -1846,5 +1876,41 @@ describe("a folder named in a task's own form", () => {
           : [],
       ),
     ).toEqual([["Save", "badProp", "folder"]])
+  })
+
+  const REF_REFUSED = (text: string, reference: string) =>
+    `The Ref \`${text}\` reads \`${reference}\`, which is sensitive. A branch's name is shown with its repository, so it can't hold a secret. Name it from a value that isn't sensitive.`
+  const ADOPT_REFUSED = (text: string, reference: string) =>
+    `The Adopt Checkout \`${text}\` reads \`${reference}\`, which is sensitive. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.`
+  for (const [field, sentence] of [
+    ["ref", REF_REFUSED],
+    ["adopt", ADOPT_REFUSED],
+  ] as const)
+    for (const [value, reference] of [
+      ["a sensitive input", ".inputs.Token"],
+      ["an output its script marks sensitive", ".outputs.up.v"],
+    ] as const)
+      it(`is refused by its field's label when ${field} reads ${value}`, async () => {
+        const text = `{{ ${reference} }}`
+        const { status, readable } = await fromMarked(fetching("main"), { [field]: text })
+        expect(status).toMatchObject({
+          _tag: "Failed",
+          error: { message: sentence(text, reference) },
+        })
+        expect(readable).not.toContain(TOKEN)
+      })
+
+  it("is a configuration error by its field's label when a prop fills it from a sensitive value", async () => {
+    const text = "{{ .inputs.Token }}"
+    const { blocks } = await test(fetching(text), ({ engine, session }) =>
+      engine.getDocument({ session }),
+    )
+    expect(
+      blocks.flatMap((block) =>
+        block._tag === "Misconfigured"
+          ? block.errors.map(({ message, location }) => [location.prop, message])
+          : [],
+      ),
+    ).toEqual([["ref", REF_REFUSED(text, ".inputs.Token")]])
   })
 })

@@ -4,7 +4,6 @@ import {
   defineTask,
   inlineCode,
   type Instruction,
-  type NameRead,
   type ReferencedBy,
   type RootedPath,
   requiredTitle,
@@ -13,11 +12,12 @@ import {
   type WrittenName,
 } from "@runbooks/blocks-core/contract"
 import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/form"
-import { namesRead, outputsReadBy } from "@runbooks/core/document/valueReads"
+import { nameReadsOf } from "@runbooks/core/document/valueReads"
 import { actionSpans, maskActions } from "@runbooks/core/document/valueTemplate"
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { folderIn, refusalClause } from "@runbooks/core/domain/files/folderInside"
 import { stripUrlCredentials } from "@runbooks/core/domain/git/url"
+import { fieldLabel } from "@runbooks/core/protocol"
 import {
   isAbsoluteAnywhere,
   labelInside,
@@ -272,10 +272,12 @@ const folderOf = (values: TaskValues): RootedPath => ({
 })
 
 const NAMED_BY = [
-  [FIELD.localPath, "prefilledLocalPath"],
-  [FIELD.repoPath, "prefilledRepoPath"],
-  [FIELD.localCheckout, "prefilledRepoDir"],
-  [FIELD.gitUrl, "prefilledUrl"],
+  { name: FIELD.localPath, prop: "prefilledLocalPath" },
+  { name: FIELD.repoPath, prop: "prefilledRepoPath" },
+  { name: FIELD.localCheckout, prop: "prefilledRepoDir" },
+  { name: FIELD.gitUrl, prop: "prefilledUrl" },
+  { name: FIELD.ref, prop: "prefilledRef", kind: "branch" },
+  { name: FIELD.adoptCheckout },
 ] as const
 
 const LOGIN = /^(\s*https?:\/\/)[^@/\\?#]*@/i
@@ -290,27 +292,14 @@ const withoutLogin = (url: string): string => {
   return told ? scheme + url.slice(login.length) : url
 }
 
-const readsOf = (text: string): ReadonlyArray<NameRead> => [
-  ...namesRead(text).map((name): NameRead => ({
-    written: `.inputs.${name}`,
-    source: { _tag: "Input", name },
-  })),
-  ...Array.from(outputsReadBy(text)).flatMap(([block, keys]) =>
-    Array.from(keys, (key): NameRead => ({
-      written: `.outputs.${block}.${key}`,
-      source: { _tag: "Output", block, key },
-    })),
-  ),
-]
-
 const namesOf = (
   fieldTexts: ReadonlyMap<string, string>,
 ): ReadonlyArray<WrittenName<GitCloneProps>> =>
-  NAMED_BY.flatMap(([field, prop]) => {
-    const held = fieldTexts.get(field) ?? ""
-    const text = field === FIELD.gitUrl ? withoutLogin(held) : held
-    const reads = readsOf(text)
-    return reads.length === 0 ? [] : [{ text, prop, reads }]
+  NAMED_BY.flatMap(({ name, ...written }) => {
+    const held = fieldTexts.get(name) ?? ""
+    const text = name === FIELD.gitUrl ? withoutLogin(held) : held
+    const reads = nameReadsOf(text)
+    return reads.length === 0 ? [] : [{ ...written, text, field: fieldLabel(name), reads }]
   })
 
 const instructionOf = (p: GitCloneProps): Instruction => {

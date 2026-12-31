@@ -19,11 +19,11 @@ function sensitiveName<N extends NameText>(
   return undefined
 }
 
-export function refusedName<N extends NameText & { readonly prop: string }>(
+export function refusedName<N extends NameText & { readonly prop?: string }>(
   listed: Result.Result<ReadonlyArray<N>, PropError>,
   sensitive: (source: NameSource) => boolean,
   anySensitive: () => boolean,
-): { readonly prop: string; readonly message: string } | undefined {
+): { readonly prop: string | undefined; readonly message: string } | undefined {
   if (Result.isFailure(listed)) {
     const { prop, message } = listed.failure
     return anySensitive() ? { prop, message } : undefined
@@ -63,13 +63,18 @@ function sensitiveNameMessage({ name, read }: SensitiveName): string {
       : `, and the task could write it: \`${saidInCode(name.through)}\` may name its folder`
   const lists = (read.whenEmpty ?? []).map((list) => `\`${saidInCode(list)}\``)
   const last = lists.pop()
+  const called = name.field ?? "name"
   const subject =
     last === undefined
-      ? "The name"
+      ? `The ${called}`
       : lists.length === 0
-        ? `When ${last} is empty, the name`
-        : `When ${lists.join(", ")} and ${last} are empty, the name`
-  return `${subject} \`${saidInCode(name.text)}\`${where} reads \`${saidInCode(read.written)}\`${from}, which is sensitive${through}. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.`
+        ? `When ${last} is empty, the ${called}`
+        : `When ${lists.join(", ")} and ${last} are empty, the ${called}`
+  const shown =
+    name.kind === "branch"
+      ? "A branch's name is shown with its repository"
+      : "A file's or folder's name is shown wherever its files are listed"
+  return `${subject} \`${saidInCode(name.text)}\`${where} reads \`${saidInCode(read.written)}\`${from}, which is sensitive${through}. ${shown}, so it can't hold a secret. Name it from a value that isn't sensitive.`
 }
 
 export interface FormAt {
