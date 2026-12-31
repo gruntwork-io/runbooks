@@ -4980,6 +4980,145 @@ describe("resuming a credential", () => {
     expect(JSON.stringify(events)).not.toContain("held-tenant-SECRET")
   })
 
+  const GIVES_LATE = ["is reset", "gives another value"] as const
+  const keysLateFor = (at?: keyof typeof HELD_IN) =>
+    `<Run id="keys" command="tenant" outputs={["secretTenant"]} />\n\n<CloudLogin id="cloud" sources={["env", { block: "keys" }]} account="111"${at === "ChoosingTarget" ? "" : ' role="Admin"'} />`
+  const showing = (script: Partial<ScriptedProvider>, identity = ON_GITHUB) => ({
+    ...heldByCloud.providers.cloud(),
+    detect: () => Effect.succeed(Option.some({ identity, source: "env" })),
+    ...script,
+  })
+  const HIDDEN_ACCOUNT = { block: "cloud", outputs: { account: { _tag: "Hidden" } } }
+  const givesLate = (rb: Effect.Success<typeof open>, then: (typeof GIVES_LATE)[number]) =>
+    Effect.gen(function* () {
+      yield* rb.run("keys")
+      if (then === "is reset") yield* rb.reset("keys")
+      else yield* rb.run("keys")
+    })
+  const seenByBoth = (rb: Effect.Success<typeof open>) =>
+    Effect.all([
+      rb.credential("cloud"),
+      Effect.provideService(rb.credential("cloud"), Caller, { origin: "agent" }),
+    ])
+  const sinceKeysRan = (events: ReadonlyArray<EventEnvelope>) =>
+    events.slice(
+      events.findIndex(({ event }) => event._tag === "OutputsPublished" && event.block === "keys"),
+    )
+  const lateKeys = (cloudLogin: () => ScriptedProvider) => {
+    let runs = 0
+    const value = () => (runs++ === 0 ? "held-tenant-SECRET" : "third-tenant-SECRET")
+    return {
+      providers: { cloud: cloudLogin },
+      registry: {
+        ...heldByCloud.registry,
+        Run: defineTask({
+          ...run,
+          run: () =>
+            Stream.suspend(() =>
+              Stream.make({ _tag: "Output", key: "secretTenant", value: value() } as const),
+            ),
+        }),
+      },
+      settings: { agentAccess: true },
+    }
+  }
+  const heldThenCancelled = (
+    on: Machine,
+    at: keyof typeof HELD_IN,
+    then: (typeof GIVES_LATE)[number],
+    cloudLogin: () => ScriptedProvider,
+  ) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("cloud", "Ready")
+        const answers = []
+        for (const action of HELD_IN[at]) answers.push(yield* rb.act("cloud", action))
+        expect((yield* rb.credential("cloud")).credential).toMatchObject({ _tag: at })
+        yield* givesLate(rb, then)
+        const held = yield* seenByBoth(rb)
+        for (const _ of at === "SigningIn" ? [1, 2] : [1])
+          answers.push(yield* rb.act("cloud", { _tag: "Cancel" }))
+        expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "Ready" })
+        const seen = JSON.stringify([answers, held, yield* seenByBoth(rb)])
+        return { seen, events: sinceKeysRan(yield* rb.close) }
+      }),
+      lateKeys(cloudLogin),
+    )
+
+  it.each(
+    (["Switching", "ChoosingTarget"] as const).flatMap((at) =>
+      GIVES_LATE.map((then) => [at, then] as const),
+    ),
+  )(
+    "hides what only the account output holds, given as a secret while the login is held in %s, once its source block %s and Cancel goes back",
+    async (at, then) => {
+      const on = machine(keysLateFor(at))
+      const cloudLogin = () => showing({ env: outputtingAccount("held-tenant-SECRET")().env! })
+      const { seen, events } = await heldThenCancelled(on, at, then, cloudLogin)
+      expect(publishedIn(events).at(-1)?.event).toMatchObject(HIDDEN_ACCOUNT)
+      expect(seen).not.toContain("held-tenant-SECRET")
+      expect(JSON.stringify(events)).not.toContain("held-tenant-SECRET")
+
+      const again = await start(on, readyAgain, lateKeys(cloudLogin))
+      expect(publishedIn(again.events).at(-1)?.event).toMatchObject(HIDDEN_ACCOUNT)
+      expect(JSON.stringify(again)).not.toContain("held-tenant-SECRET")
+    },
+  )
+
+  it.each(GIVES_LATE)(
+    "hides what the login's name holds, given as a secret while a sign-in from Switch host is under way, once its source block %s and Cancel goes back",
+    async (then) => {
+      const on = machine(keysLateFor("SigningIn"))
+      const naming = { ...ON_GITHUB, principal: "user@held-tenant-SECRET" }
+      const { seen, events } = await heldThenCancelled(on, "SigningIn", then, () =>
+        showing({}, naming),
+      )
+      expect(seen).toContain("user@<redacted>")
+      expect(JSON.stringify([seen, events])).not.toContain("held-tenant-SECRET")
+    },
+  )
+
+  it.each(GIVES_LATE)(
+    "hides what only the account output holds, given as a secret while the saved login is checked again, once its source block %s",
+    async (then) => {
+      const on = machine(keysLateFor())
+      const cloudLogin = () => showing({ env: outputtingAccount("held-tenant-SECRET")().env! })
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("cloud", "Ready")
+        }),
+        lateKeys(cloudLogin),
+      )
+      const checks = checksHeld(cloudLogin())
+      const { seen, events } = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* checks.askedTimes(1)
+          yield* givesLate(rb, then)
+          expect((yield* rb.credential("cloud")).credential).toEqual({ _tag: "Detecting" })
+          yield* checks.open
+          expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "Ready" })
+          return { seen: JSON.stringify(yield* seenByBoth(rb)), events: yield* rb.close }
+        }),
+        lateKeys(checks.cloud),
+      )
+      expect(publishedIn(events).at(-1)?.event).toMatchObject(HIDDEN_ACCOUNT)
+      expect(JSON.stringify([seen, events])).not.toContain("held-tenant-SECRET")
+
+      const again = await start(on, readyAgain, lateKeys(cloudLogin))
+      expect(publishedIn(again.events).at(-1)?.event).toMatchObject(HIDDEN_ACCOUNT)
+      expect(JSON.stringify(again)).not.toContain("held-tenant-SECRET")
+    },
+  )
+
   it.each([
     ["a named login", "octocat", { principal: "octocat" }],
     [

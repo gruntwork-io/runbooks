@@ -19,6 +19,7 @@ import {
   Scope,
   Semaphore,
   Stream,
+  Struct,
 } from "effect"
 import {
   type BlockId,
@@ -1638,15 +1639,15 @@ export function makeCredentials(
   }
 
   const keepShownValues = (credential: Credential) => {
-    const { sourceSecrets } = credential
+    const { sourceSecrets, checkingSaved } = credential
     const unkept = [...readValuesOf(credential), ...liveSourceSecretsOf(credential)].filter(
       (value) => !sourceSecrets.has(value),
     )
     if (unkept.length === 0) return
-    const env = host.store.get(credential.slot.id)
-    const states = shownWith(credential)
-    if (!showsAny(env, states, unkept)) return
-    const shown = unkept.filter((value) => showsAny(env, states, [value]))
+    const login = heldLogin(credential) ?? (checkingSaved && savedReady(checkingSaved))
+    const states = [...shownWith(credential), login && Struct.omit(login, ["env"])]
+    if (!showsAny(login?.env, states, unkept)) return
+    const shown = unkept.filter((value) => showsAny(login?.env, states, [value]))
     credential.sourceSecrets = new Set([...sourceSecrets, ...shown])
   }
 
