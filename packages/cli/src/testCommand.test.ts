@@ -1194,7 +1194,7 @@ tests:
         "    inputs: { cfg.tags: abc, cfg.port: eighty }",
         "    steps: [{ block: cfg }]",
         "  - name: fuzzed",
-        "    inputs: { cfg.tags: { fuzz: { type: list, count: 2 } } }",
+        "    inputs: { cfg.port: { fuzz: { type: list, count: 2 } } }",
         "    steps: [{ block: show }]",
         "  - name: refused",
         "    inputs: { cfg.port: eighty }",
@@ -1213,10 +1213,69 @@ tests:
         "failed",
         `cfg: Expected success, got fail: Needs input: tags, port, zone. ${tags} ${port}`,
       ],
-      ["fuzzed", "failed", `show: Expected success, got blocked: Waiting for cfg. ${tags}`],
+      ["fuzzed", "failed", `show: Expected success, got blocked: Waiting for cfg. ${port}`],
       ["refused", "passed", undefined],
     ])
     expect(seen.runs).toBe(0)
+  })
+
+  it("enters a fuzzed list or map as a value its field takes, each element of its type, and as JSON text in a text field", async () => {
+    runbook(
+      [
+        `<Form id="my-cfg">
+\`\`\`yaml
+- name: tags
+  type: list
+- name: labels
+  type: map
+- name: databases
+  type: map
+  schema: { port: int, protect: bool }
+- name: endpoint
+  type: list
+  items: { _tag: Tuple, schema: { "0": string, "1": int } }
+- name: levels
+  type: list
+  items: { _tag: Choices, options: { _tag: Listed, values: [low, high] } }
+- name: text
+  type: string
+\`\`\`
+</Form>`,
+        `<Script id="show" inputsId="my-cfg" env={{ ${["tags", "labels", "databases", "endpoint", "levels", "text"].map((name) => `${name.toUpperCase()}: "{{ .inputs.${name} }}"`).join(", ")} }} reportsEnv={["TAGS", "LABELS", "DATABASES", "ENDPOINT", "LEVELS", "TEXT"]} />`,
+      ].join("\n\n"),
+      `version: 1
+tests:
+  - name: drawn
+    inputs:
+      my-cfg.tags: { fuzz: { type: list, count: 2 } }
+      my_cfg.labels: { fuzz: { type: map, count: 1 } }
+      my_cfg.databases: { fuzz: { type: map, count: 1 } }
+      my_cfg.endpoint: { fuzz: { type: list } }
+      my_cfg.levels: { fuzz: { type: list, count: 1 } }
+      my_cfg.text: { fuzz: { type: list, count: 1 } }
+    steps: [{ block: show }]
+    assertions:
+      - { type: output_matches, block: show, output: tags, pattern: '^\\["\\w+","\\w+"\\]$' }
+      - { type: output_matches, block: show, output: labels, pattern: '^\\{"\\w+":"\\w+"\\}$' }
+      - { type: output_matches, block: show, output: databases, pattern: '^\\{"\\w+":\\{"port":\\d+,"protect":(true|false)\\}\\}$' }
+      - { type: output_matches, block: show, output: endpoint, pattern: '^\\["\\w+",\\d+\\]$' }
+      - { type: output_matches, block: show, output: levels, pattern: '^\\["(low|high)"\\]$' }
+      - { type: output_matches, block: show, output: text, pattern: '^\\["\\w+"\\]$' }
+  - name: named
+    inputs:
+      my_cfg.databases: { fuzz: { type: map, count: 1, schema: [port, note] } }
+      my_cfg.tags: { fuzz: { type: list } }
+      my-cfg.tags: [last]
+    steps: [{ block: my_cfg }]
+`,
+    )
+    const run = await runTest(["rb", "--verbose", "--fuzz-seed", "7"])
+    expect(run.stdout).toContain("Results: 2 passed, 0 failed, 0 skipped")
+    expect(run.stderr).toMatch(/ my-cfg\.endpoint = \["\w+",\d+\]$/mu)
+    expect(run.stderr).toMatch(/ my_cfg\.databases = \{"\w+":\{"port":\d+,"note":"\w+"\}\}$/mu)
+    expect(run.stderr).toMatch(/ my_cfg\.tags = \["last"\]$/mu)
+    const again = await runTest(["rb", "--verbose", "--fuzz-seed", "7"])
+    expect(again.stderr).toBe(run.stderr)
   })
 
   it("fails a fuzz value whose size is over its cap as its runbook's config test, at its line, drawing and running nothing", async () => {

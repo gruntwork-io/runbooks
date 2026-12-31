@@ -36,6 +36,7 @@ import {
   type EngineCommand,
   type EventEnvelope,
   fieldsOf,
+  type FieldView,
   Forbidden,
   LIMITS,
   type LogLine,
@@ -192,7 +193,8 @@ const toBlockId = Schema.decodeSync(BlockId)
 
 interface Answers {
   readonly as: string
-  readonly values: Record<string, FieldValue>
+  readonly values: Readonly<Record<string, FieldValue>>
+  readonly draws: Map<string, (field: FieldView) => Effect.Effect<FieldValue, string>>
 }
 
 const answersOf = (fuzzSeed: string, loaded: Loaded, test: TestCase) =>
@@ -200,24 +202,46 @@ const answersOf = (fuzzSeed: string, loaded: Loaded, test: TestCase) =>
     const answers = new Map<BlockId, Answers>()
     for (const [key, input] of Object.entries(test.inputs ?? {})) {
       if (input === null) continue
-      const value = isFuzzInput(input)
-        ? yield* fuzzValue(input.fuzz).pipe(
-            Random.withSeed(JSON.stringify([fuzzSeed, loaded.label, test.name, key])),
-            Effect.mapError(({ message }) => `inputs ${key}: ${message}`),
-          )
-        : input
+      const draw = (field?: FieldView): Effect.Effect<FieldValue, string> =>
+        isFuzzInput(input)
+          ? fuzzValue(input.fuzz, field).pipe(
+              Random.withSeed(JSON.stringify([fuzzSeed, loaded.label, test.name, key])),
+              Effect.mapError(({ message }) => `inputs ${key}: ${message}`),
+            )
+          : Effect.succeed(input)
+      const value = yield* draw()
       const dot = key.indexOf(".")
       const as = key.slice(0, dot)
       const block = decodeBlockId(as)
       if (Option.isNone(block))
         return yield* Effect.fail(`inputs ${key}: The runbook has no block with the id "${as}".`)
-      const answered = answers.get(block.value) ?? { as, values: {} }
-      answers.set(block.value, {
-        ...answered,
-        values: { ...answered.values, [key.slice(dot + 1)]: value },
-      })
+      const name = key.slice(dot + 1)
+      const answered: Answers = answers.get(block.value) ?? { as, values: {}, draws: new Map() }
+      if (isFuzzInput(input) && (input.fuzz.type === "list" || input.fuzz.type === "map"))
+        answered.draws.set(name, draw)
+      else answered.draws.delete(name)
+      answers.set(block.value, { ...answered, values: { ...answered.values, [name]: value } })
     }
     return answers
+  })
+
+/** Only the open form knows its fields' types, so a fuzzed list or map is drawn again for its field. */
+const enterAnswers = (client: CaseClient, session: SessionId, block: BlockId, answers: Answers) =>
+  Effect.gen(function* () {
+    const set = yield* client.SetValues({ session, block, values: answers.values })
+    if (answers.draws.size === 0) return { answers, set }
+    const redrawn: Array<readonly [string, FieldValue]> = []
+    for (const field of fieldsOf(yield* client.GetBlock({ session, block, logLimit: 0 }))) {
+      const draw = answers.draws.get(field.name)
+      if (draw !== undefined && (field.type === "list" || field.type === "map"))
+        redrawn.push([field.name, yield* draw(field)])
+    }
+    if (redrawn.length === 0) return { answers, set }
+    const values = { ...answers.values, ...Object.fromEntries(redrawn) }
+    return {
+      answers: { ...answers, values },
+      set: yield* client.SetValues({ session, block, values }),
+    }
   })
 
 interface Ended {
@@ -1404,8 +1428,11 @@ const runCaseFrom = <R extends Registry, E, Q>(
       ),
     )
     const invalidInputs = new Map<BlockId, ReadonlyArray<string>>()
-    for (const [id, { as, values }] of answers.success) {
-      const set = yield* client.SetValues({ session, block: id, values })
+    const entered = new Map<BlockId, Answers>()
+    for (const [id, given] of answers.success) {
+      const { answers: taken, set } = yield* enterAnswers(client, session, id, given)
+      const { as, values } = taken
+      entered.set(id, taken)
       const refused = Object.entries(set.rejected)
       if (refused.length > 0)
         return yield* failedCase(
@@ -1420,14 +1447,8 @@ const runCaseFrom = <R extends Registry, E, Q>(
       )
       if (invalid.length > 0) invalidInputs.set(id, invalid)
     }
-    if (options.verbose && answers.success.size > 0)
-      for (const line of yield* inputLines(
-        client,
-        session,
-        loaded.label,
-        test.name,
-        answers.success,
-      ))
+    if (options.verbose && entered.size > 0)
+      for (const line of yield* inputLines(client, session, loaded.label, test.name, entered))
         yield* options.log(line)
 
     const s: Session = {

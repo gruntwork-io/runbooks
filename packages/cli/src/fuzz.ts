@@ -1,5 +1,6 @@
 import { Array as Arr, Clock, DateTime, Effect, Option, Random, Schema } from "effect"
-import type { FieldValue } from "@runbooks/blocks-core/form"
+import type { ElementType, FieldValue } from "@runbooks/blocks-core/form"
+import type { FieldView } from "@runbooks/core/protocol"
 import type { FuzzConfig } from "./testFile.ts"
 
 export class FuzzError extends Schema.TaggedError<FuzzError>()("FuzzError", {
@@ -224,41 +225,70 @@ const drawWords = Effect.fnUntraced(function* (config: FuzzConfig) {
   return words.join(" ")
 })
 
-const drawList = Effect.fnUntraced(function* (config: FuzzConfig) {
+function drawElement(type: ElementType, text: FuzzConfig): Effect.Effect<FieldValue, FuzzError> {
+  switch (type) {
+    case "string":
+    case "enum":
+    case "unknown":
+      return drawString(text)
+    case "int":
+      return Random.nextIntBetween(0, 100)
+    case "float":
+    case "number":
+      return Random.nextBetween(0, 100)
+    case "bool":
+      return Random.nextBoolean
+    case "list":
+      return Effect.map(drawString(text), (item) => [item])
+    case "map":
+      return Effect.map(Effect.all([drawString(text), drawString(text)]), ([name, value]) => ({
+        [name]: value,
+      }))
+  }
+}
+
+const drawList = Effect.fnUntraced(function* (config: FuzzConfig, field?: FieldView) {
   const count = setting(config, "count") ?? (yield* sizeIn(config, "minCount", "maxCount", 2, 3))
   const [minLength, maxLength] = yield* range(config, "minLength", "maxLength", 5, 7)
+  const text = { type: "string", minLength, maxLength } as const
+  const shape = field?.type === "list" ? field.items : undefined
+  if (shape?._tag === "Tuple")
+    return yield* Effect.forEach(Object.values(shape.schema), (type) => drawElement(type, text))
+  if (shape?.options !== undefined) return (yield* Random.shuffle(shape.options)).slice(0, count)
   const items: string[] = []
-  for (let i = 0; i < count; i++)
-    items.push(yield* drawString({ type: "string", minLength, maxLength }))
-  return JSON.stringify(items)
+  for (let i = 0; i < count; i++) items.push(yield* drawString(text))
+  return field?.type === "list" ? items : JSON.stringify(items)
 })
 
-const drawMap = Effect.fnUntraced(function* (config: FuzzConfig) {
+const drawMap = Effect.fnUntraced(function* (config: FuzzConfig, field?: FieldView) {
   const count = setting(config, "count") ?? (yield* sizeIn(config, "minCount", "maxCount", 2, 2))
   const key = { type: "string", minLength: 5, maxLength: 12 } as const
   const schema = setting(config, "schema") ?? []
-  if (schema.length > 0) {
-    const entries: Array<readonly [string, Record<string, string>]> = []
-    for (let i = 0; i < count; i++) {
-      const name = yield* drawString(key)
-      const fields: Array<readonly [string, string]> = []
-      for (const field of schema)
-        fields.push([field, yield* drawString({ type: "string", minLength: 5, maxLength: 15 })])
-      entries.push([name, Object.fromEntries(fields)])
+  const [minLength, maxLength] =
+    schema.length > 0 ? [5, 15] : yield* range(config, "minLength", "maxLength", 5, 7)
+  const text = { type: "string", minLength, maxLength } as const
+  const types = new Map(Object.entries((field?.type === "map" ? field.schema : undefined) ?? {}))
+  const names = schema.length > 0 ? schema : [...types.keys()]
+  const entries: Array<readonly [string, FieldValue]> = []
+  for (let i = 0; i < count; i++) {
+    const entry = yield* drawString(key)
+    if (names.length === 0) {
+      entries.push([entry, yield* drawString(text)])
+      continue
     }
-    return Object.fromEntries(entries)
+    const inside: Array<readonly [string, FieldValue]> = []
+    for (const name of names)
+      inside.push([name, yield* drawElement(types.get(name) ?? "string", text)])
+    entries.push([entry, Object.fromEntries(inside)])
   }
-  const [minLength, maxLength] = yield* range(config, "minLength", "maxLength", 5, 7)
-  const entries: Array<readonly [string, string]> = []
-  for (let i = 0; i < count; i++)
-    entries.push([
-      yield* drawString(key),
-      yield* drawString({ type: "string", minLength, maxLength }),
-    ])
-  return JSON.stringify(Object.fromEntries(entries))
+  const map = Object.fromEntries(entries)
+  return field?.type === "map" || names.length > 0 ? map : JSON.stringify(map)
 })
 
-export function fuzzValue(config: FuzzConfig): Effect.Effect<FieldValue, FuzzError> {
+export function fuzzValue(
+  config: FuzzConfig,
+  field?: FieldView,
+): Effect.Effect<FieldValue, FuzzError> {
   switch (config.type) {
     case "string":
       return drawString(config)
@@ -283,9 +313,9 @@ export function fuzzValue(config: FuzzConfig): Effect.Effect<FieldValue, FuzzErr
     case "words":
       return drawWords(config)
     case "list":
-      return drawList(config)
+      return drawList(config, field)
     case "map":
-      return drawMap(config)
+      return drawMap(config, field)
     default: {
       const unhandled: never = config.type
       throw new Error(`Unhandled fuzz type: ${String(unhandled)}`)

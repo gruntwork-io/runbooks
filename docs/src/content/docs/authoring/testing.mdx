@@ -305,8 +305,8 @@ The `fuzz` object specifies how to generate random values.
 |-------|------|------------|-------------|
 | `type` | string | All | Required. One of the [fuzz types](#fuzz-types). |
 | `length` | integer | `string` | Exact length of the generated string, not counting `prefix` and `suffix`. Overrides `minLength`/`maxLength`. `0` gives an empty string. At most 1024. |
-| `minLength` | integer | `string`, `list`, `map` | Minimum length of the string, of each `list` item, or of each `map` value (without `schema`). Default: 8 for strings, 5 for list items and map values, or `maxLength` when only a smaller `maxLength` is set. At most 1024. |
-| `maxLength` | integer | `string`, `list`, `map` | Maximum length. Must be at least `minLength`. Default: `minLength + 10` for strings, `minLength + 7` for list items and map values. At most 1024. |
+| `minLength` | integer | `string`, `list`, `map` | Minimum length of the string, of each text item in a `list`, or of each text value in a `map` (without `schema`). Default: 8 for strings, 5 for text in a list or map, or `maxLength` when only a smaller `maxLength` is set. At most 1024. |
+| `maxLength` | integer | `string`, `list`, `map` | Maximum length. Must be at least `minLength`. Default: `minLength + 10` for strings, `minLength + 7` for text in a list or map. At most 1024. |
 | `prefix` | string | `string` | Prefix to prepend to the generated string. |
 | `suffix` | string | `string` | Suffix to append to the generated string. |
 | `includeSpaces` | boolean | `string` | Include space characters. Default: `false`. |
@@ -321,12 +321,12 @@ The `fuzz` object specifies how to generate random values.
 | `wordCount` | integer | `words` | Exact number of words. Overrides `minWordCount`/`maxWordCount`. `0` gives an empty string. At most 1024. |
 | `minWordCount` | integer | `words` | Minimum word count. Default: 2, or `maxWordCount` when only a smaller `maxWordCount` is set. At most 1024. |
 | `maxWordCount` | integer | `words` | Maximum word count. Must be at least `minWordCount`. Default: `minWordCount + 3`. At most 1024. |
-| `count` | integer | `list`, `map` | Exact number of items/entries. Overrides `minCount`/`maxCount`. `0` gives an empty list or map. At most 100. |
+| `count` | integer | `list`, `map` | Exact number of items/entries, but for a list with [`x-schema` or `x-options`](#fuzzed-lists-and-maps). Overrides `minCount`/`maxCount`. `0` gives an empty list or map. At most 100. |
 | `minCount` | integer | `list`, `map` | Minimum items/entries. Default: 2, or `maxCount` when only a smaller `maxCount` is set. At most 100. |
 | `maxCount` | integer | `list`, `map` | Maximum items/entries. Must be at least `minCount`. Default: `minCount + 3` for lists, `minCount + 2` for maps. At most 100. |
-| `schema` | array | `map` | Field names for nested map values (generates `map[string]map[string]string`). At most 100 names. Every value is text, so a name whose [`x-schema`](/authoring/boilerplate/#x-schema) type isn't `string` makes the input invalid: give that variable [literal values](#literal-values). |
+| `schema` | array | `map` | The names each entry of a `map` variable holds, for a map of maps. At most 100 names. A name in the variable's [`x-schema`](/authoring/boilerplate/#x-schema) gets a value of its type, and any other gets text. Without `schema`, an entry holds every name of the `x-schema`. On a variable that isn't a `map`, it makes the input invalid. |
 
-A size over its limit fails the `runbook_test.yml` at its line, as a value of the wrong type does, so no test case of the runbook runs: `runbook_test.yml:6:31: tests[0].inputs["config.region"].fuzz.length: at most 1024, ...`. With the limits, a `list`, or a `map` without `schema`, is under 105 KB as JSON text, so a script can read it from one environment variable. A default can go past a limit: a lone `minLength: 1024` draws strings of 1024 to 1034 characters.
+A size over its limit fails the `runbook_test.yml` at its line, as a value of the wrong type does, so no test case of the runbook runs: `runbook_test.yml:6:31: tests[0].inputs["config.region"].fuzz.length: at most 1024, ...`. With the limits, a `list` of random text, or a `map` of names to text, is under 105 KB as JSON text, so a script can read it from one environment variable. A default can go past a limit: a lone `minLength: 1024` draws strings of 1024 to 1034 characters.
 
 A maximum below its minimum fails the test case with an error such as `fuzz string: maxLength (3) is less than minLength (5)`. Setting a minimum and maximum to the same value gives exactly that value. A field left empty (`max:` or `max: ~`) counts as unset.
 
@@ -345,8 +345,25 @@ A maximum below its minimum fails the test case with an error such as `fuzz stri
 | `date` | `string` | Date string. Default format: `YYYY-MM-DD`. |
 | `timestamp` | `string` | Timestamp string. Default format: RFC3339. |
 | `words` | `string` | Space-separated random words. |
-| `list` | `string` | JSON array of strings (e.g., `["abc", "def"]`). |
-| `map` | `string` or `map` | JSON object or nested map depending on `schema`. |
+| `list` | `list` or `string` | List (e.g., `["abc", "def"]`), or its JSON text. See [Fuzzed lists and maps](#fuzzed-lists-and-maps). |
+| `map` | `map` or `string` | Map (e.g., `{"abc": "def"}`), or its JSON text. See [Fuzzed lists and maps](#fuzzed-lists-and-maps). |
+
+#### Fuzzed lists and maps
+
+The value follows the variable:
+
+| Variable | `fuzz` type | Value |
+|----------|-------------|-------|
+| `list` | `list` | A list of random text. |
+| `list` with an [`x-schema`](/authoring/boilerplate/#x-schema) | `list` | One element for each position, of its type, whatever `count`, `minCount` and `maxCount` say. |
+| `list` with [`x-options`](/authoring/boilerplate/#x-options) | `list` | As many of its options as `count` asks for, none twice, or all of them when there are fewer. |
+| `map` | `map` | A map of random names to random text. |
+| `map` with an `x-schema` | `map` | A map of random names to entries, each with every element the `x-schema` names, or those `schema` names, of its type. |
+| `string` | `list`, or `map` without `schema` | The list or map as JSON text. |
+
+An `int`, `float` or `number` element is a number from 0 to 100, a `bool` is `true` or `false`, and a `string` is random text.
+
+When `x-options` come from a [block's output](/authoring/boilerplate/#options-from-a-blocks-output), the options aren't known when the value is drawn, so the list holds random text, which the field refuses once they are. Give that variable a [literal value](#literal-values).
 
 ### Complete example
 
