@@ -36,7 +36,7 @@ import {
   MAX_HOSTS_PER_SOURCE,
   type TokenCheck,
 } from "./provider.ts"
-import type { GitProvider } from "../git/providers.ts"
+import { GIT_PROVIDER_FACTS, type GitProvider } from "../git/providers.ts"
 import { normalizeHost } from "./request.ts"
 
 const TOKENS: Readonly<Record<string, string>> = {
@@ -310,6 +310,78 @@ describe("the git provider's detection", () => {
     })
   })
 
+  it("sends GitHub's environment tokens to the host GITHUB_HOST names, whatever GH_HOST does, and to no other", async () => {
+    const token = "fake-refused-token-0001"
+    const enterprise = "fake-refused-token-0002"
+    const server = "ghes.example.com"
+    const tenant = "acme.ghe.com"
+    const both = { GITHUB_TOKEN: token, GH_ENTERPRISE_TOKEN: enterprise }
+    const cases: ReadonlyArray<{
+      readonly environment: Record<string, string>
+      readonly source?: ResolvedSource
+      readonly pin?: string
+      readonly sent: ReadonlyArray<readonly [string, string]>
+    }> = [
+      { environment: { GITHUB_TOKEN: token, GITHUB_HOST: server }, sent: [[server, token]] },
+      { environment: { GITHUB_TOKEN: token, GITHUB_HOST: tenant }, sent: [[tenant, token]] },
+      {
+        environment: { CI_GITHUB_TOKEN: token, CI_GITHUB_HOST: server },
+        source: prefixed("CI_"),
+        sent: [[server, token]],
+      },
+      {
+        environment: { CI_GITHUB_TOKEN: token, CI_GITHUB_HOST: tenant },
+        source: prefixed("CI_"),
+        sent: [[tenant, token]],
+      },
+      {
+        environment: { CI_GITHUB_TOKEN: token, GITHUB_HOST: server },
+        source: prefixed("CI_"),
+        sent: [["github.com", token]],
+      },
+      {
+        environment: { ...both, GITHUB_HOST: server, GH_HOST: "other.example.com" },
+        sent: [[server, token]],
+      },
+      { environment: { ...both, GITHUB_HOST: server, GH_HOST: server }, sent: [[server, token]] },
+      { environment: { ...both, GITHUB_HOST: "not a host", GH_HOST: server }, sent: [] },
+      {
+        environment: { GITHUB_TOKEN: token, GITHUB_HOST: server },
+        pin: server,
+        sent: [[server, token]],
+      },
+      { environment: { GITHUB_TOKEN: token, GITHUB_HOST: server }, pin: "github.com", sent: [] },
+    ]
+    const sent = []
+    for (const { environment, source = ENV, pin } of cases) {
+      const { provider, seen } = await open({ settings: { providers: "github" }, environment })
+      await found(provider, [source], pin === undefined ? NONE : pins({ host: pin }))
+      sent.push(seen.checks.map(([, host, checked]) => [host, checked]))
+    }
+    expect(sent).toEqual(cases.map((each) => each.sent.map((pair) => [...pair])))
+  })
+
+  it("finds the login an enterprise server's sign-in exports in the environment again, at that server alone", async () => {
+    const server = "ghes.example.com"
+    const before = await open()
+    await kindOf(
+      signInWith(
+        before.provider,
+        "pat",
+        { token: "fake-ghes-token-0001" },
+        pins({ provider: "github", host: server }),
+      ),
+    )
+    const exported = Object.fromEntries(
+      Object.entries(await envOf(before.provider)).flatMap(([name, [value, , to]]) =>
+        value !== undefined && to?.includes("env") === true ? [[name, value]] : [],
+      ),
+    )
+    const after = await open({ environment: exported })
+    expect(await found(after.provider, [ENV])).toMatchObject({ host: server, principal: "hubber" })
+    expect(after.seen.checks).toEqual([["github", server, "fake-ghes-token-0001"]])
+  })
+
   it("goes past a github.com token its host refuses to the enterprise server's token gh's variables bind", async () => {
     const { provider, seen } = await open({
       environment: {
@@ -360,6 +432,18 @@ describe("the git provider's detection", () => {
       ),
     ).toBe("none")
     expect(insecure.seen.checks).toEqual([])
+  })
+
+  it("refuses a GitLab host pin it can't read, and sends no token to gitlab.com in its place", async () => {
+    const token = "fake-gitlab-token-0001"
+    const { provider, seen } = await open({ environment: { GITLAB_TOKEN: token } })
+    for (const host of ["ftp://gitlab.com", "https://ho%st", "https://[fe80::1%eth0]", ""])
+      expect(await found(provider, [ENV], pins({ provider: "gitlab", host })), host).toEqual({
+        refused: "invalidParams",
+      })
+    expect(seen.checks).toEqual([])
+    await found(provider, [ENV], pins({ provider: "gitlab" }))
+    expect(seen.checks).toEqual([["gitlab", "https://gitlab.com", token]])
   })
 
   it("reads only the prefixed variables under a prefix, bound by the prefixed host", async () => {
@@ -722,6 +806,63 @@ describe("the git provider's detection", () => {
     ).toMatchObject({
       host: "github.com",
     })
+  })
+
+  it("sends a token in a block's values to the host any of gh's or glab's variables there names, to none when Runbooks can't read it, and else to the public host", async () => {
+    const token = "fake-refused-token-0001"
+    const corp = "gitlab.corp.example"
+    const lab = "http://gitlab.lab.example"
+    const cases: ReadonlyArray<{
+      readonly provider: GitProvider
+      readonly outputs: Record<string, string>
+      readonly pin?: string
+      readonly sent: ReadonlyArray<string>
+    }> = [
+      { provider: "github", outputs: { GH_HOST: "acme.ghe.com" }, sent: ["acme.ghe.com"] },
+      {
+        provider: "github",
+        outputs: { GITHUB_HOST: "ghes.example.com", GH_HOST: "acme.ghe.com" },
+        sent: ["ghes.example.com"],
+      },
+      { provider: "github", outputs: { GH_HOST: "acme.ghe.com" }, pin: "github.com", sent: [] },
+      { provider: "github", outputs: { GITHUB_HOST: " " }, sent: ["github.com"] },
+      { provider: "github", outputs: { GITHUB_TOKEN: ` ${token} ` }, sent: ["github.com"] },
+      { provider: "github", outputs: { GITHUB_HOST: "not a host" }, sent: [] },
+      {
+        provider: "github",
+        outputs: { GITHUB_HOST: "not a host" },
+        pin: "ghes.example.com",
+        sent: [],
+      },
+      { provider: "gitlab", outputs: { GITLAB_URI: corp }, sent: [`https://${corp}`] },
+      { provider: "gitlab", outputs: { GL_HOST: corp }, sent: [`https://${corp}`] },
+      { provider: "gitlab", outputs: { GL_HOST: corp }, pin: "gitlab.com", sent: [] },
+      { provider: "gitlab", outputs: { GITLAB_HOST: "not a host" }, sent: [] },
+      { provider: "gitlab", outputs: { GITLAB_HOST: "not a host" }, pin: corp, sent: [] },
+      { provider: "gitlab", outputs: { GITLAB_URI: lab }, sent: [] },
+      { provider: "gitlab", outputs: { GITLAB_URI: lab }, pin: lab, sent: [lab] },
+      {
+        provider: "gitlab",
+        outputs: { GITLAB_URI: lab },
+        pin: "https://gitlab.lab.example",
+        sent: [],
+      },
+    ]
+    const sent = []
+    for (const { provider: name, outputs, pin } of cases) {
+      const { provider, seen } = await open({
+        settings: { providers: name, ...(pin === undefined ? {} : { host: pin }) },
+      })
+      const source = values("mint", {
+        [GIT_PROVIDER_FACTS[name].tokenVariables[0]]: token,
+        ...outputs,
+      })
+      await found(provider, [source], pin === undefined ? NONE : pins({ host: pin }))
+      sent.push(seen.checks)
+    }
+    expect(sent).toEqual(
+      cases.map((each) => each.sent.map((host) => [each.provider, host, token] as const)),
+    )
   })
 
   it("sends each source's token only to the host it is bound to at a host picked: values that name none are the public host's, unless the block pins that host", async () => {
@@ -1190,6 +1331,25 @@ describe("the git provider's targets and login", () => {
     ).toEqual([
       ["github.com", ["gh"], false],
       ["ghes.example.com", ["env"], true],
+    ])
+    expect(
+      await listing("github", {
+        environment: { GITHUB_HOST: "ghes.example.com" },
+        cliHosts: { github: ["github.com"] },
+        cliDefaultHost: { github: "github.com" },
+      }),
+    ).toEqual([
+      ["github.com", ["gh"], false],
+      ["ghes.example.com", ["env"], true],
+    ])
+    expect(
+      await listing("github", {
+        environment: { GH_HOST: "acme.ghe.com", GITHUB_HOST: "ghes.example.com" },
+      }),
+    ).toEqual([
+      ["github.com", [], false],
+      ["ghes.example.com", ["env"], true],
+      ["acme.ghe.com", ["env"], false],
     ])
     expect(
       await listing("gitlab", { cliDefaultHost: { gitlab: "gitlab.unlisted.example" } }),

@@ -4,13 +4,17 @@ import {
   defineTask,
   inlineCode,
   type Instruction,
+  type NameRead,
   type ReferencedBy,
   type RootedPath,
   requiredTitle,
   type TaskFailed,
   type TaskValues,
+  type WrittenName,
 } from "@runbooks/blocks-core/contract"
 import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/form"
+import { namesRead, outputsReadBy } from "@runbooks/core/document/valueReads"
+import { actionSpans, maskActions } from "@runbooks/core/document/valueTemplate"
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { folderIn, refusalClause } from "@runbooks/core/domain/files/folderInside"
 import { stripUrlCredentials } from "@runbooks/core/domain/git/url"
@@ -267,6 +271,48 @@ const folderOf = (values: TaskValues): RootedPath => ({
       : cloneFolder(textOf(values, FIELD.localPath), textOf(values, FIELD.gitUrl)),
 })
 
+const NAMED_BY = [
+  [FIELD.localPath, "prefilledLocalPath"],
+  [FIELD.repoPath, "prefilledRepoPath"],
+  [FIELD.localCheckout, "prefilledRepoDir"],
+  [FIELD.gitUrl, "prefilledUrl"],
+] as const
+
+const LOGIN = /^(\s*https?:\/\/)[^@/\\?#]*@/i
+const VALUE_ALONE = /^\s*\.[\w.|\s-]*$/
+
+/** The clone's messages leave a web address's login out, but show the user of `user@host:path`. */
+const withoutLogin = (url: string): string => {
+  const [login = "", scheme = ""] = LOGIN.exec(maskActions(url, "x")) ?? []
+  const told = Array.from(actionSpans(url.slice(0, login.length))).every(
+    (span) => span._tag === "Action" && VALUE_ALONE.test(url.slice(span.codeStart, span.codeEnd)),
+  )
+  return told ? scheme + url.slice(login.length) : url
+}
+
+const readsOf = (text: string): ReadonlyArray<NameRead> => [
+  ...namesRead(text).map((name): NameRead => ({
+    written: `.inputs.${name}`,
+    source: { _tag: "Input", name },
+  })),
+  ...Array.from(outputsReadBy(text)).flatMap(([block, keys]) =>
+    Array.from(keys, (key): NameRead => ({
+      written: `.outputs.${block}.${key}`,
+      source: { _tag: "Output", block, key },
+    })),
+  ),
+]
+
+const namesOf = (
+  fieldTexts: ReadonlyMap<string, string>,
+): ReadonlyArray<WrittenName<GitCloneProps>> =>
+  NAMED_BY.flatMap(([field, prop]) => {
+    const held = fieldTexts.get(field) ?? ""
+    const text = field === FIELD.gitUrl ? withoutLogin(held) : held
+    const reads = readsOf(text)
+    return reads.length === 0 ? [] : [{ text, prop, reads }]
+  })
+
 const instructionOf = (p: GitCloneProps): Instruction => {
   const refused: Array<string> = []
   const pasted = (prop: string, value: string | undefined): SafeShellWord | undefined => {
@@ -356,6 +402,7 @@ export const gitClone = defineTask({
   outputs: () => OUTPUTS,
   fields: (p) => Effect.succeed(formOf(p)),
   paths: (_p, values) => ({ clone: folderOf(values) }),
+  writtenNames: (_p, _files, fieldTexts) => Result.succeed(namesOf(fieldTexts)),
   repository: {
     path: "clone",
     output: "clone_path",

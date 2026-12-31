@@ -1,4 +1,3 @@
-import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import { hostAsWritten, isDnsOrIpv6Host } from "./host-shape.ts"
 import { gitRemoteWebHost } from "./remote-url.ts"
 
@@ -54,23 +53,3 @@ export function gitlabBaseUrlFromRemoteUrl(url: string): string | undefined {
 export function isGitLabHost(host: string): boolean {
   return /(^|[.-])gitlab([.-]|$)/.test(host.toLowerCase())
 }
-
-const isSetEnvVar = (value: string | undefined): value is string =>
-  value !== undefined && value.trim().length > 0
-
-export const envTokenHost = (
-  env: Record<string, string | undefined>,
-  prefix: EnvPrefix | "" = "",
-): string | undefined => {
-  const configured = configuredEnvHost(env, prefix)
-  if (configured === undefined) return DEFAULT_GITLAB_HOST
-  return tryNormalizeGitLabHost(configured)
-}
-
-export const configuredEnvHost = (
-  env: Record<string, string | undefined>,
-  prefix: EnvPrefix | "" = "",
-): string | undefined =>
-  [env[`${prefix}GITLAB_HOST`], env[`${prefix}GITLAB_URI`], env[`${prefix}GL_HOST`]].find(
-    isSetEnvVar,
-  )

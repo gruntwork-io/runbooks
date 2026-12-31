@@ -85,7 +85,7 @@ The branch, tag or commit in the URL is used. Branch names that contain slashes 
 
 Directory and file URLs from GitHub Enterprise and self-hosted GitLab work too, and need the `https://` prefix. A repo root URL on one of those hosts works only when Runbooks can tell which kind of host it is:
 
-- A GitHub Enterprise Cloud host on `ghe.com`, or a GitHub Enterprise Server host you logged in to with `gh auth login` or named in `GH_HOST`.
+- A GitHub Enterprise Cloud host on `ghe.com`, or a GitHub Enterprise Server host you logged in to with `gh auth login` or named in `GITHUB_HOST` or `GH_HOST`.
 - A GitLab host with `gitlab` as a dot- or hyphen-separated part of its name, such as `gitlab.example.com` or `gitlab-ce.corp.net`.
 
 For a repo root on any other host, use a `git::` source.
@@ -130,11 +130,19 @@ Public repositories need no authentication. Runbooks asks `gh` or `glab` for its
 - On GitHub, set the `GITHUB_TOKEN` or `GH_TOKEN` environment variable, or run `gh auth login`.
 - On GitLab, set the `GITLAB_TOKEN` environment variable, or run `glab auth login`.
 
-A token in an environment variable is sent only to `github.com` or `gitlab.com` unless you name another host:
+For a repository on another host than `github.com` or `gitlab.com`, name the host too:
 
 - For GitHub Enterprise Server, set `GH_ENTERPRISE_TOKEN` and `GH_HOST=<host>`, or run `gh auth login --hostname <host>`.
 - For a GitHub Enterprise Cloud tenant on `ghe.com`, set `GITHUB_TOKEN` and `GH_HOST=<host>`.
 - For self-hosted GitLab, set `GITLAB_TOKEN` and `GITLAB_HOST=<host>`, or run `glab auth login --hostname <host>`.
+
+A token in an environment variable is sent only to the host it is for:
+
+- `GITHUB_TOKEN`, or `GH_TOKEN` when it isn't set, is for the host `GITHUB_HOST` names. Without `GITHUB_HOST`, it is for the host `GH_HOST` names when that is `github.com` or a GHE.com tenant, and for `github.com` otherwise.
+- `GH_ENTERPRISE_TOKEN`, or `GITHUB_ENTERPRISE_TOKEN` when it isn't set, is for the GitHub Enterprise Server host `GH_HOST` names, and for no host when `GITHUB_HOST` names another one.
+- `GITLAB_TOKEN` is for the host `GITLAB_HOST`, `GITLAB_URI` or `GL_HOST` names, checked in that order, and for `gitlab.com` when none is set. `GITLAB_ACCESS_TOKEN` and `OAUTH_TOKEN` count as `GITLAB_TOKEN` when it isn't set.
+
+A variable set to an empty or blank value counts as unset. A token is for no host, and goes nowhere, when the variable that names its host names none Runbooks can read, or names a GitLab instance over plain `http://`. The provider is the variable's, never the host's name. When both a GitHub token and an enterprise token are for one host, `GITHUB_TOKEN` or `GH_TOKEN` is the one sent.
 
 These tokens are used only for HTTPS sources. SSH sources (`git@...` or `ssh://...`) authenticate with your SSH keys, so the key must be loaded in your SSH agent and the host must already be in `~/.ssh/known_hosts`.
 

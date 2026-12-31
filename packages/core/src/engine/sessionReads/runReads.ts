@@ -11,9 +11,9 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
-import { Option, Result } from "effect"
+import { Option, Redacted, Result } from "effect"
 import { refusedName } from "../../document/writtenNames.ts"
-import { readByForm } from "../form.ts"
+import { fieldViews, readByForm } from "../form.ts"
 import { redacted } from "../held.ts"
 import { inputsReadBy } from "../nodeReads.ts"
 import type { ReadSource, Run, Slot, TaskOf, Upstream } from "../session.ts"
@@ -35,7 +35,7 @@ interface WalkedReads {
 interface RunReadsHost
   extends
     Pick<ReadsHost, "runbook" | "runAt" | "credentials">,
-    Pick<FormReads, "readFormAt" | "valueSourcesOf" | "formValuesOf">,
+    Pick<FormReads, "readFormAt" | "formSourcesOf" | "valueSourcesOf" | "formValuesOf">,
     Pick<OutputReads, "outputsPublished" | "enteredOf" | "referenceReaderOf" | "declaredOutputsOf">,
     Pick<ConditionsRead, "conditionOf"> {}
 
@@ -56,7 +56,8 @@ export interface RunReads {
 }
 
 export const makeRunReads = (host: RunReadsHost): RunReads => {
-  const { runbook, runAt, credentials, readFormAt, valueSourcesOf, formValuesOf } = host
+  const { runbook, runAt, credentials } = host
+  const { readFormAt, formSourcesOf, valueSourcesOf, formValuesOf } = host
   const { outputsPublished, enteredOf, referenceReaderOf, declaredOutputsOf, conditionOf } = host
 
   const formsReadThrough = (slot: Slot): ReadonlySet<BlockId> => {
@@ -114,6 +115,21 @@ export const makeRunReads = (host: RunReadsHost): RunReads => {
       [...keys].some((key) => read({ _tag: "Output", block, key }, false).sensitive),
     )
 
+  const fieldTextsOf = (slot: Slot, reads: TaskReads): ReadonlyMap<string, string> => {
+    const form = readFormAt(slot.index) ?? []
+    const asked = new Set(fieldViews(form, formSourcesOf(slot.index)).map(({ name }) => name))
+    return new Map(
+      form.flatMap(({ field, value }) => {
+        if (field.sensitive) return []
+        const { name } = field
+        const written = asked.has(name) && value?.sensitive === false ? value.value : field.default
+        const filled = reads.values.get(name)
+        const text = reads.sensitive.values.has(name) ? written : filled && Redacted.value(filled)
+        return typeof text === "string" ? [[name, text] as const] : []
+      }),
+    )
+  }
+
   const sensitiveNameRefusal = (
     slot: Slot,
     block: TaskOf<AnyBlock>,
@@ -122,7 +138,7 @@ export const makeRunReads = (host: RunReadsHost): RunReads => {
   ): TaskFailed | undefined => {
     const read = referenceReaderOf(slot)
     const refused = refusedName(
-      block.writtenNames?.(props, reads.files) ?? Result.succeed([]),
+      block.writtenNames?.(props, reads.files, fieldTextsOf(slot, reads)) ?? Result.succeed([]),
       (named) =>
         read(named._tag === "Input" ? { _tag: "Input", path: [named.name] } : named, false)
           .sensitive,

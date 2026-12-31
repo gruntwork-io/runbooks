@@ -19,6 +19,7 @@ import {
   Scope,
   Semaphore,
   Stream,
+  Struct,
 } from "effect"
 import {
   type BlockId,
@@ -245,7 +246,7 @@ interface Credential {
   switchChoices: ReadonlyArray<LevelChoice>
   spare: Array<Opened>
   looking: boolean
-  checkingSaved: boolean
+  checkingSaved: SavedCredential | undefined
   sourceSecrets: ReadonlySet<string>
   acting: boolean
   actedAt: number | undefined
@@ -764,6 +765,8 @@ const loginOf = ({ principal, kind, method, targets }: Identity): string =>
 
 const KEEPS_ANSWERS: ReadonlyArray<CredentialStateTag> = ["Ready", "ChoosingTarget", "SigningInTo"]
 
+const HOLDS_UNCHECKED: ReadonlyArray<CredentialStateTag> = ["Detecting", "Unavailable"]
+
 const KEEPS_SOURCE_SECRETS: { readonly [S in CredentialStateTag]: boolean } = {
   Detecting: false,
   Found: true,
@@ -1262,7 +1265,7 @@ const savedPins = (request: HeldRequest | undefined): Pick<SavedCredential, "pin
     ? {}
     : { pins: revealRequest(request).pins }
 
-export const savedLoginOf = (
+const savedLoginOf = (
   slot: CredentialSlot,
   state: Ready,
   env: CredentialEnv,
@@ -1280,6 +1283,20 @@ export const savedLoginOf = (
   ...(secrets.size === 0 ? {} : { sourceSecrets: Array.from(secrets) }),
   ...savedPins(request),
 })
+
+const withSecrets = (saved: SavedCredential, secrets: ReadonlyArray<string>): SavedCredential => ({
+  ...saved,
+  sourceSecrets: Array.from(new Set([...(saved.sourceSecrets ?? []), ...secrets])),
+})
+
+const readyBefore = (credential: Credential): ToReady | undefined => {
+  const { state, choosing } = credential
+  return state?._tag === "ChoosingTarget" &&
+    Option.isSome(choosing) &&
+    choosing.value._tag === "Accept"
+    ? choosing.value.from
+    : undefined
+}
 
 const savedReady = (saved: SavedCredential): ToReady => ({
   _tag: "Ready",
@@ -1422,8 +1439,7 @@ export interface Credentials {
   ) => Effect.Effect<ActResult>
   readonly taken: (index: number) => ReadonlyArray<CredentialAction["_tag"]>
   readonly handle: (index: number) => CredentialHandle
-  readonly sourceSecrets: (index: number) => ReadonlySet<string>
-  readonly madeWith: (index: number) => LoginMadeWith
+  readonly loginToSave: (index: number) => SavedCredential | undefined
   readonly actedAt: (index: number) => number | undefined
   readonly outputs: (index: number) => ReadonlyMap<string, Held<string>> | undefined
   readonly login: (index: number) => Login | { readonly settles: Effect.Effect<void> } | undefined
@@ -1553,7 +1569,7 @@ export function makeCredentials(
     switchChoices: [],
     spare: [],
     looking: false,
-    checkingSaved: false,
+    checkingSaved: undefined,
     sourceSecrets: new Set(),
     acting: false,
     actedAt: undefined,
@@ -1624,15 +1640,15 @@ export function makeCredentials(
   }
 
   const keepShownValues = (credential: Credential) => {
-    const { sourceSecrets } = credential
+    const { sourceSecrets, checkingSaved } = credential
     const unkept = [...readValuesOf(credential), ...liveSourceSecretsOf(credential)].filter(
       (value) => !sourceSecrets.has(value),
     )
     if (unkept.length === 0) return
-    const env = host.store.get(credential.slot.id)
-    const states = shownWith(credential)
-    if (!showsAny(env, states, unkept)) return
-    const shown = unkept.filter((value) => showsAny(env, states, [value]))
+    const login = heldLogin(credential) ?? (checkingSaved && savedReady(checkingSaved))
+    const states = [...shownWith(credential), login && Struct.omit(login, ["env"])]
+    if (!showsAny(login?.env, states, unkept)) return
+    const shown = unkept.filter((value) => showsAny(login?.env, states, [value]))
     credential.sourceSecrets = new Set([...sourceSecrets, ...shown])
   }
 
@@ -1665,15 +1681,20 @@ export function makeCredentials(
     ...givenTo(credential),
   ]
 
-  const savedSecretsOf = (credential: Credential): ReadonlySet<string> => {
-    const env = host.store.get(credential.slot.id)
-    return new Set([
-      ...credential.sourceSecrets,
-      ...givenTo(credential).filter((value) => showsAny(env, [credential.state], [value])),
-    ])
+  const loginToSave = (credential: Credential): SavedCredential | undefined => {
+    const { slot, request, sourceSecrets, checkingSaved } = credential
+    if (signingOut.has(slot.id)) return undefined
+    const login = heldLogin(credential)
+    if (login === undefined)
+      return checkingSaved && withSecrets(checkingSaved, heldValuesOf(credential))
+    const { env, ...state } = login
+    const given = givenTo(credential).filter((value) => showsAny(env, [state], [value]))
+    return savedLoginOf(slot, state, env, {
+      secrets: new Set([...sourceSecrets, ...given]),
+      request,
+    })
   }
 
-  const madeWith = (of: Credential) => ({ secrets: savedSecretsOf(of), request: of.request })
   const maskerOf = (credential: Credential) => redactor(heldValuesOf(credential), { mark: MASK })
 
   const scrubberOf = (credential: Credential): Scrub => {
@@ -1837,6 +1858,8 @@ export function makeCredentials(
       (next._tag === "SigningIn" && (from?._tag === "Switching" || from?._tag === "SigningIn"))
     if (!goesOn) credential.returnTo = undefined
     credential.looking = false
+    const unchecked = HOLDS_UNCHECKED.includes(next._tag) ? credential.checkingSaved : undefined
+    credential.checkingSaved = unchecked && withSecrets(unchecked, heldValuesOf(credential))
     host.store.delete(credential.slot.id)
     if (!KEEPS_ANSWERS.includes(next._tag)) dropAnswers(credential)
     const adopt = next._tag === "Ready" || next._tag === "Found" ? next.adopt : undefined
@@ -2214,13 +2237,6 @@ export function makeCredentials(
         ),
         Effect.tap((next) => leavesSignedOut(credential, turn, next)),
         Effect.flatMap((next) => record(credential, turn, next)),
-        Effect.onExit((exit) =>
-          Effect.sync(() => {
-            // A session closed midway keeps the login, and checks it when it is next open.
-            const closed = Exit.hasInterrupts(exit) && credential.turn === turn
-            if (!closed) credential.checkingSaved = false
-          }),
-        ),
         Effect.ensuring(closeSpare(credential)),
         Effect.ensuring(Effect.sync(() => settled.openUnsafe())),
         Effect.andThen(watch(credential, turn)),
@@ -2632,11 +2648,11 @@ export function makeCredentials(
     opening: Effect.Effect<Opened, CredentialError>,
   ): Effect.Effect<Option.Option<ToReady | CredentialError>, CredentialError> => {
     const { id, block } = credential.slot
-    const saved = resuming.get(id)
+    const saved = resuming.get(id) ?? credential.checkingSaved
     resuming.delete(id)
     if (saved === undefined || saved.provider !== block.provider)
       return Effect.succeed(Option.none())
-    credential.checkingSaved = true
+    credential.checkingSaved = saved
     const values = Object.fromEntries(
       Object.entries(saved.values).map(([name, { value, secret }]) => [
         name,
@@ -2722,9 +2738,10 @@ export function makeCredentials(
           const { value } = login
           return value._tag === "Ready" ? value : signedOut(credential, yield* opening, value)
         }
-        if (credential.checkingSaved)
+        if (credential.checkingSaved !== undefined)
           yield* host.update((emit) => {
-            credential.checkingSaved = false
+            if (credential.turn !== turn) return
+            credential.checkingSaved = undefined
             emit({ _tag: "SavedLoginRefused", block: credential.slot.id })
           })
         const found = yield* walk(credential, opening, turn).pipe(
@@ -3750,13 +3767,10 @@ export function makeCredentials(
   const reopen = (credential: Credential) =>
     Effect.andThen(host.rereadTrust, closeOpened(credential))
 
-  const readyBefore = (credential: Credential): ToReady | undefined => {
-    const { state, choosing } = credential
-    return state?._tag === "ChoosingTarget" &&
-      Option.isSome(choosing) &&
-      choosing.value._tag === "Accept"
-      ? choosing.value.from
-      : undefined
+  const heldLogin = (credential: Credential): ToReady | undefined => {
+    const { state, returnTo } = credential
+    if (state?._tag === "Ready") return readyOf(credential, state)
+    return returnTo ?? readyBefore(credential)
   }
 
   const checkAgain = (credential: Credential, open: OpenProvider) =>
@@ -3781,11 +3795,10 @@ export function makeCredentials(
     )
 
   const retire = (credential: Credential, goesOn: boolean): Effect.Effect<void> => {
-    const { slot, state, call } = credential
-    const env = host.store.get(slot.id)
+    const { slot, call } = credential
     const underWay = signingOut.get(slot.id)
-    if (state?._tag === "Ready" && env !== undefined && goesOn && underWay === undefined)
-      resuming.set(slot.id, savedLoginOf(slot, state, env, madeWith(credential)))
+    const login = goesOn ? loginToSave(credential) : undefined
+    if (login !== undefined) resuming.set(slot.id, login)
     host.store.delete(slot.id)
     credential.turn += 1
     credential.call = undefined
@@ -4104,7 +4117,7 @@ export function makeCredentials(
     comesBack,
     checkingSavedLogin: (index) => {
       const { state, checkingSaved } = at(index)
-      return state?._tag === "Detecting" && (checkingSaved || comesBack(index))
+      return state?._tag === "Detecting" && (checkingSaved !== undefined || comesBack(index))
     },
 
     refusal: (index, action, origin) => {
@@ -4175,8 +4188,7 @@ export function makeCredentials(
 
     handle: (index) => ({ env: readEnv(at(index)) }),
 
-    sourceSecrets: (index) => savedSecretsOf(at(index)),
-    madeWith: (index) => madeWith(at(index)),
+    loginToSave: (index) => loginToSave(at(index)),
     actedAt: (index) => at(index).actedAt,
 
     reload: (next, kept) => {

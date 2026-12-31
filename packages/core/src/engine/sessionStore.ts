@@ -19,7 +19,12 @@ import { ContentHash } from "../document/contentHash.ts"
 import { TickKey } from "../document/tree.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import { SessionCipher } from "../services/SessionCipher.ts"
-import { type EventRow, SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
+import {
+  type EventRow,
+  type InMemoryOnly,
+  SessionDatabase,
+  type SessionRow,
+} from "../services/SessionDatabase.ts"
 import type { Sides } from "../domain/files/nextFiles.ts"
 import type { Seen } from "../domain/files/review.ts"
 import {
@@ -692,6 +697,7 @@ export type SaveOutcome = "saved" | "locked"
 export interface SessionSaver {
   readonly saveRow: Effect.Effect<void, SessionDatabaseError>
   readonly locked: () => boolean
+  readonly inMemory: Option.Option<NotSaved>
   readonly put: (
     block: BlockId,
     saved: Saved,
@@ -774,6 +780,34 @@ export const notSavedOf = (error: SessionDatabaseError): NotSaved => ({
   message: `This session is not being saved. ${problemOf(error)}. Runbooks tries again at the session's next change; until then, opening this runbook again brings it back as it was last saved.`,
 })
 
+const inMemoryNotSavedOf = ({ file, problem }: InMemoryOnly): NotSaved => {
+  const note = (why: string, remedy: string): NotSaved => ({
+    message: `This session is not being saved. ${why}. What you do is kept until you quit Runbooks. To save again, quit Runbooks, then ${remedy}.`,
+  })
+  switch (problem._tag) {
+    case "Damaged":
+      return note(
+        `The sessions database, ${file}, is damaged (${problem.found})`,
+        "move that file aside and start Runbooks again: it makes a new one",
+      )
+    case "Newer":
+      return note(
+        `A newer version of Runbooks wrote the sessions database, ${file}`,
+        "start the newer version",
+      )
+    case "Held":
+      return note(
+        `Another program was using the sessions database, ${file}, when Runbooks started`,
+        "close that program and start Runbooks again",
+      )
+    case "Unusable":
+      return note(
+        `Runbooks can't use the sessions database, ${file}: ${problem.why.replace(/\.$/, "")}`,
+        "put that right and start Runbooks again",
+      )
+  }
+}
+
 export const UNENCRYPTED_NOT_SAVED: NotSaved = {
   message:
     "Your progress isn't being saved. Runbooks will forget what you do here when you close this runbook, switch sessions or quit. The session's files are kept.",
@@ -782,6 +816,17 @@ export const UNENCRYPTED_NOT_SAVED: NotSaved = {
 
 export const sessionsUnreadable = (error: SessionDatabaseError): SessionsUnreadable =>
   new SessionsUnreadable({ message: problemOf(error) })
+
+type RowSaver = Omit<SessionSaver, "inMemory">
+type KeepRow = (session: Parameters<SessionStoreShape["keep"]>[0]) => Effect.Effect<RowSaver>
+
+const notingInMemory = (
+  keep: KeepRow,
+  database: Option.Option<InMemoryOnly>,
+): SessionStoreShape["keep"] => {
+  const inMemory = Option.map(database, inMemoryNotSavedOf)
+  return (session) => Effect.map(keep(session), (saver) => ({ ...saver, inMemory }))
+}
 
 const make = Effect.gen(function* () {
   const db = yield* SessionDatabase
@@ -868,7 +913,7 @@ const make = Effect.gen(function* () {
       } satisfies LatestSession
     }).pipe(Effect.catch((error) => Effect.as(logStoreError(error), NONE)))
 
-  const keep: SessionStoreShape["keep"] = ({
+  const keep: KeepRow = ({
     id,
     name,
     runbook,
@@ -1027,7 +1072,7 @@ const make = Effect.gen(function* () {
             changeRow((saved) => ({ ...saved, usedAt: markedUsed ?? now, nextSequence })),
           ),
         rename: (next) => changeRow((saved) => ({ ...saved, name: next })),
-      } satisfies SessionSaver
+      } satisfies RowSaver
     })
 
   const forget = (id: string) => db.deleteSession(id)
@@ -1140,7 +1185,7 @@ const make = Effect.gen(function* () {
 
   return SessionStore.of({
     latest,
-    keep,
+    keep: notingInMemory(keep, db.inMemory),
     expired,
     forget,
     namesTaken,
@@ -1168,6 +1213,7 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
     Effect.succeed({
       saveRow: Effect.void,
       locked: () => false,
+      inMemory: Option.none(),
       put: () => Effect.succeed("saved" as const),
       drop: () => Effect.void,
       forsake: () => Effect.void,

@@ -1,5 +1,6 @@
 import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import {
+  Array as Arr,
   type Cause,
   Clock,
   Context,
@@ -7,6 +8,7 @@ import {
   Duration,
   Effect,
   Option,
+  Record as Rec,
   Redacted,
   Ref,
   Stream,
@@ -37,32 +39,16 @@ import {
   type DeviceFlowStart,
   type OAuthPollResult,
 } from "../../services/GitHubClient.ts"
-import {
-  configuredGhHost,
-  DEFAULT_GITHUB_HOST,
-  githubEnvBindings,
-  githubHostKind,
-} from "../git/github-host.ts"
-import {
-  configuredEnvHost,
-  envTokenHost,
-  GITLAB_TOKEN_ENV_VARS,
-  PREFIXED_GITLAB_TOKEN_ENV_VARS,
-  hostToBaseUrl,
-  tryNormalizeGitLabHost,
-} from "../git/gitlab-host.ts"
-import {
-  githubEnvCredentialForHost,
-  oauthUnavailableMessage,
-  resolveOAuthClientId,
-} from "../github/auth.ts"
+import { DEFAULT_GITHUB_HOST, githubHostKind } from "../git/github-host.ts"
+import { hostToBaseUrl, tryNormalizeGitLabHost } from "../git/gitlab-host.ts"
+import { oauthUnavailableMessage, resolveOAuthClientId } from "../github/auth.ts"
 import {
   GIT_PROVIDER_FACTS,
   GIT_PROVIDERS,
   type GitProvider,
   isGitProvider,
 } from "../git/providers.ts"
-import { mayAutoSendEnvToken } from "../gitlab/auth.ts"
+import { FORGE_TOKEN_ENV_VARS, hostsNamed, variablesTokens } from "../git/token-host.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import {
   CLI_SOURCE,
@@ -287,9 +273,6 @@ const hostTarget = (
   ...(isDefault ? { default: true as const } : {}),
 })
 
-const overPlainHttp = (host: string | undefined): boolean =>
-  host !== undefined && normalizeHost("gitlab", host)?.startsWith("http://") === true
-
 const PIN_PLAIN_HTTP =
   "The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp."
 
@@ -318,25 +301,13 @@ const typedHostOf = (
 const environmentHosts = (
   provider: GitProvider,
   environment: Readonly<Record<string, string>>,
-): { readonly hosts: ReadonlyArray<string | undefined>; readonly named: string | undefined } => {
+): ReadonlyArray<string> => {
+  const { github, gitlab } = hostsNamed(environment)
   switch (provider) {
-    case "github": {
-      const bindings = githubEnvBindings(environment)
-      const named = configuredGhHost(environment)
-      return {
-        hosts: [bindings.standard, bindings.enterprise],
-        named: named === undefined ? undefined : normalizeHost(provider, named),
-      }
-    }
-    case "gitlab": {
-      const tokenHost = envTokenHost(environment)
-      const named = configuredEnvHost(environment)
-      const bare = named === undefined ? undefined : tryNormalizeGitLabHost(named)
-      return {
-        hosts: [tokenHost === undefined ? undefined : hostToBaseUrl(tokenHost)],
-        named: bare === undefined ? undefined : hostToBaseUrl(bare),
-      }
-    }
+    case "github":
+      return github
+    case "gitlab":
+      return gitlab === undefined ? [] : [hostToBaseUrl(gitlab)]
   }
 }
 
@@ -535,6 +506,9 @@ export const makeGitProvider =
           return identity
         })
 
+      const hostOf = (provider: GitProvider, host: string | undefined) =>
+        host === undefined ? undefined : normalizeHost(provider, host)
+
       const fromEnv = (
         provider: GitProvider,
         prefix: EnvPrefix | "",
@@ -544,7 +518,7 @@ export const makeGitProvider =
           case "github":
             return githubFromEnv(provider, prefix, host)
           case "gitlab":
-            return gitlabFromEnv(provider, prefix, host)
+            return fromVariables(provider, prefix, host)
         }
       }
 
@@ -570,51 +544,32 @@ export const makeGitProvider =
               },
             ]
         }
-        const bindings = githubEnvBindings(environment, prefix)
-        const hosts =
-          host === undefined
-            ? [bindings.standard, bindings.enterprise].flatMap((each) => each ?? [])
-            : [host]
-        return hosts.flatMap((each) => {
-          const found = githubEnvCredentialForHost(each, environment, prefix)
-          return found === undefined
-            ? []
-            : [
-                {
-                  provider,
-                  host: each,
-                  token: Redacted.make(found.token),
-                  method: "env",
-                  unnamed: `the token in ${found.envVar}`,
-                },
-              ]
-        })
+        return fromVariables(provider, prefix, host)
       }
 
-      const gitlabFromEnv = (
+      const fromVariables = (
         provider: GitProvider,
         prefix: EnvPrefix | "",
         host: string | undefined,
       ): ReadonlyArray<Candidate> => {
-        const names =
-          prefix === ""
-            ? GITLAB_TOKEN_ENV_VARS
-            : PREFIXED_GITLAB_TOKEN_ENV_VARS.map((name) => `${prefix}${name}`)
-        const name = names.find((each) => given(environment[each]) !== undefined)
-        const bound = envTokenHost(environment, prefix)
-        if (name === undefined || bound === undefined) return []
-        if (overPlainHttp(configuredEnvHost(environment, prefix))) return []
-        const target = host ?? hostToBaseUrl(bound)
-        if (!mayAutoSendEnvToken(target, environment, prefix)) return []
-        return [
-          {
-            provider,
-            host: target,
-            token: Redacted.make(environment[name] ?? ""),
-            method: "env",
-            unnamed: `the token in ${name}`,
-          },
-        ]
+        const candidates = variablesTokens(environment, new Map(), {
+          variables: FORGE_TOKEN_ENV_VARS,
+          prefix,
+        }).flatMap((found): ReadonlyArray<Candidate> => {
+          const bound = found.provider === provider ? hostOf(provider, found.host) : undefined
+          return bound === undefined || (host !== undefined && host !== bound)
+            ? []
+            : [
+                {
+                  provider,
+                  host: bound,
+                  token: found.token,
+                  method: "env",
+                  unnamed: `the token in ${found.variable}`,
+                },
+              ]
+        })
+        return Arr.dedupeWith(candidates, (one, other) => one.host === other.host)
       }
 
       const cliHostsAt = (provider: GitProvider, host: string | undefined) =>
@@ -658,38 +613,31 @@ export const makeGitProvider =
           }))
         })
 
-      const hostOf = (provider: GitProvider, host: string | undefined) =>
-        host === undefined ? undefined : normalizeHost(provider, host)
-
       const fromValues = (
         provider: GitProvider,
         values: { readonly [name: string]: { readonly value: Redacted.Redacted<string> } },
         from: string,
         host: string | undefined,
       ): Option.Option<Candidate> => {
-        const hostName = GIT_PROVIDER_FACTS[provider].hostVariable
-        const token = GIT_PROVIDER_FACTS[provider].tokenVariables
-          .map((name) => values[name]?.value)
-          .find((value) => value !== undefined && given(Redacted.value(value)) !== undefined)
-        if (token === undefined) return Option.none()
-        const named = values[hostName]
-        const valuesHost =
-          named === undefined ? undefined : normalizeHost(provider, Redacted.value(named.value))
-        const target = host ?? valuesHost ?? GIT_PROVIDER_FACTS[provider].defaultHost
-        if (host !== undefined && valuesHost !== undefined && valuesHost !== host)
-          return Option.none()
-        if (
-          host !== undefined &&
-          valuesHost === undefined &&
-          host !== hostOf(provider, pinnedHost) &&
-          host !== hostOf(provider, GIT_PROVIDER_FACTS[provider].defaultHost)
+        const [found] = variablesTokens(
+          Rec.map(values, ({ value }) => value),
+          new Map(),
+          { variables: GIT_PROVIDER_FACTS[provider].tokenVariables },
         )
-          return Option.none()
-        if (host === undefined && overPlainHttp(valuesHost)) return Option.none()
+        if (found === undefined) return Option.none()
+        const named = hostOf(provider, found.host)
+        const mayGoTo =
+          named === undefined
+            ? [found.plainHttp]
+            : found.hostVariable === undefined
+              ? [named, hostOf(provider, pinnedHost)]
+              : [named]
+        const target = host ?? named
+        if (target === undefined || !mayGoTo.includes(target)) return Option.none()
         return Option.some({
           provider,
           host: target,
-          token,
+          token: found.token,
           method: "outputs",
           unnamed: `the token in ${from}'s outputs`,
         })
@@ -948,21 +896,20 @@ export const makeGitProvider =
             return [hostTarget(named.host)]
           }
           if (pinnedHost !== undefined && offered.length === 1) return [hostTarget(pinnedHost)]
-          const fromEnvironment = environmentHosts(provider, environment)
+          const envHosts = environmentHosts(provider, environment)
           const { hosts: cliListed, defaultHost: cliDefault } = yield* services.cliHosts(
             provider,
             environment,
           )
           const known = [
             GIT_PROVIDER_FACTS[provider].defaultHost,
-            ...fromEnvironment.hosts.flatMap((each) => each ?? []),
+            ...envHosts,
             ...cliListed,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
           const hostIds = [...new Set(known)]
-          const envHost = fromEnvironment.named
           const cliNamed = new Set(cliListed.flatMap((each) => normalizeHost(provider, each) ?? []))
           const starts = [
-            envHost,
+            envHosts[0],
             Option.flatMap(cliDefault, (host) =>
               Option.fromUndefinedOr(normalizeHost(provider, host)),
             ).pipe(Option.getOrUndefined),
@@ -972,7 +919,7 @@ export const makeGitProvider =
             hostTarget(
               host,
               [
-                ...(host === envHost ? ["env"] : []),
+                ...(envHosts.includes(host) ? ["env"] : []),
                 ...(cliNamed.has(host) ? [GIT_PROVIDER_FACTS[provider].cli] : []),
               ],
               host === starts,

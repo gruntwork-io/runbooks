@@ -1,8 +1,9 @@
 import { Effect, Exit, Scope } from "effect"
 import { bugInRunbooks } from "../../errors/bug.ts"
 import { type Refusal, UnknownApproval } from "../protocol.ts"
-import type { Session } from "../session.ts"
+import type { Session, StopAsked } from "../session.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
+import { awaitEnd } from "../sessionRuns/start.ts"
 import type { Asked } from "./asked.ts"
 import type { Asks } from "./asks.ts"
 import type { RequestChanges } from "./changes.ts"
@@ -55,7 +56,8 @@ export const makeApprovalCommands = (host: ApprovalCommandsHost): ApprovalComman
           yield* notClosing
           if (entered?.wait.checking !== undefined) {
             const ended = yield* stoppedRun(entered.wait)
-            if (ended?.reason._tag === "Stopped") return { ...ended, reason: ended.reason }
+            if (ended?.reason._tag === "Stopped")
+              return Effect.succeed({ ...ended, reason: ended.reason })
           }
           yield* takenNow({ _tag: "ResolveApproval", approve })
           const held = approvalsAsked().find(
@@ -85,7 +87,8 @@ export const makeApprovalCommands = (host: ApprovalCommandsHost): ApprovalComman
           // Answered and started in one go: an approval cancelled between would start nothing.
           return yield* Effect.uninterruptible(
             Effect.gen(function* () {
-              const approved = yield* update((emit) => {
+              let stops: StopAsked | undefined
+              const settled = yield* update((emit) => {
                 if (approvalOf(slot.id) !== held) return undefined
                 if (!approve || (asked._tag === "run" && asked.copy !== copyFor(slot))) {
                   withdrawApproval(held).forEach(emit)
@@ -117,7 +120,11 @@ export const makeApprovalCommands = (host: ApprovalCommandsHost): ApprovalComman
                 if (entered !== undefined) entered.wait.approved = true
                 settle(held)
                 emit({ _tag: "ApprovalResolved", approval, approved: true })
-                if (asked._tag !== "run") return asked
+                if (asked._tag === "stop") {
+                  stops = asked
+                  return undefined
+                }
+                if (asked._tag === "act") return asked
                 // Read in this step: saving the answer waits, and a render can start meanwhile.
                 const kept = files?._tag === "Same" ? files.kept : undefined
                 return {
@@ -126,11 +133,17 @@ export const makeApprovalCommands = (host: ApprovalCommandsHost): ApprovalComman
                   accepts: kept === undefined ? undefined : acceptsOf(slot.index, kept, policy),
                   read: runReadsOf(slot, asked.runnable),
                 }
-              })
-              if (approved === undefined) return
+              }).pipe(Effect.exit)
+              if (stops !== undefined) {
+                const waited = yield* Effect.exit(stopWaiting(slot, stops.action))
+                const ending = yield* stops.action === "cancel" ? stop(slot, "cancel") : reset(slot)
+                return Effect.as(awaitEnd([settled, waited], ending), undefined)
+              }
+              const approved = yield* settled
+              if (approved === undefined) return Effect.succeed(undefined)
               switch (approved._tag) {
                 case "Refused":
-                  return approved
+                  return Effect.succeed(approved)
                 case "run": {
                   const { kept } = approved
                   yield* start(
@@ -150,25 +163,21 @@ export const makeApprovalCommands = (host: ApprovalCommandsHost): ApprovalComman
                         : Scope.close(kept.scope, Exit.void),
                     ),
                   )
-                  return
+                  return Effect.succeed(undefined)
                 }
                 case "act": {
                   const acting = trustedRunner()
                   if (acting === undefined)
                     return yield* bugInRunbooks("an approval held in an untrusted session")
                   yield* credentials.act(slot.index, approved.action, acting.openProvider, "agent")
-                  return
+                  return Effect.succeed(undefined)
                 }
-                case "stop":
-                  yield* stopWaiting(slot, approved.action)
-                  yield* approved.action === "cancel" ? stop(slot, "keep") : reset(slot)
-                  return
               }
             }),
           )
         }).pipe(Effect.ensuring(entered === undefined ? Effect.void : release(entered.wait))),
       )
-      return yield* run?.copy === undefined ? answer : diskReads.withPermit(answer)
+      return yield* Effect.flatten(run?.copy === undefined ? answer : diskReads.withPermit(answer))
     }).pipe(Effect.scoped)
 
   const denyApprovals: Session["denyApprovals"] = lock.withPermit(update(denyAll))

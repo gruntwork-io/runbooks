@@ -9,14 +9,19 @@ import {
   InMemoryTransport,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client"
+import {
+  type CallToolResult,
+  createMcpHandler,
+  fromJsonSchema,
+  McpServer,
+} from "@modelcontextprotocol/server"
 import { Effect, Exit, Scope } from "effect"
 import { type EngineClient, type SettingsView, UnknownSession } from "@runbooks/core/protocol"
 import { DEFAULT_SETTINGS } from "@runbooks/core/settings"
 import { ENDPOINT_FILE } from "./contract.ts"
 import { appDataFolder } from "../layers/appDataFolder.ts"
-import { forwardToApp } from "./forward.ts"
+import { makeForwardingServer } from "./forward.ts"
 import { listen } from "./listener.ts"
-import { makeToolServer } from "./tools.ts"
 
 const VIEW: SettingsView = { settings: DEFAULT_SETTINGS, file: "/settings.json", problems: [] }
 
@@ -50,9 +55,70 @@ async function appListening(userData: string, token: string) {
   return { endpoint, state, stop: () => Effect.runPromise(Scope.close(scope, Exit.void)) }
 }
 
+const answering = (structured: Record<string, unknown>, isError = false): CallToolResult => ({
+  content: [{ type: "text", text: JSON.stringify(structured) }],
+  structuredContent: structured,
+  ...(isError ? { isError } : {}),
+})
+
+/** An app with no list_sessions, whose get_session takes only a `runbook`. */
+async function otherAppListening(
+  userData: string,
+  version: string,
+  getSettings: () => CallToolResult = () => answering({ result: VIEW }),
+) {
+  const handler = createMcpHandler(() => {
+    const mcp = new McpServer({ name: "runbooks", version }, { capabilities: { tools: {} } })
+    mcp.registerTool("get_settings", {}, getSettings)
+    mcp.registerTool(
+      "get_session",
+      {
+        inputSchema: fromJsonSchema({
+          type: "object",
+          properties: { runbook: { type: "string" } },
+          required: ["runbook"],
+          additionalProperties: false,
+        }),
+      },
+      () => answering({ result: {} }),
+    )
+    return mcp
+  })
+  const server = http.createServer((request, response) => {
+    void (async () => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of request) chunks.push(chunk as Buffer)
+      const answered = await handler.fetch(
+        new Request("http://127.0.0.1/mcp", {
+          method: request.method ?? "GET",
+          headers: request.headers as Record<string, string>,
+          ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}),
+        }),
+      )
+      response.writeHead(answered.status, Object.fromEntries(answered.headers))
+      response.end(Buffer.from(await answered.arrayBuffer()))
+    })()
+  })
+  await new Promise<void>((listening) => {
+    server.listen(0, "127.0.0.1", listening)
+  })
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`
+  const headers = { Authorization: "Bearer token" }
+  writeFileSync(path.join(userData, ENDPOINT_FILE), JSON.stringify({ url, headers }))
+  return {
+    stop: async () => {
+      await handler.close()
+      server.closeAllConnections()
+      await new Promise<void>((closed) => {
+        server.close(() => closed())
+      })
+    },
+  }
+}
+
 async function forwarding(userData: string) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
-  await makeToolServer(forwardToApp(userData, "0.31.0"), "0.31.0", "window").connect(serverSide)
+  await makeForwardingServer(userData, "0.31.0").connect(serverSide)
   const mcp = new Client({ name: "agent", version: "0.0.0" })
   await mcp.connect(clientSide)
   return { mcp, close: () => mcp.close() }
@@ -233,6 +299,102 @@ describe("runbooks mcp --app's forwarding", () => {
     } finally {
       await agent.close()
       await app.stop()
+    }
+  })
+
+  it("lists no output schema, which an app of another version need not keep to", async () => {
+    const agent = await forwarding(userDataFolder())
+    try {
+      const { tools } = await agent.mcp.listTools()
+      expect(tools).not.toBeEmpty()
+      const withSchema = tools.filter((tool) => tool.outputSchema !== undefined)
+      expect(withSchema.map(({ name }) => name)).toEqual([])
+    } finally {
+      await agent.close()
+    }
+  })
+
+  const { file, ...withoutFile } = VIEW
+  it.each([
+    ["of the shape this server expects", VIEW],
+    ["with a key this server doesn't know", { ...VIEW, brandNew: true }],
+    ["without a key this server expects", withoutFile],
+    ["with another type for a key", { ...VIEW, file: { path: file } }],
+  ])("hands on the app's answer %s, to a client that has listed the tools", async (_, result) => {
+    const userData = userDataFolder()
+    const sent = answering({ result })
+    const app = await otherAppListening(userData, "9.9.9", () => sent)
+    const agent = await forwarding(userData)
+    try {
+      await agent.mcp.listTools()
+      expect(await agent.mcp.callTool({ name: "get_settings", arguments: {} })).toEqual(sent)
+    } finally {
+      await agent.close()
+      await app.stop()
+    }
+  })
+
+  const REFUSED_BY_THE_APP = [
+    ["has no such tool", { name: "list_sessions", arguments: {} }],
+    [
+      "takes another input",
+      { name: "get_session", arguments: { session: "00000000-0000-7000-8000-000000000001" } },
+    ],
+  ] as const
+
+  it.each(REFUSED_BY_THE_APP)(
+    "names both versions and says what to restart when an app of another version %s",
+    async (_, call) => {
+      const userData = userDataFolder()
+      const app = await otherAppListening(userData, "9.9.9")
+      const agent = await forwarding(userData)
+      try {
+        const refused = await agent.mcp.callTool(call)
+        expect(refused.isError).toBe(true)
+        expect(errorOf(refused)?._tag).toBe("VersionsDiffer")
+        const message = errorOf(refused)?.message
+        expect(message).toContain("This MCP server is Runbooks 0.31.0")
+        expect(message).toContain("the app is Runbooks 9.9.9")
+        expect(message).toContain("Restart this MCP server")
+        expect(message).toContain(call.name)
+      } finally {
+        await agent.close()
+        await app.stop()
+      }
+    },
+  )
+
+  it.each(REFUSED_BY_THE_APP)(
+    "says nothing about versions when an app of its own version %s",
+    async (_, call) => {
+      const userData = userDataFolder()
+      const app = await otherAppListening(userData, "0.31.0")
+      const agent = await forwarding(userData)
+      try {
+        const refused = await agent.mcp.callTool(call)
+        expect(refused.isError).toBe(true)
+        expect(JSON.stringify(refused)).toContain(call.name)
+        expect(JSON.stringify(refused)).not.toMatch(/VersionsDiffer|0\.31\.0/)
+      } finally {
+        await agent.close()
+        await app.stop()
+      }
+    },
+  )
+
+  it("hands on what the engine of an app of another version refuses, and a bug in it, as the app sent them", async () => {
+    const userData = userDataFolder()
+    const refusal = answering({ error: { _tag: "Forbidden", reason: "NotAllowed" } }, true)
+    const bug = { content: [{ type: "text" as const, text: "a bug" }], isError: true }
+    for (const sent of [refusal, bug]) {
+      const app = await otherAppListening(userData, "9.9.9", () => sent)
+      const agent = await forwarding(userData)
+      try {
+        expect(await agent.mcp.callTool({ name: "get_settings", arguments: {} })).toEqual(sent)
+      } finally {
+        await agent.close()
+        await app.stop()
+      }
     }
   })
 

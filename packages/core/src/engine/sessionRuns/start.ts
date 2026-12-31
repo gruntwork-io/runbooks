@@ -1,13 +1,13 @@
 import { TaskFailed } from "@runbooks/blocks-core/contract"
-import { Effect, Exit, Option, Result, Schema, Scope } from "effect"
+import { Deferred, Effect, Exit, Option, Result, Schema, Scope } from "effect"
 import { bugInRunbooks } from "../../errors/bug.ts"
-import { type EngineEvent, type Origin, RunId } from "../protocol.ts"
+import { type Origin, RunId } from "../protocol.ts"
 import type { Accepts, Run, Runnable, Slot, WaitingRun } from "../session.ts"
 import { outputsOfRun } from "../sessionReads/outputs.ts"
 import type { RunsHost } from "../sessionRuns.ts"
 import { makeWindow } from "../window.ts"
 import { RUN_LOG } from "./events.ts"
-import { type RunRecords, wroteOf } from "./records.ts"
+import type { RunRecords } from "./records.ts"
 import type { RunEnvs, RunReadsTaken } from "./runEnv.ts"
 import type { RunTask } from "./task.ts"
 
@@ -23,6 +23,15 @@ const outputsByOf = (run: Run | undefined): Origin | undefined => {
   }
 }
 export const decodeRunId = Schema.decodeSync(RunId)
+
+/** Awaits the end, then fails with the first defect of what was tried before it, or its own. */
+export const awaitEnd = (
+  tried: ReadonlyArray<Exit.Exit<unknown>>,
+  ending: Effect.Effect<void> | undefined,
+): Effect.Effect<void> =>
+  Effect.flatMap(Effect.exit(ending ?? Effect.void), (ended) =>
+    Effect.all([...tried, ended], { discard: true }),
+  )
 
 interface RunStartsHost
   extends
@@ -43,8 +52,10 @@ export interface RunStarts {
     read: RunReadsTaken,
     wait?: WaitingRun | "byItself",
   ) => Effect.Effect<{ readonly _tag: "Started"; readonly run: RunId }>
-  readonly stop: (slot: Slot, outputs: "keep" | "drop") => Effect.Effect<boolean>
-  readonly dropRun: (slot: Slot, emit: (event: EngineEvent) => void) => void
+  readonly stop: (
+    slot: Slot,
+    action: "cancel" | "reset",
+  ) => Effect.Effect<Effect.Effect<void> | undefined>
 }
 
 export const makeRunStarts = (host: RunStartsHost): RunStarts => {
@@ -100,6 +111,8 @@ export const makeRunStarts = (host: RunStartsHost): RunStarts => {
               repository: Option.none(),
               branch: Option.none(),
               kept: Option.fromUndefinedOr(outputsOfRun(previous)),
+              ending: undefined,
+              resets: false,
             },
           }
           yield* update((emit) => {
@@ -137,22 +150,26 @@ export const makeRunStarts = (host: RunStartsHost): RunStarts => {
       )
     })
 
-  const stop = (slot: Slot, outputs: "keep" | "drop") => {
-    const run = runAt(slot.index)
-    if (run?.state._tag !== "Running") return Effect.succeed(false)
-    if (outputs === "drop") run.state.kept = Option.none()
-    return Effect.as(Scope.close(run.state.scope, Exit.void), true)
-  }
+  const stop: RunStarts["stop"] = (slot, action) =>
+    Effect.suspend(() => {
+      const state = runAt(slot.index)?.state
+      if (state?._tag !== "Running") return Effect.succeed(undefined)
+      if (action === "reset") {
+        state.kept = Option.none()
+        state.resets = true
+      }
+      if (state.ending !== undefined) return Effect.succeed(state.ending)
+      const ended = Deferred.makeUnsafe<void>()
+      const ending = Deferred.await(ended)
+      // Set before the fork, which may end the run before it returns.
+      state.ending = ending
+      return Effect.as(
+        Effect.forkIn(Deferred.into(Scope.close(state.scope, Exit.void), ended), scope, {
+          startImmediately: true,
+        }),
+        ending,
+      )
+    })
 
-  const dropRun = (slot: Slot, emit: (event: EngineEvent) => void) => {
-    const blockRecord = recordAt(slot.index)
-    const { run } = blockRecord
-    if (run === undefined) return
-    if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
-    if (Option.exists(slot.runnable, ({ node }) => node.block.renderOutput !== undefined))
-      blockRecord.wrote = wroteOf(run)
-    blockRecord.run = undefined
-  }
-
-  return { start, stop, dropRun }
+  return { start, stop }
 }

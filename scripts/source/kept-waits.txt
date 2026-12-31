@@ -78,7 +78,6 @@ packages/core/src/engine/credentials.test.ts Effect.sleep "300 millis"
 packages/core/src/engine/inProcess.test.ts Effect.sleep 5
 packages/core/src/engine/inProcess.test.ts Effect.sleep Duration.millis(50)
 packages/core/src/engine/lookup.test.ts Effect.sleep "10 seconds"
-packages/core/src/engine/question.test.ts Effect.sleep "50 millis"
 packages/core/src/engine/resume.test.ts Bun.sleep 1
 packages/core/src/engine/resume.test.ts Effect.sleep "300 millis"
 packages/core/src/engine/slowSignOut.test.ts Effect.sleep STOP_GRACE_MS

@@ -7,7 +7,9 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { Effect, Layer, Option, Schema } from "effect"
 import { SessionDatabaseError } from "@runbooks/core/errors"
 import { neverRejects } from "@runbooks/core/errors/bug"
+import { errorMessage } from "@runbooks/core/errors/message"
 import {
+  type DatabaseProblem,
   type EventRow,
   MAX_SESSION_EVENTS,
   SessionDatabase,
@@ -130,6 +132,17 @@ const toEventRow = (row: unknown): EventRow => {
 const BUSY_TIMEOUT_MILLIS = 1_000
 
 const SQLITE_BUSY = 5
+const SQLITE_CORRUPT = 11
+const SQLITE_NOTADB = 26
+
+class CannotUseFile extends Error {
+  readonly problem: DatabaseProblem
+
+  constructor(problem: DatabaseProblem, message: string) {
+    super(message)
+    this.problem = problem
+  }
+}
 
 function versionOf(db: DatabaseSync): number {
   const { user_version: version } = decodeUserVersion(db.prepare("PRAGMA user_version").get())
@@ -139,7 +152,8 @@ function versionOf(db: DatabaseSync): number {
       `It is not a sessions database this Runbooks made: its schema version is ${version}, with application id ${mark}. Runbooks 0.35's sessions.db is one.`,
     )
   if (version > MIGRATIONS.length)
-    throw new Error(
+    throw new CannotUseFile(
+      { _tag: "Newer", version, reads: MIGRATIONS.length },
       `A newer Runbooks wrote it, with schema version ${version}; this one reads up to ${MIGRATIONS.length}.`,
     )
   return version
@@ -162,15 +176,28 @@ function migrate(db: DatabaseSync): void {
 }
 
 function checkIntact(db: DatabaseSync): void {
-  const { quick_check: found } = decodeQuickCheck(db.prepare("PRAGMA quick_check(1)").get())
-  if (found !== "ok")
-    throw new Error(
-      `It is damaged: ${found.replace(/^\*\*\* in database main \*\*\*\n/, "")}. Move it aside, and Runbooks makes a new one at the next start.`,
-    )
+  const { quick_check: checked } = decodeQuickCheck(db.prepare("PRAGMA quick_check(1)").get())
+  if (checked === "ok") return
+  const found = checked.replace(/^\*\*\* in database main \*\*\*\n/, "")
+  throw new CannotUseFile(
+    { _tag: "Damaged", found },
+    `It is damaged: ${found}. Move it aside, and Runbooks makes a new one at the next start.`,
+  )
 }
 
-const isBusy = (error: unknown): boolean =>
-  error instanceof Error && "errcode" in error && error.errcode === SQLITE_BUSY
+const primaryCodeOf = (error: unknown): number | undefined =>
+  error instanceof Error && "errcode" in error && typeof error.errcode === "number"
+    ? error.errcode & 0xff
+    : undefined
+
+function problemOf(error: unknown): DatabaseProblem {
+  if (error instanceof CannotUseFile) return error.problem
+  const code = primaryCodeOf(error)
+  if (code === SQLITE_BUSY) return { _tag: "Held" }
+  if (code === SQLITE_CORRUPT || code === SQLITE_NOTADB)
+    return { _tag: "Damaged", found: errorMessage(error) }
+  return { _tag: "Unusable", why: errorMessage(error) }
+}
 
 /** SQLite doesn't wait for another connection's lock to change the journal mode: this retries. */
 async function switchToWal(db: DatabaseSync): Promise<void> {
@@ -180,7 +207,7 @@ async function switchToWal(db: DatabaseSync): Promise<void> {
       db.exec("PRAGMA journal_mode = WAL")
       return
     } catch (error) {
-      if (!isBusy(error) || Date.now() >= until) throw error
+      if (primaryCodeOf(error) !== SQLITE_BUSY || Date.now() >= until) throw error
       await sleep(25)
     }
   }
@@ -211,9 +238,15 @@ async function createOwnerOnly(file: string): Promise<void> {
   }
 }
 
-async function openDatabase(
-  file: string,
-): Promise<{ readonly db: DatabaseSync; readonly unusable: Option.Option<string> }> {
+interface OpenedDatabase {
+  readonly db: DatabaseSync
+  readonly unusable: Option.Option<{
+    readonly problem: DatabaseProblem
+    readonly message: string
+  }>
+}
+
+async function openDatabase(file: string): Promise<OpenedDatabase> {
   let db: DatabaseSync | undefined
   try {
     await createOwnerOnly(file)
@@ -227,7 +260,7 @@ async function openDatabase(
     migrate(memory)
     return {
       db: memory,
-      unusable: Option.some(error instanceof Error ? error.message : String(error)),
+      unusable: Option.some({ problem: problemOf(error), message: errorMessage(error) }),
     }
   }
 }
@@ -245,7 +278,7 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
       )
       if (Option.isSome(unusable))
         yield* Effect.logWarning(
-          `The sessions database ${file} cannot be used, so sessions are not kept after this run: ${unusable.value}`,
+          `The sessions database ${file} cannot be used, so sessions are not kept after this run: ${unusable.value.message}`,
         )
 
       const attempt = <A>(action: string, run: () => A) =>
@@ -256,6 +289,8 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
       }
 
       return SessionDatabase.of({
+        inMemory: Option.map(unusable, ({ problem }) => ({ file, problem })),
+
         latest: (runbook) =>
           attempt("find a runbook's session", () =>
             Option.map(

@@ -192,7 +192,7 @@ export const makeIpcServerProtocol = Effect.fnUntraced(function* (
 export const serveEngineToPage = (
   protocol: RpcServer.Protocol["Service"],
 ): Effect.Effect<never, never, EngineServed> =>
-  RpcServer.make(EngineProtocol).pipe(
+  RpcServer.make(EngineProtocol, { disableFatalDefects: true }).pipe(
     Effect.provideService(RpcServer.Protocol, protocol),
     Effect.provideService(CallerMiddleware, (effect) =>
       Effect.provideService(effect, Caller, { origin: "person" }),

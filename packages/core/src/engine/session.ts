@@ -229,7 +229,7 @@ import {
   type ProviderNetwork,
   type SourceRun,
 } from "./credentials.ts"
-import { makeCredentialStore } from "./credentialStore.ts"
+import { type CredentialStore, makeCredentialStore } from "./credentialStore.ts"
 import { makeEarlierChanges } from "./earlierChanges.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
 import { makeNextFiles } from "./sessionNextFiles.ts"
@@ -239,9 +239,10 @@ import { makeEnterValues } from "./sessionRequests/enterValues.ts"
 import { makeRequests } from "./sessionRequests.ts"
 import { makeRuns } from "./sessionRuns.ts"
 import { makeShown } from "./sessionShown.ts"
-import { decodeRunId } from "./sessionRuns/start.ts"
+import { awaitEnd, decodeRunId } from "./sessionRuns/start.ts"
 import { keptFindings, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
 import { makeReads } from "./sessionReads.ts"
+import { outputsOfRun } from "./sessionReads/outputs.ts"
 import { NO_FILES } from "./sessionReads/runReads.ts"
 import { makeSuggestions } from "./suggestions.ts"
 import type { BaseEnvironment, PathNotRead } from "./env.ts"
@@ -410,6 +411,8 @@ export type RunState =
       repository: Option.Option<string>
       branch: Option.Option<string>
       kept: Option.Option<ReadonlyMap<string, Held<string>>>
+      ending: Effect.Effect<void> | undefined
+      resets: boolean
     }
   | {
       readonly _tag: "Done"
@@ -1834,6 +1837,7 @@ export interface WaitingRun {
   readonly submit: PressedSubmit | undefined
   readonly follows: ReadonlyArray<PressedSubmit>
   behindSubmit: boolean
+  behindStop: boolean
   readonly block: BlockId
   readonly origin: Origin
   readonly startsItself: boolean
@@ -2068,6 +2072,47 @@ export const SessionWork = Context.Reference<SessionWorkShape>("runbooks/engine/
     reloaded: () => {},
   }),
 })
+
+const defectWords = (defect: unknown, secrets: Iterable<string>): string =>
+  shownReadFailure(
+    redactSecrets(defect instanceof Error ? defect.message : String(defect), secrets),
+  )
+
+/** Asks no block, as a block's own code may be what failed. */
+const secretsHeld = (
+  environment: ReadonlyArray<Redacted.Redacted<string>>,
+  logins: CredentialStore,
+  records: ReadonlyMap<number, BlockRecord>,
+): ReadonlyArray<string> => {
+  const values = Array.from(records.values()).flatMap(({ form, published, run, entered }) => [
+    ...(form?.now ?? []).map(({ value }) => value),
+    ...(form === undefined || form.submit.state === "never" ? [] : form.submit.last).map(
+      ({ value }) => value,
+    ),
+    ...[outputsOfRun(run), published, ...(entered?.values() ?? [])].flatMap((outputs) =>
+      Array.from(outputs?.values() ?? []),
+    ),
+  ])
+  return [
+    ...environment.map((secret) => Redacted.value(secret)),
+    ...logins
+      .entries()
+      .flatMap(([, login]) => login.values.filter(({ sensitive }) => sensitive))
+      .map(({ value }) => Redacted.value(value)),
+    ...values.flatMap((held) => (held?.sensitive === true ? [templateText(reveal(held))] : [])),
+  ]
+}
+
+const closingOn =
+  (secrets: () => ReadonlyArray<string>) =>
+  <A, E>(step: Effect.Effect<A, E>): Effect.Effect<void, E> =>
+    Effect.catchDefect(Effect.asVoid(step), (defect) =>
+      Effect.logWarning(
+        `a session closes though a part of it failed: ${defectWords(defect, secrets())}`,
+      ),
+    )
+
+const sessionClosed = (emit: (event: EngineEvent) => void) => emit({ _tag: "SessionClosed" })
 
 const openSession = Effect.fnUntraced(function* (
   options: {
@@ -3241,8 +3286,8 @@ const openSession = Effect.fnUntraced(function* (
     settleKeptElsewhere: (index, before, output) => settleKeptElsewhere(index, before, output),
     overtakeWaits: (slot, wait) => overtakeWaits(slot, wait),
   })
-  const { wroteAt, setWritten, turnSeed, clearNotices, logRestored, checkResumed } = sessionRuns
-  const { runReadsOf, gitCredentialFor, start, stop, dropRun } = sessionRuns
+  const { wroteAt, setWritten, turnSeed, logRestored, checkResumed } = sessionRuns
+  const { runReadsOf, gitCredentialFor, start, stop, resetMarks, resetRun } = sessionRuns
   const suggestions = makeSuggestions(scope)
 
   const takenNow = (request: InstructionModeRequest): Effect.Effect<void, InstructionModeOn> =>
@@ -3306,23 +3351,14 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const reset = (slot: Slot) =>
-    Effect.andThen(
-      stop(slot, "drop"),
+    Effect.flatMap(stop(slot, "reset"), (ending) =>
       update((emit) => {
-        const blockRecord = recordAt(slot.index)
-        const { form } = blockRecord
-        if (form !== undefined && form.submit.state !== "never")
-          form.submit = { state: "reset", last: form.submit.last }
-        clearNotices(slot, emit)
-        if (blockRecord.markedDone) {
-          blockRecord.markedDone = false
-          emit(markedDoneChanged(slot))
-        }
-        blockRecord.viewData = undefined
-        blockRecord.held = NOTHING_KEPT
-        blockRecord.wroteNothing = false
-        dropRun(slot, emit)
-      }),
+        resetMarks(slot, emit)
+        if (ending === undefined) resetRun(slot, emit)
+      }).pipe(
+        Effect.exit,
+        Effect.map((marked) => awaitEnd([marked], ending)),
+      ),
     )
 
   const sessionNextFiles = makeNextFiles({
@@ -3478,6 +3514,7 @@ const openSession = Effect.fnUntraced(function* (
     sessionReload
   const { letThrough, fromDisk, reloadFiles } = sessionReload
 
+  const contained = closingOn(() => secretsHeld(options.secrets, store, records))
   const session: Session = sessionRequests.ordered({
     id,
     name: () => sessionName,
@@ -3742,20 +3779,18 @@ const openSession = Effect.fnUntraced(function* (
               Effect.timeoutOption(LIMITS.lookupTimeLimitMillis),
               Effect.catchDefect((defect) =>
                 Effect.logWarning(
-                  `${block} failed to answer a lookup: ${shownReadFailure(
-                    redactSecrets(
-                      defect instanceof Error ? defect.message : String(defect),
-                      Option.match(gitCredential, {
-                        onNone: () => [],
-                        onSome: ({ token }) => [Redacted.value(token)],
-                      }),
-                    ),
+                  `${block} failed to answer a lookup: ${defectWords(
+                    defect,
+                    Option.match(gitCredential, {
+                      onNone: () => [],
+                      onSome: ({ token }) => [Redacted.value(token)],
+                    }),
                   )}`,
                 ).pipe(
                   Effect.andThen(
                     Effect.fail(
                       new LookupFailed({
-                        message: `${block} could not answer: it failed unexpectedly. The session's log says why.`,
+                        message: `${block} could not answer: it failed unexpectedly. Try again; if it happens again, report an issue.`,
                       }),
                     ),
                   ),
@@ -3959,7 +3994,7 @@ const openSession = Effect.fnUntraced(function* (
 
     closing,
     markUsed: (at, save) =>
-      saver.markUsed(at, save).pipe(
+      contained(saver.markUsed(at, save)).pipe(
         Effect.as(save),
         Effect.catch((error) => Effect.as(logStoreError(error), false)),
       ),
@@ -3967,18 +4002,23 @@ const openSession = Effect.fnUntraced(function* (
       Effect.uninterruptible(
         Effect.gen(function* () {
           if (closing()) return
-          yield* update(denyAll)
+          yield* contained(update(denyAll))
           closeState = "closing"
-          yield* Effect.forEach(runbook().slots, (slot) => stop(slot, "keep"), {
-            concurrency: "unbounded",
-            discard: true,
-          })
-          yield* Effect.andThen(FiberMap.clear(nextRenders), Scope.close(scope, Exit.void))
-          yield* update((emit) => emit({ _tag: "SessionClosed" }))
+          yield* Effect.forEach(
+            runbook().slots,
+            (slot) =>
+              contained(Effect.flatMap(stop(slot, "cancel"), (ending) => awaitEnd([], ending))),
+            { concurrency: "unbounded", discard: true },
+          )
+          yield* contained(
+            Effect.andThen(FiberMap.clear(nextRenders), Scope.close(scope, Exit.void)),
+          )
+          yield* contained(update(sessionClosed))
+          if (!logEnded()) yield* updateRunning(sessionClosed)
           forgetCompiledLists()
           closeState = "closed"
           yield* PubSub.publish(changed, undefined)
-          yield* saver.close(log.end()).pipe(Effect.catch(logStoreError))
+          yield* contained(saver.close(log.end())).pipe(Effect.catch(logStoreError))
         }),
       ),
     ),

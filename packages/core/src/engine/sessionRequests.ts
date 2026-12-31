@@ -118,7 +118,7 @@ export interface RequestsHost
   ) => A
   readonly propsKeyOf: (node: ConfiguredNode) => string
   readonly submitForm: (index: number, last: Form, by: Origin | undefined) => void
-  readonly reset: (slot: Slot) => Effect.Effect<void>
+  readonly reset: (slot: Slot) => Effect.Effect<Effect.Effect<void>>
   readonly enterValues: EnterValues
 }
 

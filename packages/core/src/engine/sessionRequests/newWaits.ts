@@ -12,13 +12,13 @@ import type {
 import { NONE_SUPPOSED } from "../sessionReads/pass.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
 import type { Presses } from "./presses.ts"
-import type { Waits } from "./waits.ts"
+import { endingOf, type Waits } from "./waits.ts"
 
 interface NewWaitsHost
   extends
-    Pick<RequestsHost, "lock" | "runbook" | "documentsTaken" | "records" | "rendersEnd">,
+    Pick<RequestsHost, "lock" | "runbook" | "runAt" | "documentsTaken" | "records">,
     Pick<RequestsHost, "readingAs" | "stillRendering" | "unsubmittedReadBy" | "notReady">,
-    Pick<RequestsHost, "blockersOf" | "formsReadThrough" | "asRefused">,
+    Pick<RequestsHost, "blockersOf" | "formsReadThrough" | "asRefused" | "rendersEnd">,
     Pick<Waits, "waitingRuns" | "isLive" | "isStopped" | "isSecondRun" | "lostRefusal">,
     Pick<Waits, "targetChecks" | "beginCheck" | "release">,
     Pick<Presses, "readsRendering" | "runPressOf" | "submitPressOf"> {}
@@ -36,12 +36,13 @@ export interface NewWaits {
 }
 
 export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
-  const { lock, runbook, documentsTaken, records, rendersEnd, readingAs, stillRendering } = host
+  const { lock, runbook, runAt, documentsTaken, records, rendersEnd } = host
+  const { readingAs, stillRendering } = host
   const { unsubmittedReadBy, notReady, blockersOf, formsReadThrough, asRefused } = host
   const { waitingRuns, isLive, isStopped, isSecondRun, lostRefusal, targetChecks } = host
   const { beginCheck, release, readsRendering, runPressOf, submitPressOf } = host
 
-  const beginWait = (wait: WaitingRun): Effect.Effect<Effect.Effect<void> | undefined> =>
+  const beginStart = (wait: WaitingRun): Effect.Effect<Effect.Effect<void> | undefined> =>
     Effect.suspend(() => {
       if (lostRefusal(wait) !== undefined) return Effect.succeed(undefined)
       if (isSecondRun(wait) || wait.unsubmitted.length > 0) return Effect.succeed(undefined)
@@ -68,6 +69,24 @@ export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
       )
       return Effect.succeed(
         Effect.raceFirst(rendered, Deferred.await(wait.stopped)).pipe(Effect.andThen(afterRenders)),
+      )
+    })
+
+  const beginWait = (wait: WaitingRun): Effect.Effect<Effect.Effect<void> | undefined> =>
+    Effect.suspend(() => {
+      const ending = endingOf(runAt(runbook().blockIndices.get(wait.block) ?? -1))
+      if (ending === undefined) return beginStart(wait)
+      wait.behindStop = true
+      const begun = Effect.suspend(() => {
+        if (isStopped(wait)) return Effect.succeed(undefined)
+        wait.behindStop = false
+        return beginStart(wait)
+      })
+      return Effect.succeed(
+        Effect.raceFirst(Effect.exit(ending), Deferred.await(wait.stopped)).pipe(
+          Effect.andThen(lock.withPermit(begun)),
+          Effect.flatMap((waiting) => waiting ?? Effect.void),
+        ),
       )
     })
 
@@ -157,6 +176,7 @@ export const makeNewWaits = (host: NewWaitsHost): NewWaits => {
               : (order.pressed ?? pressedSubmit(slot.id, origin)),
           follows,
           behindSubmit: follows.some(({ ended }) => !Deferred.isDoneUnsafe(ended)),
+          behindStop: false,
           block: slot.id,
           origin,
           startsItself,

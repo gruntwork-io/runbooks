@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client"
 import { RpcSchema } from "effect/rpc"
 import {
   AGENT_ACTIONS,
@@ -7,9 +8,21 @@ import {
   EngineProtocol,
   PERSON_ONLY,
 } from "@runbooks/core/protocol"
-import { type AgentCommand, TOOLS, toolsFor } from "./contract.ts"
+import { type AgentCommand, TOOLS, type ToolsServed, toolsFor } from "./contract.ts"
+import { makeToolServer } from "./tools.ts"
 
 const snakeCase = (tag: string) => tag.replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase()
+
+const instructionsOf = async (served: ToolsServed) => {
+  const [near, far] = InMemoryTransport.createLinkedPair()
+  const answer = () => Promise.resolve({ content: [] })
+  await makeToolServer(answer, "0.0.0", served, "checked").connect(far)
+  const client = new Client({ name: "test", version: "0.0.0" })
+  await client.connect(near)
+  const instructions = client.getInstructions() ?? ""
+  await client.close()
+  return instructions
+}
 
 describe("the MCP tools' contract", () => {
   it("has a tool for each command an agent may send that answers once, and none for a person's or a stream", () => {
@@ -62,6 +75,37 @@ describe("the MCP tools' contract", () => {
     expect(window).toMatch(/`AwaitingApproval`, never `ListingFailed`/)
     expect(window).toMatch(/no `CredentialChanged`[^.]*`Ready`/)
     expect(headless).not.toContain("CredentialChanged")
+  })
+
+  it("tells an agent beside the window that ApprovalResolved, not the block's status, shows what became of a request that waited for approval, and says none of it where no window is open", async () => {
+    const wordsOf = async (served: ToolsServed) => {
+      const tools = toolsFor(served)
+      return {
+        instructions: await instructionsOf(served),
+        run_block: tools.RunBlock.description,
+        reset_block: tools.ResetBlock.description,
+        cancel_block: tools.CancelBlock.description,
+        wait_for_block: tools.WaitForBlock.description,
+        act_on_block: tools.ActOnCredential.description,
+      }
+    }
+    const outcomeIn = (words: Record<string, string>) =>
+      Object.entries(words).map(([where, text]) => ({
+        where,
+        event: text.includes("ApprovalResolved"),
+        status: /status alone doesn't show|not the status/.test(text),
+      }))
+    const window = await wordsOf("window")
+    const headless = await wordsOf("headless")
+    expect(outcomeIn(window)).toEqual(
+      Object.keys(window).map((where) => ({ where, event: true, status: true })),
+    )
+    expect(outcomeIn(headless)).toEqual(
+      Object.keys(headless).map((where) => ({ where, event: false, status: false })),
+    )
+    for (const text of [window.instructions, window.run_block])
+      expect(text).toMatch(/`sequence` before you ask/)
+    expect(window.act_on_block).not.toMatch(/wait_for_block,? or read_events/)
   })
 
   it("sends no agent to a window where none is open, in act_on_block and set_inputs", () => {

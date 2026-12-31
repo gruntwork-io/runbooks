@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, Option, Schema, Stream } from "effect"
+import { Array as Arr, Effect, Option, Result, Schema, Stream } from "effect"
 import {
   type Alias,
   BlockId,
@@ -140,6 +140,7 @@ const render = defineTask({
   references: {},
   effects: ["files"],
   outputs: () => ({}),
+  writtenNames: () => Result.succeed([]),
   run: () => Stream.empty,
   instruction: (p, _reads, view) => [
     { kind: "text", markdown: view?.viewDrawn === true ? "Save the file above." : "Save this:" },
@@ -441,6 +442,7 @@ const clone = defineTask({
           .at(-1) ?? "repo",
     },
   }),
+  writtenNames: () => Result.succeed([]),
   repository: { path: "target" },
   outsideState: true,
   run: () => Stream.empty,

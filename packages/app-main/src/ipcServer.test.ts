@@ -4,7 +4,19 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Deferred, Effect, Fiber, Layer, Option, Queue, Schema, type Scope, Stream } from "effect"
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Queue,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect"
 import { type Rpc, RpcClient, type RpcMessage, RpcSerialization, type RpcServer } from "effect/rpc"
 import * as registry from "@runbooks/blocks"
 import { blocksOf } from "@runbooks/blocks-core/registry"
@@ -254,6 +266,9 @@ const answered = (heard: RpcMessage.FromServerEncoded[], id: string) =>
 
 const chunks = (heard: RpcMessage.FromServerEncoded[], id: string) =>
   heard.filter((message) => message._tag === "Chunk" && message.requestId === id)
+
+const failureOf = (exit: Exit.Exit<unknown, unknown>) =>
+  Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
 
 const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/end-to-end")
 
@@ -543,6 +558,55 @@ describe("the engine over IPC", () => {
     expect(logged).toEqual([DROPPED.refused, DROPPED.malformed, DROPPED.refused])
     expect(logged.join("\n")).not.toContain("secret")
     expect(logged.join("\n")).not.toContain("file:")
+  })
+
+  it("fails a call whose handler dies with its defect, and the page's other calls and streams go on", async () => {
+    const result = await withProtocol((protocol) =>
+      Effect.gen(function* () {
+        const held = yield* Deferred.make<void>()
+        const waiting = path.join(folder, "waits")
+        const launches = EngineProtocol.toLayerHandler("LaunchRunbook", (payload) =>
+          payload.path === waiting
+            ? Effect.andThen(
+                Deferred.await(held),
+                Effect.fail(new RunbookUnreadable({ path: waiting, message: "answered" })),
+              )
+            : Effect.die(new RangeError("the handler broke")),
+        )
+        yield* serveEngineToPage(protocol).pipe(
+          Effect.provide(launchEngine(launches)),
+          Effect.forkScoped,
+        )
+        contents.navigate()
+        const client = yield* pageClient()
+        const themes: string[] = []
+        const stream = yield* client.WatchSettings().pipe(
+          Stream.map((view) => view.settings.theme),
+          Stream.tap((theme) => Effect.sync(() => themes.push(theme))),
+          Stream.takeUntil((theme) => theme === "dark"),
+          Stream.runDrain,
+          Effect.forkScoped,
+        )
+        const call = yield* Effect.forkScoped(client.LaunchRunbook({ path: waiting }))
+        yield* until(() => themes.length === 1)
+
+        const died = yield* Effect.exit(client.LaunchRunbook({ path: path.join(folder, "dies") }))
+        const changed = yield* client.ChangeSettings({ changes: { theme: "dark" } })
+        yield* Deferred.succeed(held, undefined)
+        return {
+          died: failureOf(died),
+          changed: changed._tag,
+          stream: failureOf(yield* Fiber.await(stream)),
+          themes: themes.slice(1),
+          call: failureOf(yield* Fiber.await(call)),
+        }
+      }),
+    )
+    expect(result.died).toMatchObject({ name: "RangeError", message: "the handler broke" })
+    expect(result.changed).toBe("Changed")
+    expect(result.stream).toBeUndefined()
+    expect(result.themes).toEqual(["dark"])
+    expect(result.call).toMatchObject({ _tag: "RunbookUnreadable", message: "answered" })
   })
 
   it("sends nothing once the window's contents have gone", async () => {

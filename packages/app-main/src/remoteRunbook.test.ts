@@ -732,7 +732,10 @@ describe("resolveRemoteRunbook (real git)", () => {
       gitconfig,
       `[url "file://${remotes}/"]\n` +
         "\tinsteadOf = https://git.example.com/\n" +
-        "\tinsteadOf = http://git.example.com/\n",
+        "\tinsteadOf = http://git.example.com/\n" +
+        "\tinsteadOf = https://github.com/\n" +
+        "\tinsteadOf = https://ghe.example/\n" +
+        "\tinsteadOf = https://code.example/\n",
     )
     setEnv("HOME", home)
     setEnv("GIT_CONFIG_GLOBAL", gitconfig)
@@ -749,6 +752,16 @@ describe("resolveRemoteRunbook (real git)", () => {
       "GH_CONFIG_DIR",
       "GLAB_CONFIG_DIR",
       "XDG_CONFIG_HOME",
+      "GITHUB_HOST",
+      "GITLAB_HOST",
+      "GITLAB_URI",
+      "GL_HOST",
+      "GITHUB_TOKEN",
+      "GH_TOKEN",
+      "GITHUB_ENTERPRISE_TOKEN",
+      "GITLAB_TOKEN",
+      "GITLAB_ACCESS_TOKEN",
+      "OAUTH_TOKEN",
     ])
       setEnv(name, undefined)
     setEnv("GH_HOST", "git.example.com")
@@ -761,6 +774,8 @@ describe("resolveRemoteRunbook (real git)", () => {
       '#!/bin/sh\necho "$FAKE_SSH_STDERR" >&2\nexit 255\n',
       { mode: 0o755 },
     )
+    for (const cli of ["gh", "glab"])
+      nodeFs.writeFileSync(nodePath.join(bin, cli), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
     setEnv("PATH", `${bin}${nodePath.delimiter}${process.env.PATH ?? ""}`)
 
     nodeFs.mkdirSync(nodePath.join(root, "outside"))
@@ -1019,6 +1034,74 @@ describe("resolveRemoteRunbook (real git)", () => {
     expect(err.message).toContain("SSH authentication failed for git.example.com/org/repo")
     expect(nodeFs.existsSync(marker)).toBe(false)
   }, 30_000)
+
+  describe("with the host of a token named in the environment", () => {
+    const named = savedEnv(process.env)
+    const GHE = { GITHUB_HOST: "ghe.example", GITHUB_TOKEN: TOKEN }
+    const TWO_HOSTS = { ...GHE, GH_HOST: "git.example.com", GH_ENTERPRISE_TOKEN: "ghp_OF_GH_HOST" }
+
+    beforeEach(() => {
+      named.set("GH_HOST", undefined)
+      named.set("GH_ENTERPRISE_TOKEN", undefined)
+    })
+
+    afterEach(() => {
+      named.restore()
+    })
+
+    it.each([
+      [
+        "sends GITHUB_TOKEN to GITHUB_HOST's host",
+        GHE,
+        "https://ghe.example/org/repo/tree/main/runbooks/vpc",
+        TOKEN,
+      ],
+      [
+        "sends github.com nothing when GITHUB_HOST names another host",
+        GHE,
+        "https://github.com/org/repo/tree/main/runbooks/vpc",
+        undefined,
+      ],
+      [
+        "sends GITHUB_TOKEN to GITHUB_HOST's host when GH_HOST names another",
+        TWO_HOSTS,
+        "https://ghe.example/org/repo/tree/main/runbooks/vpc",
+        TOKEN,
+      ],
+      [
+        "sends GH_HOST's host nothing when GITHUB_HOST names another",
+        TWO_HOSTS,
+        "https://git.example.com/org/repo/tree/main/runbooks/vpc",
+        undefined,
+      ],
+      [
+        "sends GITLAB_TOKEN to GITLAB_HOST's host",
+        { GITLAB_HOST: "code.example", GITLAB_TOKEN: TOKEN },
+        "https://code.example/org/repo/-/tree/main/runbooks/vpc",
+        TOKEN,
+      ],
+      [
+        "sends GITLAB_HOST's host nothing when it is named with http://",
+        { GITLAB_HOST: "http://code.example", GITLAB_TOKEN: TOKEN },
+        "https://code.example/org/repo/-/tree/main/runbooks/vpc",
+        undefined,
+      ],
+    ])(
+      "%s",
+      async (_what, variables, source, token) => {
+        for (const [name, value] of Object.entries(variables)) named.set(name, value)
+
+        const runbook = await open(source)
+
+        expect(nodeFs.readFileSync(runbook, "utf8")).toBe("# VPC\n")
+        const offered = (subcommand: string) =>
+          spawns.filter((s) => s.args[0] === subcommand).map((s) => s.env?.RUNBOOKS_GIT_TOKEN)
+        expect(offered("ls-remote")).toEqual([token])
+        expect(offered("clone")).toEqual([token])
+      },
+      30_000,
+    )
+  })
 
   it("http:// never looks up or sends a token", async () => {
     const runbook = await open("git::http://git.example.com/org/repo.git//runbooks/vpc")

@@ -2,7 +2,7 @@ import type { BlockId } from "@runbooks/blocks-core/contract"
 import { Blocker } from "@runbooks/blocks-core/status"
 import { Array as Arr, Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import type { Origin, Refusal } from "../protocol.ts"
-import type { PressedSubmit, Slot, StopAsked, WaitingRun } from "../session.ts"
+import type { PressedSubmit, Run, Slot, StopAsked, WaitingRun } from "../session.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
 import type { PendingRun } from "../sessionReads/status.ts"
 import type { OpenRequests } from "./requests.ts"
@@ -39,6 +39,9 @@ export interface Waits {
     only?: Origin,
   ) => Effect.Effect<boolean>
 }
+
+export const endingOf = (run: Run | undefined): Effect.Effect<void> | undefined =>
+  run?.state._tag === "Running" ? run.state.ending : undefined
 
 export const makeWaits = (host: WaitsHost): Waits => {
   const { scope, runbook, credentials, update, closing, approvalOf } = host
@@ -185,7 +188,10 @@ export const makeWaits = (host: WaitsHost): Waits => {
     isStopped(wait)
       ? Effect.map(Deferred.await(wait.stopped), (action) => {
           const reason: Refusal =
-            wait.checking === undefined && wait.renderRefusal !== undefined && !wait.behindSubmit
+            wait.checking === undefined &&
+            wait.renderRefusal !== undefined &&
+            !wait.behindSubmit &&
+            !wait.behindStop
               ? wait.renderRefusal
               : { _tag: "Stopped", action }
           return { _tag: "Refused", reason } as const

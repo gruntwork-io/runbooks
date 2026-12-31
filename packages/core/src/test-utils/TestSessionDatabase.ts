@@ -2,12 +2,15 @@ import { Deferred, Effect, Layer, Option } from "effect"
 import { SessionDatabaseError } from "../errors/index.ts"
 import {
   type EventRow,
+  type InMemoryOnly,
   MAX_SESSION_EVENTS,
   type RememberedTrustRow,
   SessionDatabase,
   type SessionDatabaseShape,
   type SessionRow,
 } from "../services/SessionDatabase.ts"
+
+type Call = Exclude<keyof SessionDatabaseShape, "inMemory">
 
 export interface MemorySessionDatabase {
   readonly layer: Layer.Layer<SessionDatabase>
@@ -17,8 +20,8 @@ export interface MemorySessionDatabase {
   readonly putRememberedTrust: (row: RememberedTrustRow) => void
   readonly put: (row: EventRow) => boolean
   readonly drop: (row: EventRow) => boolean
-  readonly failing: Set<keyof SessionDatabaseShape>
-  readonly holding: Map<keyof SessionDatabaseShape, Hold>
+  readonly failing: Set<Call>
+  readonly holding: Map<Call, Hold>
   readonly refuseSession: (
     matches: (row: SessionRow) => boolean,
     cause?: string,
@@ -27,7 +30,9 @@ export interface MemorySessionDatabase {
     matches: (row: EventRow) => boolean,
     cause?: string,
   ) => Deferred.Deferred<void>
-  readonly calls: (name: keyof SessionDatabaseShape) => number
+  /** Read when the layer is built, so it is for the next start. */
+  readonly keepInMemory: (reason: InMemoryOnly) => void
+  readonly calls: (name: Call) => number
 }
 
 export interface Hold {
@@ -62,14 +67,15 @@ export function memorySessionDatabase(): MemorySessionDatabase {
     remembered.delete(row.runbook)
     remembered.set(row.runbook, row)
   }
-  const failing = new Set<keyof SessionDatabaseShape>()
-  const holding = new Map<keyof SessionDatabaseShape, Hold>()
+  const failing = new Set<Call>()
+  const holding = new Map<Call, Hold>()
   const sessionRefusals: Array<Refusal<SessionRow>> = []
   const eventRefusals: Array<Refusal<EventRow>> = []
-  const counts = new Map<keyof SessionDatabaseShape, number>()
+  const counts = new Map<Call, number>()
+  let inMemory: SessionDatabaseShape["inMemory"] = Option.none()
 
   const call = <A>(
-    name: keyof SessionDatabaseShape,
+    name: Call,
     run: () => A,
     refusal: () =>
       | { readonly cause: string; readonly refused: Deferred.Deferred<void> }
@@ -107,7 +113,7 @@ export function memorySessionDatabase(): MemorySessionDatabase {
     return true
   }
 
-  const shape: SessionDatabaseShape = {
+  const shape: Pick<SessionDatabaseShape, Call> = {
     latest: (runbook) =>
       call("latest", () =>
         Option.fromUndefinedOr(byUse().find(({ row }) => row.runbook === runbook)?.row),
@@ -232,7 +238,7 @@ export function memorySessionDatabase(): MemorySessionDatabase {
   }
 
   return {
-    layer: Layer.succeed(SessionDatabase, SessionDatabase.of(shape)),
+    layer: Layer.sync(SessionDatabase, () => SessionDatabase.of({ ...shape, inMemory })),
     sessions: () => Array.from(sessions.values()),
     events: () => Array.from(events.values()),
     rememberedTrust: () => Array.from(remembered.values()),
@@ -250,6 +256,9 @@ export function memorySessionDatabase(): MemorySessionDatabase {
       const refused = Deferred.makeUnsafe<void>()
       eventRefusals.push({ matches, cause, refused })
       return refused
+    },
+    keepInMemory: (reason) => {
+      inMemory = Option.some(reason)
     },
     calls: (name) => counts.get(name) ?? 0,
   }
