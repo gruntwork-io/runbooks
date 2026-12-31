@@ -457,7 +457,10 @@ describe("a task's lookup, asked by a person", () => {
         const failed = yield* Effect.flip(asks(person, session, { ask: "die" }))
         expect(failed).toBeInstanceOf(LookupFailed)
         expect(JSON.stringify(failed)).not.toContain(TOKEN)
-        expect(failed instanceof LookupFailed && failed.message).toContain("find")
+        const said = failed instanceof LookupFailed ? failed.message : ""
+        expect(said).toContain("find")
+        expect(said).toContain("Try again; if it happens again, report an issue.")
+        expect(said).not.toMatch(/\blogs?\b/i)
       }).pipe(Effect.provide(Logger.layer([capture]))),
     )
     expect(logged.some((line) => line.includes("find failed to answer a lookup"))).toBe(true)

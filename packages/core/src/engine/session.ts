@@ -229,7 +229,7 @@ import {
   type ProviderNetwork,
   type SourceRun,
 } from "./credentials.ts"
-import { makeCredentialStore } from "./credentialStore.ts"
+import { type CredentialStore, makeCredentialStore } from "./credentialStore.ts"
 import { makeEarlierChanges } from "./earlierChanges.ts"
 import { makeSaving, type Rows, startedBy } from "./saving.ts"
 import { makeNextFiles } from "./sessionNextFiles.ts"
@@ -242,6 +242,7 @@ import { makeShown } from "./sessionShown.ts"
 import { decodeRunId } from "./sessionRuns/start.ts"
 import { keptFindings, RUN_LOG, unlistedIf } from "./sessionRuns/events.ts"
 import { makeReads } from "./sessionReads.ts"
+import { outputsOfRun } from "./sessionReads/outputs.ts"
 import { NO_FILES } from "./sessionReads/runReads.ts"
 import { makeSuggestions } from "./suggestions.ts"
 import type { BaseEnvironment, PathNotRead } from "./env.ts"
@@ -2069,6 +2070,47 @@ export const SessionWork = Context.Reference<SessionWorkShape>("runbooks/engine/
   }),
 })
 
+const defectWords = (defect: unknown, secrets: Iterable<string>): string =>
+  shownReadFailure(
+    redactSecrets(defect instanceof Error ? defect.message : String(defect), secrets),
+  )
+
+/** Asks no block, as a block's own code may be what failed. */
+const secretsHeld = (
+  environment: ReadonlyArray<Redacted.Redacted<string>>,
+  logins: CredentialStore,
+  records: ReadonlyMap<number, BlockRecord>,
+): ReadonlyArray<string> => {
+  const values = Array.from(records.values()).flatMap(({ form, published, run, entered }) => [
+    ...(form?.now ?? []).map(({ value }) => value),
+    ...(form === undefined || form.submit.state === "never" ? [] : form.submit.last).map(
+      ({ value }) => value,
+    ),
+    ...[outputsOfRun(run), published, ...(entered?.values() ?? [])].flatMap((outputs) =>
+      Array.from(outputs?.values() ?? []),
+    ),
+  ])
+  return [
+    ...environment.map((secret) => Redacted.value(secret)),
+    ...logins
+      .entries()
+      .flatMap(([, login]) => login.values.filter(({ sensitive }) => sensitive))
+      .map(({ value }) => Redacted.value(value)),
+    ...values.flatMap((held) => (held?.sensitive === true ? [templateText(reveal(held))] : [])),
+  ]
+}
+
+const closingOn =
+  (secrets: () => ReadonlyArray<string>) =>
+  <A>(step: Effect.Effect<A>): Effect.Effect<void> =>
+    Effect.catchDefect(Effect.asVoid(step), (defect) =>
+      Effect.logWarning(
+        `a session closes though a part of it failed: ${defectWords(defect, secrets())}`,
+      ),
+    )
+
+const sessionClosed = (emit: (event: EngineEvent) => void) => emit({ _tag: "SessionClosed" })
+
 const openSession = Effect.fnUntraced(function* (
   options: {
     readonly id: SessionId
@@ -3742,20 +3784,18 @@ const openSession = Effect.fnUntraced(function* (
               Effect.timeoutOption(LIMITS.lookupTimeLimitMillis),
               Effect.catchDefect((defect) =>
                 Effect.logWarning(
-                  `${block} failed to answer a lookup: ${shownReadFailure(
-                    redactSecrets(
-                      defect instanceof Error ? defect.message : String(defect),
-                      Option.match(gitCredential, {
-                        onNone: () => [],
-                        onSome: ({ token }) => [Redacted.value(token)],
-                      }),
-                    ),
+                  `${block} failed to answer a lookup: ${defectWords(
+                    defect,
+                    Option.match(gitCredential, {
+                      onNone: () => [],
+                      onSome: ({ token }) => [Redacted.value(token)],
+                    }),
                   )}`,
                 ).pipe(
                   Effect.andThen(
                     Effect.fail(
                       new LookupFailed({
-                        message: `${block} could not answer: it failed unexpectedly. The session's log says why.`,
+                        message: `${block} could not answer: it failed unexpectedly. Try again; if it happens again, report an issue.`,
                       }),
                     ),
                   ),
@@ -3967,14 +4007,18 @@ const openSession = Effect.fnUntraced(function* (
       Effect.uninterruptible(
         Effect.gen(function* () {
           if (closing()) return
-          yield* update(denyAll)
+          const contained = closingOn(() => secretsHeld(options.secrets, store, records))
+          yield* contained(update(denyAll))
           closeState = "closing"
-          yield* Effect.forEach(runbook().slots, (slot) => stop(slot, "keep"), {
+          yield* Effect.forEach(runbook().slots, (slot) => contained(stop(slot, "keep")), {
             concurrency: "unbounded",
             discard: true,
           })
-          yield* Effect.andThen(FiberMap.clear(nextRenders), Scope.close(scope, Exit.void))
-          yield* update((emit) => emit({ _tag: "SessionClosed" }))
+          yield* contained(
+            Effect.andThen(FiberMap.clear(nextRenders), Scope.close(scope, Exit.void)),
+          )
+          yield* contained(update(sessionClosed))
+          if (!logEnded()) yield* updateRunning(sessionClosed)
           forgetCompiledLists()
           closeState = "closed"
           yield* PubSub.publish(changed, undefined)
