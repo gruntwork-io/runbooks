@@ -60,6 +60,12 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
   }
 
   describe(`${name}: the sessions database`, () => {
+    it("gives no reason to keep its rows in memory alone once it opens", async () => {
+      expect(await withDatabase(Effect.map(SessionDatabase, (db) => db.inMemory))).toEqual(
+        Option.none(),
+      )
+    })
+
     it("finds a runbook's most recently used session by its path, the later of two used at once", async () => {
       const found = await withDatabase(
         Effect.gen(function* () {

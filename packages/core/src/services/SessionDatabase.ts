@@ -32,7 +32,20 @@ export interface EventRow {
   readonly payload: Uint8Array
 }
 
+export type DatabaseProblem =
+  | { readonly _tag: "Damaged"; readonly found: string }
+  | { readonly _tag: "Newer"; readonly version: number; readonly reads: number }
+  | { readonly _tag: "Held" }
+  | { readonly _tag: "Unusable"; readonly why: string }
+
+export interface InMemoryOnly {
+  readonly file: string
+  readonly problem: DatabaseProblem
+}
+
 export interface SessionDatabaseShape {
+  /** Set when the file can't be used: every row is then in memory, and gone when Runbooks quits. */
+  readonly inMemory: Option.Option<InMemoryOnly>
   readonly latest: (
     runbook: string,
   ) => Effect.Effect<Option.Option<SessionRow>, SessionDatabaseError>

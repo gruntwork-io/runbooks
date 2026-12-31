@@ -54,6 +54,8 @@ const runWarned = async <A, E>(use: (db: SessionDatabase["Service"]) => Effect.E
   return { result, warnings }
 }
 
+const inMemory = () => run((db) => Effect.succeed(db.inMemory))
+
 const modeOf = (at: string) => nodeFs.statSync(at).mode & 0o777
 
 const session: SessionRow = {
@@ -102,6 +104,9 @@ describe("the sessions database file", () => {
     await run((db) => db.putSession(session))
     expect(nodeFs.readFileSync(file)).toEqual(before)
     expect(Option.isNone(await run((db) => db.latest("/rb/a.mdx")))).toBe(true)
+    expect(await inMemory()).toEqual(
+      Option.some({ file, problem: { _tag: "Newer", version: 99, reads: MIGRATIONS.length } }),
+    )
   })
 
   const writeSessionsOf035 = () => {
@@ -127,6 +132,12 @@ describe("the sessions database file", () => {
       await run((db) => Effect.andThen(db.putSession(session), db.latest("/rb/a.mdx"))),
     ).toEqual(Option.some(session))
     expect(nodeFs.readFileSync(file)).toEqual(before)
+    expect(await inMemory()).toEqual(
+      Option.some({
+        file,
+        problem: { _tag: "Unusable", why: expect.stringContaining("Runbooks 0.35") },
+      }),
+    )
   })
 
   it("names Runbooks 0.35 in its warning for a sessions.db that version wrote", async () => {
@@ -294,6 +305,9 @@ describe("the sessions database file", () => {
     expect(warnings).toEqual([expect.stringContaining(file)])
     expect(warnings[0]).toContain("sessions are not kept after this run")
     expect(nodeFs.readFileSync(file)).toEqual(before)
+    expect(await inMemory()).toEqual(
+      Option.some({ file, problem: { _tag: "Damaged", found: "file is not a database" } }),
+    )
   })
 })
 
@@ -373,6 +387,22 @@ describe("the sessions database with a second Runbooks", () => {
     expect(warnings).toEqual([])
     expect(inFile(file)).toEqual([{ id: "s1" }])
   })
+
+  it("keeps this run's sessions in memory, and says the file is held, while the other one's lock outlasts the wait to bring its schema up", async () => {
+    nodeFs.mkdirSync(data)
+    const other = new DatabaseSync(file)
+    try {
+      other.exec(
+        `PRAGMA application_id = ${SESSIONS_APPLICATION_ID}; ${MIGRATIONS[0]} PRAGMA user_version = 1;`,
+      )
+      other.exec("BEGIN IMMEDIATE")
+      expect(await inMemory()).toEqual(Option.some({ file, problem: { _tag: "Held" } }))
+      other.exec("ROLLBACK")
+    } finally {
+      other.close()
+    }
+    expect(await inMemory()).toEqual(Option.none())
+  })
 })
 
 describe("a sessions database that refuses a delete", () => {
@@ -410,20 +440,21 @@ describe("a sessions database that is damaged", () => {
     filler.close()
   }
 
-  const damages: ReadonlyArray<readonly [string, () => void]> = [
-    ["cut short", () => nodeFs.truncateSync(file, 2 * 4096)],
-    [
-      // Page 2 is the root of the sessions table, the first table the schema makes.
-      "with a page overwritten",
-      () => {
-        const handle = nodeFs.openSync(file, "r+")
-        nodeFs.writeSync(handle, Buffer.alloc(4096), 0, 4096, 4096)
-        nodeFs.closeSync(handle)
-      },
-    ],
+  const blank = (from: number, to: number) => {
+    const handle = nodeFs.openSync(file, "r+")
+    nodeFs.writeSync(handle, Buffer.alloc(to - from), 0, to - from, from)
+    nodeFs.closeSync(handle)
+  }
+
+  const damages: ReadonlyArray<readonly [string, () => void, RegExp]> = [
+    ["cut short", () => nodeFs.truncateSync(file, 2 * 4096), /^\w.*page \d/],
+    // Page 2 is the root of the sessions table, the first table the schema makes.
+    ["with a page overwritten", () => blank(4096, 2 * 4096), /^\w.*page 2/],
+    // The file's header is its first 100 bytes, and its schema the rest of page 1.
+    ["with its schema overwritten", () => blank(100, 4096), /malformed/],
   ]
 
-  for (const [how, damage] of damages)
+  for (const [how, damage, found] of damages)
     it(`leaves one ${how} as it is, and keeps this run's sessions in memory`, async () => {
       await made()
       damage()
@@ -434,5 +465,8 @@ describe("a sessions database that is damaged", () => {
         await run((db) => Effect.andThen(db.putSession(saved), db.latest("/rb/b.mdx"))),
       ).toEqual(Option.some(saved))
       expect(nodeFs.readFileSync(file)).toEqual(before)
+      expect(await inMemory()).toEqual(
+        Option.some({ file, problem: { _tag: "Damaged", found: expect.stringMatching(found) } }),
+      )
     })
 })

@@ -262,10 +262,18 @@ const savedNow = (
   }
 }
 
+const notSavedAfter = (
+  saver: SessionSaver,
+  refusal: SessionDatabaseError | undefined,
+): NotSaved | undefined => {
+  if (saver.locked()) return UNENCRYPTED_NOT_SAVED
+  return refusal === undefined ? Option.getOrUndefined(saver.inMemory) : notSavedOf(refusal)
+}
+
 export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
   const { rows, saver, resume, runbook, recordOf, credentials, sessionName, ticks } = host
   const { earlierChanges, overviewToSave, finished, trustChosen, closing, updateRunning } = host
-  let notSaved: NotSaved | undefined = saver.locked() ? UNENCRYPTED_NOT_SAVED : undefined
+  let notSaved = notSavedAfter(saver, undefined)
   let saved: {
     trust: boolean
     readonly blocks: Map<number, SavedBlock>
@@ -537,8 +545,7 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
         Effect.suspend(() => {
           if (!locked && saver.locked()) return savePass
           refusalsWarned = problems
-          if (saver.locked()) return sayNotSaved(UNENCRYPTED_NOT_SAVED)
-          return sayNotSaved(lastRefusal === undefined ? undefined : notSavedOf(lastRefusal))
+          return sayNotSaved(notSavedAfter(saver, lastRefusal))
         }),
       ),
     )
