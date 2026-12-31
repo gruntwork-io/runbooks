@@ -1,0 +1,20 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: end-to-end
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: /
+      MISE_CEILING_PATHS: ${RUNBOOKS_TEST_DIR}/../../../..
+    inputs:
+      config.Stage: staging
+    steps:
+      - block: config
+        expect: success
+      - block: tools
+        expect: success
+      - block: uses
+        expect: success
+      - block: without
+        expect: success

@@ -1,0 +1,6 @@
+[tools]
+zig = "path:./tools/zig"
+
+[env]
+STAGE = "none"
+NOTE = "one line\nand another"

@@ -10,7 +10,6 @@ const ONE_USER: Readonly<Record<string, string>> = {
   alwaysFindsSignIns: "another sign-in block whose provider looks for a login by itself",
   "children.ownForm": "one block's: only what is inside a Finish comes after the block it is in",
   finishesSession: "one block's: only a Finish says that the runbook is done",
-  freshPath: "GitClone, for a git installed while the app is open",
   gitCredential: "AzureAuth, for repositories in Azure DevOps",
   inheritsFields: "one block's: the forms a Template names win over its own values",
   outsideState: "a task whose outputs tell of a cloud's resources, which change after its run",
@@ -71,7 +70,7 @@ const saysWho = (member: string, why: string): boolean => {
 }
 
 it("only shrinks the list of members of the block contract one block alone sets", () => {
-  shrinkOnly(Object.keys(ONE_USER), 20, INSTEAD)
+  shrinkOnly(Object.keys(ONE_USER), 19, INSTEAD)
 })
 
 it("names each member of the block contract only one block sets, with its next user or why it has none", () => {

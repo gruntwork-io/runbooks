@@ -351,6 +351,7 @@ export const FEATURES = {
         "Check",
         "Finish",
         "Prerequisites",
+        "Mise",
         "Template",
         "TemplateInline",
         "GitClone",
@@ -502,6 +503,13 @@ export const FEATURES = {
       commands: ["RunBlock"],
       tags: ["Prerequisites"],
     },
+    "install-tools": {
+      is: "Install the tools a mise configuration names, for the blocks that need them, and ask before mise trusts it",
+      ways: ["Install button", "Trust & Install button"],
+      docs: ["blocks/mise/docs.mdx"],
+      commands: ["RunBlock"],
+      tags: ["Mise"],
+    },
     finish: {
       is: "Finish a runbook with a last check and next steps",
       ways: ["Finish button"],
@@ -541,6 +549,7 @@ export const FEATURES = {
         "Check",
         "Finish",
         "Prerequisites",
+        "Mise",
         "Template",
         "GitClone",
         "GitPullRequest",
@@ -565,7 +574,7 @@ export const FEATURES = {
       ways: ["block"],
       docs: ["security/shell-execution-context.md", "blocks/command/docs.mdx"],
       commands: ["RunBlock"],
-      tags: ["Command", "Check", "Finish", "Prerequisites", "GitClone", "GitPullRequest"],
+      tags: ["Command", "Check", "Finish", "Prerequisites", "Mise", "GitClone", "GitPullRequest"],
     },
     "double-press": {
       is: "A double click or held key runs, trusts, approves, accepts or deletes once, and presses nothing in what takes the button's place; the chapter bar's arrows and a list where you can choose several take each click",
@@ -603,7 +612,7 @@ export const FEATURES = {
       ways: ["script", "notice at the top of the window"],
       docs: ["security/shell-execution-context.md"],
       commands: ["RunBlock", "WatchLoginPath"],
-      tags: ["Command", "Check", "Finish", "Prerequisites"],
+      tags: ["Command", "Check", "Finish", "Prerequisites", "Mise"],
     },
     "values-as-data": {
       is: "A script runs as written, and a value reaches it only as a variable, never as shell code",
@@ -631,7 +640,7 @@ export const FEATURES = {
       ],
       docs: ["blocks/command/docs.mdx"],
       commands: ["GetBlock", "Events"],
-      tags: ["Command", "Check", "Finish", "Prerequisites", "GitClone", "GitPullRequest"],
+      tags: ["Command", "Check", "Finish", "Prerequisites", "Mise", "GitClone", "GitPullRequest"],
     },
     plan: {
       is: "Read an OpenTofu or Terraform plan as changes",

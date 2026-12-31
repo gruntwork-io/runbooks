@@ -1,0 +1,5 @@
+[tools]
+zig = "path:./tools/zig"
+
+[env]
+KEY_SEEN = "{{ get_env(name='AWS_ACCESS_KEY_ID', default='none') }}"
