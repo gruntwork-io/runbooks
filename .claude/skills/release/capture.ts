@@ -58,7 +58,7 @@ const RENDER_HIDDEN = [
   "--hide-scrollbars",
 ]
 
-const RUN_BUTTON = /^(Run|Check|Generate)$/
+const RUN_BUTTON = /^(Run|Check|Generate)(: |$)/
 
 export type Theme = "light" | "dark"
 

@@ -179,9 +179,14 @@ async function opened(
 }
 
 const step = () => document.getElementById("runbook-block-deploy")
+const seenOn = (each: Element) => {
+  const label = each.getAttribute("aria-label")
+  const word = each.textContent
+  return word !== "" && label?.startsWith(`${word}: `) ? word : (label ?? word)
+}
 const inStep = (name: string) =>
   [...(step()?.querySelectorAll<HTMLElement>("button, a, input") ?? [])].find(
-    (each) => (each.getAttribute("aria-label") ?? each.textContent) === name,
+    (each) => seenOn(each) === name,
   )
 const focusOn = (name: string) => {
   const control = inStep(name)
@@ -199,7 +204,7 @@ function focused(): string {
     return `the row "${active.getAttribute("aria-label")}"`
   if (active.getAttribute("data-testid") === "block-status")
     return `the line "${active.textContent}"`
-  return active.getAttribute("aria-label") ?? active.textContent ?? ""
+  return seenOn(active) ?? ""
 }
 
 const ROW = 'the row "Deploy it"'
@@ -302,7 +307,7 @@ const LOSSES: ReadonlyArray<Loss> = [
     from: { deploy: IDLE },
     next: { deploy: DONE },
     given: { block: { autoCollapse: true } },
-    to: "Open",
+    to: "Show",
   },
   {
     when: "an agent's request goes in instruction mode, with no buttons and no line",

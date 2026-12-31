@@ -48,9 +48,6 @@ const KINDS = ["display", "task", "form", "credential"] as const
 type Kind = (typeof KINDS)[number]
 const isKind = (value: string): value is Kind => KINDS.some((kind) => kind === value)
 
-const ACTION = { task: "Run", form: "Submit" } as const
-const OWN_ACTION: Readonly<Record<string, string>> = { "<Check> block": "Check" }
-
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
@@ -187,14 +184,20 @@ const blockOf = (page: Page, id: string) =>
   page.locator(`section[id="runbook-block-${id.replaceAll("-", "_")}"]`)
 
 async function kindOf(frame: Locator) {
-  const label = (await frame.getAttribute("aria-label")) ?? ""
   const kind = (await frame.getAttribute("data-class")) ?? ""
   if (!isKind(kind))
-    throw new Error(`${label} is of class "${kind}", which this spec does not drive (KINDS).`)
-  return {
-    kind,
-    action: kind === "task" || kind === "form" ? (OWN_ACTION[label] ?? ACTION[kind]) : "",
-  }
+    throw new Error(
+      `${await frame.getAttribute("id")} is of class "${kind}", which this spec does not drive (KINDS).`,
+    )
+  return kind
+}
+
+/** The step's one button that starts it, whatever word is on it. */
+async function runButton(frame: Locator): Promise<Locator> {
+  const button = frame.locator("[data-run]")
+  await expect(button).toHaveCount(1)
+  await expect(button).toHaveAccessibleName(new RegExp(`^${await button.innerText()}: .`, "u"))
+  return button
 }
 
 function waitingForTrust(page: Page) {
@@ -246,7 +249,7 @@ const SIGN_IN_FAILED =
 async function take(page: Page, step: Step) {
   const frame = blockOf(page, step.block)
   await expect(frame).toHaveCount(1)
-  const { kind, action } = await kindOf(frame)
+  const kind = await kindOf(frame)
   const errors = frame.getByRole("list", { name: "Configuration errors" })
   if (step.implicit && (await frame.isHidden())) return
   switch (step.expect) {
@@ -263,7 +266,7 @@ async function take(page: Page, step: Step) {
     case "blocked":
       if (kind !== "task" && kind !== "form") break
       await expect(frame.locator(".block-blockers")).toBeVisible()
-      await expect(frame.getByRole("button", { name: action, exact: true })).toBeDisabled()
+      await expect(await runButton(frame)).toBeDisabled()
       return
     case "success":
     case "fail": {
@@ -293,13 +296,13 @@ async function take(page: Page, step: Step) {
       }
       if (kind === "form" && step.expect === "fail") {
         await expect(frame).toHaveAttribute("data-status", "NeedsInput")
-        await frame.getByRole("button", { name: action, exact: true }).click()
+        await (await runButton(frame)).click()
         await expect(frame.getByRole("alert")).toContainText("above. Please fix")
         await expect(frame).toHaveAttribute("data-status", "NeedsInput")
         return
       }
       if (kind !== "task" && kind !== "form") break
-      await frame.getByRole("button", { name: action, exact: true }).click()
+      await (await runButton(frame)).click()
       if (step.expect === "success") {
         await expect(frame).toHaveAttribute("data-status", "Done")
         await expect(frame).toHaveAttribute("data-outcome", "success")

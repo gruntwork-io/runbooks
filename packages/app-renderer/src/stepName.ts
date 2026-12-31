@@ -33,3 +33,5 @@ export const stepNamesIn =
   }
 
 export const heardName = (name: string): string => markedOneLineWithin(name, MAX_HEARD)
+
+export const heardButton = (word: string, name: string): string => `${word}: ${heardName(name)}`

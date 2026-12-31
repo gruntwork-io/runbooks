@@ -4,13 +4,14 @@ import path from "node:path"
 import type { ElectronApplication, Locator, Page } from "@playwright/test"
 import { readFromMain, runInMain } from "./main-process.ts"
 import { expect, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const RUNBOOK = path.join(import.meta.dirname, "runbooks", "logs")
 
 async function ran(page: Page): Promise<Locator> {
   const count = page.locator("#runbook-block-count")
   await trust(page)
-  await count.getByRole("button", { name: "Run" }).click()
+  await count.getByRole("button", seenAs("Run")).click()
   await expect(count.locator(".block-status")).toHaveText("Done")
   return count
 }

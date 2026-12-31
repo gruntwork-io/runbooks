@@ -20,6 +20,7 @@ import { installDom } from "./testDom.ts"
 import { copyFired } from "./test-utils/copy.ts"
 import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -205,7 +206,7 @@ describe("a task's next run, in its frame", () => {
       "linked",
       "setup.region: The output of setup. Click to enter a value.",
     ])
-    const run = screen.getByRole("button", { name: "Run" })
+    const run = screen.getByRole("button", seenAs("Run"))
     const env = screen.getByRole("region", { name: "Environment variables" })
     expect(env.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
@@ -314,6 +315,58 @@ describe("a task's next run, in its frame", () => {
     expect(env.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       ["build", "#runbook-block-build"],
       ["config", "#runbook-block-config"],
+    ])
+  })
+
+  it("says a value waits for the form in this step, with no link, where that form is written in the step, and names a form apart", () => {
+    const blocks = [
+      placed({ id: "deploy", title: "Deploy the app", props: { command: "deploy" } }),
+      placed({ id: "nested", class: "form", step: false, nestedIn: 0 }),
+      placed({ id: "config", class: "form" }),
+      placed({ id: "build" }),
+    ].map((block, index) => ({ ...block, index }))
+    const with_ = following(
+      [
+        view("deploy", {
+          _tag: "Blocked",
+          by: [
+            { _tag: "EmptyInput", block: "nested", input: "Region" },
+            { _tag: "EmptyInput", block: "config", input: "Zone" },
+          ],
+        }),
+      ],
+      [
+        shownAt(0, {
+          scripts: [inline(1)],
+          env: [
+            { name: "IMAGE", parts: [reference(output("nested", "image"), { _tag: "Waiting" })] },
+            { name: "REGION", parts: [reference(input("Region"), { _tag: "Waiting" })] },
+            { name: "ZONE", parts: [reference(input("Zone"), { _tag: "Waiting" })] },
+            { name: "TAG", parts: [reference(output("build", "tag"), { _tag: "Waiting" })] },
+          ],
+        }),
+      ],
+    )
+    with_.live.set({
+      ...with_.live.get(),
+      document: Schema.decodeUnknownSync(DocumentView)({
+        hash: DOCUMENT,
+        tree: { type: "root", children: [] },
+        blocks,
+        warnings: [],
+      }),
+    })
+    drawn(with_, ...blocks)
+    expect(variablesIn("deploy")).toEqual([
+      ["IMAGE", "nested.image waits for the form in this step"],
+      ["REGION", "Region waits for a value in the form in this step"],
+      ["ZONE", "Zone waits for a value in config"],
+      ["TAG", "build.tag waits for build"],
+    ])
+    const env = linksIn(frameOf("deploy").querySelector("[data-next-run] section dl"))
+    expect(env.map((link) => link.getAttribute("href"))).toEqual([
+      "#runbook-block-config",
+      "#runbook-block-build",
     ])
   })
 
@@ -553,7 +606,7 @@ describe("a task's next run, in its frame", () => {
       screen.getByRole("button", { name: "fetch.title: Waiting for fetch to be done." }),
     )
     await user.type(screen.getByLabelText("Value for fetch.title"), "x{Enter}")
-    await user.click(within(frameOf("greet")).getByRole("button", { name: "Run" }))
+    await user.click(within(frameOf("greet")).getByRole("button", seenAs("Run")))
     const said = () => partIn(frameOf("greet"), "block-said")?.textContent
     expect(said()).toBe("It is already running.")
     await inReact(async () => answer(undefined))
@@ -745,7 +798,7 @@ describe("a task's next run, in its frame", () => {
     )
     expect(sources).toEqual(["Source of scripts/consume.sh", "Source of scripts/lib.sh"])
     const source = screen.getByRole("region", { name: "Source of scripts/consume.sh" })
-    const run = screen.getByRole("button", { name: "Run" })
+    const run = screen.getByRole("button", seenAs("Run"))
     expect(run.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(source.closest('[data-testid="block-foot"]')).not.toBeNull()
     expect(source.firstElementChild?.textContent).toBe("View Source CodePath: scripts/consume.sh")
@@ -1094,11 +1147,11 @@ describe("a Run of the next run its frame drew", () => {
       placed({ id: "who", class: "form" }),
     )
     expect([signalled("greet"), signalled("later")]).toEqual([VERSION, OTHER])
-    await user.click(within(frameOf("greet")).getByRole("button", { name: "Run" }))
-    await user.click(within(frameOf("greet")).getByRole("button", { name: "Reset" }))
-    await user.click(within(frameOf("later")).getByRole("button", { name: "Run" }))
-    await user.click(within(frameOf("plain")).getByRole("button", { name: "Run" }))
-    await user.click(within(frameOf("who")).getByRole("button", { name: "Submit" }))
+    await user.click(within(frameOf("greet")).getByRole("button", seenAs("Run")))
+    await user.click(within(frameOf("greet")).getByRole("button", seenAs("Reset")))
+    await user.click(within(frameOf("later")).getByRole("button", seenAs("Run")))
+    await user.click(within(frameOf("plain")).getByRole("button", seenAs("Run")))
+    await user.click(within(frameOf("who")).getByRole("button", seenAs("Submit")))
     expect(asked).toEqual([
       ["greet", { _tag: "RunBlock", nextRunVersion: VERSION }],
       ["greet", { _tag: "ResetBlock" }],
@@ -1176,7 +1229,7 @@ describe("a Run of the next run its frame drew", () => {
         }),
     })
     drawn(with_, GREET)
-    await user.click(screen.getByRole("button", { name: "Run" }))
+    await user.click(screen.getByRole("button", seenAs("Run")))
     expect(within(frameOf("greet")).getByRole("status").textContent).toBe(refused)
     inReact(() =>
       with_.live.set({ ...with_.live.get(), shown: new Map([[0, named("Bob", OTHER)]]) }),
@@ -1184,7 +1237,7 @@ describe("a Run of the next run its frame drew", () => {
     expect(variablesIn("greet")).toEqual([["NAME", "Bob"]])
     expect(signalled("greet")).toBe(OTHER)
     expect(partIn(frameOf("greet"), "block-said")?.textContent).toBe(refused)
-    await user.click(screen.getByRole("button", { name: "Run" }))
+    await user.click(screen.getByRole("button", seenAs("Run")))
     expect(asked).toEqual([
       { _tag: "RunBlock", nextRunVersion: VERSION },
       { _tag: "RunBlock", nextRunVersion: OTHER },

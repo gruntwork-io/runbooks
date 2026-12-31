@@ -3,6 +3,7 @@ import path from "node:path"
 import type { ElectronApplication, Locator, Page } from "@playwright/test"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import { expect, expectCleanRunbook, runbookHeading, test, trust, watchPolicy } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const RUNBOOK = [
   "# Command palette",
@@ -237,7 +238,7 @@ test.describe("Command palette's headings in notes and parts", () => {
     await expect(options).toHaveText([/^Find "only on the left"/])
     await page.keyboard.press("Escape")
 
-    await page.locator("#runbook-block-choose").getByRole("button", { name: "Run" }).click()
+    await page.locator("#runbook-block-choose").getByRole("button", seenAs("Run")).click()
     await expect(runbookHeading(page, "Only on the left")).toBeAttached()
     await expect(runbookHeading(page, "Only on the left")).not.toHaveCSS("display", "none")
 

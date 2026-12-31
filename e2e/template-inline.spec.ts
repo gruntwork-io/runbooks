@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust, filesNamed, writtenNamed } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const PREVIEW = path.join(
   import.meta.dirname,
@@ -54,7 +55,7 @@ test.describe("TemplateInline in the window", () => {
       await expect(drawn("mr").getByRole("textbox", { name: "MR Title" })).toBeVisible()
       await expect(
         page
-          .getByRole("region", { name: "<GitHubPullRequest> block" })
+          .getByRole("region", { name: "Open a GitHub pull request", exact: true })
           .getByRole("textbox", { name: "PR Title" }),
       ).toBeVisible()
       await expect(page.getByText("Shown until the side is another one.")).toBeVisible()
@@ -75,7 +76,7 @@ test.describe("TemplateInline in the window", () => {
 
       const service = page.locator("#runbook-block-service")
       await service.getByRole("textbox", { name: "Service Name" }).fill("web")
-      await service.getByRole("button", { name: "Submit" }).click()
+      await service.getByRole("button", seenAs("Submit")).click()
       await expect(shown.locator(".truncate")).toHaveText("web.env")
       await expect(shown.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=web")
       await expect(generated.locator(".truncate")).toHaveText("config/web.yaml")
@@ -85,7 +86,7 @@ test.describe("TemplateInline in the window", () => {
       expect(filesNamed(userDataDir, "web.yaml")).toEqual([])
       expect(filesNamed(userDataDir, "web.env")).toEqual([])
 
-      await generated.getByRole("button", { name: "Generate" }).click()
+      await generated.getByRole("button", seenAs("Generate")).click()
       await expect(generated).toHaveAttribute("data-status", "Done")
       await expect(generated).toHaveAttribute("data-outcome", "success")
       const written = writtenNamed(userDataDir, "web.yaml")
@@ -100,8 +101,8 @@ test.describe("TemplateInline in the window", () => {
       expect(filesNamed(userDataDir, "web.env")).toEqual([])
 
       const vpc = page.locator("#runbook-block-vpc")
-      await expect(vpc.getByRole("button", { name: "Generate" })).toHaveCount(1)
-      await vpc.getByRole("button", { name: "Generate" }).click()
+      await expect(vpc.getByRole("button", seenAs("Generate"))).toHaveCount(1)
+      await vpc.getByRole("button", seenAs("Generate")).click()
       await expect(vpc).toHaveAttribute("data-status", "Done")
       await expect(vpc).toHaveAttribute("data-outcome", "success")
       const module = writtenNamed(userDataDir, "main.tf")[0]!

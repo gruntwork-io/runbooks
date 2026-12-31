@@ -27,6 +27,7 @@ import { partIn, partsIn, stateOf } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -302,7 +303,9 @@ describe("what a task's block says of its files, above its buttons", () => {
       frame().querySelector("[data-testid^='diff-file-'], [data-testid^='next-file-']"),
     ).toBeNull()
     expect(buttonNames()).toEqual([])
-    await user.click(screen.getByRole("button", { name: "Accept all" }))
+    const accept = screen.getByRole("button", seenAs("Accept all"))
+    expect(accept.getAttribute("aria-label")).toBe("Accept all: vpc")
+    await user.click(accept)
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
   })
 
@@ -366,7 +369,7 @@ describe("what a task's block says of its files, above its buttons", () => {
         withSettings({ autoAccept: false }),
       ),
     )
-    screen.getByRole("button", { name: "Accept all" }).focus()
+    screen.getByRole("button", seenAs("Accept all")).focus()
     holdEnter()
     expect(asked).toHaveLength(1)
   })
@@ -578,7 +581,7 @@ describe("what a task's block says of its files, above its buttons", () => {
     expect(partIn(frame(), "next-files-note")?.textContent).toBe(
       "Can't show what the template would change: The template could not be rendered: no such key",
     )
-    await user.click(screen.getByRole("button", { name: "Update" }))
+    await user.click(screen.getByRole("button", seenAs("Update")))
     expect(asked).toEqual([{ _tag: "RunBlock" }])
   })
 
@@ -594,7 +597,7 @@ describe("what a task's block says of its files, above its buttons", () => {
       ),
     )
     expect(buttonNames()).toEqual([])
-    await user.click(screen.getByRole("button", { name: "Accept all" }))
+    await user.click(screen.getByRole("button", seenAs("Accept all")))
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
     cleanup()
     const again: ViewRequest[] = []
@@ -609,7 +612,7 @@ describe("what a task's block says of its files, above its buttons", () => {
     expect(partIn(frame(), "next-files-note")?.textContent).toBe(
       `Nothing to update: the files in ${FOLDER} are as it would write them.`,
     )
-    await user.click(screen.getByRole("button", { name: "Update" }))
+    await user.click(screen.getByRole("button", seenAs("Update")))
     expect(again).toEqual([{ _tag: "RunBlock" }])
   })
 
@@ -619,7 +622,7 @@ describe("what a task's block says of its files, above its buttons", () => {
     const opened: string[] = []
     draw(following(undefined, storeShowing(undefined, opened), asked))
     expect(frame().querySelector("[data-testid^='next-file']")).toBeNull()
-    await user.click(screen.getByRole("button", { name: "Update" }))
+    await user.click(screen.getByRole("button", seenAs("Update")))
     expect(asked).toEqual([{ _tag: "RunBlock" }])
     expect(opened).toEqual([])
   })

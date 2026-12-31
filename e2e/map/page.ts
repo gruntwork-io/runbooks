@@ -27,8 +27,11 @@ export function keepPageWords() {
       element instanceof HTMLSelectElement ||
       element instanceof HTMLTextAreaElement
     const labelled = control ? element.labels?.[0] : undefined
+    const label = element.getAttribute("aria-label")
+    const word = element.matches("button") ? text(element) : ""
+    const heard = word !== "" && label?.startsWith(`${word}: `) === true ? word : label
     const name =
-      element.getAttribute("aria-label") ??
+      heard ??
       (text(labelled ?? element) || element.getAttribute("placeholder") || "an empty place")
     return step === null ? name : `${name} in step ${idOf(step)}`
   }

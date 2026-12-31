@@ -9,6 +9,7 @@ import {
   sizeWindow,
   zoomTo200,
 } from "../fixtures.ts"
+import { seenAs } from "../seenAs.ts"
 import { quitLeaving } from "../window-state.ts"
 import type { Do, Leg, On, Seen } from "./entry.ts"
 import type { World } from "./walk.ts"
@@ -24,9 +25,11 @@ const within = ({ page, sessions }: World, { step, session }: On): Page | Locato
 const located = (world: World, on: On) =>
   within(world, on).getByRole(
     on.role,
-    on.more === undefined
-      ? { name: on.name, exact: true }
-      : { name: new RegExp(`^${on.name}`, "u") },
+    on.more !== undefined
+      ? { name: new RegExp(`^${on.name}`, "u") }
+      : on.role === "button"
+        ? seenAs(on.name)
+        : { name: on.name, exact: true },
   )
 
 /** Waited for first: Playwright scrolls as it tries to click what is off, and a focus on it is lost. */

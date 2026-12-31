@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const EMPTY_REPOSITORY = path.join(
   import.meta.dirname,
@@ -61,18 +62,18 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
     ])
     await trust(page)
 
-    await block("origin").getByRole("button", { name: "Run", exact: true }).click()
+    await block("origin").getByRole("button", seenAs("Run")).click()
     await expect(block("origin")).toHaveAttribute("data-status", "Done")
     await expect(block("origin")).toHaveAttribute("data-outcome", "success")
 
     await clone.getByRole("textbox", { name: "Git URL" }).fill(GIT_URL)
-    await clone.getByRole("button", { name: "Clone", exact: true }).click()
+    await clone.getByRole("button", seenAs("Clone")).click()
     await expect(clone.locator(".block-status")).toContainText(
       "Failed: The repository has no commits yet, so it has no branch to check out.",
     )
     await expect(clone.getByLabel("Outputs", { exact: true })).toHaveCount(0)
 
-    await clone.getByRole("button", { name: "Clone", exact: true }).click()
+    await clone.getByRole("button", seenAs("Clone")).click()
     const question = clone.getByRole("region", { name: "This repository has no commits yet" })
     await expect(question.locator("p")).toHaveText([
       "This repository has no commits yet",
@@ -100,7 +101,7 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
       "infra",
     ])
 
-    await after.getByRole("button", { name: "Run", exact: true }).click()
+    await after.getByRole("button", seenAs("Run")).click()
     await expect(after).toHaveAttribute("data-status", "Done")
     await expect(after).toHaveAttribute("data-outcome", "success")
     await expect(after.getByLabel("Log output", { exact: true })).toContainText("Initial commit")

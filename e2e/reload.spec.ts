@@ -12,6 +12,7 @@ import {
   trust,
   sizeWindow,
 } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const filler = (about: string, count: number) =>
   Array.from({ length: count }, (_, at) => `Line ${at + 1} about ${about}.`).join("\n\n")
@@ -236,7 +237,7 @@ test.describe("Reload keeps your place", () => {
     const { app, page } = await launch({ args: [folder] })
     await resizeMainWindow(app, 1280, 900)
     await trust(page)
-    await frameOf(page, "make").getByRole("button", { name: "Run", exact: true }).click()
+    await frameOf(page, "make").getByRole("button", seenAs("Run")).click()
     await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
     await answerLate(app, "GetGeneratedFiles")
     await reloadsWithPanel(app, page, headingOf(page, "The target"))
@@ -248,7 +249,7 @@ test.describe("Reload keeps your place", () => {
     const folder = written(testInfo.outputPath("chaptered"), chaptered())
     const first = await open(launch, folder, "Chaptered runbook")
     const outline = frameOf(first.page, "outline")
-    await outline.getByRole("button", { name: "Run", exact: true }).click()
+    await outline.getByRole("button", seenAs("Run")).click()
     await expect(outline).toHaveAttribute("data-status", "Done")
     await first.app.close()
 
@@ -304,7 +305,7 @@ test.describe("Reload keeps your place", () => {
       await paneOf(page).dispatchEvent("wheel")
       await scrollPane(page, 0)
       await reload(app, page)
-      await expect(frameOf(page, "serve").getByRole("button", { name: "Run" })).toBeEnabled()
+      await expect(frameOf(page, "serve").getByRole("button", seenAs("Run"))).toBeEnabled()
       await nextFrame(page)
       expect(await scrolled(page)).toBe(0)
       await expectNothingFocused(page)

@@ -21,6 +21,7 @@ import { withCanRun } from "./test-utils/canRun.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { partIn, partsIn, stateOf } from "./test-utils/parts.ts"
 import { installDom } from "./testDom.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -603,7 +604,7 @@ const buttons = () =>
   partsIn(frame(), "block-actions").flatMap((actions) => [...actions.querySelectorAll("button")])
 const row = () =>
   buttons().map((button) => `${button.textContent} ${button.dataset["stop"] ?? stateOf(button)}`)
-const button = (name: string) => screen.queryByRole<HTMLButtonElement>("button", { name })
+const button = (name: string) => screen.queryByRole<HTMLButtonElement>("button", seenAs(name))
 const line = () => partIn(frame(), "block-status")?.textContent
 const look = () => frame().dataset["look"]
 const text = () => frame().textContent ?? ""
@@ -681,7 +682,7 @@ const page = ({
       </WaitingContext>
     </Profiler>,
   )
-  const open = () => fireEvent.click(screen.getByRole("button", { name: "Open" }))
+  const open = () => fireEvent.click(screen.getByRole("button", seenAs("Show")))
   return { show, answer, sent, open, drawings, looks }
 }
 

@@ -1,6 +1,7 @@
 import path from "node:path"
 import { expect, expectCleanRunbook, filesNamed, test, trust } from "./fixtures.ts"
 import { readFromMain } from "./main-process.ts"
+import { seenAs } from "./seenAs.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
@@ -19,7 +20,7 @@ test.describe("Command in the window", () => {
       await trust(page)
       for (const id of ["plant", "run"]) {
         const block = page.locator(`#runbook-block-${id}`)
-        await block.getByRole("button", { name: "Run", exact: true }).click()
+        await block.getByRole("button", seenAs("Run")).click()
         await expect(block).toHaveAttribute("data-status", "Done")
         await expect(block).toHaveAttribute("data-outcome", "success")
       }

@@ -113,7 +113,7 @@ index 0000000000000000000000000000000000000000..0b999e90f49a0fbd122710e83bf514d5
 +ToyAuth shared title text
 diff --git a/blocks/toy-auth/docs.mdx b/blocks/toy-auth/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..18bb2db119fa520435ee71be3eb601e45c76f8fe
+index 0000000000000000000000000000000000000000..fefba46049c12cdb9fcabd7a35d05834c7c27584
 --- /dev/null
 +++ b/blocks/toy-auth/docs.mdx
 @@ -0,0 +1,35 @@
@@ -146,7 +146,7 @@ index 0000000000000000000000000000000000000000..18bb2db119fa520435ee71be3eb601e4
 +| `detectCredentials` | `false \| ("env" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env"]` | No | Where the block looks for a token, in order: `"env"`, `TOY_TOKEN`; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
 +| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 +| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
-+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
++| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Its **Show** button shows the block in full again. |
 +| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 +
 +**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.

@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import { expect, type Launched, test, trust, WIDE_WINDOW } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const RUNBOOK = `# Copy
 
@@ -44,7 +45,7 @@ async function generatedHello(launch: (options: { args: string[] }) => Promise<L
   await trust(page)
 
   const hello = page.locator("#runbook-block-hello")
-  await hello.getByRole("button", { name: "Generate", exact: true }).click()
+  await hello.getByRole("button", seenAs("Generate")).click()
   await expect(hello).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
   await expect(hello).toHaveAttribute("data-outcome", "success")
   const panel = page.getByRole("complementary", { name: "Files" })

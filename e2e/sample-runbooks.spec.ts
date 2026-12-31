@@ -4,6 +4,7 @@ import path from "node:path"
 import type { Page, TestInfo } from "@playwright/test"
 import { resizeMainWindow } from "./main-process.ts"
 import { expect, type Launched, patchedTestdata, test, trust, WIDE_WINDOW } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const patched = (testInfo: TestInfo, name: string) =>
   patchedTestdata(testInfo.outputPath("copy"), `sample-runbooks/${name}`, [`${name}.patch`])
@@ -68,7 +69,7 @@ test.describe("the sample runbooks in the window", () => {
     await expect(block(page, "gh-auth").getByText("Signed in.")).toBeVisible()
 
     const clone = block(page, "clone-repo")
-    await clone.getByRole("button", { name: "Clone", exact: true }).click()
+    await clone.getByRole("button", seenAs("Clone")).click()
     await expect(clone).toHaveAttribute("data-status", "Done")
     await expect(clone).toHaveAttribute("data-outcome", "success")
     await expect(clone.getByLabel("Log output", { exact: true })).toContainText(
@@ -77,7 +78,7 @@ test.describe("the sample runbooks in the window", () => {
 
     const card = block(page, "welcome-card")
     await card.getByRole("textbox", { name: "Title" }).fill("Hello Next.js")
-    await card.getByRole("button", { name: "Generate", exact: true }).click()
+    await card.getByRole("button", seenAs("Generate")).click()
     await expect(card).toHaveAttribute("data-status", "Done")
     await expect(card).toHaveAttribute("data-outcome", "success")
 

@@ -18,9 +18,10 @@ async function seenOnPage(rest: typeof REST) {
     if (element === step) return `step ${idOf(step)}`
     if (element.matches("[data-notice] :not(button)")) return "the notice's text"
     const labelled = element instanceof HTMLInputElement ? element.labels?.[0] : undefined
-    const name =
-      element.getAttribute("aria-label") ??
-      ((labelled ?? element).textContent.trim() || "an empty place")
+    const label = element.getAttribute("aria-label")
+    const word = element.matches("button") ? element.textContent.trim() : ""
+    const heard = word !== "" && label?.startsWith(`${word}: `) === true ? word : label
+    const name = heard ?? ((labelled ?? element).textContent.trim() || "an empty place")
     return step === null ? name : `${name} in step ${idOf(step)}`
   }
   const focusOf = (focused: Element | null) =>

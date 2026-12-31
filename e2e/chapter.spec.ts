@@ -12,6 +12,7 @@ import {
   trust,
   sizeWindow,
 } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "chapter", "testdata", name))
@@ -20,7 +21,7 @@ const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 const run = async (page: Page, id: string, button = "Run") => {
   const block = frameOf(page, id)
-  await block.getByRole("button", { name: button, exact: true }).click()
+  await block.getByRole("button", seenAs(button)).click()
   await expect(block).toHaveAttribute("data-status", "Done")
   await expect(block).toHaveAttribute("data-outcome", "success")
 }
@@ -200,7 +201,7 @@ test.describe("Chapter in the window", () => {
 
     await expect(frameOf(page, "set_up").locator(":scope > .block-header")).toHaveCount(0)
     await expect(
-      frameOf(page, "set_up").getByRole("region", { name: "<Inputs> block" }),
+      frameOf(page, "set_up").getByRole("region", { name: "app", exact: true }),
     ).toBeVisible()
 
     await bar.getByRole("button", { name: "Next chapter: Deploy hello-world" }).click()
@@ -213,7 +214,7 @@ test.describe("Chapter in the window", () => {
     await expect(bar).toContainText("Chapter 1 of 3 · Set up")
     await expect(frameOf(page, "prepare")).toBeInViewport()
 
-    await frameOf(page, "app").getByRole("button", { name: "Submit" }).click()
+    await frameOf(page, "app").getByRole("button", seenAs("Submit")).click()
     await expect(frameOf(page, "app")).toHaveAttribute("data-status", "Done")
     await run(page, "prepare")
     await expect(frameOf(page, "prepare")).toHaveAttribute("data-status", "Done")
@@ -244,7 +245,7 @@ test.describe("Chapter in the window", () => {
       frameOf(page, "deploy").getByLabel("Outputs", { exact: true }).locator("dd"),
     ).toHaveText(["/tmp/hello-world"])
     await bar.getByRole("button", { name: "Next chapter: Verify" }).click()
-    await expect(frameOf(page, "verify").getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(frameOf(page, "verify").getByRole("button", { name: /^run/i })).toHaveCount(0)
     await run(page, "verify", "Check")
     await expect(
       frameOf(page, "verify").getByLabel("Outputs", { exact: true }).locator("dd"),
@@ -363,7 +364,7 @@ test.describe("Chapter in the window", () => {
     await expect.poll(offCentre).toBeLessThanOrEqual(2)
 
     await test.step("Shift+Tab back to the bar leaves nothing focused behind it", async () => {
-      await frameOf(page, "signoff").getByRole("button", { name: "Run", exact: true }).focus()
+      await frameOf(page, "signoff").getByRole("button", seenAs("Run")).focus()
       const seen: string[] = []
       while (seen.at(-1) !== "in the bar" && seen.length < 60) {
         await page.keyboard.press("Shift+Tab")
@@ -387,10 +388,10 @@ test.describe("Chapter in the window", () => {
 
     await test.step("a step taller than the room opens with its top below the bar", async () => {
       await goToChapter(page, "Plan")
-      await frameOf(page, "outline").getByRole("button", { name: "Run", exact: true }).click()
+      await frameOf(page, "outline").getByRole("button", seenAs("Run")).click()
       await expect(frameOf(page, "outline")).toHaveAttribute("data-status", "Done")
       await goToChapter(page, "Build")
-      await frameOf(page, "compile").getByRole("button", { name: "Run", exact: true }).click()
+      await frameOf(page, "compile").getByRole("button", seenAs("Run")).click()
       await expect(frameOf(page, "compile")).toHaveAttribute("data-status", "Done")
       await page
         .getByRole("banner")
@@ -582,7 +583,7 @@ test.describe("Chapter in the window", () => {
     await buttonsAtRest()
     expect(await boxOf(next)).toEqual(before)
     await bar.getByRole("button", { name: "Previous chapter" }).click()
-    await frameOf(page, "make").getByRole("button", { name: "Run", exact: true }).click()
+    await frameOf(page, "make").getByRole("button", seenAs("Run")).click()
     await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
     await asWideAsTheText()
   })

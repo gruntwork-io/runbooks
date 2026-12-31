@@ -8,13 +8,14 @@ import {
   trust,
   watchPolicyFromStart,
 } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", name)
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
 async function run(block: Locator) {
-  await block.getByRole("button", { name: "Run" }).click()
+  await block.getByRole("button", seenAs("Run")).click()
   await expect(block).toHaveAttribute("data-status", "Done")
   await expect(block).toHaveAttribute("data-outcome", "success")
 }
@@ -36,7 +37,7 @@ test.describe("Inputs in the window", () => {
     await expectCleanRunbook(page)
     await trust(page)
     const account = page.locator("#runbook-block-account")
-    const submit = account.getByRole("button", { name: "Submit" })
+    const submit = account.getByRole("button", seenAs("Submit"))
     await account.getByRole("textbox", { name: "Storage Account" }).fill("ab")
     await submit.click()
     await expect(account.getByRole("alert")).toHaveText(
@@ -133,7 +134,7 @@ test.describe("Inputs in the window", () => {
     expect([entry.x, entry.y, entry.width]).toEqual([count.x, count.y + count.height, count.width])
     await form.getByRole("textbox", { name: "Secret Field" }).fill("hunter22")
 
-    await form.getByRole("button", { name: "Submit" }).click()
+    await form.getByRole("button", seenAs("Submit")).click()
     await run(show)
     await expect(form).toHaveAttribute("data-status", "Done")
     await expect(form).toHaveAttribute("data-outcome", "success")
@@ -174,7 +175,7 @@ test.describe("Inputs in the window", () => {
     })
     await page.keyboard.type("5")
     await expect(pin).toHaveValue("-5")
-    await form.getByRole("button", { name: "Submit" }).click()
+    await form.getByRole("button", seenAs("Submit")).click()
     await expect(form).toHaveAttribute("data-status", "Done")
     await expect(form).toHaveAttribute("data-outcome", "success")
     await run(show)

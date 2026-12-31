@@ -56,7 +56,7 @@ index 0000000000000000000000000000000000000000..f01a77fc8b024aa5905912f18230714d
 +})
 diff --git a/blocks/toy-follow/docs.mdx b/blocks/toy-follow/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..5027f899726800d8e14bc3aa6a419263c12d57a9
+index 0000000000000000000000000000000000000000..08ff592d7fad22cd10eea07f63953003efa52eeb
 --- /dev/null
 +++ b/blocks/toy-follow/docs.mdx
 @@ -0,0 +1,33 @@
@@ -85,7 +85,7 @@ index 0000000000000000000000000000000000000000..5027f899726800d8e14bc3aa6a419263
 +| `greeting` | `string` | Yes |  | No | What the run says in its log and publishes as the output `said`. |
 +| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 +| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
-+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
++| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Its **Show** button shows the block in full again. |
 +| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 +| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
 +| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |

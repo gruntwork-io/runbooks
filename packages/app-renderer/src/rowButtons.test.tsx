@@ -11,6 +11,7 @@ import { makeStore } from "./store.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
 import { fakeFollowing } from "./test-utils/fakeFollowing.ts"
 import { installDom } from "./testDom.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -183,7 +184,7 @@ const page = async (
     release: () => act(async () => presses.set(new Map())),
     press: (name: string) =>
       act(async () => {
-        const button = screen.getByRole("button", { name })
+        const button = screen.getByRole("button", seenAs(name))
         button.focus()
         fireEvent.click(button)
       }),
@@ -243,7 +244,7 @@ it("holds back a view's start-over button while a short run is still drawn as ru
 it("puts no button of a view in instruction mode", async () => {
   await page(toy({ status: { _tag: "Idle" }, actions: ["run"] }), "Example", true)
   expect(screen.queryByText("A toy view")).not.toBeNull()
-  expect(screen.queryByRole("button", { name: "Go" })).toBeNull()
+  expect(screen.queryByRole("button", seenAs("Go"))).toBeNull()
 })
 
 it("greys a view's run button and says why while the step is blocked, and a press sends nothing", async () => {
@@ -279,11 +280,28 @@ it("draws a question in place of a view's buttons, and gives them back at once",
   await drawn.show(done({ question }))
   await drawn.release()
   expect(screen.getByRole("region", { name: "Earlier changes" })).not.toBeNull()
-  expect(screen.queryByRole("button", { name: "Git Push" })).toBeNull()
+  expect(screen.queryByRole("button", seenAs("Git Push"))).toBeNull()
   await drawn.press("Cancel")
   await drawn.show(done())
   expect(drawn.row()).toEqual(["Git Push", "or create another PR"])
   expect(drawn.focusOnRow()).toBe(true)
+})
+
+it("hears the buttons of a failed run's card as the row's", async () => {
+  await page(
+    task({
+      status: { _tag: "Failed", error: { _tag: "TaskCancelled" } },
+      actions: ["run", "reset", "setValues"],
+      findings: FOUND,
+      log: { run: "r1", offset: 0, total: 0, lines: [] },
+    }),
+  )
+  const row = screen.getByTestId("block-actions")
+  for (const word of ["Git Push", "or create another PR"]) {
+    const button = screen.getByRole("button", seenAs(word))
+    expect(button.getAttribute("aria-label")).toBe(`${button.textContent}: open`)
+    expect(row.contains(button)).toBe(false)
+  }
 })
 
 it('shows no "Done" from a slow check to the run it starts, and says each line once', async () => {
@@ -430,11 +448,11 @@ it.each([
 /** A folding step's card with Git Push's check out, folded and opened again, so the card is new. */
 const redrawnDuringCheck = async () => {
   const drawn = await page(done(), PUSHER, false, true)
-  await drawn.press("Open")
+  await drawn.press("Show")
   await drawn.answer("open")
   await drawn.press("Git Push")
-  await drawn.press("Fold")
-  await drawn.press("Open")
+  await drawn.press("Hide")
+  await drawn.press("Show")
   return drawn
 }
 /** The check Git Push asked on the first card, after that card's own. */

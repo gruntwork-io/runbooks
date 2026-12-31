@@ -5,6 +5,7 @@ import type { Page } from "@playwright/test"
 import { expect, expectCleanRunbook, INSECURE_SESSION_KEY, test, trust } from "./fixtures.ts"
 import { forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
+import { seenAs } from "./seenAs.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-pull-request", "testdata", name)
@@ -131,7 +132,7 @@ test.describe("GitPullRequest in the window", () => {
       const block = (id: string) => page.locator(`#runbook-block-${id}`)
       const pr = block("pr")
       const run = async (id: string, button = "Run") => {
-        await block(id).getByRole("button", { name: button, exact: true }).click()
+        await block(id).getByRole("button", seenAs(button)).click()
         await expect(block(id)).toHaveAttribute("data-status", "Done")
         await expect(block(id)).toHaveAttribute("data-outcome", "success")
       }
@@ -196,7 +197,7 @@ test.describe("GitPullRequest in the window", () => {
       )
       await expect(summary).not.toContainText("It will also include")
 
-      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
+      await pr.getByRole("button", seenAs("Create Pull Request")).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
       await expect(pr).toHaveAttribute("data-outcome", "success")
       await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
@@ -244,9 +245,7 @@ test.describe("GitPullRequest in the window", () => {
       )
       await expect(card).toContainText("Branch: add-vpc")
       await expect(pr.getByRole("textbox", { name: "PR Title" })).toHaveCount(0)
-      await expect(
-        pr.getByRole("button", { name: "Create Pull Request", exact: true }),
-      ).toHaveCount(0)
+      await expect(pr.getByRole("button", seenAs("Create Pull Request"))).toHaveCount(0)
 
       const pushSummary = pr.getByRole("button", { name: "What will Git Push commit?" })
       await pushSummary.click()
@@ -262,7 +261,7 @@ test.describe("GitPullRequest in the window", () => {
       await expect(
         pr.getByRole("list", { name: "Files Git Push will commit" }).getByRole("listitem"),
       ).toHaveText(["added modules/vpc/variables.tf"])
-      await pr.getByRole("button", { name: "Git Push", exact: true }).click()
+      await pr.getByRole("button", seenAs("Git Push")).click()
       await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
         "A pull request from add-vpc is already open (#7), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
       )
@@ -294,7 +293,7 @@ test.describe("GitPullRequest in the window", () => {
 
       request.state = "merged"
       const asked = github.received.length
-      await pr.getByRole("button", { name: "Git Push", exact: true }).click()
+      await pr.getByRole("button", seenAs("Git Push")).click()
       await expect(pr).toHaveAttribute("data-status", "Failed")
       await expect(pr).toContainText(
         "Failed: PR #7, from add-vpc, was merged, so Git Push can't add to it. Nothing was pushed. Empty Branch Name, or enter another, and run again.",
@@ -305,13 +304,11 @@ test.describe("GitPullRequest in the window", () => {
       ])
       expect(git(origin, "log", "--format=%s", "add-vpc").split("\n")).toHaveLength(3)
       await expect(pr.locator('[role="status"]', { hasText: "PR #7 was merged" })).toBeVisible()
-      await expect(pr.getByRole("button", { name: "Git Push", exact: true })).toHaveCount(0)
+      await expect(pr.getByRole("button", seenAs("Git Push"))).toHaveCount(0)
       await expect(pr.getByRole("button", { name: "What will Git Push commit?" })).toHaveCount(0)
 
-      await pr.getByRole("button", { name: "Create another PR", exact: true }).click()
-      await expect(
-        pr.getByRole("button", { name: "Create Pull Request", exact: true }),
-      ).toBeVisible()
+      await pr.getByRole("button", seenAs("Create another PR")).click()
+      await expect(pr.getByRole("button", seenAs("Create Pull Request"))).toBeVisible()
       await expect(pr.getByLabel("Outputs", { exact: true })).toHaveCount(0)
       const customize = pr.getByRole("button", { name: "Customize commit" })
       if ((await customize.getAttribute("aria-expanded")) === "false") await customize.click()
@@ -336,7 +333,7 @@ test.describe("GitPullRequest in the window", () => {
       }
       const blockIn = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
       const done = async (page: Page, id: string, button = "Run") => {
-        await blockIn(page, id).getByRole("button", { name: button, exact: true }).click()
+        await blockIn(page, id).getByRole("button", seenAs(button)).click()
         await expect(blockIn(page, id)).toHaveAttribute("data-status", "Done")
         await expect(blockIn(page, id)).toHaveAttribute("data-outcome", "success")
       }
@@ -366,7 +363,7 @@ test.describe("GitPullRequest in the window", () => {
       await expect(pr).toHaveAttribute("data-status", "Done")
       await expect(blockIn(second.page, "infra")).toHaveAttribute("data-status", "Done")
       await done(second.page, "more")
-      await pr.getByRole("button", { name: "Git Push", exact: true }).click()
+      await pr.getByRole("button", seenAs("Git Push")).click()
       await expect(pr.locator('[role="status"]', { hasText: "PR #7 updated" })).toBeVisible()
       await expect(pr).toHaveAttribute("data-outcome", "success")
       expect(git(origin, "log", "--format=%s", "add-vpc").split("\n")).toEqual([
@@ -403,7 +400,7 @@ test.describe("GitPullRequest in the window", () => {
       const { page } = await launch({ args: [testdata("end-to-end")], env })
       const pr = blockOf(page, "pr")
       const run = async (id: string, button = "Run") => {
-        await blockOf(page, id).getByRole("button", { name: button, exact: true }).click()
+        await blockOf(page, id).getByRole("button", seenAs(button)).click()
         await expect(blockOf(page, id)).toHaveAttribute("data-outcome", "success")
       }
       const customize = pr.getByRole("button", { name: "Customize commit" })
@@ -424,7 +421,7 @@ test.describe("GitPullRequest in the window", () => {
       await run("more")
 
       fs.writeFileSync(hold, "")
-      const gitPush = pr.getByRole("button", { name: "Git Push", exact: true })
+      const gitPush = pr.getByRole("button", seenAs("Git Push"))
       await gitPush.click()
       const written = () => (fs.existsSync(held) ? fs.readFileSync(held, "utf8").trim() : "")
       await expect.poll(written, { timeout: POLLED }).not.toBe("")
@@ -437,10 +434,8 @@ test.describe("GitPullRequest in the window", () => {
       await expect(gitPush).toHaveAttribute("aria-disabled", "true")
       await expect(pr.locator(".block-result-line")).toContainText("Pushing…")
 
-      await pr.getByRole("button", { name: "Stop", exact: true }).click()
-      await expect(
-        pr.getByRole("button", { name: "Create Pull Request", exact: true }),
-      ).toBeVisible()
+      await pr.getByRole("button", seenAs("Stop")).click()
+      await expect(pr.getByRole("button", seenAs("Create Pull Request"))).toBeVisible()
       await expect(pr.locator(".block-result-line")).toContainText(
         "Stopped. It may already have changed things.",
       )
@@ -565,9 +560,9 @@ test.describe("GitPullRequest's Labels in the window", () => {
       expect(listed()).toEqual([USER_URL])
       await expect(typed).toBeVisible()
 
-      await blockOf(page, "infra").getByRole("button", { name: "Clone", exact: true }).click()
+      await blockOf(page, "infra").getByRole("button", seenAs("Clone")).click()
       await expect(blockOf(page, "infra")).toHaveAttribute("data-outcome", "success")
-      await blockOf(page, "change").getByRole("button", { name: "Run", exact: true }).click()
+      await blockOf(page, "change").getByRole("button", seenAs("Run")).click()
       await expect(blockOf(page, "change")).toHaveAttribute("data-outcome", "success")
       await expect(picker).toHaveText("Select labels...")
       await expect(typed).toHaveCount(0)
@@ -581,7 +576,7 @@ test.describe("GitPullRequest's Labels in the window", () => {
       await page.keyboard.press("Escape")
       await expect(picker).toHaveText("1 selected")
 
-      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
+      await pr.getByRole("button", seenAs("Create Pull Request")).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
       await expect(pr).toHaveAttribute("data-outcome", "success")
       const posted = github.received.filter(({ method }) => method === "POST")
@@ -647,10 +642,8 @@ test.describe("GitPullRequest's Labels in the window", () => {
       await trust(page)
       const pr = blockOf(page, "pr")
       await signInTo(page, github.host)
-      await blockOf(page, "make").getByRole("button", { name: "Run", exact: true }).click()
-      await blockOf(page, "infra")
-        .getByRole("button", { name: "Use This Repo", exact: true })
-        .click()
+      await blockOf(page, "make").getByRole("button", seenAs("Run")).click()
+      await blockOf(page, "infra").getByRole("button", seenAs("Use This Repo")).click()
       await expect(blockOf(page, "infra")).toHaveAttribute("data-outcome", "success")
 
       await expect(pr).toContainText(

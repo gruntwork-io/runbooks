@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
@@ -78,7 +79,7 @@ test.describe("a runbook given on the command line", () => {
     for (const id of ids) {
       const frame = page.locator(`#${id}`)
       const task = (await frame.getAttribute("data-class")) === "task"
-      const run = frame.getByRole("button", { name: "Run", exact: true })
+      const run = frame.getByRole("button", seenAs("Run"))
       if (task) await expect(run).toHaveCount(1)
       const target = task ? run : frame.locator(":scope > .block-body > *").first()
       reached[id] = await target.evaluate((element) => {

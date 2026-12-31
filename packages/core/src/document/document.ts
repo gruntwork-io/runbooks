@@ -181,7 +181,7 @@ export const SharedProps = Schema.Struct({
   autoCollapse: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
-        "Whether the block folds down to its heading once it's done. Click it to show the block in full again.",
+        "Whether the block folds down to its heading once it's done. Its **Show** button shows the block in full again.",
       default: false,
     }),
   ),

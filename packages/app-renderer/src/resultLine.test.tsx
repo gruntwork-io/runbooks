@@ -25,6 +25,7 @@ import { partIn, partsIn } from "./test-utils/parts.ts"
 import { quickTimers } from "./test-utils/quickTimers.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { installDom } from "./testDom.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -391,9 +392,9 @@ describe("the step's result line", () => {
     }
     const failed = view(FAILED, fields)
     const page = shownPage(failed, { following: { act: () => Effect.succeed(REFUSAL) } })
-    await user.click(screen.getByRole("button", { name: "Run" }))
+    await user.click(screen.getByRole("button", seenAs("Run")))
     page.set(view(FAILED, { ...fields, canRun: { _tag: "NeedsInput", fields: ["region"] } }))
-    fireEvent.click(screen.getByRole("button", { name: "Run" }))
+    fireEvent.click(screen.getByRole("button", seenAs("Run")))
     const parts = [
       partIn(document.body, "block-actions"),
       screen.getByRole("alert"),
@@ -557,7 +558,7 @@ describe("the step's result line", () => {
     const region = page.region()
     page.set(view(DONE))
     passHold()
-    expect(screen.getByRole("button", { name: "Open" })).toBeDefined()
+    expect(screen.getByRole("button", seenAs("Show"))).toBeDefined()
     expect(page.region()).toBe(region!)
     expect(page.heard()).toBe("Done")
     expect(lines()).toEqual(["Done"])
@@ -648,9 +649,9 @@ describe("the step's result line", () => {
     page.set(ran("r-1", DONE))
     passHold()
     expect(tells()).toEqual(["Done"])
-    await user.click(screen.getByRole("button", { name: "Open" }))
+    await user.click(screen.getByRole("button", seenAs("Show")))
     expect([tells(), page.seen()]).toEqual([[], "3 tools found"])
-    await user.click(screen.getByRole("button", { name: "Fold" }))
+    await user.click(screen.getByRole("button", seenAs("Hide")))
     expect(tells()).toEqual([])
     const approval = { approval: "a-1", block: "setup", action: "run", nextFilesVersion: V1 }
     page.set(ran("r-1", DONE, { approval }))
@@ -807,7 +808,7 @@ describe("the step's result line", () => {
     const t = templatePage(placed({ autoCollapse: true }))
     t.generates("r-1")
     t.tells()
-    await user.click(screen.getByRole("button", { name: "Open" }))
+    await user.click(screen.getByRole("button", seenAs("Show")))
     t.reads("r-1", NOTHING)
     expect(t.tells()).toEqual(["Up to date"])
     t.generates("r-2")

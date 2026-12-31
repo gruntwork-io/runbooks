@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { resizeMainWindow } from "./main-process.ts"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 /** Letters only, wider than a block: hyphens, dots, spaces and some breakers' slashes would let it wrap. */
 const SEGMENT = "averyveryverylongdirectorynamewithnobreakopportunities".repeat(3)
@@ -154,12 +155,12 @@ test.describe("long paths", () => {
     }
 
     const make = blockOf("make_checkout")
-    await make.getByRole("button", { name: "Run", exact: true }).click()
+    await make.getByRole("button", seenAs("Run")).click()
     await expect(make).toHaveAttribute("data-status", "Done")
     await expect(make).toHaveAttribute("data-outcome", "success")
 
     const local = blockOf("local_long")
-    await local.getByRole("button", { name: "Use This Repo", exact: true }).click()
+    await local.getByRole("button", seenAs("Use This Repo")).click()
     await expect(local).toHaveAttribute("data-status", "Done")
     await expect(local).toHaveAttribute("data-outcome", "success")
     await expect(local.getByLabel("Log output", { exact: true })).toContainText(
@@ -172,7 +173,7 @@ test.describe("long paths", () => {
     ])
 
     const missing = blockOf("missing_long")
-    await missing.getByRole("button", { name: "Use This Repo", exact: true }).click()
+    await missing.getByRole("button", seenAs("Use This Repo")).click()
     await expect(missing).toHaveAttribute("data-status", "Failed")
     await expect(missing.locator(".block-status")).toContainText(
       `Failed: There is no folder ${REPO}/${SEGMENT} in the session's working folder (`,

@@ -12,6 +12,7 @@ import {
   trust,
 } from "./fixtures.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
+import { seenAs } from "./seenAs.ts"
 
 const filler = (lines: number) =>
   Array.from({ length: lines }, (_, line) => `Line ${line + 1}.`).join("\n\n")
@@ -104,7 +105,7 @@ test.describe("the trust notice", () => {
 
     await trust(page)
     const step = frameOf(page, "where")
-    await step.getByRole("button", { name: "Run", exact: true }).click()
+    await step.getByRole("button", seenAs("Run")).click()
     await expect(step.getByLabel("Log output", { exact: true })).toContainText(`:${relative}`)
   })
 

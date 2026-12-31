@@ -4,6 +4,7 @@ import type { Locator, Page } from "@playwright/test"
 import { readFromMain } from "./main-process.ts"
 import { inGuest } from "./webview-guests.ts"
 import { expect, expectCleanRunbook, recordBrowserOpens, test, trust } from "./fixtures.ts"
+import { seenAs } from "./seenAs.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "iframe", "testdata", name))
@@ -185,14 +186,14 @@ test.describe("Iframe in the window", () => {
     await expect(status).toHaveText("Done")
     await expect(outputs).toContainText("zone")
     const show = blockOf(page, "show_region")
-    await show.getByRole("button", { name: "Run" }).click()
+    await show.getByRole("button", seenAs("Run")).click()
     await expect(show).toHaveAttribute("data-status", "Done")
     await expect(show).toHaveAttribute("data-outcome", "success")
     await expect(show).toContainText("Deploying to eu-west-1, zone b")
 
     const config = blockOf(page, "deploy_config")
     await config.getByRole("textbox", { name: /^Environment/ }).fill("production")
-    await config.getByRole("button", { name: "Submit" }).click()
+    await config.getByRole("button", seenAs("Submit")).click()
     await expect
       .poll(sent, { message: "the values again, once they change" })
       .toBe('{"environment":"production","token":"<redacted>"}')

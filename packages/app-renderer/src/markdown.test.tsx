@@ -688,7 +688,7 @@ describe("the walk", () => {
     const shown = html(root({ type: "block", index: 0, children: [p(text("Runs the setup."))] }), [
       block({ id: "setup", title: "Literal title", description: "No substitutions here" }),
     ])
-    expect(shown).toContain("&lt;Example&gt;")
+    expect(shown).toContain('aria-label="Literal title"')
     expect(shown).toContain('aria-description="setup">ID</button>')
     expect(shown).toContain(
       '<span class="block-title" data-testid="block-title">Literal title</span>',

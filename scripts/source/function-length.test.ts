@@ -13,7 +13,7 @@ const MARGIN = 10
 
 const LONGER: Readonly<Record<string, number>> = {
   "packages/app-renderer/src/authView.tsx StateView": 407,
-  "packages/app-renderer/src/frame.tsx BlockFrame": 476,
+  "packages/app-renderer/src/frame.tsx BlockFrame": 458,
   "packages/app-renderer/src/logs/logView.tsx RunLog": 342,
   "packages/app-renderer/src/plan/viewPlan.tsx ViewPlan": 324,
   "packages/app-renderer/src/returning.ts useReturning": 310,

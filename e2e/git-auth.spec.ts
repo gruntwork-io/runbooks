@@ -12,6 +12,7 @@ import {
 } from "./fixtures.ts"
 import { forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
+import { seenAs } from "./seenAs.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "git-auth", "testdata", name))
@@ -112,13 +113,13 @@ test.describe("GitAuth in the window", () => {
 
     const minted = blockOf(page, "minted")
     await expect(minted.getByText("Signed in.")).toHaveCount(0)
-    await blockOf(page, "mint_token").getByRole("button", { name: "Run" }).click()
+    await blockOf(page, "mint_token").getByRole("button", seenAs("Run")).click()
     await expect(minted.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "minted")).toContainText(["the token in mint_token's outputs"])
 
     for (const id of ["deploy", "release", "unnamed", "host"]) {
       const block = blockOf(page, id)
-      await block.getByRole("button", { name: "Run" }).click()
+      await block.getByRole("button", seenAs("Run")).click()
       await expect(block).toHaveAttribute("data-status", "Done")
       await expect(block).toHaveAttribute("data-outcome", "success")
     }

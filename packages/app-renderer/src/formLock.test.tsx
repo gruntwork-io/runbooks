@@ -16,6 +16,7 @@ import type { makeLiveStore } from "./live.ts"
 import { installClipboard, installDom } from "./testDom.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 import { withCanRun } from "./test-utils/canRun.ts"
+import { seenAs } from "./test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -234,7 +235,7 @@ const NOT_SENT =
 const refusedLine = () => screen.getByTestId("block-refused").textContent
 
 const box = (name = "Region") => screen.getByRole<HTMLInputElement>("textbox", { name })
-const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", seenAs(name))
 const press = async (name: string) => {
   fireEvent.click(button(name))
   await turns()
@@ -726,9 +727,8 @@ describe("a form block that a running step reads", () => {
 
   it("stays open during its own Submit", async () => {
     const engine = await page({ views: [form, task()] })
-    const own = screen.getAllByRole("region", { name: "<Example> block" })[0]
-    if (own === undefined) throw new Error("the form block isn't drawn")
-    fireEvent.click(within(own).getByRole("button", { name: "Submit" }))
+    const own = screen.getByRole("region", { name: "config" })
+    fireEvent.click(within(own).getByRole("button", seenAs("Submit")))
     await turns()
     await wait(300)
     expect(engine.holds("RunBlock")).toBe(true)
@@ -851,7 +851,7 @@ describe("a form written inside a step while that step runs", () => {
       views: [task({ block: "earlier" }), zone(), task()],
       blocks: [placed(0, "earlier", "task"), embedded(1, 0), placed(2, "deploy", "task")],
     })
-    const other = screen.getAllByRole("button", { name: "Run" })[1]
+    const other = screen.getAllByRole("button", seenAs("Run"))[1]
     if (other === undefined) throw new Error("the second step isn't drawn")
     fireEvent.click(other)
     await turns()
@@ -1288,7 +1288,7 @@ describe("Git Push, which enters its values and then runs", () => {
     await clickOf("Git Push", 1)
     await engine.answer("Lookup", { _tag: "State", state: "merged", branchLocal: true })
     const row = screen.getByRole("group", { name: "open" })
-    expect(screen.queryByRole("button", { name: "Create another PR" })).toBeNull()
+    expect(screen.queryByRole("button", seenAs("Create another PR"))).toBeNull()
     fireEvent.click(row, { detail: 2 })
     await turns()
     expect(sent()).toEqual([])

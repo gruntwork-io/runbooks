@@ -33,6 +33,7 @@ import type { BlockStatus } from "@runbooks/core/protocol"
 import { CopyButton } from "./copyButton.tsx"
 import { download, type LogFormat, logFile, logFileName } from "./download.ts"
 import { useStepNames } from "../following.ts"
+import { heardButton } from "../stepName.ts"
 import { llmPrompt } from "./llmPrompt.ts"
 import { type FindAction, takeFindCommands } from "../find/commands.ts"
 import { FIND_IGNORE } from "../find/matches.ts"
@@ -125,7 +126,7 @@ export function LogView({
       setOpen(true)
   }
   return page === undefined ? (
-    <NoRunLog open={open} onOpen={setOpen} />
+    <NoRunLog named={named} open={open} onOpen={setOpen} />
   ) : (
     <RunLog
       block={block}
@@ -142,9 +143,11 @@ export function LogView({
 }
 
 function NoRunLog({
+  named,
   open,
   onOpen,
 }: {
+  readonly named: string
   readonly open: boolean
   readonly onOpen: (open: boolean) => void
 }) {
@@ -152,26 +155,33 @@ function NoRunLog({
   return (
     <div className="block-logs" data-testid="block-logs">
       <div className="block-logs-bar" {...FIND_IGNORE}>
-        <ViewLogsToggle
+        <LogToggle
+          name={named}
           open={open}
           controls={open ? id : undefined}
           onClick={() => onOpen(!open)}
         />
       </div>
-      {open ? (
-        <p id={id} className="block-log-part" {...FIND_IGNORE}>
-          No logs yet.
-        </p>
-      ) : null}
+      {open ? <NoLogsYet id={id} /> : null}
     </div>
   )
 }
 
-function ViewLogsToggle({
+function NoLogsYet({ id }: { readonly id?: string }) {
+  return (
+    <p id={id} className="block-log-part" {...FIND_IGNORE}>
+      No logs yet.
+    </p>
+  )
+}
+
+function LogToggle({
+  name,
   open,
   controls,
   onClick,
 }: {
+  readonly name: string
   readonly open: boolean
   readonly controls: string | undefined
   readonly onClick: () => void
@@ -179,6 +189,7 @@ function ViewLogsToggle({
   return (
     <button
       type="button"
+      aria-label={heardButton("Log", name)}
       aria-expanded={open}
       aria-controls={controls}
       onClick={onClick}
@@ -190,7 +201,7 @@ function ViewLogsToggle({
         <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
       )}
       <SquareTerminal className="size-4 text-muted-foreground" aria-hidden="true" />
-      <span className="text-sm text-foreground">View Logs</span>
+      <span className="text-sm text-foreground">Log</span>
     </button>
   )
 }
@@ -478,7 +489,8 @@ function RunLog({
       }}
     >
       <div className="block-logs-bar" {...FIND_IGNORE}>
-        <ViewLogsToggle
+        <LogToggle
+          name={named}
           open={open}
           controls={open ? inlineId : undefined}
           onClick={() => {
@@ -500,11 +512,7 @@ function RunLog({
       </div>
       {open && !maximized ? search : null}
       {notes}
-      {open && page.total === 0 && !running ? (
-        <p className="block-log-part" {...FIND_IGNORE}>
-          No logs yet.
-        </p>
-      ) : null}
+      {open && page.total === 0 && !running ? <NoLogsYet /> : null}
       {open ? lines("inline") : null}
       {maximized ? (
         <Maximized

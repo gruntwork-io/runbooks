@@ -12,6 +12,7 @@ import { installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { quickTimers } from "../test-utils/quickTimers.ts"
 import { withCanRun } from "../test-utils/canRun.ts"
+import { seenAs } from "../test-utils/seenAs.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -184,7 +185,7 @@ const drawn = async (
     })
     await rest()
   }
-  const pressRun = () => fireEvent.click(screen.getByRole("button", { name: "Run" }))
+  const pressRun = () => fireEvent.click(screen.getByRole("button", seenAs("Run")))
   return { running, sent, refuse, pressRun }
 }
 

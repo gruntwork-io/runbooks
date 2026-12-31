@@ -40,6 +40,7 @@ import {
   credentialOf,
   didYouMean,
   type DocumentBlock,
+  type DocumentView,
   drawsChildrenWithErrors,
   fieldLabel,
   type IconName,
@@ -112,7 +113,7 @@ import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
-import { heardName, sameStep } from "./stepName.ts"
+import { heardButton, heardName, sameStep } from "./stepName.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { messageOf, type OwnLine, ResultLine, useOwnLine } from "./resultLine.tsx"
 import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
@@ -571,11 +572,12 @@ export function BlockFrame({
     block._tag === "Configured" && viewDataDoesOf(block) !== undefined
       ? (shown?.viewData?._tag ?? "None")
       : undefined
+  const name = stepNameOf(block, shown)
   return (
     <section
       className={bare ? "block-bare" : "block-frame"}
       hidden={shown?.hidden === true && !instructionMode}
-      aria-label={`<${block.tag}> block`}
+      aria-label={block.step ? heardName(name) : undefined}
       id={block.id === undefined ? undefined : frameId(block.id)}
       data-block-index={block.step || pageOf(block) !== undefined ? block.index : undefined}
       data-folded={folded}
@@ -599,22 +601,11 @@ export function BlockFrame({
           </header>
           <div className="block-corner" data-testid="block-corner">
             {marks && block.id !== undefined ? (
-              <MarkDoneButton
-                marked={marked}
-                name={stepNameOf(block, shown)}
-                onToggle={toggleMark(block.id)}
-              />
+              <MarkDoneButton marked={marked} name={name} onToggle={toggleMark(block.id)} />
             ) : null}
             {block.id === undefined ? null : <BlockIdBadge id={block.idAsWritten ?? block.id} />}
             {folds && finished ? (
-              <button
-                type="button"
-                className="block-fold"
-                aria-expanded={!folded}
-                onClick={() => setOpened(folded)}
-              >
-                {folded ? "Open" : "Fold"}
-              </button>
+              <FoldButton folded={folded} name={name} onToggle={() => setOpened(folded)} />
             ) : null}
           </div>
         </>
@@ -761,6 +752,29 @@ export function BlockFrame({
         />
       )}
     </section>
+  )
+}
+
+function FoldButton({
+  folded,
+  name,
+  onToggle,
+}: {
+  readonly folded: boolean
+  readonly name: string
+  readonly onToggle: () => void
+}) {
+  const word = folded ? "Show" : "Hide"
+  return (
+    <button
+      type="button"
+      className="block-fold"
+      aria-label={heardButton(word, name)}
+      aria-expanded={!folded}
+      onClick={onToggle}
+    >
+      {word}
+    </button>
   )
 }
 
@@ -971,7 +985,7 @@ function AgentCheckLine({
 }) {
   const nameOf = useStepNames()
   const [heard] = useState(() =>
-    signInList.format(checking.map((block) => markedOneLine(nameOf(block)))),
+    signInList.format(checking.map((block) => heardName(nameOf(block)))),
   )
   return (
     <>
@@ -1003,7 +1017,7 @@ function AgentCheckLine({
 /** Says the sign-ins checked when it appears: neither a shorter list nor a new title is news. */
 function CheckHeard({ checking }: { readonly checking: ReadonlyArray<BlockId> }) {
   const nameOf = useStepNames()
-  const [heard] = useState(() => checking.map((block) => markedOneLine(nameOf(block))))
+  const [heard] = useState(() => checking.map((block) => heardName(nameOf(block))))
   return (
     <Announced>
       {heard.map((name, index) => (
@@ -1011,6 +1025,25 @@ function CheckHeard({ checking }: { readonly checking: ReadonlyArray<BlockId> })
       ))}
     </Announced>
   )
+}
+
+function blockersToShow(
+  by: ReadonlyArray<Blocker>,
+  blockViews: ReadonlyMap<string, BlockView>,
+  blocks: DocumentView["blocks"],
+  of: string,
+  followed: ReadonlySet<BlockId> = new Set(),
+): ReadonlyArray<Blocker> {
+  return by.flatMap((blocker) => {
+    if (blocker._tag !== "WaitingFor") return [blocker]
+    if (!sameStep(blocks, blocker.block, of) || followed.has(blocker.block)) return [blocker]
+    const status = statusOf(blockViews.get(blocker.block))
+    const left =
+      status?._tag === "Blocked" ? status.by.filter(({ _tag }) => _tag !== "Untrusted") : []
+    return left.length > 0
+      ? blockersToShow(left, blockViews, blocks, of, new Set([...followed, blocker.block]))
+      : [blocker]
+  })
 }
 
 function Blockers({
@@ -1037,9 +1070,21 @@ function Blockers({
   const waitFor = (key: string, wait: Wait) => {
     if (!waits.has(key)) waits.set(key, wait)
   }
-  const values: Array<{ readonly key: string; readonly reason: ReactNode }> = []
+  const values = new Map<string, ReactNode>()
+  const formWaited = (block: BlockId) => {
+    const own = sameStep(blocks, block, of)
+    const [field, ...more] = emptyFieldsOf(blockViews.get(block), own)
+    values.set(
+      field !== undefined && more.length === 0 ? `${block} input ${field}` : `${block} values`,
+      <ValuesWaited block={block} own={own} onPage={onPage} />,
+    )
+  }
+  const waitOn = (block: BlockId, words: string) => {
+    if (sameStep(blocks, block, of)) formWaited(block)
+    else waitFor(block, { block, words })
+  }
   const unsubmitted: Array<BlockView["block"]> = []
-  for (const blocker of by)
+  for (const blocker of blockersToShow(by, blockViews, blocks, of))
     switch (blocker._tag) {
       case "Untrusted":
         untrusted = true
@@ -1047,18 +1092,12 @@ function Blockers({
       case "WaitingFor": {
         const { block, capability } = blocker
         if (capability !== "values") {
-          waitFor(block, { block, words: waitWords(blocker) })
+          waitOn(block, waitWords(blocker))
           break
         }
         const waited = waitedByForm(blockViews.get(block))
-        if (waited === undefined)
-          values.push({
-            key: `${block} ${capability}`,
-            reason: (
-              <ValuesWaited block={block} own={sameStep(blocks, block, of)} onPage={onPage} />
-            ),
-          })
-        else for (const each of waited) waitFor(each, { block: each, words: TO_BE_DONE })
+        if (waited === undefined) formWaited(block)
+        else for (const each of waited) waitOn(each, TO_BE_DONE)
         break
       }
       case "Unsubmitted":
@@ -1066,20 +1105,18 @@ function Blockers({
         break
       case "EmptyInput": {
         const { block, input } = blocker
-        values.push({
-          key: `${block} input ${input}`,
-          reason: (
-            <>
-              <code>{oneLine(fieldLabel(input))}</code>
-              {sameStep(blocks, block, of) ? null : (
-                <>
-                  {" in "}
-                  <BlockLink block={block} onPage={onPage} />
-                </>
-              )}
-            </>
-          ),
-        })
+        values.set(
+          `${block} input ${input}`,
+          <>
+            <code>{oneLine(fieldLabel(input))}</code>
+            {sameStep(blocks, block, of) ? null : (
+              <>
+                {" in "}
+                <BlockLink block={block} onPage={onPage} />
+              </>
+            )}
+          </>,
+        )
         break
       }
       case "TargetUnreachable":
@@ -1101,7 +1138,7 @@ function Blockers({
   for (const block of checking) waits.set(block, { block, words: BEING_CHECKED })
   const one = waits.size === 1
   const asksForTrust = untrusted && asked
-  if (!asksForTrust && values.length === 0 && unsubmitted.length === 0 && waits.size === 0)
+  if (!asksForTrust && values.size === 0 && unsubmitted.length === 0 && waits.size === 0)
     return null
   const strip = (
     <div className="block-blockers" data-testid="block-blockers" data-quiet={quiet || undefined}>
@@ -1125,11 +1162,11 @@ function Blockers({
             </button>
           </p>
         ) : null}
-        {values.length === 0 ? null : (
+        {values.size === 0 ? null : (
           <>
             <p>Fill these in first:</p>
             <ul>
-              {values.map(({ key, reason }) => (
+              {Array.from(values, ([key, reason]) => (
                 <li key={key}>{reason}</li>
               ))}
             </ul>
@@ -1200,6 +1237,17 @@ function waitedByForm(view: BlockView | undefined): ReadonlyArray<BlockId> | und
   return waited.size === 0 ? undefined : Array.from(waited)
 }
 
+function emptyFieldsOf(view: BlockView | undefined, own: boolean): ReadonlyArray<string> {
+  const status = statusOf(view)
+  if (status?._tag === "NeedsInput") return status.fields
+  const held =
+    own && status?._tag === "Blocked" && status.by.every(({ _tag }) => _tag === "Untrusted")
+  if (!held) return []
+  return (ifClass(view, "form")?.fields ?? []).flatMap(({ name, error }) =>
+    error === undefined ? [] : [name],
+  )
+}
+
 function ValuesWaited({
   block,
   own,
@@ -1209,10 +1257,9 @@ function ValuesWaited({
   readonly own: boolean
   readonly onPage: ReadonlySet<string>
 }) {
-  const status = statusOf(useBlockView(block))
-  const fields = status?._tag === "NeedsInput" ? status.fields : []
+  const fields = emptyFieldsOf(useBlockView(block), own)
   const link = <BlockLink block={block} onPage={onPage} />
-  if (fields.length === 0) return link
+  if (fields.length === 0) return own ? "The form in this step" : link
   return (
     <>
       {fields.map((field, index) => (
@@ -1428,7 +1475,8 @@ function Body({
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const sessionFolder = useSessionFolder()
   const task = ifClass(view, "task")
-  const name = markedOneLine(block.title ?? block.idAsWritten ?? block.id ?? `<${block.tag}> block`)
+  const name = stepNameOf(block, undefined)
+  const heard = (word: string) => heardButton(word, name)
   const assetOf = (url: string) => assetUrl(url, session)
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
     <Blockers by={by} of={block.id ?? ""} onPage={onPage} cancel={cancel} />
@@ -1462,6 +1510,7 @@ function Body({
           assetUrl={assetOf}
           blockers={blockersOf}
           oneLine={oneLine}
+          heard={heard}
           instructionMode={instructionMode}
           {...(sessionFolder === undefined ? {} : { sessionFolder })}
           {...(viewData === undefined ? {} : { viewData })}
@@ -1492,6 +1541,7 @@ function Body({
         assetUrl={assetOf}
         blockers={blockersOf}
         oneLine={oneLine}
+        heard={heard}
         instructionMode={instructionMode}
         {...(sessionFolder === undefined ? {} : { sessionFolder })}
         {...(viewData === undefined ? {} : { viewData })}
@@ -1819,7 +1869,13 @@ function Actions({
   return (
     <ButtonRow name={name}>
       {given?.map(({ label, look, off, press }) => (
-        <StepButton key={label} {...look} unavailable={off} onPress={press}>
+        <StepButton
+          key={label}
+          {...look}
+          aria-label={heardButton(label, name)}
+          unavailable={off}
+          onPress={press}
+        >
           {label}
         </StepButton>
       ))}
@@ -1828,6 +1884,7 @@ function Actions({
           key={request._tag}
           {...look}
           unavailable={off}
+          aria-label={heardButton(label, name)}
           data-run={request._tag === "RunBlock" || undefined}
           data-stop={stop}
           onFocus={stop === undefined ? undefined : onStopFocus}
@@ -1844,7 +1901,7 @@ function Actions({
 function ButtonRow({ name, children }: { readonly name: string; readonly children: ReactNode }) {
   return (
     <div className="block-actions" data-testid="block-actions">
-      <div className="block-buttons" role="group" aria-label={name}>
+      <div className="block-buttons" role="group" aria-label={heardName(name)}>
         {children}
       </div>
     </div>
@@ -1943,6 +2000,7 @@ function TaskView({
         state={nextFiles}
         shown={read}
         act={act}
+        heard={(word) => heardButton(word, name)}
       />
       {hasEnded(view) && !offersRun && view?.canRun._tag === "Blocked" ? null : blockers}
       {view === undefined ? null : view.question === undefined ? (
@@ -2293,6 +2351,7 @@ function InstructedView({
       assetUrl={(url) => assetUrl(url, session)}
       blockers={blockersOf}
       oneLine={oneLine}
+      heard={(word) => heardButton(word, stepNameOf(block, undefined))}
       instructionMode
       viewData={viewData}
       {...(sessionFolder === undefined ? {} : { sessionFolder })}

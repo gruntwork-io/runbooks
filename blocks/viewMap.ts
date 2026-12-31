@@ -85,6 +85,8 @@ export interface ViewProps<P, F = never, V = never> {
   readonly viewData?: ViewDataDecoded<V>
   readonly blockers?: (by: ReadonlyArray<Blocker>) => ReactNode
   readonly oneLine: (text: string) => ReactNode
+  /** What a button that the view draws itself is heard as, from the word on it. `rowButton` does it by itself. */
+  readonly heard: (word: string) => string
   readonly instructionMode: boolean
   readonly sessionFolder?: string
   readonly assetUrl: (url: string) => string | undefined
