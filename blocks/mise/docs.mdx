@@ -43,7 +43,7 @@ The user needs mise itself. To check for it first, name `mise` in a [`<Prerequis
 
 It fails if no configuration there names a tool for the user's computer. It doesn't install the tools of the user's own global configuration, so one of those that can't be installed doesn't stop the runbook.
 
-To choose one of [mise's environments](https://mise.jdx.dev/configuration/environments.html), such as `mise.staging.toml`, set `MISE_ENV` in the block's `env`.
+To choose one of [mise's environments](https://mise.jdx.dev/configuration/environments.html), such as `mise.staging.toml`, set `MISE_ENV` in the block's `env`. If that adds a folder mise doesn't trust yet, the block can't [ask](#trust) about it: it fails, and says how to trust that folder.
 
 ## What later blocks get
 

@@ -74,4 +74,19 @@ describe("runbooks test, with a real mise and a configuration it doesn't trust",
     expect(hookRan(root)).toBe(true)
     expect(runbooksTest(root, ["      - block: tools"]).code).toBe(0)
   })
+
+  it("trusts nothing when the block's env adds a folder that the question didn't name", () => {
+    const root = project("staging")
+    const runbooks = nodePath.join(root, "project/runbooks")
+    nodeFs.writeFileSync(nodePath.join(runbooks, "mise.staging.toml"), '[env]\nSTAGE = "staging"\n')
+    nodeFs.writeFileSync(
+      nodePath.join(runbooks, "runbook.mdx"),
+      '<Mise id="tools" title="Install the tools" env={{ MISE_ENV: "staging" }} />\n',
+    )
+    const answered = ["      - block: tools", "        answer: trust"]
+    const { code, said } = runbooksTest(root, answered)
+    expect(said).toContain(`Run \`mise trust "${runbooks}"\` in a terminal`)
+    expect(code).toBe(1)
+    expect(hookRan(root)).toBe(false)
+  })
 })

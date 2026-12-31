@@ -56,8 +56,11 @@ interface Machine {
   readonly tools?: Readonly<Record<string, ReadonlyArray<string>>>
   readonly values?: Readonly<Record<string, string>>
   readonly untrusted?: ReadonlyArray<string>
+  /** Untrusted folders whose one configuration mise reads only with `MISE_ENV=staging`. */
+  readonly staging?: ReadonlyArray<string>
   readonly installExit?: number
-  readonly missing?: true
+  /** The code of the error that starting mise gives. */
+  readonly startFails?: string
   /** The call that never prints or ends: the nth of those that start with these arguments. */
   readonly silent?: { readonly args: string; readonly nth?: number }
 }
@@ -76,20 +79,28 @@ const tilded = (path: string) => path.replace(HOME, "~")
 
 const fakeMise = (machine: Machine = {}) => {
   const calls: MiseCall[] = []
-  const untrusted = new Set(machine.untrusted)
-  const answerOf = (args: ReadonlyArray<string>): { out?: string; err?: string; exit?: number } => {
+  const { staging = [], startFails } = machine
+  const distrusted = new Set([...(machine.untrusted ?? []), ...staging])
+  const answerOf = (
+    args: ReadonlyArray<string>,
+    env: MiseCall["env"],
+  ): { out?: string; err?: string; exit?: number } => {
     const [command, first] = args
+    const read = [PROJECT, FOLDER, "/work/infra"].filter(
+      (path) => !staging.includes(path) || env?.["MISE_ENV"] === "staging",
+    )
     if (command === "trust" && first === "--show")
       return {
-        out: [PROJECT, FOLDER, "/work/infra"]
-          .map((path) => `${tilded(path)}: ${untrusted.has(path) ? "untrusted" : "trusted"}`)
+        out: read
+          .map((path) => `${tilded(path)}: ${distrusted.has(path) ? "untrusted" : "trusted"}`)
           .join("\n"),
       }
     if (command === "trust") {
-      untrusted.delete(first ?? "")
+      distrusted.delete(first ?? "")
       return {}
     }
-    if (untrusted.size > 0) return { err: "mise ERROR Config files are not trusted.", exit: 1 }
+    if (read.some((path) => distrusted.has(path)))
+      return { err: "mise ERROR Config files are not trusted.", exit: 1 }
     if (command === "ls") {
       const tools = Object.entries(machine.tools ?? TOOLS)
       return {
@@ -110,18 +121,16 @@ const fakeMise = (machine: Machine = {}) => {
       let killed = false
       const said = args.join(" ")
       calls.push({ args: said, cwd: options?.cwd, env: options?.env, killed: () => killed })
-      if (machine.missing || command !== "mise")
+      const code = command === "mise" ? startFails : "ENOENT"
+      if (code !== undefined)
         return Effect.fail(
-          new SpawnError({
-            command,
-            cause: Object.assign(new Error("spawn mise ENOENT"), { code: "ENOENT" }),
-          }),
+          new SpawnError({ command, cause: Object.assign(new Error(`spawn ${code}`), { code }) }),
         )
       const { silent } = machine
       const like = calls.filter((call) => silent !== undefined && call.args.startsWith(silent.args))
       const hangs =
         silent !== undefined && said.startsWith(silent.args) && like.length === (silent.nth ?? 1)
-      const { out, err, exit = 0 } = hangs ? {} : answerOf(args)
+      const { out, err, exit = 0 } = hangs ? {} : answerOf(args, options?.env)
       const lines = (text: string | undefined, source: "stdout" | "stderr"): OutputLine[] =>
         text === undefined ? [] : text.split("\n").map((line) => ({ line, source }))
       return Effect.succeed({
@@ -239,6 +248,26 @@ describe("an install", () => {
     )
   })
 
+  it("passes on a value that holds the lines its file ends a value with", async () => {
+    const values = { NOTE: "a\nRUNBOOKS_MISE_END_0\n RUNBOOKS_MISE_END_0_ \nb", STAGE: "staging" }
+    const seen: Array<Readonly<Record<string, string>>> = []
+    const status = await withSession(
+      [INSTALLS, READS].join("\n\n"),
+      fakeMise({ values }),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("tools")
+          const end = yield* s.ended("tools")
+          yield* s.run("reads")
+          yield* s.ended("reads")
+          return end
+        }),
+      seen,
+    )
+    expect(status).toEqual(done)
+    expect(seen).toEqual([expect.objectContaining(values)])
+  })
+
   it("waits for the repository it names, then reads the configuration in its folder", async () => {
     const on = fakeMise()
     const [before, after] = await withSession(
@@ -268,8 +297,13 @@ describe("an install", () => {
   it.each([
     {
       is: "mise isn't there",
-      machine: { missing: true },
+      machine: { startFails: "ENOENT" },
       message: expect.stringContaining("Runbooks couldn't start mise. Install it"),
+    },
+    {
+      is: "mise is there and can't be started",
+      machine: { startFails: "EACCES" },
+      message: "Runbooks couldn't start mise: EACCES.",
     },
     {
       is: "no configuration names a tool",
@@ -313,7 +347,7 @@ describe("an install in a folder that is gone", () => {
           },
         }),
       ).pipe(
-        Effect.provideService(ProcessSpawner, fakeMise({ missing: true }).spawner),
+        Effect.provideService(ProcessSpawner, fakeMise({ startFails: "ENOENT" }).spawner),
         Effect.provideService(FileSystem, testFileSystem({}, [FOLDER])),
         Effect.exit,
       ),
@@ -364,6 +398,43 @@ describe("a configuration mise doesn't trust", () => {
     expect(status).toEqual(
       failedWith(
         `mise doesn't trust the configuration in ${subject} yet, so nothing was installed. Try again to be asked about it, or run \`mise trust\` there.`,
+      ),
+    )
+    expect(new Set(on.said())).toEqual(new Set(["trust --show"]))
+  })
+})
+
+describe("a configuration that only the block's environment adds", () => {
+  const STAGING = '<Mise id="tools" title="Install the tools" env={{ MISE_ENV: "staging" }} />'
+  const refused = (folders: string, commands: string) =>
+    failedWith(
+      `With this block's environment, mise also reads the configuration in ${folders}, which it doesn't trust yet, so nothing was installed. Run ${commands} in a terminal, then try again.`,
+    )
+
+  it("is never trusted by an answer to a question that didn't name it", async () => {
+    const on = fakeMise({ untrusted: [PROJECT], staging: [FOLDER] })
+    const subject = tilded(PROJECT)
+    const [asked, status] = await withSession(STAGING, on, (s) =>
+      Effect.gen(function* () {
+        const answer = yield* s.run("tools")
+        yield* s.run("tools", { choice: "trust", subject })
+        return [answer, yield* s.ended("tools")] as const
+      }),
+    )
+    expect(asked).toEqual({ _tag: "Asked", subject })
+    expect(status).toEqual(refused(FOLDER, `\`mise trust "${FOLDER}"\``))
+    expect(new Set(on.said())).toEqual(new Set(["trust --show"]))
+  })
+
+  it("is named, with a command for each folder, when there is nothing to ask about", async () => {
+    const on = fakeMise({ staging: [PROJECT, FOLDER] })
+    const status = await withSession(STAGING, on, (s) =>
+      Effect.andThen(s.run("tools"), s.ended("tools")),
+    )
+    expect(status).toEqual(
+      refused(
+        `${PROJECT}, ${FOLDER}`,
+        `\`mise trust "${PROJECT}"\` and \`mise trust "${FOLDER}"\``,
       ),
     )
     expect(new Set(on.said())).toEqual(new Set(["trust --show"]))

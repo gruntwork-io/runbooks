@@ -1,4 +1,4 @@
-import { Effect, Option, Redacted, Schema, Stream } from "effect"
+import { Effect, Option, Predicate, Redacted, Schema, Stream } from "effect"
 import {
   endWithExitCode,
   type Question,
@@ -9,6 +9,7 @@ import {
   TaskFailed,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
+import type { SpawnError } from "@runbooks/core/errors"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { collectOutput, linesCut, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
@@ -29,8 +30,18 @@ const revealed = (env: RunEnv): Record<string, string> =>
 
 const failed = (message: string) => () => new TaskFailed({ message })
 
-const notStarted = (folder: string) =>
+const codeOf = (cause: unknown): string | undefined =>
+  Predicate.isObjectOrArray(cause) && "code" in cause && typeof cause.code === "string"
+    ? cause.code
+    : undefined
+
+const notStarted = (folder: string, { _tag, cause, reason }: SpawnError) =>
   Effect.gen(function* () {
+    const code = codeOf(cause)
+    if (code !== "ENOENT")
+      return yield* new TaskFailed({
+        message: `Runbooks couldn't start mise: ${reason ?? code ?? _tag}.`,
+      })
     const fs = yield* FileSystem
     return yield* new TaskFailed({
       message: (yield* fs.exists(folder))
@@ -44,7 +55,7 @@ const startMise = (folder: string, args: ReadonlyArray<string>, env?: Record<str
     const spawner = yield* ProcessSpawner
     return yield* spawner
       .spawn("mise", [...args], { cwd: folder, ...(env && { env }) })
-      .pipe(Effect.catch(() => notStarted(folder)))
+      .pipe(Effect.catch((error) => notStarted(folder, error)))
   })
 
 const readMise = (folder: string, args: ReadonlyArray<string>, env?: Record<string, string>) =>
@@ -61,11 +72,13 @@ const readMise = (folder: string, args: ReadonlyArray<string>, env?: Record<stri
     }),
   )
 
-const untrustedIn = (shown: string): ReadonlyArray<string> =>
-  shown.split("\n").flatMap((line) => {
-    const path = /^(.*): untrusted$/.exec(line.trim())?.[1]
-    return path === undefined ? [] : [path]
-  })
+const untrustedIn = (folder: string, env?: Record<string, string>) =>
+  Effect.map(readMise(folder, ["trust", "--show"], env), (shown): ReadonlyArray<string> =>
+    shown.split("\n").flatMap((line) => {
+      const path = /^(.*): untrusted$/.exec(line.trim())?.[1]
+      return path === undefined ? [] : [path]
+    }),
+  )
 
 /** mise shows a folder under the home folder as `~/…`, and takes no such path back. */
 const fullPath = (shown: string, env: Record<string, string>): string => {
@@ -81,10 +94,9 @@ export const askToTrust = (
     onNone: () => roots.runbook,
     onSome: ({ path }) => path,
   })
-  return readMise(folder, ["trust", "--show"]).pipe(
-    Effect.map((shown) => {
-      const untrusted = untrustedIn(shown)
-      return untrusted.length === 0
+  return untrustedIn(folder).pipe(
+    Effect.map((untrusted) =>
+      untrusted.length === 0
         ? Option.none()
         : Option.some({
             subject: untrusted.join(", "),
@@ -92,8 +104,8 @@ export const askToTrust = (
             message:
               "If you go on, mise trusts it: the hooks and commands it holds can then run, now and each time you use mise there.",
             choices: ["trust"] as const,
-          })
-    }),
+          }),
+    ),
     Effect.orElseSucceed(() => Option.none()),
   )
 }
@@ -101,7 +113,9 @@ export const askToTrust = (
 const envLines = (values: Readonly<Record<string, string>>): string =>
   Object.entries(values)
     .map(([name, value], at) => {
-      const end = `RUNBOOKS_MISE_END_${at}`
+      const lines = new Set(value.split("\n").map((line) => line.trim()))
+      let end = `RUNBOOKS_MISE_END_${at}`
+      while (lines.has(end)) end += "_"
       return `${name}<<${end}\n${value}\n${end}\n`
     })
     .join("")
@@ -149,8 +163,17 @@ export const installTools = (
     Effect.gen(function* () {
       const folder = input.repository === undefined ? input.roots.runbook : input.cwd
       const env = revealed(input.env)
-      // The engine drops a question that takes too long, so the run asks mise again.
-      const untrusted = untrustedIn(yield* readMise(folder, ["trust", "--show"], env))
+      // A question can't read the block's environment, which can add a folder that it didn't name.
+      const named = yield* untrustedIn(folder)
+      const untrusted = yield* untrustedIn(folder, env)
+      const unnamed = untrusted.filter((shown) => !named.includes(shown))
+      if (unnamed.length > 0) {
+        const folders = unnamed.map((shown) => fullPath(shown, env))
+        return yield* new TaskFailed({
+          message: `With this block's environment, mise also reads the configuration in ${folders.join(", ")}, which it doesn't trust yet, so nothing was installed. Run ${folders.map((path) => `\`mise trust "${path}"\``).join(" and ")} in a terminal, then try again.`,
+        })
+      }
+      // The engine drops a question that takes too long.
       if (untrusted.length > 0 && Option.isNone(input.answer))
         return yield* new TaskFailed({
           message: `mise doesn't trust the configuration in ${untrusted.join(", ")} yet, so nothing was installed. Try again to be asked about it, or run \`mise trust\` there.`,
