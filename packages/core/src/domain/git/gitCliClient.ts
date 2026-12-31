@@ -563,6 +563,9 @@ const REMOTE: GitLimits = { deadlineMs: undefined, stdout: GIT_ANSWER_BOUNDS }
 const subcommandOf = (args: ReadonlyArray<string>): string =>
   args.find((arg, at) => !arg.startsWith("-") && args[at - 1] !== "-c") ?? "git"
 
+const shownCommand = (args: ReadonlyArray<string>): string =>
+  ["git", ...args.map((arg, at) => (args[at - 1] === "-m" ? "…" : arg))].join(" ")
+
 const durationText = (ms: number): string =>
   ms < 120_000 ? `${ms / 1_000} seconds` : `${ms / 60_000} minutes`
 
@@ -589,7 +592,7 @@ function gitOutput(
       const said =
         stderr.join("\n") || (limits.stdout === undefined ? stdout : quoteLines(stdout)).join("\n")
       return yield* new GitError({
-        command: `git ${args.join(" ")}`,
+        command: shownCommand(args),
         stderr: limits === REMOTE ? said : withFetchHint(said),
         exitCode: code,
       })
@@ -606,7 +609,7 @@ function gitOutput(
           orElse: () =>
             Effect.fail(
               stopped(
-                `git ${args.join(" ")}`,
+                shownCommand(args),
                 `Runbooks stopped git ${subcommandOf(args)}: it was still running after ${durationText(deadlineMs)}`,
               ),
             ),
@@ -626,7 +629,7 @@ function runGit(
     Effect.catchTag("OutputTooLarge", (error) =>
       Effect.fail(
         stopped(
-          `git ${args.join(" ")}`,
+          shownCommand(args),
           `Runbooks stopped git ${subcommandOf(args)}: ${error.message}.`,
         ),
       ),

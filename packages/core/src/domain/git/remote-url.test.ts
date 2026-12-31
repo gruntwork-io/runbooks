@@ -1,5 +1,10 @@
 import { describe, it, expect } from "bun:test"
-import { gitRemoteOwnerRepo, gitRemoteWebHost, parseGitRemoteUrl } from "./remote-url.ts"
+import {
+  gitRemoteOwnerRepo,
+  gitRemoteWebHost,
+  parseGitRemoteUrl,
+  UNENCODED_PASSWORD,
+} from "./remote-url.ts"
 
 type Parsed = NonNullable<ReturnType<typeof parseGitRemoteUrl>>
 
@@ -116,6 +121,27 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
   ["git@host:o/pkg@1.0.0", { path: "o/pkg@1.0.0" }],
   ["https://github.com/o/r//a/b@1/x?ref=main", { path: "/o/r//a/b@1/x" }],
   ["https://gitlab.com/g/s/r//a/b@1", { path: "/g/s/r//a/b@1" }],
+  ["https://gitlab.com/g/s/r/-/tree/a@1/-/b", { host: "gitlab.com" }],
+  ["https://github.com/o/r//a@1/-/b", { path: "/o/r//a@1/-/b" }],
+  ["https://github.com/o/@scope/pkg", { path: "/o/@scope/pkg" }],
+  ["https://host.example/@user.name/repo", { path: "/@user.name/repo" }],
+  ["https://host.example/@user.name/repo/tree/main/x", { host: "host.example" }],
+  ["https://u:pw@host/@user/repo", { user: "u", path: "/@user/repo" }],
+  ["https://host/@user/repo?ref=feature/x", { path: "/@user/repo" }],
+  ["https://host/@user/repo//sub/dir?ref=main", { path: "/@user/repo//sub/dir" }],
+  ["https://host/@user/repo/tree/main", { path: "/@user/repo/tree/main" }],
+  ["https://host/@user/repo/blob/main/x.mdx", { path: "/@user/repo/blob/main/x.mdx" }],
+  ["https://host/@user/repo/-/tree/main", { path: "/@user/repo/-/tree/main" }],
+  ["https://host/o/r/tree/pkg@1.0.0/x/y", { path: "/o/r/tree/pkg@1.0.0/x/y" }],
+  ["https://host/g/s/r/-/tree/pkg@1.0.0/x/y", { path: "/g/s/r/-/tree/pkg@1.0.0/x/y" }],
+  ["https://host/o/r.git?ref=pkg@1.0.0", { host: "host" }],
+  ["https://host/o/r?ref=pkg@1.0.0/x", { host: "host" }],
+  ["https://host:8443/o/r.git#pkg@v1.next", { host: "host:8443" }],
+  ["https://github.com/o/r?ref=a@b.example/c", { host: "github.com" }],
+  ["https://10.0.0.5:3000/o/r?ref=a@b.example/c", { host: "10.0.0.5:3000" }],
+  ["https://localhost:3000/o/r?ref=a@b.example/c", { host: "localhost:3000" }],
+  ["https://[::1]:8443/o/r?ref=a@b.example/c", { host: "[::1]:8443" }],
+  ["https://bücher.example/o/r?ref=a@b.example/c", { host: "xn--bcher-kva.example" }],
 ]
 
 const REJECTS: Array<[string, string]> = [
@@ -157,6 +183,38 @@ const REJECTS: Array<[string, string]> = [
   ["https://u:12/ss@host/r", "a web address with an @ after text in its path"],
   ["https://u:p@ss@host/r", "a web address with two @ before its path"],
   ["http://u:pa/ss@host/r", "a web address with an @ after text in its path"],
+  ["https://tok/@github.com/o/r", "a login that ends in a /"],
+  ["https://tok//@github.com/o/r", "a login that ends in //"],
+  ["https://tok.en/@github.com/o/r", "a login like a host that ends in a /"],
+  ["https://u:12/@bücher.example/o/r", "a login that ends in a /"],
+  ["https://tok/-/en@github.com/o/r", "a login that holds /-/"],
+  ["https://u:12/-/en@ghe/o/r", "a login that holds /-/"],
+  ["https://tok.en/a/-/x@ghe/o/r", "a login that holds /-/"],
+  ["https://tok/-/@github.com/o/r", "a login that ends in /-/"],
+  ["https://tok/a/b//c@10.0.0.5:3000/o/r", "a login that holds //"],
+  ["https://tok/a/b?c@localhost/o/r", "a login that holds a / and a ?"],
+  ["https://tok/a/b#c@[::1]:8443/o/r", "a login that holds a / and a #"],
+  ["https://tok/@github.com/o/r?ref=pkg@1", "a login that ends in a /, and a later @"],
+  ["https://tok?en@github.com/o/r", "a login that holds a ?"],
+  ["https://tok#@ghe/o/r", "a login that ends in a #"],
+  ["https://u:12?en@ghe/o/r", "a login that holds a ?"],
+  ["https://u:12#en@github.com/o/r", "a login that holds a #"],
+  ["https://tok.en?x@github.com/o/r", "a login like a host that holds a ?"],
+  ["https://u@tok.en:12#x@github.com/o/r", "a login like a host that holds a #"],
+  ["https://tok.en/?x@github.com/o/r", "a login like a host that holds a / and a ?"],
+  ["https://tok.en/a?x@github.com/o/r", "a login like a host that holds a / and a ?"],
+  ["https://tok.en/-/@github.com/o/r", "a login like a host that ends in /-/"],
+  ["https://tok/@github.com", "a login that ends in a /, and no repository"],
+  ["https:///tok@github.com/o/r", "a login that starts with a /"],
+  ["https:///a/b//tok@ghe/o/r", "a login that starts with a /"],
+  ["https://tok/@ghe/o/r", "a login that ends in a /, and a host of one name"],
+  ["https://u:12/@ghe:8443/o/r", "a login that ends in a /, and a host of one name"],
+  ["https://tok/a/@ghe/o/r", "a login that holds a /, and a host of one name"],
+  ["https://tok/a/b/-/@ghe/o/r", "a login that holds /-/, and a host of one name"],
+  ["https://tok/@ghe/o/r/-/tree/main", "a login that ends in a /, and a page of a repository"],
+  ["https://tok/-/x?y@ghe/o/r", "a login that holds a / and a ?, and a host of one name"],
+  ["https://tok/a/b#y@ghe/o/r", "a login that holds a / and a #, and a host of one name"],
+  ["https://tok.en/a/b?x@github.com/o/r", "a login like an address that holds a ?"],
   [" git@host:o/r", "leading whitespace"],
   ["https://git\nhub.com/o/r", "newline"],
   ["https://github.com\\@evil.example/o/r", "backslash"],
@@ -216,12 +274,17 @@ describe("parseGitRemoteUrl", () => {
 })
 
 describe("gitRemoteWebHost", () => {
-  it.each(["https://us/er:pw@host/r", "https://u:p@ss@host/r"])(
-    "reads no host out of %s",
-    (address) => {
-      expect(gitRemoteWebHost(address)).toBeUndefined()
-    },
-  )
+  it.each([
+    "https://us/er:pw@host/r",
+    "https://u:p@ss@host/r",
+    "https://tok/@github.com/o/r",
+    "https://tok/-/en@github.com/o/r",
+    "https://u:12?en@github.com/o/r",
+    "https://tok#en@github.com/o/r",
+    "https://tok/a\\@ghe/o/r",
+  ])("reads no host out of %s", (address) => {
+    expect(gitRemoteWebHost(address)).toBeUndefined()
+  })
 
   it.each([
     ["https://github.com/o/r.git", "github.com"],
@@ -268,6 +331,19 @@ describe("gitRemoteWebHost", () => {
     "git@github。com:o/r.git",
   ])("is undefined for %j", (raw) => {
     expect(gitRemoteWebHost(raw)).toBeUndefined()
+  })
+})
+
+describe("UNENCODED_PASSWORD", () => {
+  it.each(["@", "/", "\\", "?", "#"])("says how a login writes the %s it holds", (mark) => {
+    expect(gitRemoteWebHost(`https://u:12${mark}pw@github.com/o/r`)).toBeUndefined()
+    expect(UNENCODED_PASSWORD).toContain(`${encodeURIComponent(mark)} for ${mark}`)
+  })
+
+  it("says how an address with no login writes its later @", () => {
+    expect(gitRemoteWebHost("https://ghe/@acme/tools/x")).toBeUndefined()
+    expect(gitRemoteWebHost("https://ghe/%40acme/tools/x")).toBe("ghe")
+    expect(UNENCODED_PASSWORD).toContain("no login, write its later @ as %40.")
   })
 })
 

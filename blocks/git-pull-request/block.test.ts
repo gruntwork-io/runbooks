@@ -69,6 +69,7 @@ import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import {
   formOf,
   gitHubPullRequest,
+  gitLabMergeRequest,
   gitPullRequest,
   type GitPullRequestProps,
   instructionOf,
@@ -683,6 +684,289 @@ describe("GitPullRequest with no sign-in block named, in a session", () => {
       "GITHUB_TOKEN is for no host, as the block's own env gave GITHUB_HOST",
     )
     expect(moved.sent).toEqual([])
+  })
+})
+
+describe("a GitPullRequest that reads a sensitive value", () => {
+  const SECRET = "fake-db-password-61c2"
+  const marking = defineTask({
+    name: "Marks",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({}),
+    children: { kind: "none" },
+    references: {},
+    effects: ["process"],
+    outputs: () => ({ v: { sensitive: false } }),
+    run: (_p, input) =>
+      Stream.fromEffectDrain(
+        Effect.flatMap(FileSystem, (fs) =>
+          Effect.orDie(
+            fs.writeFile(Redacted.value(input.env.RUNBOOK_OUTPUT!), `sensitive:v=${SECRET}\n`),
+          ),
+        ),
+      ),
+    instruction: () => [],
+  })
+  const cloning = defineTask({
+    ...TOY_REGISTRY.Clone,
+    run: () =>
+      Stream.make({
+        _tag: "EarlierChanges",
+        files: [{ path: "old.tf", change: "modified" as const }],
+      }),
+  })
+  const registry = {
+    ...REGISTRY,
+    Clone: cloning,
+    Marks: marking,
+    GitLabMergeRequest: gitLabMergeRequest,
+  }
+  const page = (props = "", tag = "GitPullRequest") =>
+    [
+      '<Form id="src">',
+      "```yaml",
+      "- name: Token",
+      "  type: string",
+      `  default: ${SECRET}`,
+      "  sensitive: true",
+      "- name: Name",
+      "  type: string",
+      "  default: add-vpc",
+      "```",
+      "</Form>",
+      "",
+      '<Marks id="up" />',
+      "",
+      `${CLONE}<${tag} id="pr" title="Open" repository="infra" inputsId="src" ${props} />`,
+    ].join("\n")
+  const refusal = (label: string, text: string, read: string) =>
+    expect.stringContaining(
+      `The ${label} \`${text}\` reads \`${read}\`, which is sensitive. A branch's name `,
+    )
+
+  type By = "person" | "agent"
+  const requested = (
+    by: By,
+    runbook: string,
+    typed: Record<string, FieldValue>,
+    earlier: ReadonlyArray<StatusEntry> = [],
+  ) => {
+    const used: string[] = []
+    const commits: string[] = []
+    const requests: PullRequestParams[] = []
+    const noted = <A>(step: string, answer: A) =>
+      Effect.sync(() => {
+        used.push(step)
+        return answer
+      })
+    const git = makeTestGitClient({
+      checkOwnRepository: () => noted("checkOwnRepository", undefined),
+      getRemoteUrl: () => noted("getRemoteUrl", "https://github.com/acme/infra.git"),
+      status: () => noted("status", [{ path: "vpc.tf", status: "A" }, ...earlier]),
+      statusOf: () => noted("statusOf", [...earlier]),
+      getCurrentBranch: () => noted("getCurrentBranch", "main"),
+      hasLocalBranch: () => noted("hasLocalBranch", false),
+      stageAll: () => noted("stageAll", undefined),
+      createBranch: () => noted("createBranch", undefined),
+      commit: (_path, message) => noted("commit", void commits.push(message)),
+      push: () => noted("push", undefined),
+      hasCommitsNotIn: () => noted("hasCommitsNotIn", false),
+      hasCommitsNotOnRemote: () => noted("hasCommitsNotOnRemote", false),
+    })
+    const github = makeTestGitHubClient({
+      validateToken: () => noted("validateToken", { user: { login: "someone" } }),
+      findOpenPullRequest: () => noted("findOpenPullRequest", Option.none()),
+      createPullRequest: (_token, params) =>
+        Effect.sync(() => {
+          requests.push(params)
+          return {
+            url: "https://github.com/acme/infra/pull/7",
+            number: 7,
+            branch: params.headBranch,
+          }
+        }),
+    })
+    return Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const clients = {
+            person: yield* makeInProcessClient("person"),
+            agent: yield* makeInProcessClient("agent"),
+          }
+          const { person, agent } = clients
+          const opened = yield* person.OpenSession({ path: RUNBOOK })
+          if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
+          const { session, trust } = opened.session
+          yield* person.TrustSession({ session, hash: trust.hash })
+          const target = (block: string) => ({ session, block: blockId(block) })
+          const run = (client: EngineClient, block: string) =>
+            Effect.gen(function* () {
+              const answer = yield* client.RunBlock(target(block))
+              const waiting = yield* agent.GetSession({ session })
+              if (answer._tag === "AwaitingApproval")
+                yield* person.ResolveApproval({ session, approval: answer.approval, approve: true })
+              yield* client.WaitForBlock({ ...target(block), timeoutMillis: 5_000 })
+              return [answer, waiting] as const
+            })
+          for (const block of ["src", "up", "infra"]) yield* run(person, block)
+          const set = yield* clients[by].SetValues({
+            ...target("pr"),
+            values: { PRTitle: "Add the VPC", ...typed },
+          })
+          for (const block of ["src", "pr"]) yield* clients[by].ConfirmValues(target(block))
+          const answers = yield* run(clients[by], "pr")
+          const read = (client: EngineClient) =>
+            Effect.all([
+              client.GetSession({ session }),
+              client.GetBlock(target("pr")),
+              client.GetOutputs({ session }),
+              client.ReadEvents({ session, timeoutMillis: 0 }),
+            ])
+          const { status, question } = asTask(yield* person.GetBlock(target("pr")))
+          return {
+            status,
+            question,
+            used,
+            commits,
+            requests,
+            readable: JSON.stringify([set, answers, yield* read(person), yield* read(agent)]),
+          }
+        }).pipe(
+          Effect.provide(
+            serveEngine({
+              registry,
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: {
+                PATH: "/usr/bin:/bin",
+                HOME: "/home/someone",
+                GITHUB_TOKEN: GITHUB,
+              },
+            }),
+          ),
+          Effect.provide(testCredentialProviders({}, [])),
+          Effect.provide(testSettingsStore({ agentAccess: true })),
+          Effect.provide(makeTestBoilerplate()),
+          Effect.provide(testSessionStore()),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])),
+              makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+              git,
+              github,
+              makeTestGitLabClient({}),
+            ),
+          ),
+        ),
+      ),
+    )
+  }
+  const EARLIER: ReadonlyArray<StatusEntry> = [{ path: "old.tf", status: "M" }]
+  const refusedAs = (message: string) => ({
+    status: { _tag: "Failed", error: { message } },
+    question: undefined,
+    used: [],
+    requests: [],
+  })
+
+  it("is a configuration error at prefilledBranchName, and an alias's too", () => {
+    const errorsAt = (tag: string, read: string) =>
+      configErrors(
+        parseRunbook(page(`prefilledBranchName="fix-{{ ${read} }}"`, tag), registry, {
+          file: RUNBOOK,
+          appVersion: "0.31.0",
+        }),
+      ).map(({ code, location, message }) => ({ code, prop: location.prop, message }))
+    for (const tag of ["GitPullRequest", "GitLabMergeRequest"]) {
+      expect(errorsAt(tag, ".inputs.Token"), tag).toEqual([
+        {
+          code: "badProp",
+          prop: "prefilledBranchName",
+          message: refusal("Branch Name", "fix-{{ .inputs.Token }}", ".inputs.Token"),
+        },
+      ])
+      expect(errorsAt(tag, ".inputs.Name"), tag).toEqual([])
+    }
+  })
+
+  for (const by of ["person", "agent"] as const)
+    for (const [field, label] of [
+      ["branchName", "Branch Name"],
+      ["baseBranch", "Base Branch"],
+    ] as const)
+      it(`fails before it asks or starts git, and shows the value nowhere, when the ${by} types it in ${field}`, async () => {
+        for (const read of [".inputs.Token", ".outputs.up.v"]) {
+          const text = `fix-{{ ${read} }}`
+          const ran = await requested(by, page(), { [field]: text }, EARLIER)
+          expect(ran.readable).not.toContain(SECRET)
+          expect(ran).toMatchObject(refusedAs(refusal(label, text, read)))
+        }
+      })
+
+  it("fails so when prefilledBranchName reads an output a script marks sensitive as it runs", async () => {
+    const text = "fix-{{ .outputs.up.v }}"
+    const ran = await requested("person", page(`prefilledBranchName="${text}"`), {}, EARLIER)
+    expect(ran.readable).not.toContain(SECRET)
+    expect(ran).toMatchObject(refusedAs(refusal("Branch Name", text, ".outputs.up.v")))
+  })
+
+  it("opens the request when its branches read a value that isn't sensitive", async () => {
+    const text = "{{ .inputs.Name }}"
+    for (const by of ["person", "agent"] as const)
+      for (const [props, typed] of [
+        [`prefilledBranchName="${text}"`, {}],
+        ["", { branchName: text }],
+      ] as const) {
+        const ran = await requested(by, page(props), { ...typed, baseBranch: `to-${text}` })
+        expect(ran.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(ran.requests).toMatchObject([{ headBranch: "add-vpc", baseBranch: "to-add-vpc" }])
+      }
+  })
+
+  it("sends it in the title, description, labels and commit message, and shows it nowhere", async () => {
+    const text = "{{ .inputs.Token }}"
+    for (const by of ["person", "agent"] as const) {
+      const ran = await requested(by, page(), {
+        PRTitle: `Rotate ${text}`,
+        PRDescription: `Was ${text}`,
+        labels: [text],
+        commitMessage: `Drop ${text}`,
+        branchName: "rotate",
+        baseBranch: "main",
+      })
+      expect(ran.status).toEqual({ _tag: "Done", outcome: "success" })
+      expect(ran.commits).toEqual([`Drop ${SECRET}`])
+      expect(ran.requests).toMatchObject([
+        { title: `Rotate ${SECRET}`, body: `Was ${SECRET}`, labels: [SECRET] },
+      ])
+      expect(ran.readable).not.toContain(SECRET)
+    }
+  })
+})
+
+describe("GitPullRequest's commit, by the real git client", () => {
+  it("shows no commit message when git refuses the commit and prints nothing", async () => {
+    const secret = "fake-db-password-61c2"
+    const silent = makeRecordingSpawner(
+      (_, args) => ({ lines: [], exitCode: args.includes("commit") ? 1 : 0 }),
+      { answersGitVersion: true },
+    )
+    const commit: GitClientShape["commit"] = (...given) =>
+      Effect.flatMap(GitClient, (client) => client.commit(...given)).pipe(
+        Effect.provide(gitClientOver(silent.layer)),
+      )
+
+    const { events, failure } = await run(
+      {},
+      { repo: github(), git: { commit } },
+      { values: { commitMessage: secret } },
+    )
+
+    expect(silent.calls.at(-1)?.args).toContain(secret)
+    expect(failure).toBe("git commit -m … failed (exit 1).")
+    expect(JSON.stringify(events)).not.toContain(secret)
   })
 })
 

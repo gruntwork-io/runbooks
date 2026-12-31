@@ -42,7 +42,7 @@ Nothing runs before the user trusts the runbook. Once it is trusted, and the rep
 
 `repository` names the block whose repository the request is opened from, such as a GitClone. It is required: a `<GitPullRequest>` without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the run fails before it commits anything. The run also fails before it commits anything when the repository's folder isn't a git repository any more.
 
-The request is opened on the host of the repository's `origin` remote, for the owner and repository its URL names, such as `acme/infrastructure-live` or, on GitLab, `group/sub/infra`. A repository with no `origin` fails the run. On GitHub, so does an `origin` that names no GitHub owner and repository, before anything is committed: an owner's name holds only letters, digits, `-` and `_`, and a repository's only letters, digits, `.`, `-` and `_`, and is neither `.` nor `..`.
+The request is opened on the host of the repository's `origin` remote, for the owner and repository its URL names, such as `acme/infrastructure-live` or, on GitLab, `group/sub/infra`. A repository with no `origin` fails the run. On GitHub, so does an `origin` that names no GitHub owner and repository, before anything is committed: an owner's name holds only letters, digits, `-` and `_`, and a repository's only letters, digits, `.`, `-` and `_`, and is neither `.` nor `..`. The login in an `https://` or `http://` `origin` must be percent-encoded, as in a [GitClone's Git URL](/authoring/blocks/gitclone/#the-form): one that isn't fails the run before anything is committed.
 
 ## The form
 
@@ -68,6 +68,10 @@ A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` start
 - A description of up to 65,536 characters, GitHub's limit for one, is previewed. A longer one, one with more list items or marks than a preview reads, one nested more deeply than it takes, or one that takes over 2 seconds to read, says why it isn't previewed. The block sends it as written either way.
 
 A branch name git wouldn't take for a new branch fails the run before any git runs, and the message says why: one that starts with `-`, holds a space, `..`, `~`, `^`, `:`, `?`, `*`, `[` or `\`, or ends with `.lock`, for example. In `prefilledBranchName`, such a name is a configuration error.
+
+**Branch Name** and **Base Branch** can't read a sensitive value: a branch's name is shown with its repository, so it can't hold a secret. In `prefilledBranchName`, one that does is a configuration error, naming the field, the text and the value it reads. Text typed in the form that reads one, such as `{{ .inputs.Token }}`, fails the run before the block asks anything or starts git. So does a name that reads an output a script marks sensitive as it runs, which is known only then. Name the branch from a value that isn't sensitive.
+
+The title, the description, the commit message and the labels can read a sensitive value. The block sends it to the git host, where people read it.
 
 ### Labels
 
@@ -304,6 +308,7 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 - An empty **Commit Message** is "Changes from runbook". Before, it was `Changes from runbook "<the runbook's name>"`.
 - A change that leads into a `.git` folder, or a symbolic link Runbooks can't follow, fails the run before anything is committed. Before, the block committed it.
 - A branch name git wouldn't take fails the run before any git runs, and in `prefilledBranchName` it is a configuration error. Before, git refused it when the user clicked.
+- A **Branch Name** that reads a sensitive value is refused (see [The form](#the-form)). Before, the block used it, and pushed the branch with the value in its name.
 - On GitHub, an `origin` that names no GitHub owner and repository, such as `git@github.com:../../user/keys.git`, fails the run before anything is committed. Before, the block pushed the branch, then sent the request, with the token, to whatever API path the owner and repository made.
 - While it creates the request, the button beside **Create Pull Request** says **Stop**. Before, it said **Cancel**.
 - **Git Push** and **or create another** stand in the step's row of buttons, under the card. Before, they were in the card.

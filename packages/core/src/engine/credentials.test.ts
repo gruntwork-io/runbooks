@@ -9,6 +9,7 @@ import {
   Fiber,
   Layer,
   Option,
+  Predicate,
   Record as Rec,
   Redacted,
   Result,
@@ -465,6 +466,31 @@ describe("detecting a credential", () => {
     expect(stateDir).toBe(stateDirOf(path.dirname(stateDir), blockId("cloud")))
     expect(path.dirname(path.dirname(stateDir))).toBe("/state")
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect"])
+  })
+
+  it("opens a provider with detectionOff only when nothing is left to look for a login in, a block and a test's prefix each being something", async () => {
+    const blocks = ["off", "fed", "prefixed"]
+    await withCloud(
+      runbookOf(
+        KEYS,
+        '<CloudLogin id="off" detect={false} />',
+        '<CloudLogin id="fed" sources={[{ block: "keys" }]} />',
+        '<CloudLogin id="prefixed" detect={false} />',
+      ),
+      { cloud: cloud() },
+      (rb) =>
+        Effect.andThen(
+          rb.run("keys"),
+          Effect.forEach(blocks, (block) => rb.wait(block)),
+        ),
+      { envPrefixes: new Map([[blockId("prefixed"), EnvPrefix.make("CI_")]]) },
+    )
+    const toldOff = blocks.map((block) =>
+      argsOf(block, "open").map(([, config]) =>
+        Predicate.hasProperty(config, "detectionOff") ? config.detectionOff : "no key",
+      ),
+    )
+    expect(toldOff).toEqual([[true], ["no key"], ["no key"]])
   })
 
   it("opens the block's provider with the person's own environment, every sign-in name in it too, and no name Runbooks sets for a run", async () => {

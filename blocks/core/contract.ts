@@ -127,6 +127,9 @@ export interface NameRead {
 
 export interface NameText {
   readonly text: string
+  /** The label of the form's field that holds the text. */
+  readonly field?: string
+  readonly kind?: "branch"
   /** The runbook file or folder that holds the text; absent when the text is a prop itself. */
   readonly where?: string
   /** The text, as written, that picks at run time the folder that holds the name, or the folder that renders it: present when the task writes the name only if that text picks it. */
@@ -135,7 +138,8 @@ export interface NameText {
 }
 
 export interface WrittenName<P> extends NameText {
-  readonly prop: StringPropOf<P>
+  /** Absent when no prop fills the field that holds the text. */
+  readonly prop?: StringPropOf<P>
 }
 
 export type ReferenceValue = BlockId | ReadonlyArray<BlockId>
@@ -756,7 +760,7 @@ export interface TaskBlock<
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
   readonly inheritsFields?: true
   readonly paths?: (p: P, values: TaskValues) => { readonly [Name in N]: RootedPath }
-  /** The names of the files and folders the task writes, each as written before any value fills it, and the values each reads. `fieldTexts` holds the text of each field of the task's own form that isn't declared sensitive: its default at load, and at a run what it holds, as written where that reads a sensitive value. A name that reads a sensitive value is refused: a name is shown wherever files are listed. A task that can't list every name it could write fails, and is refused when a name could read a sensitive value. A task with the `files` effect, `repository` or `renderOutput` must give it, as an empty list when no author or form fills a name it writes: leaving it out skips the check. */
+  /** The names of the files and folders the task writes and of the branches it works on, each as written before any value fills it, and the values each reads. `fieldTexts` holds the text of each field of the task's own form that isn't declared sensitive: its default at load, and at a run what it holds, as written where that reads a sensitive value. A name that reads a sensitive value is refused: a file's or folder's name is shown wherever files are listed, and a branch's with its repository. A task that can't list every name it could write fails, and is refused when a name could read a sensitive value. A task with the `files` effect, `repository` or `renderOutput` must give it, as an empty list when no author or form fills a name it writes: leaving it out skips the check. */
   readonly writtenNames?: (
     p: P,
     files: RunbookTexts,

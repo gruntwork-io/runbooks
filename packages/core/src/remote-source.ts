@@ -94,6 +94,9 @@ class InvalidSource extends Error {}
 
 const lowerCased = (host: string) => host.toLowerCase() as Lowercase<string>
 
+export const sourceHasUnencodedPassword = (source: string): boolean =>
+  hasUnencodedPassword(source.trim().replace(/^git::/i, ""))
+
 export const parseRemoteSource = (
   raw: string,
   opts: ParseRemoteSourceOptions = {},
@@ -109,8 +112,7 @@ export const parseRemoteSource = (
 
 function parse(input: string, opts: ParseRemoteSourceOptions): ParsedRemoteSource {
   if (!input) throw new InvalidSource("empty URL")
-  if (hasUnencodedPassword(input.replace(/^git::/i, "")))
-    throw new InvalidSource(UNENCODED_PASSWORD)
+  if (sourceHasUnencodedPassword(input)) throw new InvalidSource(UNENCODED_PASSWORD)
 
   if (/^git::/i.test(input)) return parseGitSource(input.slice("git::".length))
   if (/^ssh:\/\//i.test(input) || SCP_LIKE.test(input)) return parseGitSource(input)
@@ -262,7 +264,7 @@ function splitGoGetter(raw: string): {
   if (separator === -1) return { address: beforeQuery, ref }
   return {
     address: beforeQuery.slice(0, separator),
-    subdir: beforeQuery.slice(separator + 2),
+    subdir: beforeQuery.slice(separator + 2).replaceAll("%40", "@"),
     ref,
   }
 }

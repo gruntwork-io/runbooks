@@ -2296,8 +2296,9 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
 })
 
 describe("gcloud Config's list of configurations", () => {
-  const BLOCK =
-    '<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} />'
+  const blockDetecting = (detectCredentials: string) =>
+    `<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={${detectCredentials}} />`
+  const BLOCK = blockDetecting('[{ env: { prefix: "PROD_" } }]')
   const ME = "fake-gcloud@example.com"
   const machine = (more: Partial<GcloudMachine> = {}): GcloudMachine => ({
     configurations: [
@@ -2439,8 +2440,8 @@ describe("gcloud Config's list of configurations", () => {
     ])
   })
 
-  it("gives the default machine's production all three texts, and refuses its sign-in naming both accounts", async () => {
-    const [listed, refused] = await trusted(BLOCK, (s) =>
+  const signInWithProduction = (block: string) =>
+    trusted(block, (s) =>
       Effect.gen(function* () {
         const form = yield* once(s, "google", "SignedOut")
         yield* act(s, "google", {
@@ -2460,6 +2461,18 @@ describe("gcloud Config's list of configurations", () => {
         ] as const
       }),
     )
+
+  const REFUSED_PRODUCTION = {
+    lastError: {
+      kind: "notSignedIn",
+      message: expect.stringContaining(
+        'set up for "ops@example.com", but the Application Default Credentials sign in as "fake-gcloud@example.com"',
+      ),
+    },
+  }
+
+  it("gives the default machine's production all three texts, and refuses its sign-in naming both accounts", async () => {
+    const [listed, refused] = await signInWithProduction(BLOCK)
     expect(listed).toMatchObject({
       choices: expect.arrayContaining([
         {
@@ -2470,14 +2483,14 @@ describe("gcloud Config's list of configurations", () => {
         },
       ]),
     })
-    expect(refused).toMatchObject({
-      lastError: {
-        kind: "notSignedIn",
-        message: expect.stringContaining(
-          'set up for "ops@example.com", but the Application Default Credentials sign in as "fake-gcloud@example.com"',
-        ),
-      },
-    })
+    expect(refused).toMatchObject(REFUSED_PRODUCTION)
+  })
+
+  it("marks no configuration when detectCredentials is false, and still refuses signing in with another account's", async () => {
+    const [listed, refused] = await signInWithProduction(blockDetecting("false"))
+    expect(JSON.stringify(listed)).toContain(`"value":"production"`)
+    expect(JSON.stringify(listed)).not.toContain("Set up for another account")
+    expect(refused).toMatchObject(REFUSED_PRODUCTION)
   })
 })
 

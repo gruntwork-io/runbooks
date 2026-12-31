@@ -2,6 +2,7 @@ import path from "node:path"
 import { Effect } from "effect"
 import { isRunbookFile, RUNBOOK_FILE } from "@runbooks/core/document/runbookFile"
 import type { FileNotFoundError, FileReadError } from "@runbooks/core/errors"
+import { isRemoteSource, redactSourceCredentials } from "@runbooks/core/remote-source"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { CliFailure } from "./contract.ts"
 
@@ -10,6 +11,15 @@ export const TEST_FILE = "runbook_test.yml"
 export const MAX_WALKED_ENTRIES = 20_000
 
 const RECURSIVE = "/..."
+
+/** One letter before the colon is a Windows drive. */
+const WITH_SCHEME = /^\s*[a-z][a-z0-9+.-]+:[/\\]/i
+
+const withoutLogin = (pattern: string): string => {
+  if (!isRemoteSource(pattern) && !WITH_SCHEME.test(pattern)) return pattern
+  const shown = redactSourceCredentials(pattern)
+  return shown === pattern.trim() ? pattern : shown
+}
 
 const isSkipped = (name: string): boolean => name === "node_modules" || name.startsWith(".")
 
@@ -66,8 +76,11 @@ const runbooksOf = (
     const recursive = pattern.endsWith(RECURSIVE)
     const written = recursive ? pattern.slice(0, -RECURSIVE.length) || "." : pattern
     const target = path.resolve(cwd, written)
-    const notFound: CliFailure = { _tag: "PathNotFound", path: pattern }
-    const stat = yield* fs.stat(target).pipe(Effect.mapError(failureAt(target, notFound)))
+    const shown = withoutLogin(pattern)
+    const notFound: CliFailure = { _tag: "PathNotFound", path: shown }
+    const stat = yield* fs
+      .stat(target)
+      .pipe(Effect.mapError(shown === pattern ? failureAt(target, notFound) : () => notFound))
     if (recursive)
       return stat.isDirectory ? yield* walk(pattern, target) : yield* Effect.fail(notFound)
     if (!stat.isDirectory) return [target]

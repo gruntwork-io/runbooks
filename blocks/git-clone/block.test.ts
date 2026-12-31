@@ -853,7 +853,7 @@ describe("GitClone's props", () => {
   })
 })
 
-describe("a GitClone whose folder or URL reads a sensitive value", () => {
+describe("a GitClone whose folder, ref or URL reads a sensitive value", () => {
   const SOURCES_OF_NAMES = [
     '<Form id="src">',
     "```yaml",
@@ -877,14 +877,43 @@ describe("a GitClone whose folder or URL reads a sensitive value", () => {
     `${SOURCES_OF_NAMES}<GitClone id="c" title="Clone" inputsId="src" ${props} />`
   const itself = (name: string) => name
   const repository = (name: string) => `https://github.com/acme/${name}.git`
+  const inUrl = { prop: "prefilledUrl", field: FIELD.gitUrl, label: "Git URL" } as const
   const NAMED = [
-    { prop: "prefilledLocalPath", field: FIELD.localPath, text: itself, folder: TOKEN },
-    { prop: "prefilledRepoPath", field: FIELD.repoPath, text: itself, folder: "infra" },
-    { prop: "prefilledRepoDir", field: FIELD.localCheckout, text: itself, folder: TOKEN },
-    { prop: "prefilledUrl", field: FIELD.gitUrl, text: repository, folder: TOKEN },
+    {
+      prop: "prefilledLocalPath",
+      field: FIELD.localPath,
+      label: "Local Path",
+      text: itself,
+      folder: TOKEN,
+    },
+    {
+      prop: "prefilledRepoPath",
+      field: FIELD.repoPath,
+      label: "Repo Path",
+      text: itself,
+      folder: "infra",
+    },
+    {
+      prop: "prefilledRepoDir",
+      field: FIELD.localCheckout,
+      label: "Local Checkout",
+      text: itself,
+      folder: TOKEN,
+    },
+    { prop: "prefilledRef", field: FIELD.ref, label: "Ref", text: itself, folder: "infra" },
+    { ...inUrl, text: repository, folder: TOKEN },
   ] as const
-  const refusal = (text: string, read: string) =>
-    `The name \`${text.length > 60 ? `${text.slice(0, 60)}…` : text}\` reads \`${read}\`, which is sensitive. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.`
+  const TYPED = {
+    person: [
+      ...NAMED,
+      { field: FIELD.adoptCheckout, label: "Adopt Checkout", text: itself, folder: "infra" },
+    ],
+    agent: NAMED,
+  } as const
+  const refusal = ({ label }: { readonly label: string }, text: string, read: string) =>
+    expect.stringContaining(
+      `The ${label} \`${text.length > 60 ? `${text.slice(0, 60)}…` : text}\` reads \`${read}\`, which is sensitive. ${label === "Ref" ? "A branch's name" : "A file's or folder's name"} `,
+    )
   const errorsAt = (prop: string, text: string) =>
     configErrors(parse(clone(`${prop}='${text}'`))).map(({ code, location, message }) => ({
       code,
@@ -893,7 +922,7 @@ describe("a GitClone whose folder or URL reads a sensitive value", () => {
     }))
 
   it("is a configuration error at the prop that reads it, however the prop's text does", () => {
-    for (const { prop, text } of NAMED)
+    for (const { prop, text, ...row } of NAMED)
       for (const [mention, read] of [
         ["{{ .inputs.Token }}", ".inputs.Token"],
         ["{{ .Token }}", ".inputs.Token"],
@@ -905,7 +934,7 @@ describe("a GitClone whose folder or URL reads a sensitive value", () => {
         ["{{ .outputs.login.token }}", ".outputs.login.token"],
       ] as const)
         expect(errorsAt(prop, text(mention)), `${prop}: ${mention}`).toEqual([
-          { code: "badProp", prop, message: refusal(text(mention), read) },
+          { code: "badProp", prop, message: refusal(row, text(mention), read) },
         ])
   })
 
@@ -934,7 +963,7 @@ describe("a GitClone whose folder or URL reads a sensitive value", () => {
     expect(
       errorsAt("prefilledUrl", "https://x:{{ .inputs.Token }}@github.com/acme/{{ .Token }}.git"),
     ).toMatchObject([
-      { message: refusal("https://github.com/acme/{{ .Token }}.git", ".inputs.Token") },
+      { message: refusal(inUrl, "https://github.com/acme/{{ .Token }}.git", ".inputs.Token") },
     ])
     for (const url of [
       "{{ .inputs.Token }}@github.com:acme/infra.git",
@@ -946,18 +975,23 @@ describe("a GitClone whose folder or URL reads a sensitive value", () => {
       "https://{{ $t := .inputs.Token }}x@github.com/acme/{{ $t }}.git",
     ])
       expect(errorsAt("prefilledUrl", url), url).toMatchObject([
-        { prop: "prefilledUrl", message: refusal(url, ".inputs.Token") },
+        { prop: "prefilledUrl", message: refusal(inUrl, url, ".inputs.Token") },
       ])
   })
 
   type By = "person" | "agent"
+  const MINE = "/home/me/infra"
   const WITH_TOKEN: World = {
     remotes: {
       [REPO_URL]: { files: ["README.md"] },
       [repository(TOKEN)]: { files: ["README.md"] },
       [`https://x:${TOKEN}@github.com/acme/infra.git`]: { files: ["README.md"] },
+      [MINE]: { files: ["README.md"] },
     },
-    checkouts: { [TOKEN]: { remotes: { origin: REPO_URL } } },
+    checkouts: {
+      [TOKEN]: { remotes: { origin: REPO_URL } },
+      [MINE]: { remotes: { origin: REPO_URL } },
+    },
   }
   const cloned = (
     by: By,
@@ -968,7 +1002,7 @@ describe("a GitClone whose folder or URL reads a sensitive value", () => {
       readonly folder?: string
     },
   ) => {
-    const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
+    const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb", MINE])
     const git = fakeGit(fs, WITH_TOKEN)
     return Effect.runPromise(
       Effect.scoped(
@@ -1017,6 +1051,9 @@ describe("a GitClone whose folder or URL reads a sensitive value", () => {
             status,
             question,
             clones: git.spawns.flatMap(({ args }) => (args[0] === "clone" ? [args.at(-2)] : [])),
+            refs: git.spawns.flatMap(({ args }) =>
+              args.includes("--branch") ? [args[args.indexOf("--branch") + 1]] : [],
+            ),
             spawns: git.spawns.length,
             readable: JSON.stringify([answers, yield* read(person), yield* read(clients.agent)]),
           }
@@ -1050,24 +1087,46 @@ describe("a GitClone whose folder or URL reads a sensitive value", () => {
   })
 
   for (const by of ["person", "agent"] as const)
-    for (const { field, text, folder } of NAMED)
+    for (const { field, text, folder, ...row } of TYPED[by])
       it(`fails before it asks or starts git, and shows the value nowhere, when the ${by} types it in ${field}, its folder there or not`, async () => {
-        const typed = text("{{ .inputs.Token }}")
-        for (const there of [{}, { folder }]) {
-          const ran = await cloned(by, clone(""), { typed: typedIn(field, typed), ...there })
+        for (const [read, given] of [
+          [".inputs.Token", {}],
+          [".inputs.Token", { folder }],
+          [".outputs.up.v", { folder, first: "up" }],
+        ] as const) {
+          const typed = text(`{{ ${read} }}`)
+          const ran = await cloned(by, clone(""), { typed: typedIn(field, typed), ...given })
           expect(ran.readable).not.toContain(TOKEN)
-          expect(ran).toMatchObject(refusedAs(refusal(typed, ".inputs.Token")))
+          expect(ran).toMatchObject(refusedAs(refusal(row, typed, read)))
         }
       })
 
-  for (const { prop, text } of NAMED)
+  for (const { prop, text, ...row } of NAMED)
     it(`fails so when ${prop} reads an output a script marks sensitive as it runs`, async () => {
       const prefill = text("{{ .outputs.up.v }}")
       const url = prop === "prefilledUrl" ? "" : `prefilledUrl="${REPO_URL}"`
       const ran = await cloned("person", clone(`${prop}="${prefill}" ${url}`), { first: "up" })
       expect(ran.readable).not.toContain(TOKEN)
-      expect(ran).toMatchObject(refusedAs(refusal(prefill, ".outputs.up.v")))
+      expect(ran).toMatchObject(refusedAs(refusal(row, prefill, ".outputs.up.v")))
     })
+
+  it("clones when its Ref or Adopt Checkout reads a value that isn't sensitive", async () => {
+    const ref = "{{ .inputs.Name }}"
+    for (const by of ["person", "agent"] as const)
+      for (const [props, typed] of [
+        [`prefilledRef="${ref}"`, { gitUrl: REPO_URL }],
+        ["", { gitUrl: REPO_URL, ref }],
+      ] as const) {
+        const ran = await cloned(by, clone(props), { typed })
+        expect(ran.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(ran.refs).toEqual(["infra"])
+      }
+    const adopted = await cloned("person", clone(""), {
+      typed: typedIn(FIELD.adoptCheckout, `/home/me/${ref}`),
+    })
+    expect(adopted.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(adopted.clones).toEqual([MINE])
+  })
 
   it("clones when only the login of its URL reads it, and shows the URL with no login", async () => {
     const url = "https://x:{{ .inputs.Token }}@github.com/acme/infra.git"
@@ -1841,13 +1900,22 @@ describe("a clone", () => {
     `https://us/${TOKEN}:pw@github.com/acme/infra.git`,
     `https://u:12/${TOKEN}@github.com/acme/infra.git`,
     `https://u:p@${TOKEN}@github.com/acme/infra.git`,
-  ])("refuses %s before any git runs, saying to percent-encode the password", async (gitUrl) => {
-    const [ended, spawns] = await withSession(
+    `https://me:${TOKEN}/@ghe/acme/infra.git`,
+    ...["/", "?", "#", "/-/"].flatMap((mark) =>
+      [`zebrafish${mark}walrus`, `zebrafish${mark}`, `8841${mark}walrus`].flatMap((token) => [
+        `https://${token}@github.com/acme/infra.git`,
+        `https://capybara:${token}@github.com/acme/infra.git`,
+      ]),
+    ),
+  ])("refuses %s before any git runs, saying to percent-encode the login", async (gitUrl) => {
+    const [ended, log, spawns] = await withSession(
       '<GitClone id="c" title="Clone" />',
       (s) =>
         Effect.gen(function* () {
           yield* s.set("c", { gitUrl, localPath: "x" })
-          return [yield* s.run("c"), s.spawns.length] as const
+          const end = yield* s.run("c")
+          const lines = (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []
+          return [end, lines, s.spawns.length] as const
         }),
       REMOTE,
     )
@@ -1855,13 +1923,14 @@ describe("a clone", () => {
       _tag: "Failed",
       error: { _tag: "TaskFailed", message: UNENCODED_PASSWORD },
     })
-    expect(JSON.stringify(ended)).not.toContain(TOKEN)
+    expect(JSON.stringify([ended, log])).not.toMatch(
+      new RegExp(`${TOKEN}|zebrafish|walrus|capybara|8841`, "i"),
+    )
     expect(spawns).toBe(0)
   })
 
   it.each([
     [`https://me:${TOKEN}@github.com`, '"https://github.com/"'],
-    [`https://me:${TOKEN}/@github.com/acme/infra.git`, '"https://[REDACTED]/@github.com/'],
     [`me:${TOKEN}@github.com/acme/infra`, '"github.com/acme/infra"'],
   ])("never shows the password that %s holds", async (gitUrl, named) => {
     const ended = await withSession('<GitClone id="c" title="Clone" />', (s) =>

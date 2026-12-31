@@ -59,7 +59,7 @@ A sign-in block looks for a login once you trust the runbook, in the places its 
 With `detectCredentials={false}`, or only another block's outputs in it, a sign-in block looks nowhere on this computer for a login to sign in with. Once you trust the runbook, it still reads what its form offers:
 
 - `<AwsAuth>`: the names of your AWS profiles.
-- `<GoogleAuth>`: your gcloud configurations, with the account, project, region and zone of each. It also asks Google whose Application Default Credentials these are, before anybody chooses, when they are a user's login and a configuration names an account. No prop turns that off, so the notice lists every `<GoogleAuth>`.
+- `<GoogleAuth>`: your gcloud configurations, with the account, project, region and zone of each. Since it reads them whatever `detectCredentials` says, the notice lists every `<GoogleAuth>`. With `detectCredentials={false}`, it asks Google nothing before you choose how to sign in. With only another block's outputs, it asks Google whose Application Default Credentials these are, before anybody chooses, when they are a user's login and a configuration names an account.
 - `<GitHubAuth>`, `<GitLabAuth>` and a `<GitAuth>` fixed to one of them, with no host pinned: the hosts `gh` or `glab` knows.
 - `<AzureAuth>`: nothing.
 

@@ -1,5 +1,5 @@
 import { Predicate } from "effect"
-import type { BlockId } from "@runbooks/blocks-core/contract"
+import type { BlockId, NameRead } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { templateReferences } from "./templateReferences.ts"
@@ -46,6 +46,19 @@ export const namesRead = (value: FieldValue): ReadonlyArray<string> =>
         ]),
     ),
   )
+
+export const nameReadsOf = (text: string): ReadonlyArray<NameRead> => [
+  ...namesRead(text).map((name): NameRead => ({
+    written: `.inputs.${name}`,
+    source: { _tag: "Input", name },
+  })),
+  ...Array.from(outputsReadBy(text)).flatMap(([block, keys]) =>
+    Array.from(keys, (key): NameRead => ({
+      written: `.outputs.${block}.${key}`,
+      source: { _tag: "Output", block, key },
+    })),
+  ),
+]
 
 const ROOT_CHAIN = /(?<![\w$)\]])\.([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/g
 

@@ -18,6 +18,7 @@ import {
   Schema,
   type Scope,
   Stream,
+  Predicate,
 } from "effect"
 import { TestClock } from "effect/testing"
 import { CredentialError, MAX_REACH_ID } from "@runbooks/blocks-core/contract"
@@ -285,6 +286,32 @@ describe("the plugin's process", () => {
         settings: { region: "north" },
       },
     ])
+  })
+
+  it.each<[string, ProviderConfig, true | "no key"]>([
+    [
+      "sends detectionOff at each start for no login to look for",
+      config({ detectionOff: true }),
+      true,
+    ],
+    ["sends no detectionOff key for a login to look for", config(), "no key"],
+  ])("%s", async (_name, given, sent) => {
+    const configures = await withProvider(
+      { signOut: answers({}), detect: answers({ found: false }) },
+      (provider, processes) =>
+        Effect.gen(function* () {
+          yield* provider.describe
+          yield* provider.signOut
+          yield* provider.detect([], { pins: {}, requirements: [] })
+          return processes.configures
+        }),
+      { config: given },
+    )
+    expect(
+      configures.map((params) =>
+        Predicate.hasProperty(params, "detectionOff") ? params.detectionOff : "no key",
+      ),
+    ).toEqual([sent, sent])
   })
 
   it("runs with the environment the engine built for it, and nothing else", async () => {

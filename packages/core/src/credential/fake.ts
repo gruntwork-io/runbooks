@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Clock, Effect, Layer, Option, Predicate, Result, Schema } from "effect"
+import { Clock, Deferred, Effect, Layer, Option, Predicate, Result, Schema } from "effect"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   memoryPluginProcess,
@@ -12,7 +12,7 @@ import { FileSystem } from "../services/FileSystem.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
 import { ANSWER_BEFORE_LIMIT_MILLIS, pluginCredentialProviders } from "./plugin.ts"
 import { type Choice, CredentialProviders, type ReachStatus } from "./provider.ts"
-import { listed as listedUpTo } from "./rustDebug.ts"
+import { listed as listedUpTo, quotedWithin } from "./rustDebug.ts"
 import { OWNER_ONLY_FILE_MODE } from "./stateDir.ts"
 import { trimLikeRust } from "@runbooks/blocks-core/given"
 
@@ -31,6 +31,8 @@ export interface FakeLogin {
   readonly values?: { readonly [part: string]: string }
   readonly foundTargets?: { readonly [level: string]: string | null }
   readonly signOutMillis?: number
+  readonly listMillis?: number
+  readonly renewsAs?: string
 }
 
 export interface FakeMethod {
@@ -145,6 +147,7 @@ export interface FakeScript {
     settings: { readonly [setting: string]: string },
     environment: { readonly [name: string]: string },
     methods: ReadonlyArray<FakeMethod>,
+    detectionOff?: boolean,
   ) => string | FakeConfigured
   readonly takesFields?: (asked: {
     readonly method: string
@@ -464,7 +467,36 @@ interface Plugin {
   configured: Configured | undefined
   signedIn: SignedIn | undefined
   readonly signedInTo: Set<string>
+  readonly lists: Set<RunningList>
 }
+
+interface RunningList {
+  readonly stop: Deferred.Deferred<void>
+  readonly done: Deferred.Deferred<void>
+}
+
+const stopsLists = (script: FakeScript) => script.reach !== undefined
+
+const listing = (plugin: Plugin, millis: number) =>
+  Effect.gen(function* () {
+    const list = { stop: yield* Deferred.make<void>(), done: yield* Deferred.make<void>() }
+    plugin.lists.add(list)
+    const stopped = Effect.andThen(
+      Deferred.await(list.stop),
+      refusal("cancelled", "The list of locations was stopped because the sign-in changed."),
+    )
+    const ended = Effect.suspend(() => {
+      plugin.lists.delete(list)
+      return Deferred.succeed(list.done, undefined)
+    })
+    yield* Effect.raceFirst(Effect.sleep(millis), stopped).pipe(Effect.ensuring(ended))
+  })
+
+const stopLists = (plugin: Plugin) =>
+  Effect.forEach(plugin.lists, (list) => Deferred.succeed(list.stop, undefined), { discard: true })
+
+const listsEnded = (plugin: Plugin) =>
+  Effect.forEach([...plugin.lists], (list) => Deferred.await(list.done), { discard: true })
 
 const faulty = (plugin: Plugin, fault: FakeFault) =>
   plugin.configured?.script.faults?.includes(fault) === true
@@ -488,6 +520,7 @@ const configure = (
       wire.settings ?? {},
       plugin.environment,
       script.methods,
+      wire.detectionOff === true,
     ) ?? {
       methods: script.methods,
       environment: plugin.environment,
@@ -892,6 +925,7 @@ const detect = (plugin: Plugin, config: Configured, params: unknown) =>
         failures.push({ refusal: read.refused, variable: found.variable })
         continue
       }
+      if (source.kind === "values") yield* listsEnded(plugin)
       const login =
         source.kind === "values"
           ? (loginOf(script, yield* tokenInFolder(stateDir, given.token)) ?? given)
@@ -1006,6 +1040,7 @@ const signIn = (
       ),
     )
     yield* forgetFolderChange(stateDir)
+    yield* stopLists(plugin)
     const state = yield* signInWith(plugin, {
       login,
       method: method.name,
@@ -1085,6 +1120,7 @@ const select = (plugin: Plugin, script: FakeScript, params: unknown) =>
       return yield* invalid(
         `select: targets.${required.name} is null, but level ${required.name} is not optional`,
       )
+    yield* listsEnded(plugin)
     const state = plugin.signedIn
     if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
     if (hasFixedTargets(state))
@@ -1177,6 +1213,7 @@ const signInTo = (
       return yield* invalid(
         `signInTo: id is ${shownName(wire.id)}, ${checks.badId ?? `not a ${wire.level} id`}`,
       )
+    yield* listsEnded(plugin)
     const state = plugin.signedIn
     if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
     const target = namedTarget(script, wire.level, wire.id)
@@ -1205,6 +1242,9 @@ const listChoices = (plugin: Plugin, script: FakeScript, params: unknown) =>
       return yield* invalid(`choices: this plugin has no list ${shownName(list)}`)
     if (plugin.signedIn === undefined)
       return yield* refusal("notSignedIn", notSignedInWords(script))
+    const millis = plugin.signedIn.login.listMillis
+    if (millis !== undefined)
+      yield* stopsLists(script) ? listing(plugin, millis) : Effect.sleep(millis)
     return {
       choices: listed
         .filter((choice) => parent === undefined || choice.parent === parent)
@@ -1214,6 +1254,51 @@ const listChoices = (plugin: Plugin, script: FakeScript, params: unknown) =>
           ...(detail === undefined ? {} : { detail }),
         })),
     } satisfies Wire.ChoicesResult
+  })
+
+const MAX_QUOTED_CHARS = 256
+
+const shownTarget = (level: string, id: string) =>
+  `${level} ${level === "account" ? id : quotedWithin(id, MAX_QUOTED_CHARS)}`
+
+const shownAs = (login: FakeLogin, level: string) => {
+  const id = login.targets?.[level] ?? undefined
+  return id === undefined ? quotedWithin(login.principal, MAX_QUOTED_CHARS) : shownTarget(level, id)
+}
+
+const describedLogin = (login: FakeLogin) =>
+  `${shownAs(login, "role")} in account ${login.targets?.["account"] ?? "unknown"}`
+
+const renew = (script: FakeScript, state: SignedIn, expiresAt: number, now: number) =>
+  Effect.gen(function* () {
+    const profile =
+      state.read === undefined && state.method === "profile"
+        ? (state.fields.get("profile") ?? state.chosen["profile"])
+        : undefined
+    const next = loginOf(script, state.login.renewsAs ?? "")
+    if (profile === undefined || next === undefined) {
+      state.issuedAt = now
+      return
+    }
+    if (script.levels.every(({ name }) => next.targets?.[name] === state.login.targets?.[name])) {
+      state.login = next
+      state.folder = next
+      state.issuedAt = now
+      return
+    }
+    if (now < expiresAt) return
+    for (const { name } of script.levels) {
+      const pin = state.pins[name]
+      if (pin !== undefined && next.targets?.[name] !== (namedTarget(script, name, pin)?.id ?? pin))
+        return yield* refusal(
+          "pinMismatch",
+          `these credentials are for ${shownAs(next, name)}, but this block needs ${shownTarget(name, pin)}`,
+        )
+    }
+    return yield* refusal(
+      "expired",
+      `profile ${quotedWithin(profile, MAX_QUOTED_CHARS)} now signs in as ${describedLogin(next)}, not as ${describedLogin(state.login)}: sign in again`,
+    )
   })
 
 const env = (plugin: Plugin, config: Configured) =>
@@ -1227,7 +1312,7 @@ const env = (plugin: Plugin, config: Configured) =>
     const now = yield* Clock.currentTimeMillis
     const expiry = expiryOf(state)
     if (Option.isSome(expiry) && expiry.value - now <= EXPIRY_WARNING_MILLIS) {
-      if (state.login.refreshable === true) state.issuedAt = now
+      if (state.login.refreshable === true) yield* renew(script, state, expiry.value, now)
       else if (now >= expiry.value)
         return yield* refusal("expired", "The credential has expired: sign in again.")
     }
@@ -1284,14 +1369,21 @@ const writeCredentials = (
 
 const signOut = (plugin: Plugin, config: Configured) =>
   Effect.gen(function* () {
+    yield* stopLists(plugin)
     const wait = plugin.signedIn?.login.signOutMillis
     if (wait !== undefined) yield* Effect.sleep(wait)
     plugin.signedIn = undefined
-    yield* forgetFolderChange(config.stateDir)
-    yield* removeStateFile(
-      path.join(config.stateDir, CREDENTIALS_FILE),
-      "The credentials file could not be deleted.",
+    const deleted = yield* Effect.forEach(
+      [
+        forgetFolderChange(config.stateDir),
+        removeStateFile(
+          path.join(config.stateDir, CREDENTIALS_FILE),
+          "The credentials file could not be deleted.",
+        ),
+      ],
+      Effect.result,
     )
+    yield* Effect.forEach(deleted, Effect.fromResult, { discard: true })
     return {}
   })
 
@@ -1306,6 +1398,7 @@ export const fakeCredentialPlugin =
         configured: undefined,
         signedIn: undefined,
         signedInTo: new Set(),
+        lists: new Set(),
       }
       return {
         answer: (method, params, notify) =>

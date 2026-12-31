@@ -156,13 +156,14 @@ export function* sensitiveNames(
     return refused === undefined ? [] : [{ reader, written, ...refused }]
   })
   for (const { reader, written, prop, message } of found) {
-    yield error("badProp", message, written.get(prop)?.span ?? reader.span, {
+    const from = prop === undefined ? undefined : written.get(prop)
+    yield error("badProp", message, from?.span ?? reader.span, {
       index: reader.index,
       block: {
         tag: reader.tag,
         ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
       },
-      prop,
+      ...(prop === undefined ? {} : { prop }),
     })
   }
 }

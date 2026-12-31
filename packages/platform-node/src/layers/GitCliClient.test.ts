@@ -1434,6 +1434,30 @@ describe("GitCliClientLive.commit (real repo)", () => {
       expect((result.failure as GitError).stderr.toLowerCase()).toContain("author identity unknown")
     }
   })
+
+  it("leaves the message out of the command of a commit that a hook refuses, printing nothing", async () => {
+    const hooks = path.join(repoPath, "hooks")
+    fs.mkdirSync(hooks)
+    fs.writeFileSync(path.join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+    const config = path.join(hooks, "gitconfig")
+    fs.writeFileSync(config, `[core]\n\thooksPath = ${hooks}\n`)
+    process.env.GIT_CONFIG_GLOBAL = config
+
+    const result = await runCommitResult(repoPath, "Rotate fake-db-password-61c2", {
+      allowEmpty: true,
+      author: TEST_AUTHOR,
+    })
+
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) {
+      const { command, stderr, exitCode } = result.failure as GitError
+      expect({ command, stderr, exitCode }).toEqual({
+        command: "git commit -m … --allow-empty",
+        stderr: "",
+        exitCode: 1,
+      })
+    }
+  })
 })
 
 describe("GitCliClientLive.cloneSimple (real git)", () => {

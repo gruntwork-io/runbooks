@@ -1,5 +1,5 @@
 import { GIT_PROVIDER_FACTS } from "@runbooks/core/domain/git/providers"
-import { Effect, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 import {
   type Alias,
   BlockId,
@@ -8,10 +8,13 @@ import {
   type Instruction,
   type ReferencedBy,
   requiredTitle,
+  type WrittenName,
 } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
+import { nameReadsOf } from "@runbooks/core/document/valueReads"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { namedWord, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import { fieldLabel } from "@runbooks/core/protocol"
 import { branchProblem } from "./branch.ts"
 import { COMMIT_SECTION, fieldsFor, formNoun, unescapeNewlines } from "./fields.ts"
 import { PullRequestFindings } from "./findings.ts"
@@ -162,6 +165,21 @@ export const formOf = (p: GitPullRequestProps): FormSpec => {
   }
 }
 
+const branchesOf = (
+  p: GitPullRequestProps,
+  fieldTexts: ReadonlyMap<string, string>,
+): ReadonlyArray<WrittenName<GitPullRequestProps>> => {
+  const names = fieldsFor(formNoun(p.provider).abbrev)
+  const branches = [
+    { name: names.branchName, prop: "prefilledBranchName" },
+    { name: names.baseBranch },
+  ] as const
+  return branches.map(({ name, ...written }) => {
+    const text = fieldTexts.get(name) ?? ""
+    return { ...written, text, field: fieldLabel(name), kind: "branch", reads: nameReadsOf(text) }
+  })
+}
+
 export const instructionOf = (p: GitPullRequestProps): Instruction => {
   const noun = formNoun(p.provider)
   const refused: Array<string> = []
@@ -215,6 +233,7 @@ export const gitPullRequest = defineTask({
   icon: "git-pull-request",
   outputs: () => OUTPUTS,
   fields: (p) => Effect.succeed(formOf(p)),
+  writtenNames: (p, _files, fieldTexts) => Result.succeed(branchesOf(p, fieldTexts)),
   question: {
     choices: [{ key: "include", label: "Include earlier changes", personOnly: true }],
     ask: askAboutEarlierChanges,

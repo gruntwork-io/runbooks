@@ -29,7 +29,11 @@ import {
   type WatchMode,
 } from "@runbooks/core/protocol"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
-import { isRemoteSource, redactSourceCredentials } from "@runbooks/core/remote-source"
+import {
+  isRemoteSource,
+  redactSourceCredentials,
+  sourceHasUnencodedPassword,
+} from "@runbooks/core/remote-source"
 import type { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitClient } from "@runbooks/core/services/GitClient"
@@ -143,8 +147,12 @@ export const MAX_WAITING_LAUNCHES = 16
 export const makeLaterLaunches = (): Effect.Effect<Queue.Queue<Launch>> =>
   Queue.dropping<Launch>(MAX_WAITING_LAUNCHES)
 
-const shownArgument = (argument: string): string =>
-  isRemoteSource(argument) ? redactSourceCredentials(argument) : argument
+const shownArgument = (argument: string): string => {
+  if (!isRemoteSource(argument)) return argument
+  return sourceHasUnencodedPassword(argument)
+    ? "this web address"
+    : redactSourceCredentials(argument)
+}
 
 const shownLaunch = ({ argument, launchedFrom, session }: Launch): string => {
   if (session !== undefined) return `the session ${session.name}`
@@ -228,7 +236,7 @@ const failed = (
 const engineFailed = (what: string, message: string): NotOpened =>
   failed(what, `the engine failed: ${message}`, { _tag: "Failed", message })
 
-const failureOf = (failure: LaunchFailure): NotOpened => {
+const failureOf = (failure: LaunchFailure, shown: string): NotOpened => {
   switch (failure._tag) {
     case "Missing":
       return failed(
@@ -261,7 +269,7 @@ const failureOf = (failure: LaunchFailure): NotOpened => {
         failure.argument,
       )
     case "RemoteSourceError":
-      return failed(failure.url, failure.message, { _tag: "Remote", message: failure.message })
+      return failed(shown, failure.message, { _tag: "Remote", message: failure.message })
     case "RunbookUnreadable":
       return failed(failure.path, failure.message, unreadableReason(failure), failure.path)
     case "UnknownSession":
@@ -346,7 +354,8 @@ const partsOf = (launch: Launch, notOpened: NotOpened): NotOpenedNotice => {
       ? (notOpened.at ?? session?.path ?? notOpened.errors[0].location.file)
       : undefined
   const at = gone ? undefined : (notOpened.at ?? session?.path ?? file ?? argument)
-  const from = url ?? at
+  const hostUnclear = given !== undefined && sourceHasUnencodedPassword(given)
+  const from = hostUnclear ? undefined : (url ?? at)
   const shownFrom = from === undefined ? undefined : clean(from)
   const name =
     shownFrom === undefined || gone
@@ -690,7 +699,7 @@ const openLaunch = (
     })
   }).pipe(
     Effect.scoped,
-    Effect.catch((failure) => Effect.sync((): Outcome => say(failureOf(failure)))),
+    Effect.catch((failure) => Effect.sync((): Outcome => say(failureOf(failure, shown)))),
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)

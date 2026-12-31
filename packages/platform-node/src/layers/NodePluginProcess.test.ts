@@ -624,7 +624,7 @@ describe("timeouts", () => {
         }),
       ),
     )
-    expect(kills).toEqual([{ pid: -plugin, at: 300 + 5_000 }])
+    expect(kills).toEqual([{ pid: -plugin, at: 300 + LIMITS.exitGraceMillis }])
     expect(stopped).toBe(true)
   })
 
@@ -1175,7 +1175,7 @@ describe("closing the session", () => {
         ),
       )
       expect(closedBefore).toBe(false)
-      expect(kills).toEqual([{ pid: -stubPid(), at: 5_000 }])
+      expect(kills).toEqual([{ pid: -stubPid(), at: LIMITS.exitGraceMillis }])
       expect(alive(stubPid())).toBe(false)
       expect(await gone(grandchild)).toBe(true)
     } finally {

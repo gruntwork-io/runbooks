@@ -5,6 +5,7 @@ import {
   parseRemoteSource,
   redactSourceCredentials,
   resolveRef,
+  sourceHasUnencodedPassword,
 } from "./remote-source.ts"
 import { UNENCODED_PASSWORD } from "./domain/git/remote-url.ts"
 import { GitError } from "./errors/index.ts"
@@ -264,6 +265,20 @@ describe("parseRemoteSource", () => {
     expect(failure.url).not.toContain(PASSWORD)
   })
 
+  it.each(
+    ["/", "/-/", "//", "?", "#"].flatMap((mark) => [
+      `https://zebrafish${mark}walrus@github.com/o/r`,
+      `https://zebrafish${mark}@github.com/o/r//sub?ref=main`,
+      `git::https://zebrafish${mark}@github.com/o/r.git`,
+      `git::https://capybara:8841${mark}walrus@github.com/o/r.git//sub?ref=main`,
+    ]),
+  )("says to percent-encode the login of %s, and shows no part of it", (input) => {
+    const failure = Effect.runSync(Effect.flip(parseRemoteSource(input)))
+    expect(failure.message).toBe(UNENCODED_PASSWORD)
+    expect(failure.url).toContain("github.com/o/r")
+    expect(failure.url).not.toMatch(/zebrafish|walrus|capybara|8841/i)
+  })
+
   it.each([
     "https://github.com/o/r//runbooks/foo@1/x?ref=main",
     "git::https://github.com/o/r//runbooks/foo@1/x?ref=main",
@@ -271,6 +286,54 @@ describe("parseRemoteSource", () => {
   ])("opens %s, whose folder holds an @", (input) => {
     expect(parse(input).path).toBe("runbooks/foo@1/x")
     expect(redactSourceCredentials(input)).toBe(input)
+  })
+
+  it.each([
+    "https://ghe/o/r.git//packages/%40acme/tools/runbook.mdx",
+    "git::https://ghe/o/r.git//packages/%40acme/tools/runbook.mdx",
+    "ssh://git@ghe/o/r.git//packages/%40acme/tools/runbook.mdx",
+    "git@ghe:o/r.git//packages/%40acme/tools/runbook.mdx",
+    "github.com/o/r//packages/%40acme/tools/runbook.mdx",
+    "gitlab.com/g/s/r//packages/%40acme/tools/runbook.mdx?ref=main",
+  ])("opens %s, whose folder holds an encoded @", (input) => {
+    expect(parse(input).path).toBe("packages/@acme/tools/runbook.mdx")
+  })
+
+  it.each(["100%25", "a%20b", "%2e%2e", "a%2Fb", "a%5Cb", "a%00", "%2540", "50%"])(
+    "reads no escape in the folder %j",
+    (folder) => {
+      expect(parse(`https://ghe/o/r.git//${folder}/x`).path).toBe(`${folder}/x`)
+      expect(parse(`github.com/o/r//${folder}/x`).path).toBe(`${folder}/x`)
+    },
+  )
+
+  it("decodes a browser link's folder once", () => {
+    expect(parse("https://ghe/o/r/tree/main/%40acme/%2540").refAndPath).toBe("main/@acme/%40")
+  })
+
+  it.each([
+    ["https://ghe/o/r.git//packages/@acme/tools/runbook.mdx", undefined],
+    ["https://github.com/o/r?ref=pkg@v1.next/x/y", "pkg@v1.next/x/y"],
+  ])("refuses %s, which has no login, and opens it once its @ is encoded", (input, ref) => {
+    expect(parseError(input)).toContain("If the address has no login, write its later @ as %40.")
+    expect(parse(input.replace("@", "%40")).ref).toBe(ref)
+  })
+
+  it.each([
+    "https://ghe/o/r.git//packages/@acme/tools/x",
+    " GIT::https://ghe/o/r.git//packages/@acme/tools/x",
+  ])("tells that %j is refused with UNENCODED_PASSWORD", (input) => {
+    expect(sourceHasUnencodedPassword(input)).toBe(true)
+    expect(parseError(input)).toBe(UNENCODED_PASSWORD)
+  })
+
+  it.each([
+    "git::https://ghe/o/r.git//packages/%40acme/tools/x",
+    "git@ghe:o/r.git//packages/@acme/tools/x",
+    "github.com/o/r//packages/@acme/tools/x",
+  ])("tells that %j isn't refused with UNENCODED_PASSWORD", (input) => {
+    expect(sourceHasUnencodedPassword(input)).toBe(false)
+    expect(parse(input).path).toBe("packages/@acme/tools/x")
   })
 
   it.each([

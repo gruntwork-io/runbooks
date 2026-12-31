@@ -9,6 +9,7 @@ import {
   Layer,
   Logger,
   Option,
+  Predicate,
   Random,
   Redacted,
   Scheduler,
@@ -5012,7 +5013,11 @@ describe("resuming a credential", () => {
   const looksAgain = (
     on: Machine,
     how: (typeof LOOKS_AGAIN)[number],
-    { account = "111", cloudLogin = heldByCloud.providers.cloud } = {},
+    {
+      account = "111",
+      cloudLogin = heldByCloud.providers.cloud,
+      calls = [] as ProviderCall[],
+    } = {},
   ) =>
     start(
       on,
@@ -5022,7 +5027,7 @@ describe("resuming a credential", () => {
         else yield* submitAccount(rb, account, "two")
         return { state: yield* cloudEnds(rb), events: yield* rb.close }
       }),
-      { ...heldByCloud, providers: unopenedOnce(cloudLogin) },
+      { ...heldByCloud, providers: unopenedOnce(cloudLogin), calls },
     )
 
   it.each(LOOKS_AGAIN)(
@@ -5030,11 +5035,19 @@ describe("resuming a credential", () => {
     async (how) => {
       const on = machine(accountLogin(FROM_THE_FORM))
       await start(on, closed(signedInByHand), heldByCloud)
-      const kept = await looksAgain(on, how)
+      const calls: ProviderCall[] = []
+      const kept = await looksAgain(on, how, { calls })
       expect(kept.state).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
       expect(kept.events.map(({ event }) => event._tag)).not.toContain("SavedLoginRefused")
-      const resumed = await start(on, openedAndTrusted, heldByCloud)
+      const resumed = await start(on, openedAndTrusted, { ...heldByCloud, calls })
       expect(resumed).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+      const toldOff = calls.flatMap(({ method, args: [, config] }) =>
+        method === "open"
+          ? [Predicate.hasProperty(config, "detectionOff") && config.detectionOff]
+          : [],
+      )
+      expect(toldOff).toEqual([true, true, true])
+      expect(detectedIn(calls)).toEqual([["values"], ["values"]])
     },
   )
 
@@ -6159,7 +6172,7 @@ describe("resuming a credential", () => {
     return { row, payload }
   }
 
-  const reopenedOffline = (on: Machine) =>
+  const reopenedOffline = (on: Machine, script: Partial<ScriptedProvider> = {}) =>
     start(
       on,
       Effect.gen(function* () {
@@ -6168,7 +6181,7 @@ describe("resuming a credential", () => {
         const state = yield* Effect.race(rb.until("cloud", "Ready"), rb.until("cloud", "SignedOut"))
         return state._tag === "SignedOut" ? state.lastError?.message : state._tag
       }),
-      { providers: { cloud: failsToCheck("network") } },
+      { providers: { cloud: failsToCheck("network", script) } },
     )
 
   it.each([
@@ -6443,6 +6456,204 @@ describe("resuming a credential", () => {
       expect(on.database.events().filter(({ kind: saved }) => saved === "credential")).toEqual([])
     }
   })
+
+  const failed = (kind: CredentialErrorKind) =>
+    Effect.fail(new CredentialError({ kind, message: "It could not be done." }))
+  const refusal = failed("notSignedIn")
+  const findsElsewhere = (identity: Identity) =>
+    Effect.succeed(Option.some({ identity, source: "env" }))
+  const savedLoginsOf = (on: Machine) =>
+    on.database.events().flatMap(({ kind, block }) => (kind === "credential" ? [block] : []))
+
+  it.each([
+    ["Detecting", false, { elsewhere: Effect.never }],
+    ["Found", false, { elsewhere: findsElsewhere(WHO) }],
+    ["Confirming", true, { elsewhere: findsElsewhere(WHO), env: Effect.never }],
+    ["ChoosingTarget", true, { elsewhere: findsElsewhere({ ...WHO, targets: {} }) }],
+    ["SignedOut", false, { elsewhere: Effect.succeed(Option.none()) }],
+    ["Unavailable", false, { elsewhere: failed("toolMissing") }],
+  ] satisfies ReadonlyArray<
+    [
+      CredentialStateTag,
+      boolean,
+      Partial<ScriptedProvider> & {
+        readonly elsewhere: ReturnType<NonNullable<ScriptedProvider["detect"]>>
+      },
+    ]
+  >)(
+    "forgets a saved login its provider refused when the session is closed while the block is then %s",
+    async (shows, confirms, { elsewhere, ...script }) => {
+      const on = machine('<CloudLogin id="cloud" />')
+      await start(on, confirmedLogin, { providers: { cloud: inEnvironment } })
+      expect(savedLoginsOf(on)).toEqual(["cloud"])
+      const refuses = (): ScriptedProvider => ({
+        ...inEnvironment(),
+        targets: () => Effect.succeed([{ id: "111", name: "acct-111" }]),
+        detect: (sources) => (sources.some(({ kind }) => kind === "values") ? refusal : elsewhere),
+        ...script,
+      })
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          if (confirms) {
+            yield* rb.until("cloud", "Found")
+            yield* rb.act("cloud", { _tag: "Confirm" })
+          }
+          yield* eventually(
+            rb.credential("cloud"),
+            ({ credential, checkingSavedLogin }) =>
+              credential?._tag === shows && checkingSavedLogin !== true,
+          )
+          yield* rb.close
+        }),
+        { providers: { cloud: refuses } },
+      )
+      expect(await reopenedOffline(on, { env: refusal })).toBeUndefined()
+      expect(savedLoginsOf(on)).toEqual([])
+    },
+  )
+
+  const heldLater = (later: () => Partial<ScriptedProvider>) => ({
+    ...heldByCloud,
+    providers: {
+      cloud: (): ScriptedProvider => {
+        const held = heldByCloud.providers.cloud()
+        return {
+          ...held,
+          env: Effect.suspend(() => later().env ?? Effect.succeed(CLOUD_ENV)),
+          detect: (...asked) => (later().detect ?? held.detect!)(...asked),
+          select: (...asked) => (later().select ?? held.select!)(...asked),
+        }
+      },
+    },
+  })
+  const cancelledSwitch = (
+    on: Machine,
+    later: Partial<ScriptedProvider>,
+    ends: CredentialStateTag,
+  ) => {
+    let script: Partial<ScriptedProvider> = {}
+    return start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* holdingLogin("Switching")
+        script = later
+        yield* rb.act("cloud", { _tag: "Cancel" })
+        yield* rb.until("cloud", ends)
+        yield* rb.close
+      }),
+      heldLater(() => script),
+    )
+  }
+  const heldOffline = heldLater(() => ({ detect: () => failed("network") }))
+
+  it.each([
+    ["ChoosingTarget", {}],
+    ["Unavailable", { select: () => failed("toolMissing") }],
+  ] satisfies ReadonlyArray<[CredentialStateTag, Partial<ScriptedProvider>]>)(
+    "forgets a held login its provider refuses after Switch host and Cancel, when the session is closed while the block is then %s",
+    async (ends, script) => {
+      const on = machine(loginWith("Switching", ' account="111"'))
+      await cancelledSwitch(on, { env: refusal, detect: () => refusal, ...script }, ends)
+      expect(savedLoginsOf(on)).toEqual([])
+      expect(await start(on, openedAndTrusted, heldOffline)).toMatchObject({ _tag: "SignedOut" })
+    },
+  )
+
+  it("keeps a held login it could not look for again after Switch host and Cancel, when the session is closed at the choice that is left", async () => {
+    const on = machine(loginWith("Switching", ' account="111"'))
+    await cancelledSwitch(on, { env: refusal, detect: () => failed("network") }, "ChoosingTarget")
+    expect(savedLoginsOf(on)).toEqual(["cloud"])
+    expect(await start(on, openedAndTrusted, heldOffline)).toMatchObject({
+      _tag: "Ready",
+      identity: ON_GITHUB,
+    })
+  })
+
+  it("hands a Reload no held login its provider refused after Switch host and Cancel", async () => {
+    const block = loginWith("Switching", ' account="111"')
+    const on = machine(block)
+    let script: Partial<ScriptedProvider> = {}
+    const state = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* holdingLogin("Switching")
+        script = { env: refusal, detect: () => refusal, select: () => Effect.never }
+        yield* rb.act("cloud", { _tag: "Cancel" })
+        yield* settle
+        expect(savedLoginsOf(on)).toEqual([])
+        script = { detect: () => failed("network") }
+        on.files[RUNBOOK] = block.replace(' role="Admin"', ' role="Admin" region="222"')
+        yield* (yield* RunbookReloads).reload(rb.view.session, "read", "watcher")
+        return yield* cloudEnds(rb)
+      }),
+      heldLater(() => script),
+    )
+    expect(state).toMatchObject({ _tag: "SignedOut" })
+  })
+
+  it("keeps a saved login when the session is closed after an edit took away the source it came from", async () => {
+    const block = '<CloudLogin id="cloud" />'
+    const on = machine(block)
+    await start(on, confirmedLogin, { providers: { cloud: inEnvironment } })
+    on.files[RUNBOOK] = '<CloudLogin id="cloud" sources={[]} named={["work"]} />'
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("cloud", "Found")
+        yield* rb.close
+      }),
+      { providers: { cloud: cloud((source) => source.kind === "named") } },
+    )
+    expect(savedLoginsOf(on)).toEqual(["cloud"])
+    on.files[RUNBOOK] = block
+    expect(await reopenedOffline(on)).toBe("Ready")
+  })
+
+  const withAccountOutput = Effect.succeed({
+    ...CLOUD_ENV,
+    values: [
+      ...CLOUD_ENV.values,
+      {
+        name: "account",
+        value: Redacted.make("111"),
+        sensitive: false,
+        to: ["output"],
+        file: false,
+      },
+    ],
+  } satisfies CredentialEnv)
+  const TWO_LOGINS = `<CloudLogin id="first" account="111" role="Admin" />\n\n<CloudLogin id="cloud" account="{{ .outputs.first.account }}" role="Admin" />`
+
+  it.each([
+    ["before its check has ended", PINNED, "", "Detecting"],
+    ["before its check began", TWO_LOGINS, "", undefined],
+    ["in a session that was never trusted", PINNED, "\n\nMore words.\n", undefined],
+  ] as const)(
+    "keeps a saved login when the session is closed %s",
+    async (_, runbook, edit, shows) => {
+      const on = machine(runbook)
+      const signsIn = (): ScriptedProvider => ({ ...inEnvironment(), env: withAccountOutput })
+      await start(on, signedIn, { providers: { cloud: signsIn } })
+      on.files[RUNBOOK] += edit
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          expect(rb.view.trust.trusted).toBe(edit === "")
+          yield* settle
+          expect((yield* rb.credential("cloud")).credential?._tag).toBe(shows)
+          yield* rb.close
+        }),
+        { providers: { cloud: () => ({ ...signsIn(), detect: () => Effect.never }) } },
+      )
+      expect(savedLoginsOf(on)).toContain("cloud")
+      expect(await reopenedOffline(on)).toBe("Ready")
+    },
+  )
 
   it("does not take up a saved login whose check lands on another account and cannot select the saved one again", async () => {
     const on = machine(PINNED)
@@ -7413,35 +7624,6 @@ describe("resuming a credential", () => {
       { providers: { cloud: inEnvironment } },
     )
     expect(state).toMatchObject({ _tag: "Found", identity: WHO, source: "env" })
-  })
-
-  it("keeps a saved login through a close while the block checked another it found", async () => {
-    const on = machine('<CloudLogin id="cloud" />')
-    const confirmed = Effect.gen(function* () {
-      const rb = yield* open
-      yield* rb.trust
-      yield* rb.until("cloud", "Found")
-      yield* rb.act("cloud", { _tag: "Confirm" })
-      return rb
-    })
-    await start(
-      on,
-      Effect.flatMap(confirmed, (rb) => rb.until("cloud", "Ready")),
-      { providers: { cloud: inEnvironment } },
-    )
-    const saved = on.database.events().filter(({ kind }) => kind === "credential")
-    expect(saved).toHaveLength(1)
-    const checking = (): ScriptedProvider => ({ ...inEnvironment(), env: Effect.never })
-    await start(
-      on,
-      Effect.gen(function* () {
-        const rb = yield* confirmed
-        yield* rb.until("cloud", "Confirming")
-        yield* rb.close
-      }),
-      { providers: { cloud: checking } },
-    )
-    expect(on.database.events().filter(({ kind }) => kind === "credential")).toEqual(saved)
   })
 
   it("keeps a saved login through a start whose provider cannot be reached", async () => {

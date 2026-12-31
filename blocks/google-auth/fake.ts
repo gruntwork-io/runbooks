@@ -256,6 +256,7 @@ const detailOf = ({
 const configurationChoices = (
   machine: GcloudMachine,
   environment: { readonly [name: string]: string },
+  detectionOff: boolean,
 ) => {
   const named = trimLikeRust(environment["CLOUDSDK_ACTIVE_CONFIG_NAME"] ?? "")
   const active = named === "" ? "default" : named
@@ -264,7 +265,8 @@ const configurationChoices = (
   const listed = [...machine.configurations].sort(byName).map((configuration) => {
     const { name, account } = configuration
     const detail = detailOf(configuration)
-    const other = user !== undefined && account !== undefined && account.toLowerCase() !== user
+    const other =
+      !detectionOff && user !== undefined && account !== undefined && account.toLowerCase() !== user
     return {
       value: name,
       label: name === held ? `${name} (active)` : name,
@@ -740,11 +742,12 @@ const configured = (
   settings: { readonly [setting: string]: string },
   environment: { readonly [name: string]: string },
   methods: ReadonlyArray<FakeMethod>,
+  detectionOff = false,
 ) => {
   const why = settingChecks(settings)
   if (why !== undefined) return why
   const client = clientRefusal({}, environment)
-  const choices = configurationChoices(machine, environment)
+  const choices = configurationChoices(machine, environment, detectionOff)
   return {
     environment: environmentAsRead(environment),
     methods: methods.map((method) => ({
@@ -790,8 +793,8 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
     ],
   },
   fieldNames: { defaultRegion: REGION_NAMES },
-  configure: (settings, environment, methods) =>
-    configured(machine, settings, environment, methods),
+  configure: (settings, environment, methods, detectionOff) =>
+    configured(machine, settings, environment, methods, detectionOff),
   takesSources: (sources) => sourcesCheck(sources) ?? sources.map(sourceAsRead),
   takesRequirements: (call, pins, requirements) =>
     constraintsCheck(call, pins, requirements) ??
