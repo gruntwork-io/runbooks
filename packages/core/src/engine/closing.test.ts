@@ -1,6 +1,20 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope, Stream } from "effect"
+import {
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Logger,
+  Option,
+  Result,
+  Schema,
+  Scope,
+  Stream,
+} from "effect"
+import { TestClock } from "effect/testing"
 import { BlockId, defineDisplay, defineTask } from "@runbooks/blocks-core/contract"
+import { SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
 import { closingSessionContract } from "../test-utils/closingSessionContract.ts"
 import { settle } from "../test-utils/settle.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -90,9 +104,29 @@ const pageOf = (name: string) => `<Fickle page="${name}" />
 <Run id="second" command="${name} second" />
 `
 
+const brokeOn = (name: string) =>
+  new Error(`${name} broke on ${TOKEN_FIELD} and ${TOKEN_IN_ENVIRONMENT}`)
+
 const machine = (...names: ReadonlyArray<string>) => {
   const broken = new Set<string>()
+  const unwritable = new Set<string>()
+  const database = memorySessionDatabase()
+  const dyingDatabase = Layer.effect(
+    SessionDatabase,
+    Effect.map(SessionDatabase, (db) =>
+      SessionDatabase.of({
+        ...db,
+        putSession: (row) => {
+          const name = names.find((each) => pathOf(each) === row.runbook)
+          return name !== undefined && unwritable.has(name)
+            ? Effect.die(brokeOn(name))
+            : db.putSession(row)
+        },
+      }),
+    ),
+  ).pipe(Layer.provide(database.layer))
   const stopped = new Set<string>()
+  const rowsAtFirstStop: SessionRow[] = []
   const logged: string[] = []
   const layer = Engine.layer({
     registry: {
@@ -102,7 +136,10 @@ const machine = (...names: ReadonlyArray<string>) => {
         run: ({ command = "" }) =>
           Stream.ensuring(
             Stream.never,
-            Effect.sync(() => stopped.add(command)),
+            Effect.sync(() => {
+              if (stopped.size === 0) rowsAtFirstStop.push(...database.sessions())
+              stopped.add(command)
+            }),
           ),
       }),
       Fickle: defineDisplay({
@@ -115,8 +152,7 @@ const machine = (...names: ReadonlyArray<string>) => {
         viewData: {
           schema: Schema.Null,
           passes: ({ page }) => {
-            if (broken.has(page))
-              throw new Error(`${page} broke on ${TOKEN_FIELD} and ${TOKEN_IN_ENVIRONMENT}`)
+            if (broken.has(page)) throw brokeOn(page)
             return false
           },
           pass: () => null,
@@ -129,10 +165,10 @@ const machine = (...names: ReadonlyArray<string>) => {
     processEnvironment: { API_TOKEN: TOKEN_IN_ENVIRONMENT },
   }).pipe(
     Layer.provide(testCredentialProviders({}, [])),
-    Layer.provide(testSettingsStore({})),
+    Layer.provide(testSettingsStore({ agentAccess: true })),
     Layer.provide(makeTestBoilerplate()),
     Layer.provide(makeTestGitClient()),
-    Layer.provide(testSessionStore({ database: memorySessionDatabase() })),
+    Layer.provide(testSessionStore({ database: { ...database, layer: dyingDatabase } })),
     Layer.provide(
       makeTestFileSystem(Object.fromEntries(names.map((name) => [pathOf(name), pageOf(name)]))),
     ),
@@ -144,7 +180,7 @@ const machine = (...names: ReadonlyArray<string>) => {
       ]),
     ),
   )
-  return { layer, broken, stopped, logged }
+  return { layer, broken, unwritable, stopped, rowsAtFirstStop, logged }
 }
 
 const withScriptsRunning = (name: string) =>
@@ -245,3 +281,31 @@ describe("a session whose own state change dies as it closes", () => {
     )
   })
 })
+
+describe("an engine that closes while the write of one session's row dies", () => {
+  it("closes every session, and first saves the others as used in their order", () => {
+    const names = ["behind", "next", "broken"]
+    const { layer, unwritable, stopped, rowsAtFirstStop, logged } = machine(...names)
+    const usedAt = (name: string) =>
+      rowsAtFirstStop.find(({ runbook }) => runbook === pathOf(name))?.usedAt ?? Number.NaN
+    return asPerson(
+      Effect.gen(function* () {
+        const engine = yield* Scope.make()
+        const services = yield* Layer.buildWithScope(layer, engine)
+        yield* Effect.forEach(names, withScriptsRunning).pipe(Effect.provideContext(services))
+        expect(stopped).toEqual(new Set())
+        unwritable.add("broken")
+        const answer = yield* Effect.exit(Scope.close(engine, Exit.void))
+        expect(stopped).toEqual(
+          new Set(names.flatMap((name) => [`${name} first`, `${name} second`])),
+        )
+        expect(answer).toEqual(Exit.void)
+        expect(usedAt("next")).toBeGreaterThan(usedAt("behind"))
+        expect(logged.join("\n")).toContain("broken broke on")
+        expect(logged.join("\n")).not.toContain(TOKEN_FIELD)
+        expect(logged.join("\n")).not.toContain(TOKEN_IN_ENVIRONMENT)
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+})
+

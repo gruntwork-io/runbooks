@@ -2102,7 +2102,7 @@ const secretsHeld = (
 
 const closingOn =
   (secrets: () => ReadonlyArray<string>) =>
-  <A>(step: Effect.Effect<A>): Effect.Effect<void> =>
+  <A, E>(step: Effect.Effect<A, E>): Effect.Effect<void, E> =>
     Effect.catchDefect(Effect.asVoid(step), (defect) =>
       Effect.logWarning(
         `a session closes though a part of it failed: ${defectWords(defect, secrets())}`,
@@ -3520,6 +3520,7 @@ const openSession = Effect.fnUntraced(function* (
     sessionReload
   const { letThrough, fromDisk, reloadFiles } = sessionReload
 
+  const contained = closingOn(() => secretsHeld(options.secrets, store, records))
   const session: Session = sessionRequests.ordered({
     id,
     name: () => sessionName,
@@ -3999,7 +4000,7 @@ const openSession = Effect.fnUntraced(function* (
 
     closing,
     markUsed: (at, save) =>
-      saver.markUsed(at, save).pipe(
+      contained(saver.markUsed(at, save)).pipe(
         Effect.as(save),
         Effect.catch((error) => Effect.as(logStoreError(error), false)),
       ),
@@ -4007,7 +4008,6 @@ const openSession = Effect.fnUntraced(function* (
       Effect.uninterruptible(
         Effect.gen(function* () {
           if (closing()) return
-          const contained = closingOn(() => secretsHeld(options.secrets, store, records))
           yield* contained(update(denyAll))
           closeState = "closing"
           yield* Effect.forEach(runbook().slots, (slot) => contained(stop(slot, "keep")), {
@@ -4022,7 +4022,7 @@ const openSession = Effect.fnUntraced(function* (
           forgetCompiledLists()
           closeState = "closed"
           yield* PubSub.publish(changed, undefined)
-          yield* saver.close(log.end()).pipe(Effect.catch(logStoreError))
+          yield* contained(saver.close(log.end())).pipe(Effect.catch(logStoreError))
         }),
       ),
     ),
