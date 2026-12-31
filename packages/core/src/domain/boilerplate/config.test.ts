@@ -286,6 +286,17 @@ describe("text beside a bracket at the first column", () => {
     expect(warnings).toMatchObject([{ line: 8, column: 5, code: "numberDefault" }])
     expect(warnings[0]?.message).toContain("is written `1_000`")
   })
+
+  it("places the warning of a number in a map's or a tuple's default where it is written", () => {
+    const map = `${MAP}{\n      prod: {\n        id: 1_000\n}\n}\n    x-schema: { id: string }\n`
+    const tuple =
+      '  - name: L\n    type: list\n    x-schema: { "0": string }\n    default: [\n      1_0\n]\n'
+    const { warnings } = Result.getOrThrow(readBoilerplateFile("boilerplate.yml", map + tuple))
+    expect(warnings).toMatchObject([
+      { line: 6, column: 9, code: "numberDefault" },
+      { line: 14, column: 7, code: "numberDefault" },
+    ])
+  })
 })
 
 describe("the markers cut from the end of a boilerplate.yml", () => {

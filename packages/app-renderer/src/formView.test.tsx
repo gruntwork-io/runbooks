@@ -2018,6 +2018,31 @@ describe("FormView's lists and maps", () => {
     expect(engine.sent.at(-1)).toEqual({ Accounts: { prod: { count: 2.5 } } })
   })
 
+  it("draws an element of a type that isn't known as a string's text box, which sends the text typed, in a map's entry and a tuple", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("Accounts", "map", { schema: { on: "unknown", port: "unknown" } }),
+      field("Pair", "list", {
+        items: { _tag: "Tuple", schema: { "0": "unknown", "1": "unknown" } },
+        value: shown([false, 443]),
+      }),
+    ])
+    engine.page()
+    const [first] = screen.getAllByRole<HTMLInputElement>("textbox", { name: "Enter a string" })
+    expect(first?.value).toBe("false")
+    fireEvent.change(first!, { target: { value: "true" } })
+    expect(engine.sent.at(-1)).toEqual({ Pair: ["true", 443] })
+
+    await user.click(screen.getByRole("button", { name: "Add" }))
+    await user.type(screen.getByRole("textbox", { name: /Entry name/ }), "prod")
+    await user.type(screen.getByRole("textbox", { name: "on (string)" }), "5")
+    const port = screen.getByRole("textbox", { name: "port (string)" })
+    await user.type(port, "443")
+    await user.clear(port)
+    await user.click(screen.getByRole("button", { name: "Save Entry" }))
+    expect(engine.sent.at(-1)).toEqual({ Accounts: { prod: { on: "5", port: "" } } })
+  })
+
   it("labels each box of a map's new entry by its own, whatever a field of the schema is named, so a field named key is not the entry's name", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([

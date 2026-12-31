@@ -479,7 +479,7 @@ function FormSection({
 type ViewOf<T extends FieldView["type"]> = Extract<FieldView, { readonly type: T }>
 
 type ElementTypes = NonNullable<ViewOf<"map">["schema"]>
-type ElementType = ElementTypes[string]
+type ElementType = Exclude<ElementTypes[string], "unknown">
 
 const isNumberElement = (type: ElementType): boolean =>
   type === "int" || type === "float" || type === "number"
@@ -1429,7 +1429,8 @@ function MapControl({ id, field, value, locked, onChange }: ControlProps) {
 
 const schemaOf = (
   schema: ElementTypes | undefined,
-): ReadonlyArray<readonly [string, ElementType]> => Object.entries(schema ?? {})
+): ReadonlyArray<readonly [string, ElementType]> =>
+  Object.entries(schema ?? {}).map(([name, type]) => [name, type === "unknown" ? "string" : type])
 
 const typedIn = (values: Readonly<Record<string, string>>, name: string) =>
   Object.hasOwn(values, name) ? values[name] : undefined

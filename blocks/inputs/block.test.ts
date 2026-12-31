@@ -667,6 +667,72 @@ describe("Inputs", () => {
     ])
   })
 
+  it("warns of a number default a text element of a map or a tuple doesn't keep, at its line in the YAML inside it", async () => {
+    const warnings = await noted(
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: Databases",
+        "    type: map",
+        "    x-schema: { count: int, id: string }",
+        "    default:",
+        "      prod:",
+        "        count: 0x1F",
+        "        id: 012345678901",
+        "  - name: Endpoint",
+        "    type: list",
+        '    x-schema: { "0": int, "1": string }',
+        "    default:",
+        "      - 0x1F",
+        "      - 0x1F",
+      ]),
+      {},
+    )
+    expect(warnings).toEqual([
+      [
+        "numberDefault",
+        10,
+        'The YAML in <Inputs> has a number to check: the default of "id" in "prod" of the field "Databases" is written `012345678901`, which YAML reads as the number 12345678901. Write "012345678901" to keep it as written.',
+      ],
+      [
+        "numberDefault",
+        16,
+        'The YAML in <Inputs> has a number to check: the default of element 2 of the field "Endpoint" is written `0x1F`, which YAML reads as the number 31. Write "0x1F" to keep it as written.',
+      ],
+    ])
+  })
+
+  it("warns of an `x-schema` element whose type isn't known, at its line in the YAML inside it", async () => {
+    const warnings = await noted(
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: Databases",
+        "    type: map",
+        "    x-schema:",
+        "      size: int",
+        "      on: boolean",
+        "  - name: Pair",
+        "    type: list",
+        "    x-schema:",
+        '      "0": string',
+        '      "1": nope',
+      ]),
+      {},
+    )
+    const types = "`string`, `int`, `float`, `bool`, `list`, `map`, `enum`, `number`"
+    expect(warnings).toEqual([
+      [
+        "unknownElementType",
+        8,
+        `The YAML in <Inputs> has a type to check: the element "on" in the \`x-schema\` of the field "Databases" has the type \`boolean\`, which Runbooks doesn't know, so its values aren't checked: write \`bool\`. The types are ${types}.`,
+      ],
+      [
+        "unknownElementType",
+        13,
+        `The YAML in <Inputs> has a type to check: the element "1" in the \`x-schema\` of the field "Pair" has the type \`nope\`, which Runbooks doesn't know, so its values aren't checked. The types are ${types}.`,
+      ],
+    ])
+  })
+
   it("warns of a large number that starts a text field as other text than written, and of nothing written as text", async () => {
     const hex = "0x1234567890abcdef"
     const grouped = "1_000_000_000_000_000_000"

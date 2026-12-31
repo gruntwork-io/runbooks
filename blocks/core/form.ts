@@ -161,7 +161,11 @@ export type OptionsSource = typeof OptionsSource.Type
 export const Options = Schema.Union([ListedOptions, OptionsSource])
 export type Options = typeof Options.Type
 
-export const ElementType = Schema.Literals([...FieldType.literals, "number"])
+/** The types an author may give an element. */
+export const AuthorElementType = Schema.Literals([...FieldType.literals, "number"])
+
+/** "unknown" is an element whose author gave it no such type: nothing reads or checks its value. */
+export const ElementType = Schema.Literals([...AuthorElementType.literals, "unknown"])
 export type ElementType = typeof ElementType.Type
 
 export const ElementTypes = Schema.Record(Schema.String, ElementType)
@@ -385,6 +389,7 @@ export function readText(type: ElementType, text: string): FieldValue {
   switch (type) {
     case "string":
     case "enum":
+    case "unknown":
       return text
     case "int":
       return /^-?\d+$/.test(text) && !tooLargeToKeep(text) ? Number(text) : text

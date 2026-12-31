@@ -109,6 +109,21 @@ describe.each(WAYS)("an element of a value %s", (_, holding) => {
     )
   })
 
+  it.each<FieldValue>([false, 443, "x", ""])(
+    "of a type that isn't known: %j fits, and stays as it is",
+    (value) => {
+      const pair = holding(tuple(["string", "unknown"]), ["a", value])
+      expect(errorOf(pair)).toBeUndefined()
+      expect(shownIn(pair)).toEqual({ Endpoint: { _tag: "Shown", value: ["a", value] } })
+
+      const databases = holding(map({ on: "unknown" }), { prod: { on: value } })
+      expect(errorOf(databases)).toBeUndefined()
+      expect(shownIn(databases)).toEqual({
+        Databases: { _tag: "Shown", value: { prod: { on: value } } },
+      })
+    },
+  )
+
   it("is too large where a whole number's digits can't be kept", () => {
     const large = "9007199254740993"
     expect(errorOf(holding(tuple(["int"]), [large]))).toBe(
@@ -260,6 +275,20 @@ describe("a saved value of a field whose elements have types", () => {
     expect(savedValuesOf(restored).values.Databases).toEqual({ prod: read })
   })
 
+  it("has an element of a type that isn't known as it is", () => {
+    const values = {
+      Databases: { dev: { on: false }, qa: { on: 443 }, prod: { on: "false" }, old: { on: "" } },
+      Endpoint: [false, 443, "443", ""],
+    }
+    const unknown = formOf(
+      map({ on: "unknown" }),
+      tuple(["unknown", "unknown", "unknown", "unknown"]),
+    )
+    const restored = restoreValues(unknown, { values })
+    expect(savedValuesOf(restored).values).toEqual(values)
+    expect(fieldErrors(restored, NONE)).toEqual([])
+  })
+
   it("says a number too large to keep is too large", () => {
     const saved = { values: { Databases: { prod: { id: "9007199254740993" } } } }
     expect(errorOf(restoreValues(form(), saved))).toBe(
@@ -328,6 +357,14 @@ describe("a template in an element", () => {
       default: ["{{ .outputs.build.on }}", "{{ .outputs.build.on }}"],
     })
     expect(given(formOf(pair))).toEqual(["false", false])
+  })
+
+  it("is text where the type isn't known, and leaves the elements beside it as they are", () => {
+    const schema = { on: "unknown", port: "unknown", name: "unknown" } as const
+    const beside = { on: false, port: 443, name: "{{ .outputs.build.port }}" }
+    expect(given(formOf(map(schema, { default: { prod: beside } })))).toEqual({
+      prod: { on: false, port: 443, name: "443" },
+    })
   })
 
   it("is read so in a map that is itself one template", () => {

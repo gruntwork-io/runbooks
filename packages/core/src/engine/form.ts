@@ -248,6 +248,8 @@ function misfitOf(
       return Array.isArray(value) ? undefined : expected("a list")
     case "map":
       return Predicate.isObject(value) ? undefined : expected("a map of names to values")
+    case "unknown":
+      return undefined
   }
 }
 

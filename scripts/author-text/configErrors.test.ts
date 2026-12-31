@@ -11,7 +11,12 @@ import type { ParseResult } from "@runbooks/core/document/document"
 import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invisible"
 import { MAX_NAME_CHARS } from "@runbooks/core/document/nameLimit"
 import { parseRunbook, type WrittenProp, writtenProps } from "@runbooks/core/document/parse"
-import { said, SAID_CHARS, SAID_PATH_CHARS } from "@runbooks/core/domain/boilerplate/said"
+import {
+  said,
+  SAID_CHARS,
+  SAID_PATH_CHARS,
+  saidInCode,
+} from "@runbooks/core/domain/boilerplate/said"
 import { shrinkOnly } from "@runbooks/core/test-utils/shrinkOnly"
 import frozenProps from "../../baseline/props.json"
 
@@ -517,5 +522,50 @@ describe("a number default in the YAML inside a block", () => {
     const found = problems.find((problem) => problem.code === "numberDefault")
     expect(found?.message).toContain(`"${said(name)}"`)
     check("Inputs", { name: "number default", problems })
+  })
+})
+
+describe("an element of a map in the YAML inside a block", () => {
+  const named = (character: string): string => `${character}${MARK}${character.repeat(90)}`
+  const field = named("n")
+  const element = named("e")
+  const entry = named("k")
+  const type = marked("t")
+  const number = `1.${"0".repeat(LONG)}`
+
+  it.each([
+    {
+      code: "unknownElementType",
+      lines: [`    x-schema: { ${JSON.stringify(element)}: ${JSON.stringify(type)} }`],
+      quoted: [`the element "${said(element)}"`, `the type \`${saidInCode(type)}\``],
+    },
+    {
+      code: "numberDefault",
+      lines: [
+        `    x-schema: { ${JSON.stringify(element)}: string }`,
+        `    default: { ${JSON.stringify(entry)}: { ${JSON.stringify(element)}: ${number} } }`,
+      ],
+      quoted: [`"${said(element)}" in "${said(entry)}"`, `is written \`${saidInCode(number)}\``],
+    },
+  ])("is quoted marked and cut by the warning $code", ({ code, lines, quoted }) => {
+    const source = runbook(
+      [
+        '<Inputs id="b">',
+        "```yaml",
+        "variables:",
+        `  - name: ${JSON.stringify(field)}`,
+        "    type: map",
+        ...lines,
+        "```",
+        "</Inputs>",
+      ].join("\n"),
+    )
+    const problems = problemsOf(
+      parseRunbook(source, registry, { file: "/rb/runbook.mdx", appVersion: "9.9.9" }),
+    )
+    expect(problems.map((problem) => problem.code)).toEqual([code])
+    for (const words of [...quoted, `the field "${said(field)}"`])
+      expect(problems[0]?.message).toContain(words)
+    check("Inputs", { name: code, problems })
   })
 })

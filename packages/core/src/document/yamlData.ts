@@ -11,6 +11,7 @@ import {
   parseDocument,
   visit,
   type YAMLError,
+  type YAMLMap,
 } from "yaml"
 
 const REASONS: { readonly [Code in ErrorCode]: string } = {
@@ -70,11 +71,14 @@ export function parseYaml(text: string): {
   }
 }
 
+const pairAt = (map: YAMLMap, key: PropertyKey) =>
+  map.items.find((pair) => isScalar(pair.key) && String(pair.key.value) === String(key))
+
 export function nodeAt(root: Node | null, path: ReadonlyArray<PropertyKey>): Node | null {
   let node = root
   for (const [i, key] of path.entries()) {
     if (isMap(node)) {
-      const pair = node.items.find((p) => isScalar(p.key) && String(p.key.value) === String(key))
+      const pair = pairAt(node, key)
       if (pair === undefined) return node
       if (i === path.length - 1) return pair.key as Node
       node = pair.value as Node | null
@@ -88,7 +92,10 @@ export function nodeAt(root: Node | null, path: ReadonlyArray<PropertyKey>): Nod
 }
 
 export const writtenIn = (doc: Document) => (path: ReadonlyArray<PropertyKey>) => {
-  const node = doc.getIn(path, true)
+  const node = path.reduce<unknown>((within, key) => {
+    if (isMap(within)) return pairAt(within, key)?.value
+    return isSeq(within) ? within.get(key, true) : undefined
+  }, doc.contents)
   return isScalar(node) && node.type === "PLAIN" ? node.source : undefined
 }
 

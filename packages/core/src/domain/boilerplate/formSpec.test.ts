@@ -9,8 +9,9 @@ import {
   MAX_VALUE_DEPTH,
   suggestOf,
 } from "@runbooks/blocks-core/form"
-import { parseYaml, yamlData } from "../../document/yamlData.ts"
+import { nodeAt, parseYaml, writtenIn, yamlData } from "../../document/yamlData.ts"
 import { goRegexRule } from "./goRegex.ts"
+import { keepWholeNumbers } from "./goYaml.ts"
 import { parseRuleText } from "./ruleText.ts"
 import { showWhenProblems } from "./showWhen.ts"
 import {
@@ -188,7 +189,7 @@ describe("a boilerplate config's form", () => {
       {
         ...common("Accounts"),
         type: "map",
-        schema: { email: "string", id: "int", weird: "string" },
+        schema: { email: "string", id: "int", weird: "unknown" },
         schemaInstanceLabel: "Account name",
       },
       { ...common("Mode"), type: "enum", options: { _tag: "Listed", values: ["custom", "other"] } },
@@ -900,6 +901,263 @@ describe("a boilerplate config's form", () => {
     expect(accounts).toMatchObject({
       schema: { email: "string" },
       schemaInstanceLabel: "Account",
+    })
+  })
+
+  describe("an `x-schema` element whose type isn't known", () => {
+    const message = (element: string, field: string, type: string, likely?: string) =>
+      `the element "${element}" in the \`x-schema\` of the field "${field}" has ${type}, which Runbooks doesn't know, so its values aren't checked${likely === undefined ? "" : `: write \`${likely}\``}. The types are \`string\`, \`int\`, \`float\`, \`bool\`, \`list\`, \`map\`, \`enum\`, \`number\``
+
+    it.each([
+      ["boolean", "the type `boolean`", "bool"],
+      ["Integer", "the type `Integer`", "int"],
+      ["double", "the type `double`", "float"],
+      ["text", "the type `text`", "string"],
+      ["array", "the type `array`", "list"],
+      ["object", "the type `object`", "map"],
+      ["strng", "the type `strng`", "string"],
+      ["nope", "the type `nope`", undefined],
+      ["unknown", "the type `unknown`", undefined],
+      ["7", "the type `7`", undefined],
+      ['""', 'the type `""`', undefined],
+      ["{ of: string }", "a map for its type", undefined],
+      ["[string]", "a list for its type", undefined],
+      ["x".repeat(61), `the type \`${"x".repeat(60)}…\``, undefined],
+      ['"a\\u200cb"', "the type `a<U+200C>b`", undefined],
+    ])("warns of the type %s at the element, with the likely one", (type, written, likely) => {
+      const { spec, problems, warnings } = read(
+        `variables:\n  - name: M\n    type: map\n    x-schema: { email: string, a: ${type} }`,
+      )
+      expect(problems).toEqual([])
+      expect(spec.fields).toMatchObject([{ schema: { email: "string", a: "unknown" } }])
+      expect(warnings).toEqual([
+        {
+          path: ["variables", 0, "x-schema", "a"],
+          message: message("a", "M", written, likely),
+          code: "unknownElementType",
+        },
+      ])
+    })
+
+    it("quotes the element's name and its field's marked and cut", () => {
+      const name = `n\u200c${"n".repeat(90)}`
+      const { warnings } = readBoilerplateForm({
+        variables: [{ name, type: "map", "x-schema": { [name]: "nope" } }],
+      })
+      const shown = `n<U+200C>${"n".repeat(51)}…`
+      expect(warnings.map((warning) => warning.message)).toEqual([
+        message(shown, shown, "the type `nope`"),
+      ])
+    })
+
+    it("takes a type in any case, and one left out as text, with no warning", () => {
+      const { spec, warnings } = read(
+        "variables:\n  - name: M\n    type: map\n    x-schema: { id: Int, email: , on: BOOL }",
+      )
+      expect(warnings).toEqual([])
+      expect(spec.fields).toMatchObject([{ schema: { id: "int", email: "string", on: "bool" } }])
+    })
+
+    it("keeps such an element of the default as it is written, and is warned of at its line in the file", () => {
+      const yaml = [
+        "variables:",
+        "  - name: Databases",
+        "    type: map",
+        "    x-schema:",
+        "      on: boolean",
+        "      port: integer",
+        "      size: int",
+        "    default: { main: { on: false, port: 443, size: 5 } }",
+        "  - name: Pair",
+        "    type: list",
+        "    x-schema: { '0': boolean, '1': integer }",
+        "    default: [false, 443]",
+      ].join("\n")
+      const { spec, warnings } = Result.getOrThrow(readBoilerplateFile("t/boilerplate.yml", yaml))
+      expect(spec.fields).toMatchObject([
+        {
+          schema: { on: "unknown", port: "unknown", size: "int" },
+          default: { main: { on: false, port: 443, size: 5 } },
+        },
+        {
+          items: { _tag: "Tuple", schema: { "0": "unknown", "1": "unknown" } },
+          default: [false, 443],
+        },
+      ])
+      const warning = (line: number, column: number, said: string) => ({
+        line,
+        column,
+        message: `The YAML in t/boilerplate.yml has a type to check: ${said}.`,
+        code: "unknownElementType" as const,
+      })
+      expect(warnings).toEqual([
+        warning(5, 7, message("on", "Databases", "the type `boolean`", "bool")),
+        warning(6, 7, message("port", "Databases", "the type `integer`", "int")),
+        warning(11, 17, message("0", "Pair", "the type `boolean`", "bool")),
+        warning(11, 31, message("1", "Pair", "the type `integer`", "int")),
+      ])
+    })
+
+    it("is warned of only where the `x-schema` does something", () => {
+      const { warnings } = read(
+        [
+          "variables:",
+          "  - { name: Tags, type: list, x-options: [web, db], x-schema: { '0': boolean } }",
+          "  - { name: Name, x-schema: { first: boolean } }",
+        ].join("\n"),
+      )
+      expect(warnings.map((warning) => [warning.path, warning.code])).toEqual([
+        [["variables", 0, "x-schema"], undefined],
+        [["variables", 1, "x-schema"], undefined],
+      ])
+    })
+  })
+
+  describe.each([
+    [
+      "a boilerplate.yml",
+      (yaml: string) => Result.getOrThrow(readBoilerplateFile("boilerplate.yml", yaml)),
+    ],
+    [
+      "the YAML inside a block",
+      (yaml: string) => {
+        const { doc, lines } = parseYaml(yaml)
+        Result.getOrThrow(keepWholeNumbers(doc))
+        const { spec, warnings } = readBoilerplateForm(
+          Result.getOrThrow(yamlData(doc)),
+          undefined,
+          writtenIn(doc),
+        )
+        const placed = warnings.map((warning) => {
+          const { line, col } = lines.linePos(nodeAt(doc.contents, warning.path)?.range?.[0] ?? 0)
+          return { line, column: col, message: warning.message, code: warning.code }
+        })
+        return { spec, warnings: placed }
+      },
+    ],
+  ])("an unquoted number in the default of a map or a tuple, in %s", (_, readIn) => {
+    const note = (line: number, column: number, of: string, written: string, number: string) => ({
+      line,
+      column,
+      code: "numberDefault" as const,
+      message: expect.stringContaining(
+        `the default of ${of} is written \`${written}\`, which YAML reads as the number ${number}. Write "${written}" to keep it as written`,
+      ),
+    })
+
+    it("is warned of at its line where a text element doesn't keep it as written", () => {
+      const { spec, warnings } = readIn(
+        [
+          "variables:",
+          "  - name: Databases",
+          "    type: map",
+          "    x-schema: { id: string, size: enum, count: int, ratio: float }",
+          "    default:",
+          "      prod:",
+          "        id: 012345678901",
+          "        size: 1.10",
+          "        count: 0x1F",
+          "        ratio: 1.10",
+          "      dev: { id: \"012345678901\", size: '1.10' }",
+          "      test: { id: 123456789012, size: 5 }",
+          "  - name: Endpoint",
+          "    type: list",
+          '    x-schema: { "0": int, "1": string, "2": string }',
+          '    default: [0x1F, 0x1F, "0x1F"]',
+        ].join("\n"),
+      )
+      expect(warnings).toEqual([
+        note(7, 9, '"id" in "prod" of the field "Databases"', "012345678901", "12345678901"),
+        note(8, 9, '"size" in "prod" of the field "Databases"', "1.10", "1.1"),
+        note(16, 21, 'element 2 of the field "Endpoint"', "0x1F", "31"),
+      ])
+      expect(spec.fields.map((field) => field.default)).toEqual([
+        {
+          prod: { id: "12345678901", size: "1.1", count: 31, ratio: 1.1 },
+          dev: { id: "012345678901", size: "1.10" },
+          test: { id: "123456789012", size: "5" },
+        },
+        [31, "31", "0x1F"],
+      ])
+    })
+
+    it("is warned of in an entry whose name is a number", () => {
+      const { warnings } = readIn(
+        [
+          "variables:",
+          "  - name: Accounts",
+          "    type: map",
+          "    x-schema: { 7: string }",
+          "    default:",
+          "      123: { 7: 0129 }",
+        ].join("\n"),
+      )
+      expect(warnings).toEqual([note(6, 14, '"7" in "123" of the field "Accounts"', "0129", "129")])
+    })
+
+    it("is warned of once in a tuple whose `x-options` is empty, and not where it is a number", () => {
+      const { warnings } = readIn(
+        [
+          "variables:",
+          "  - name: Pair",
+          "    type: list",
+          "    x-options: []",
+          '    x-schema: { "0": string, "1": int }',
+          "    default: [1.10, 0x1234567890abcdef]",
+        ].join("\n"),
+      )
+      expect(warnings).toEqual([note(6, 15, 'element 1 of the field "Pair"', "1.10", "1.1")])
+    })
+
+    it("is not warned of in a sensitive field", () => {
+      const { warnings } = readIn(
+        [
+          "variables:",
+          "  - name: Secrets",
+          "    type: map",
+          "    sensitive: true",
+          "    x-schema: { pin: string }",
+          "    default: { prod: { pin: 0129 } }",
+        ].join("\n"),
+      )
+      expect(warnings).toEqual([])
+    })
+
+    it("keeps its digits where it is too large for a number, but in an element that holds numbers", () => {
+      const large = "9007199254740993"
+      const { spec, warnings } = readIn(
+        [
+          "variables:",
+          "  - name: Databases",
+          "    type: map",
+          "    x-schema: &types { text: string, count: int, ratio: float, size: number }",
+          `    default: { prod: { text: ${large}, count: ${large}, ratio: ${large}, size: ${large} } }`,
+          "  - name: Caches",
+          "    type: map",
+          "    x-schema: *types",
+          `    default: { prod: { text: ${large}, ratio: ${large} } }`,
+          "  - name: Row",
+          "    type: list",
+          '    x-schema: { "0": string, "1": int, "2": float }',
+          `    default: [${large}, -${large}, ${large}]`,
+          "  - name: Plain",
+          "    type: map",
+          `    default: { count: ${large} }`,
+          "  - name: Empty",
+          "    type: map",
+          "    x-schema: {}",
+          `    default: { count: ${large} }`,
+        ].join("\n"),
+      )
+      expect(warnings).toEqual([])
+      const rounded = 9007199254740992
+      expect(spec.fields.map((field) => field.default)).toEqual([
+        { prod: { text: large, count: large, ratio: rounded, size: rounded } },
+        { prod: { text: large, ratio: rounded } },
+        [large, `-${large}`, rounded],
+        { count: rounded },
+        { count: rounded },
+      ])
     })
   })
 

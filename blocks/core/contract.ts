@@ -273,19 +273,21 @@ export class PropError extends Schema.TaggedError<PropError>()("PropError", {
 
 export type WrittenAt = (path: ReadonlyArray<PropertyKey>) => string | undefined
 
+export type IgnoredSettingCode = "numberDefault" | "unknownElementType"
+
 export type IgnoredSetting =
   | {
       readonly _tag: "InChildren"
       readonly path: ReadonlyArray<PropertyKey>
       readonly message: string
-      readonly code?: "numberDefault"
+      readonly code?: IgnoredSettingCode
     }
   | {
       readonly _tag: "InFile"
       readonly prop: string
       readonly at: NonNullable<PropError["at"]>
       readonly message: string
-      readonly code?: "numberDefault"
+      readonly code?: IgnoredSettingCode
     }
 
 export type PropErrors = Arr.NonEmptyReadonlyArray<PropError>
