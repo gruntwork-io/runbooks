@@ -9,6 +9,7 @@ import {
   Layer,
   Logger,
   Option,
+  Predicate,
   Random,
   Redacted,
   Scheduler,
@@ -5012,7 +5013,11 @@ describe("resuming a credential", () => {
   const looksAgain = (
     on: Machine,
     how: (typeof LOOKS_AGAIN)[number],
-    { account = "111", cloudLogin = heldByCloud.providers.cloud } = {},
+    {
+      account = "111",
+      cloudLogin = heldByCloud.providers.cloud,
+      calls = [] as ProviderCall[],
+    } = {},
   ) =>
     start(
       on,
@@ -5022,7 +5027,7 @@ describe("resuming a credential", () => {
         else yield* submitAccount(rb, account, "two")
         return { state: yield* cloudEnds(rb), events: yield* rb.close }
       }),
-      { ...heldByCloud, providers: unopenedOnce(cloudLogin) },
+      { ...heldByCloud, providers: unopenedOnce(cloudLogin), calls },
     )
 
   it.each(LOOKS_AGAIN)(
@@ -5030,11 +5035,19 @@ describe("resuming a credential", () => {
     async (how) => {
       const on = machine(accountLogin(FROM_THE_FORM))
       await start(on, closed(signedInByHand), heldByCloud)
-      const kept = await looksAgain(on, how)
+      const calls: ProviderCall[] = []
+      const kept = await looksAgain(on, how, { calls })
       expect(kept.state).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
       expect(kept.events.map(({ event }) => event._tag)).not.toContain("SavedLoginRefused")
-      const resumed = await start(on, openedAndTrusted, heldByCloud)
+      const resumed = await start(on, openedAndTrusted, { ...heldByCloud, calls })
       expect(resumed).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+      const toldOff = calls.flatMap(({ method, args: [, config] }) =>
+        method === "open"
+          ? [Predicate.hasProperty(config, "detectionOff") && config.detectionOff]
+          : [],
+      )
+      expect(toldOff).toEqual([true, true, true])
+      expect(detectedIn(calls)).toEqual([["values"], ["values"]])
     },
   )
 
