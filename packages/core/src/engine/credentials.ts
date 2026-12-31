@@ -1265,7 +1265,7 @@ const savedPins = (request: HeldRequest | undefined): Pick<SavedCredential, "pin
     ? {}
     : { pins: revealRequest(request).pins }
 
-export const savedLoginOf = (
+const savedLoginOf = (
   slot: CredentialSlot,
   state: Ready,
   env: CredentialEnv,
@@ -1439,8 +1439,7 @@ export interface Credentials {
   ) => Effect.Effect<ActResult>
   readonly taken: (index: number) => ReadonlyArray<CredentialAction["_tag"]>
   readonly handle: (index: number) => CredentialHandle
-  readonly sourceSecrets: (index: number) => ReadonlySet<string>
-  readonly madeWith: (index: number) => LoginMadeWith
+  readonly loginToSave: (index: number) => SavedCredential | undefined
   readonly actedAt: (index: number) => number | undefined
   readonly outputs: (index: number) => ReadonlyMap<string, Held<string>> | undefined
   readonly login: (index: number) => Login | { readonly settles: Effect.Effect<void> } | undefined
@@ -1682,17 +1681,20 @@ export function makeCredentials(
     ...givenTo(credential),
   ]
 
-  const savedSecretsOf = (credential: Credential): ReadonlySet<string> => {
+  const loginToSave = (credential: Credential): SavedCredential | undefined => {
+    const { slot, request, sourceSecrets, checkingSaved } = credential
+    if (signingOut.has(slot.id)) return undefined
     const login = heldLogin(credential)
-    if (login === undefined) return credential.sourceSecrets
+    if (login === undefined)
+      return checkingSaved && withSecrets(checkingSaved, heldValuesOf(credential))
     const { env, ...state } = login
-    return new Set([
-      ...credential.sourceSecrets,
-      ...givenTo(credential).filter((value) => showsAny(env, [state], [value])),
-    ])
+    const given = givenTo(credential).filter((value) => showsAny(env, [state], [value]))
+    return savedLoginOf(slot, state, env, {
+      secrets: new Set([...sourceSecrets, ...given]),
+      request,
+    })
   }
 
-  const madeWith = (of: Credential) => ({ secrets: savedSecretsOf(of), request: of.request })
   const maskerOf = (credential: Credential) => redactor(heldValuesOf(credential), { mark: MASK })
 
   const scrubberOf = (credential: Credential): Scrub => {
@@ -3795,14 +3797,8 @@ export function makeCredentials(
   const retire = (credential: Credential, goesOn: boolean): Effect.Effect<void> => {
     const { slot, call } = credential
     const underWay = signingOut.get(slot.id)
-    if (goesOn && underWay === undefined) {
-      const login = heldLogin(credential)
-      const checking = credential.checkingSaved
-      if (login !== undefined)
-        resuming.set(slot.id, savedLoginOf(slot, login, login.env, madeWith(credential)))
-      else if (checking !== undefined)
-        resuming.set(slot.id, withSecrets(checking, heldValuesOf(credential)))
-    }
+    const login = goesOn ? loginToSave(credential) : undefined
+    if (login !== undefined) resuming.set(slot.id, login)
     host.store.delete(slot.id)
     credential.turn += 1
     credential.call = undefined
@@ -4192,8 +4188,7 @@ export function makeCredentials(
 
     handle: (index) => ({ env: readEnv(at(index)) }),
 
-    sourceSecrets: (index) => savedSecretsOf(at(index)),
-    madeWith: (index) => madeWith(at(index)),
+    loginToSave: (index) => loginToSave(at(index)),
     actedAt: (index) => at(index).actedAt,
 
     reload: (next, kept) => {

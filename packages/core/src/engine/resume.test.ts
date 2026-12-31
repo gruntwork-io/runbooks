@@ -5125,6 +5125,12 @@ describe("resuming a credential", () => {
       lateKeys(cloudLogin),
     )
 
+  const hiddenOnceOpenedAgain = async (on: Machine, cloudLogin: () => ScriptedProvider) => {
+    const again = await start(on, readyAgain, lateKeys(cloudLogin))
+    expect(publishedIn(again.events).at(-1)?.event).toMatchObject(HIDDEN_ACCOUNT)
+    expect(JSON.stringify(again)).not.toContain("held-tenant-SECRET")
+  }
+
   it.each(
     (["Switching", "ChoosingTarget"] as const).flatMap((at) =>
       GIVES_LATE.map((then) => [at, then] as const),
@@ -5139,9 +5145,7 @@ describe("resuming a credential", () => {
       expect(seen).not.toContain("held-tenant-SECRET")
       expect(JSON.stringify(events)).not.toContain("held-tenant-SECRET")
 
-      const again = await start(on, readyAgain, lateKeys(cloudLogin))
-      expect(publishedIn(again.events).at(-1)?.event).toMatchObject(HIDDEN_ACCOUNT)
-      expect(JSON.stringify(again)).not.toContain("held-tenant-SECRET")
+      await hiddenOnceOpenedAgain(on, cloudLogin)
     },
   )
 
@@ -5190,9 +5194,7 @@ describe("resuming a credential", () => {
       expect(publishedIn(events).at(-1)?.event).toMatchObject(HIDDEN_ACCOUNT)
       expect(JSON.stringify([seen, events])).not.toContain("held-tenant-SECRET")
 
-      const again = await start(on, readyAgain, lateKeys(cloudLogin))
-      expect(publishedIn(again.events).at(-1)?.event).toMatchObject(HIDDEN_ACCOUNT)
-      expect(JSON.stringify(again)).not.toContain("held-tenant-SECRET")
+      await hiddenOnceOpenedAgain(on, cloudLogin)
     },
   )
 
@@ -5225,6 +5227,94 @@ describe("resuming a credential", () => {
       expect(JSON.stringify([seen, events])).not.toContain("held-tenant-SECRET")
     },
   )
+
+  it.each(["Switching", "SigningIn", "ChoosingTarget"] as const)(
+    "hides what only the account output holds, given as a secret while the login is held in %s, in a session closed there and opened again",
+    async (at) => {
+      const on = machine(keysLateFor(at))
+      const cloudLogin = () => showing({ env: outputtingAccount("held-tenant-SECRET")().env! })
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("cloud", "Ready")
+          for (const action of HELD_IN[at]) yield* rb.act("cloud", action)
+          yield* givesLate(rb, "is reset")
+          expect((yield* rb.credential("cloud")).credential).toMatchObject({ _tag: at })
+          yield* rb.close
+        }),
+        lateKeys(cloudLogin),
+      )
+      await hiddenOnceOpenedAgain(on, cloudLogin)
+    },
+  )
+
+  it.each(["Detecting", "Unavailable"] as const)(
+    "hides what only the account output holds, given as a secret while the saved login is held in %s, in a session closed there and opened again",
+    async (at) => {
+      const on = machine(keysLateFor())
+      const cloudLogin = () => showing({ env: outputtingAccount("held-tenant-SECRET")().env! })
+      const readyThenClosed = Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("cloud", "Ready")
+        yield* rb.close
+      })
+      await start(on, readyThenClosed, lateKeys(cloudLogin))
+      const gated = checksHeld(cloudLogin()).cloud
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.until("cloud", at)
+          yield* givesLate(rb, "is reset")
+          expect((yield* rb.credential("cloud")).credential).toMatchObject({ _tag: at })
+          yield* rb.close
+        }),
+        {
+          ...lateKeys(gated),
+          ...(at === "Unavailable" && { providers: unopenedOnce(gated) }),
+        },
+      )
+      await hiddenOnceOpenedAgain(on, cloudLogin)
+    },
+  )
+
+  it.each([
+    ["a sign-out", [{ _tag: "SignOut" }], "SignedOut"],
+    ["a failed sign-in to a target", HELD_IN.SigningInTo, "ChoosingTarget"],
+  ] satisfies ReadonlyArray<
+    readonly [string, ReadonlyArray<CredentialAction>, CredentialStateTag]
+  >)("saves no login again that %s dropped, once a secret is given", async (_by, actions, at) => {
+    const on = machine(keysLateFor("ChoosingTarget"))
+    const savedLogins = () => on.database.events().filter(({ kind }) => kind === "credential")
+    const failed = new CredentialError({ kind: "providerFailed", message: "It is closed." })
+    const cloudLogin = () =>
+      showing({
+        env: outputtingAccount("held-tenant-SECRET")().env!,
+        signInTo: () => Stream.fail(failed),
+      })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("cloud", "Ready")
+        expect(savedLogins()).toHaveLength(1)
+        for (const action of actions) {
+          expect(yield* rb.act("cloud", action)).toEqual({ _tag: "Accepted" })
+          yield* settle
+        }
+        yield* rb.until("cloud", at)
+        yield* givesLate(rb, "is reset")
+        expect((yield* rb.credential("cloud")).credential).toMatchObject({ _tag: at })
+        yield* rb.close
+      }),
+      lateKeys(cloudLogin),
+    )
+    expect(savedLogins()).toEqual([])
+  })
 
   it.each([
     ["a named login", "octocat", { principal: "octocat" }],

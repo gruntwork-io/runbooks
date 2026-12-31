@@ -4,7 +4,7 @@ import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import type { CredentialStore } from "./credentialStore.ts"
-import { type Credentials, type PlacedSlot, savedLoginOf } from "./credentials.ts"
+import type { Credentials, PlacedSlot } from "./credentials.ts"
 import { type Form, savedValuesOf } from "./form.ts"
 import type { Written } from "./nextFiles.ts"
 import type {
@@ -31,6 +31,7 @@ import {
   type Resume,
   MAX_SAVED_PAYLOAD_CHARS,
   type Saved,
+  type SavedCredential,
   type SavedEntered,
   type SavedKind,
   SavedOverview,
@@ -164,16 +165,13 @@ export interface Rows {
 export interface SavingHost {
   readonly rows: Rows
   readonly saver: SessionSaver
-  readonly resume: Pick<Resume, "overview" | "earlierChanges"> | undefined
+  readonly resume: Pick<Resume, "overview" | "earlierChanges" | "credentials"> | undefined
   readonly runbook: () => Pick<
     HeldRunbook,
     "document" | "slots" | "blockIndices" | "credentialSlotAt" | "fileHashes"
   >
   readonly recordOf: (index: number) => SavedRecord | undefined
-  readonly credentials: Pick<
-    Credentials,
-    "stateOf" | "sourceSecrets" | "madeWith" | "actedAt" | "signingOut"
-  >
+  readonly credentials: Pick<Credentials, "stateOf" | "loginToSave" | "actedAt" | "signingOut">
   readonly store: Pick<CredentialStore, "get">
   readonly sessionName: () => SessionName
   readonly ticks: () => ReadonlyMap<TickKey, boolean>
@@ -251,10 +249,9 @@ const savedNow = (
     credential: login,
     env: credential ? store.get(slot.id) : undefined,
     // A value newly kept masked changes what a login saves, not its state.
-    kept:
-      login?._tag === "Ready"
-        ? JSON.stringify(Array.from(credentials.sourceSecrets(slot.index)))
-        : undefined,
+    kept: credential
+      ? JSON.stringify(credentials.loginToSave(slot.index)?.sourceSecrets)
+      : undefined,
     signingOut: credential && credentials.signingOut(slot.index),
     actedAt: credential ? credentials.actedAt(slot.index) : undefined,
     entered: blockRecord?.entered,
@@ -268,6 +265,24 @@ const notSavedAfter = (
 ): NotSaved | undefined => {
   if (saver.locked()) return UNENCRYPTED_NOT_SAVED
   return refusal === undefined ? Option.getOrUndefined(saver.inMemory) : notSavedOf(refusal)
+}
+
+const loginRows = ({ saver, resume }: Pick<SavingHost, "saver" | "resume">) => {
+  const saved = new Set(resume?.credentials.keys())
+  return {
+    has: (block: BlockId) => saved.has(block),
+    put: (
+      block: BlockId,
+      payload: SavedCredential,
+      files: Readonly<Record<string, string>>,
+    ): Effect.Effect<SaveOutcome, SessionDatabaseError> =>
+      Effect.tap(saver.put(block, { kind: "credential", payload }, files), () =>
+        Effect.sync(() => saved.add(block)),
+      ),
+    drop: (block: BlockId): Effect.Effect<void, SessionDatabaseError> =>
+      Effect.tap(saver.drop(block, "credential"), () => Effect.sync(() => saved.delete(block))),
+    forget: (block: BlockId) => saved.delete(block),
+  }
 }
 
 export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
@@ -301,37 +316,32 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
     (now.markedDone ?? false) !== (last.markedDone ?? false) ||
     now.actedAt !== last.actedAt
 
+  const logins = loginRows(host)
+
   const credentialWrite = (
     slot: PlacedSlot,
     state: CredentialState | undefined,
-    env: CredentialEnv | undefined,
     files: Readonly<Record<string, string>>,
   ): Effect.Effect<SaveOutcome | void, SessionDatabaseError> | undefined => {
+    const login = credentials.loginToSave(slot.index)
     switch (state?._tag) {
       case "Ready":
-        return env === undefined
-          ? undefined
-          : saver.put(
-              slot.id,
-              {
-                kind: "credential",
-                payload: savedLoginOf(slot, state, env, credentials.madeWith(slot.index)),
-              },
-              files,
-            )
+        return login && logins.put(slot.id, login, files)
       case "SignedOut":
       case "Expired":
       case "RequirementNotMet":
       case "SigningInTo":
-        return saver.drop(slot.id, "credential")
-      case undefined:
-      case "Detecting":
-      case "Found":
-      case "Confirming":
+        return logins.drop(slot.id)
+      case "Switching":
       case "SigningIn":
       case "ChoosingTarget":
-      case "Switching":
+      case "Detecting":
       case "Unavailable":
+        // A login whose row was dropped is saved again only once it is Ready.
+        return login && logins.has(slot.id) ? logins.put(slot.id, login, files) : undefined
+      case undefined:
+      case "Found":
+      case "Confirming":
         return undefined
     }
   }
@@ -431,6 +441,7 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
           }),
           () => {
             removedSaved.delete(block)
+            logins.forget(block)
             const back = runbook().slots.find((slot) => slot.id === block)
             if (back !== undefined) record.blocks.delete(back.index)
           },
@@ -522,8 +533,8 @@ export const makeSaving = Effect.fnUntraced(function* (host: SavingHost) {
         ) {
           // While a sign-out is under way, a crash or a close must open the session signed out.
           const loginWrite = signingOut
-            ? saver.drop(slot.id, "credential")
-            : credentialWrite(credential, login, env, files)
+            ? logins.drop(slot.id)
+            : credentialWrite(credential, login, files)
           const marked = mark({ credential: login, env, kept, signingOut, actedAt })
           if (loginWrite === undefined) marked()
           else writeState(loginWrite, marked)
