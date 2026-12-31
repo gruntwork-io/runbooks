@@ -686,6 +686,30 @@ describe("GitPullRequest with no sign-in block named, in a session", () => {
   })
 })
 
+describe("GitPullRequest's commit, by the real git client", () => {
+  it("shows no commit message when git refuses the commit and prints nothing", async () => {
+    const secret = "fake-db-password-61c2"
+    const silent = makeRecordingSpawner(
+      (_, args) => ({ lines: [], exitCode: args.includes("commit") ? 1 : 0 }),
+      { answersGitVersion: true },
+    )
+    const commit: GitClientShape["commit"] = (...given) =>
+      Effect.flatMap(GitClient, (client) => client.commit(...given)).pipe(
+        Effect.provide(gitClientOver(silent.layer)),
+      )
+
+    const { events, failure } = await run(
+      {},
+      { repo: github(), git: { commit } },
+      { values: { commitMessage: secret } },
+    )
+
+    expect(silent.calls.at(-1)?.args).toContain(secret)
+    expect(failure).toBe("git commit -m … failed (exit 1).")
+    expect(JSON.stringify(events)).not.toContain(secret)
+  })
+})
+
 const run = async (
   props: Partial<GitPullRequestProps>,
   world: World,
