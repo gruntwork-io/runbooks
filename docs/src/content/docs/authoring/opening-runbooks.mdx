@@ -35,7 +35,7 @@ The trust notice, "Make sure you trust this runbook", stands above the runbook's
 | The notice says a runbook can | Blocks |
 |-------------------------------|--------|
 | look for sign-ins already on this computer, and use them | `<GoogleAuth>`, and the other sign-in blocks unless `detectCredentials` is `false` or names only another block's outputs |
-| run commands and scripts on this computer | `<Command>`, `<Check>`, `<Finish>` with a final check, `<Prerequisites>`, `<GitClone>`, `<GitPullRequest>` |
+| run commands and scripts on this computer | `<Command>`, `<Check>`, `<Finish>` with a final check, `<Prerequisites>`, `<Mise>`, `<GitClone>`, `<GitPullRequest>` |
 | create, change and delete files | `<Template>`, `<TemplateInline>` with `generateFile`, and `<GitClone>` if you choose **Delete & Clone** |
 | clone and change git repositories | `<GitClone>`, `<GitPullRequest>` |
 | connect over the network | The sign-in blocks, `<GitClone>`, `<GitPullRequest>` |

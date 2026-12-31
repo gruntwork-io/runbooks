@@ -1,0 +1,11 @@
+# Mise, with a login
+
+mise runs with the login of the sign-in block that `tools` names in `envFrom`, as it needs one to install a tool from a private place. With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs `aws` in against the fake AWS provider (`blocks/aws-auth/fake.ts`).
+
+<AwsAuth id="aws" title="Sign in to AWS" />
+
+<Mise id="tools" title="Install the tools" envFrom="aws" />
+
+`uses` gets what mise made of the login: `mise.toml` copies the key id into `KEY_SEEN`.
+
+<Command id="uses" envFrom="tools" command={`test "$KEY_SEEN" = AKIAFAKE0001`} />

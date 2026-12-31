@@ -233,6 +233,12 @@ const SPAWN_SITES: Readonly<
     | { readonly exempt: string }
   >
 > = {
+  "blocks/mise/install.ts": {
+    coveredBy: {
+      file: "blocks/mise/block.test.ts",
+      test: "stops `mise %s` when it doesn't answer",
+    },
+  },
   "blocks/prerequisites/check.ts": {
     coveredBy: {
       file: "blocks/prerequisites/block.test.ts",

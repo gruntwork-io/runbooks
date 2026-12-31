@@ -1,0 +1,31 @@
+# Mise, end to end
+
+`runbooks test` runs this runbook with its runbook_test.yml (`baseline/step3Fixtures.test.ts`). Each block checks something Mise promises, so a Mise that breaks one fails the test. The tool that `mise.toml` names is a script in `tools/`, so nothing is downloaded. mise trusts that file only with `MISE_TRUSTED_CONFIG_PATHS=/` in the environment, and `MISE_CEILING_PATHS` leaves out the `mise.toml` of the Runbooks repository.
+
+<Inputs id="config" title="Configuration">
+```yaml
+variables:
+  - name: Stage
+    type: string
+    default: dev
+```
+</Inputs>
+
+`tools` waits for the form, and reads the configuration of the stage it gives.
+
+<Mise id="tools" title="Install the tools" inputsId="config" env={{ MISE_ENV: "{{ .inputs.Stage }}" }} />
+
+`uses` gets the tool and the variables through `envFrom`, a value with a line break whole.
+
+<Command
+  id="uses"
+  envFrom="tools"
+  command={`test "$(zig)" = "the runbook's zig" || exit 3
+test "$STAGE" = staging || exit 4
+test "$NOTE" = "one line
+and another" || exit 5`}
+/>
+
+`without` names no block in `envFrom`, so it gets neither.
+
+<Command id="without" command={`test -z "$STAGE" && ! command -v zig | grep end-to-end`} />

@@ -16,6 +16,7 @@ export { gitLabMergeRequest as GitLabMergeRequest } from "./git-pull-request/blo
 export { googleAuth as GoogleAuth } from "./google-auth/block.ts"
 export { iframe as Iframe } from "./iframe/block.ts"
 export { inputs as Inputs } from "./inputs/block.ts"
+export { mise as Mise } from "./mise/block.ts"
 export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
 export { showWhen as ShowWhen } from "./show-when/block.ts"
 export { template as Template } from "./template/block.ts"

@@ -135,9 +135,9 @@ describe("the feature list", () => {
       }).toEqual({ inNoRow: [], gone: [] })
     })
 
-  it("has at most 140 rows, no id twice, and a way in for each", () => {
+  it("has at most 141 rows, no id twice, and a way in for each", () => {
     const ids = rows.map(([id]) => id)
-    expect(ids.length).toBeLessThanOrEqual(140)
+    expect(ids.length).toBeLessThanOrEqual(141)
     expect(ids.filter((id, at) => ids.indexOf(id) !== at)).toEqual([])
     expect(rows.filter(([, { ways }]) => ways.length === 0).map(([id]) => id)).toEqual([])
   })

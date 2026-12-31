@@ -1,0 +1,96 @@
+---
+title: <Mise>
+---
+
+The `<Mise>` block installs the tools that a [mise](https://mise.jdx.dev/) configuration names, and gives them to the blocks that name it in `envFrom`.
+
+## Basic usage
+
+Keep the tools and their versions in a `mise.toml`, in the runbook's folder or in a folder above it:
+
+```toml
+[tools]
+opentofu = "1.8.2"
+terragrunt = "0.67.0"
+```
+
+```mdx
+<Mise id="tools" title="Install the tools" />
+
+<Command id="plan" title="Plan" envFrom="tools" command="terragrunt plan" />
+```
+
+When the user clicks **Install**, the block runs `mise install` for the tools of that configuration, and logs each tool with its version. `plan` waits for it, then runs with those versions on its PATH. An install that isn't done after an hour is stopped.
+
+The user needs mise itself. To check for it first, name `mise` in a [`<Prerequisites>`](/authoring/blocks/prerequisites/) block.
+
+## vs. Prerequisites
+
+[`<Prerequisites>`](/authoring/blocks/prerequisites/) checks tools and installs nothing, whichever way the user got them. `<Mise>` installs them. Use it if your project has a mise configuration.
+
+## Which configuration it reads
+
+- **Without `repository`**, the one nearest to the runbook: in the runbook's folder, and in each folder above it, as mise does.
+- **With `repository`**, the one in the repository of the block it names, such as a `<GitClone>`:
+
+```mdx
+<GitClone id="infra" title="Clone the infrastructure repository" prefilledUrl="https://github.com/acme/infra.git" />
+
+<Mise id="tools" title="Install the repository's tools" repository="infra" />
+
+<Command id="plan" title="Plan" repository="infra" envFrom="tools" command="terragrunt plan" />
+```
+
+It fails if no configuration there names a tool for the user's computer. It doesn't install the tools of the user's own global configuration, so one of those that can't be installed doesn't stop the runbook.
+
+To choose one of [mise's environments](https://mise.jdx.dev/configuration/environments.html), such as `mise.staging.toml`, set `MISE_ENV` in the block's `env`.
+
+## What later blocks get
+
+A block that names it in `envFrom` gets what `mise env` gives: a PATH with the tools on it, and the variables that the configuration sets in `[env]`. Other blocks get neither.
+
+Runbooks treats each of these values as sensitive, as it does every variable that a block [passes on](/authoring/inputs-and-outputs/#environment-variables).
+
+## Trust
+
+A mise configuration can hold hooks and commands, which mise runs only once the user trusts it. `mise install` gives that trust without asking, so the block asks first. It names the folders, and does nothing until the user chooses **Trust & Install**. mise remembers the answer for those folders, also outside Runbooks.
+
+An AI agent can't give this answer: the user does, in the window or with `mise trust` in a terminal.
+
+## Testing
+
+In a [`runbook_test.yml`](/authoring/testing/), answer the question with `answer: trust`. With `CI` set in the environment, as most CI systems do, mise trusts every configuration, and the step passes with the answer or without it.
+
+```yaml
+steps:
+  - block: tools
+    answer: trust
+  - block: plan
+```
+
+## Props
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. mise then reads the configuration of that repository. Without it, mise reads the configuration nearest to the runbook: in the runbook's folder, or in a folder above it. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Its **Show** button shows the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `envFrom` | `string \| (string \| { id: string, [key: string]: string \| string[] })[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. In the array, `{ id, <list>: ["<name>"] }` also names what the script needs from a list the sign-in block has, as that block's page shows: the block can't run until the sign-in reaches each. |
+| `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean. A string can hold `{{ .inputs.<name> }}`, `{{ .outputs.<block>.<key> }}`, and `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}` whose condition is a value, or `eq` or `ne` of two values: no pipe or other function. The block waits for each value a condition reads and each value in the text a condition picks, and for none in the text left out. Variables `envFrom` gives are overridden. |
+| `exclusive` | `boolean` | No | `false` | No | Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
+| `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `githubAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `gitAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}

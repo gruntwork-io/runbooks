@@ -1,0 +1,39 @@
+# Mise, in a repository
+
+`runbooks test` runs this runbook with a real git and no network (`baseline/step3Fixtures.test.ts`). `origin` makes a repository whose `mise.toml` names a tool in the repository, and has git read `https://git.example.com/acme/infra.git` as that repository.
+
+<Command
+  id="origin"
+  command={`set -e
+git init -q origin-src
+mkdir -p origin-src/tools/zig/bin
+cat > origin-src/mise.toml <<'TOML'
+[tools]
+zig = "path:./tools/zig"
+TOML
+printf '%s\\n' '#!/bin/sh' 'echo "the repository'"'"'s zig"' > origin-src/tools/zig/bin/zig
+chmod +x origin-src/tools/zig/bin/zig
+git -C origin-src add .
+git -C origin-src -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -qm "First commit"
+git clone -q --bare origin-src origin.git
+echo "GIT_CONFIG_COUNT=1" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_KEY_0=url.file://$PWD/origin.git.insteadOf" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_VALUE_0=https://git.example.com/acme/infra.git" >> "$RUNBOOK_ENV"`}
+/>
+
+<GitClone
+  id="clone"
+  title="Clone the infrastructure repository"
+  prefilledUrl="https://git.example.com/acme/infra.git"
+  envFrom={["origin"]}
+/>
+
+`tools` waits for the clone, and installs what the clone's `mise.toml` names.
+
+<Mise id="tools" title="Install the repository's tools" repository="clone" />
+
+<Command id="uses" envFrom="tools" command={`test "$(zig)" = "the repository's zig"`} />
+
+No `mise.toml` is beside this runbook, so `none` has no tool to install.
+
+<Mise id="none" title="Install the runbook's tools" />

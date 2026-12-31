@@ -20,6 +20,7 @@ These are all the blocks a runbook can use. A component that isn't listed here, 
 - [`<Command>`](/authoring/blocks/command) runs a shell command or script that changes state, such as a deployment.
 - [`<Check>`](/authoring/blocks/check) runs a shell command or script that reports whether the user's system is in the expected state.
 - [`<Prerequisites>`](/authoring/blocks/prerequisites) checks that the tools the runbook needs are installed, at the versions it needs, and says how to install the ones that aren't.
+- [`<Mise>`](/authoring/blocks/mise) installs the tools that a mise configuration names, and gives them to the blocks that need them.
 - [`<Finish>`](/authoring/blocks/finish) marks the end of the runbook. It can run a final check, then shows your next steps.
 
 ### Authenticate
@@ -54,7 +55,7 @@ Interactive blocks take an `id` prop, a unique identifier for the block. When on
 - `dependsOn` names the `<Command>` or `<Check>` blocks that must succeed before a `<Command>`, `<Check>` or `<Finish>` can run. A `<Check>` that ends with a warning counts too. See [Run order](/authoring/blocks/command/#run-order).
 - `showWhenBlock` shows a `<Command>`, `<Check>` or `<Finish>` only while another block's latest run ended a certain way. See [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result).
 - `<ShowWhen output="<block_id>.<OUTPUT_NAME>">` shows its content only while another block's output has a given value. See [`<ShowWhen>`](/authoring/blocks/showwhen/).
-- `repository` names the block whose repository a block works in: a `<GitPullRequest>` opens its request from it, a script starts in it, a `<Prerequisites>` check runs in it, and a `<DirPicker>` lists its folders.
+- `repository` names the block whose repository a block works in: a `<GitPullRequest>` opens its request from it, a script starts in it, a `<Prerequisites>` check runs in it, a `<Mise>` installs the tools it names, and a `<DirPicker>` lists its folders.
 - `{{ .outputs.<block_id>.<output_name> }}` reads the outputs of a block that has already run. In template syntax, write any hyphens in the ID as underscores. See [Block outputs](/authoring/inputs-and-outputs/#block-outputs).
 
 Each ID must be unique within a runbook, and can have at most 100 characters: with a longer one, the runbook doesn't open. IDs that differ only in hyphens versus underscores (such as `create-account` and `create_account`) count as the same ID.
@@ -86,6 +87,7 @@ Each block the user acts on is a step. Outside instruction mode, it is done once
 | `<Command>` | Its last run succeeded. |
 | `<Check>` | Its last run succeeded, or ended with a warning, which also lets the blocks that depend on it run. |
 | `<Prerequisites>` | Its last check found every required tool. A missing optional tool doesn't matter. |
+| `<Mise>` | Its last run installed every tool. |
 | `<Finish>` | The runbook is finished. A final check that ends with a warning leaves it unfinished. |
 | `<Inputs>` | Its form was submitted, and is green. |
 | `<Template>` | Its files were generated. It stays done, and turns yellow, while changes wait or a file is held. |
@@ -113,4 +115,4 @@ Once the block is done, as in the [Progress](#progress) table, it folds down to 
 
 The block folds each time it becomes done, such as when a run succeeds again, and shows in full whenever it isn't done, such as a sign-in whose credentials are about to expire. A [resumed session](/commands/sessions/#resuming-a-session) brings its done blocks back folded. Folding only hides a block: its logs, outputs and values stay as they were, for the blocks that use them.
 
-`autoCollapse` works on `<Command>`, `<Check>`, `<Prerequisites>`, `<AwsAuth>`, `<GoogleAuth>`, `<AzureAuth>`, `<GitAuth>`, `<GitHubAuth>`, `<GitLabAuth>`, `<GitClone>`, `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>`. In [instruction mode](/intro/instruction-mode/#tracking-your-progress), these blocks fold once the user marks them as done.
+`autoCollapse` works on `<Command>`, `<Check>`, `<Prerequisites>`, `<Mise>`, `<AwsAuth>`, `<GoogleAuth>`, `<AzureAuth>`, `<GitAuth>`, `<GitHubAuth>`, `<GitLabAuth>`, `<GitClone>`, `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>`. In [instruction mode](/intro/instruction-mode/#tracking-your-progress), these blocks fold once the user marks them as done.

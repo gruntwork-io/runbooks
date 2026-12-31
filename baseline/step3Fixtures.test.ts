@@ -89,6 +89,14 @@ const isolated = (home: string) => ({
   CLEANUP_RUNS_FOR: "0",
 })
 
+// A question is asked with the environment of the process, not with the test case's own.
+const miseIn = (folder: string) => ({
+  MISE_TRUSTED_CONFIG_PATHS: "/",
+  MISE_DATA_DIR: path.join(folder, "mise-data"),
+  MISE_STATE_DIR: path.join(folder, "mise-state"),
+  MISE_CACHE_DIR: path.join(folder, "mise-cache"),
+})
+
 describe("step 3's fixtures", () => {
   it("are each folder of every block's testdata, each with a test file, and the demo", () => {
     const blocks = nodeFs
@@ -370,7 +378,7 @@ describe("step 3's fixtures, through runbooks test", () => {
     try {
       const ran = spawnSync(process.execPath, [MAIN, "test", "--output", "json", ...RUNBOOKS], {
         cwd: ROOT,
-        env: { ...isolated(home), TMPDIR: tmp },
+        env: { ...isolated(home), ...miseIn(tmp), TMPDIR: tmp },
         encoding: "utf8",
         timeout: 120_000,
       })
@@ -604,7 +612,7 @@ const openOverMcp =
         }),
         (before) => Effect.sync(() => process.chdir(before)),
       )
-      const environment = { ...isolated(home), ...env }
+      const environment = { ...isolated(home), ...miseIn(home), ...env }
       yield* Effect.acquireRelease(
         Effect.sync(() => handChildren(environment)),
         () => Effect.sync(() => handChildren(BETWEEN_CASES)),
