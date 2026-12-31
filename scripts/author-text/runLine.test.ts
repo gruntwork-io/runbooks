@@ -42,7 +42,13 @@ interface Computer {
 const computer = (): Computer => ({ installed: [], lookup: "answers", script: "exits1" })
 
 const cannotStart = (command: string) =>
-  Effect.fail(new SpawnError({ command, cause: Object.assign(new Error(), { code: "ENOENT" }) }))
+  Effect.fail(
+    new SpawnError({
+      command,
+      cause: Object.assign(new Error(), { code: "ENOENT" }),
+      failure: { why: "programMissing" },
+    }),
+  )
 
 const spawnerOf = (on: Computer, scripts: ProcessSpawnerShape): ProcessSpawnerShape => ({
   spawn: (command, args, options) => {

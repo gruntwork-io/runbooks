@@ -354,6 +354,32 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
     }
   })
 
+  it.each(["bash", "pwsh"])(
+    "names the folder %s was to run in once it is moved away",
+    async (program) => {
+      const root = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "script-gone-"))
+      const folder = nodePath.join(root, "work")
+      nodeFs.mkdirSync(folder)
+      nodeFs.renameSync(folder, nodePath.join(root, "moved"))
+      try {
+        const failed = await Effect.runPromise(
+          Stream.runDrain(
+            runScript({ command: `#!/usr/bin/env ${program}\necho ran\n` }, inputOf({}, folder)),
+          ).pipe(
+            Effect.flip,
+            Effect.provide(Layer.merge(ChildProcessSpawnerLive, NodeFileSystemLive)),
+          ),
+        )
+        expect(failed.message).toBe(
+          `Runbooks could not start ${program}: the folder it runs in is gone: ${folder}.`,
+        )
+        expect(failed.neverStarted).toEqual({ why: "folderMissing", program, folder })
+      } finally {
+        nodeFs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
+
   it("runs a #!/bin/sh script's EXIT trap and its subshell's, as sh does", async () => {
     const result = await runLive(
       "#!/bin/sh\ntrap 'echo USER_CLEANUP' EXIT\n( trap 'echo SUB_CLEANUP' EXIT; echo in-sub )\necho after-sub\n",

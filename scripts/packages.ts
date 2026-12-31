@@ -185,6 +185,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "domain/git/github-host",
         "domain/git/gitlab-host",
         "domain/git/hostToken",
+        "domain/git/operations",
         "domain/git/pathEntries",
         "domain/git/providers",
         "domain/git/url",

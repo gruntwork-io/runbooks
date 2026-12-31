@@ -8,6 +8,7 @@ import {
   GitLabApiError,
   RetryAfterMillis,
   SpawnError,
+  type StartFailure,
 } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -824,9 +825,25 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
     )
   })
 
-  it("says the repository's folder is gone where git can't start in it, and to install Git only where it is there", async () => {
-    const originUnread = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
-    for (const folderThere of [false, true])
+  it("says why git couldn't start by how the start failed, whatever is in the folder's place by then", async () => {
+    const reasons: ReadonlyArray<readonly [StartFailure, boolean, string]> = [
+      [
+        { why: "folderMissing", folder: "/work/s/infra", fileInItsPlace: false },
+        true,
+        "The repository's folder is gone. Clone the repository again, then try again. The folder was /work/s/infra.",
+      ],
+      [
+        { why: "programMissing" },
+        false,
+        "Runbooks could not start git. Install Git and try again.",
+      ],
+    ]
+    for (const [failure, folderThere, message] of reasons) {
+      const originUnread = new SpawnError({
+        command: "git",
+        cause: new Error("spawn git ENOENT"),
+        failure,
+      })
       await withLookups(
         never,
         ({ ask, signIn }) =>
@@ -834,23 +851,24 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
             yield* signIn("gh", "pr-gh")
             for (const request of [LABELS, { _tag: "State", number: 7, branch: "add-vpc" }]) {
               const failed = yield* Effect.flip(ask("pr-gh", request))
-              expect(failed).toBeInstanceOf(LookupFailed)
-              const message = failed instanceof LookupFailed ? failed.message : ""
-              if (folderThere)
-                expect(message).toBe("Runbooks could not start git. Install Git and try again.")
-              else
-                expect(message).toMatch(
-                  /^The repository's folder is gone\. .* The folder was \S+\/infra\.$/,
-                )
+              expect(failed).toEqual(new LookupFailed({ message }))
             }
           }),
         { world: { status: [], ahead: () => Effect.succeed(0), originUnread, folderThere } },
       )
+    }
   })
 
   it("keeps what to do about a folder that is gone where its path is long enough to be cut", async () => {
-    const originUnread = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
-    const workingFolders = `/${"deep/".repeat(60)}work`
+    const originUnread = new SpawnError({
+      command: "git",
+      cause: new Error("spawn git ENOENT"),
+      failure: {
+        why: "folderMissing",
+        folder: `/${"deep/".repeat(60)}work/s/infra`,
+        fileInItsPlace: false,
+      },
+    })
     await withLookups(
       never,
       ({ ask, signIn }) =>
@@ -863,7 +881,7 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
           )
           expect(message).toEndWith("…")
         }),
-      { world: { status: [], ahead: () => Effect.succeed(0), originUnread }, workingFolders },
+      { world: { status: [], ahead: () => Effect.succeed(0), originUnread } },
     )
   })
 

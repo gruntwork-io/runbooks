@@ -302,6 +302,7 @@ describe("a clone's target", () => {
             error: new TaskFailed({
               message:
                 "The block hollow, which this block names as its repository, made no repository, so nothing of this block's ran.",
+              neverStarted: { why: "other" },
             }),
           })
           expect(rb.seen.has("read")).toBe(false)
@@ -341,6 +342,7 @@ describe("a clone's target", () => {
             error: new TaskFailed({
               message:
                 "The block hollow, which this block names as its repository, made no repository, so nothing of this block's ran.",
+              neverStarted: { why: "other" },
             }),
           })
           expect(seen).toEqual([])

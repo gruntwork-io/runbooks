@@ -28,6 +28,7 @@ import {
   GitLabApiError,
   RetryAfterMillis,
   SpawnError,
+  type StartFailure,
 } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient, type GitClientShape, type StatusEntry } from "@runbooks/core/services/GitClient"
@@ -572,7 +573,6 @@ interface World {
   readonly aheadOfOrigin?: boolean
   readonly uncounted?: GitError
   readonly originUnread?: GitError | SpawnError
-  readonly folderGone?: boolean
   readonly currentUnread?: (read: number) => boolean
   readonly git?: Partial<GitClientShape>
   readonly state?: (
@@ -864,8 +864,7 @@ const run = async (
       }),
   })
   const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
-  const folders = world.folderGone === true ? [] : [REPO, `${REPO}/.git`]
-  const fs = testFileSystem(world.files ?? {}, folders, world.links ?? {})
+  const fs = testFileSystem(world.files ?? {}, [REPO, `${REPO}/.git`], world.links ?? {})
   const env = { GITHUB_TOKEN: GITHUB, ...options.env }
   const input: Parameters<typeof runPullRequest>[1] = {
     env: Object.fromEntries(
@@ -930,13 +929,14 @@ const run = async (
   const events = seen
   const error = Exit.isFailure(exit)
     ? (Option.getOrUndefined(Exit.findErrorOption(exit)) as
-        | { message?: string; credential?: unknown }
+        | { message?: string; credential?: unknown; neverStarted?: unknown }
         | undefined)
     : undefined
   return {
     events,
     failure: error?.message,
     failedFor: error?.credential,
+    neverStarted: error?.neverStarted,
     steps,
     pushes,
     tokenUrls,
@@ -3156,29 +3156,79 @@ describe("GitPullRequest's run", () => {
     expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
   })
 
-  it("says the repository's folder is gone where git can't start in it, and to install Git only where it is there", async () => {
-    const cannotStart = new SpawnError({ command: "git", cause: new Error("spawn git ENOENT") })
-    const gone = `The repository's folder is gone. Clone the repository again, then try again. The folder was ${REPO}.`
-    const install = "Runbooks could not start git. Install Git and try again."
-    const lead = `Runbooks could not read the origin of the repository at ${REPO}, so nothing was committed.`
-    const values = { values: { branchName: "add-vpc" } }
-    for (const [folderGone, said] of [
-      [true, gone],
-      [false, install],
+  const cannotStart = (failure: StartFailure) =>
+    new SpawnError({
+      command: "git",
+      cause: Object.assign(new Error("spawn git EAGAIN"), { code: "EAGAIN" }),
+      failure,
+    })
+
+  it("says why git didn't start before anything was done, in words and as data, and to install Git only where there is none", async () => {
+    const values = { values: { branchName: "add-vpc", replaceExistingBranch: true } }
+    const withBranch = { ...github(), branches: new Set(["main", "add-vpc"]) }
+    for (const [failure, said, neverStarted] of [
+      [
+        { why: "folderMissing", folder: REPO, fileInItsPlace: false },
+        `The repository's folder is gone. Clone the repository again, then try again. The folder was ${REPO}.`,
+        { why: "folderMissing", program: "git", folder: REPO },
+      ],
+      [
+        { why: "programMissing" },
+        "Runbooks could not start git. Install Git and try again.",
+        { why: "programMissing", program: "git" },
+      ],
+      [{ why: "other" }, "Runbooks could not start git: EAGAIN.", { why: "other", program: "git" }],
     ] as const) {
-      const origin = await run(
-        {},
-        { repo: github(), originUnread: cannotStart, folderGone },
-        values,
-      )
-      expect(origin.failure).toBe(`${lead} ${said}`)
-      const status = await run(
-        {},
-        { repo: github(), git: { status: () => Effect.fail(cannotStart) }, folderGone },
-        values,
-      )
-      expect(status.failure).toBe(said)
+      const fails = () => Effect.fail(cannotStart(failure))
+      for (const [read, world, lead] of [
+        [
+          "origin",
+          { repo: github(), originUnread: cannotStart(failure) },
+          `Runbooks could not read the origin of the repository at ${REPO}, so nothing was committed. `,
+        ],
+        ["status", { repo: github(), git: { status: fails } }, ""],
+        [
+          "delete",
+          { repo: withBranch, git: { deleteBranch: fails } },
+          "Runbooks could not delete the local branch add-vpc: ",
+        ],
+        ["branch", { repo: github(), git: { getCurrentBranch: fails } }, ""],
+      ] as const) {
+        const result = await run({}, world, values)
+        expect(result.failure, read).toBe(`${lead}${said}`)
+        expect(result.neverStarted, read).toEqual(neverStarted)
+        expect([...result.steps, ...result.pushes, ...result.opened], read).toEqual([])
+      }
     }
+  })
+
+  it("does not say it never started where git didn't start after the run had changed the repository", async () => {
+    const fails = () => Effect.fail(cannotStart({ why: "other" }))
+    const values = { branchName: "add-vpc" }
+    for (const [command, git, steps] of [
+      ["branch", { createBranch: fails }, ["stage"]],
+      ["commit", { commit: fails }, ["stage", "branch add-vpc"]],
+      ["push", { push: fails }, ["stage", "branch add-vpc", "commit Changes from runbook"]],
+    ] as const) {
+      const result = await run({}, { repo: github(), git }, { values })
+      expect(result.failure, command).toBe("Runbooks could not start git: EAGAIN.")
+      expect(result.steps, command).toEqual([...steps])
+      expect(result.neverStarted, command).toBeUndefined()
+    }
+    let reads = 0
+    const replaced = await run(
+      {},
+      {
+        repo: { ...github(), branches: new Set(["main", "add-vpc"]) },
+        git: {
+          getCurrentBranch: () => (++reads > 2 ? fails() : Effect.succeed("main")),
+        },
+      },
+      { values: { ...values, replaceExistingBranch: true } },
+    )
+    expect(replaced.failure).toBe("Runbooks could not start git: EAGAIN.")
+    expect(replaced.steps).toEqual(["delete add-vpc"])
+    expect(replaced.neverStarted).toBeUndefined()
   })
 
   it("leaves the branch it is on alone when asked to replace it: the run resumes on it", async () => {

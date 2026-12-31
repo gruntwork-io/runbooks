@@ -1354,6 +1354,25 @@ describe("BlockStatus", () => {
       )
   })
 
+  it("reads back whole why a run never started, and a run saved without saying so", () => {
+    const saved = [
+      { why: "programMissing", program: "bash" },
+      { why: "folderMissing", program: "bash", folder: "/work" },
+      { why: "notPermitted", program: "bash" },
+      { why: "notPermitted", program: "bash", folder: "/work" },
+      { why: "refused" },
+      { why: "other", program: "bash" },
+      { why: "other" },
+      undefined,
+    ].map((neverStarted) => ({
+      _tag: "Failed",
+      error: { _tag: "TaskFailed", message: "m", ...(neverStarted && { neverStarted }) },
+    }))
+    const statuses = Schema.Array(BlockStatus)
+    const decoded = Schema.decodeUnknownSync(statuses)(saved)
+    expect(JSON.parse(JSON.stringify(Schema.encodeSync(statuses)(decoded)))).toEqual(saved)
+  })
+
   it("rejects a done block without an outcome", () => {
     expect(() => Schema.decodeUnknownSync(BlockStatus)({ _tag: "Done" })).toThrow()
   })

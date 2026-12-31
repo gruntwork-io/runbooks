@@ -519,7 +519,11 @@ describe("the OS trust store, read again", () => {
     ["doesn't finish in time", new Cause.TimeoutError(), "the read didn't finish in time"],
     [
       "can't start",
-      new SpawnError({ command: "/opt/Runbooks/runbooks", cause: new Error("spawn EACCES") }),
+      new SpawnError({
+        command: "/opt/Runbooks/runbooks",
+        cause: new Error("spawn EACCES"),
+        failure: { why: "notPermitted" },
+      }),
       "Runbooks couldn't start itself to read it: spawn EACCES",
     ],
   ])("keeps the trust from before when the read %s, and says why", async (_, error, why) => {

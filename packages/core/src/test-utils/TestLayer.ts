@@ -132,7 +132,13 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
       }),
     ),
   start: (_args, _env) =>
-    Effect.fail(new SpawnError({ command: "git", cause: notConfigured("GitClient", "start") })),
+    Effect.fail(
+      new SpawnError({
+        command: "git",
+        cause: notConfigured("GitClient", "start"),
+        failure: { why: "other" },
+      }),
+    ),
   listRemoteRefs: (_url, _auth) =>
     Effect.fail(
       new GitError({

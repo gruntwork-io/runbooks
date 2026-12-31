@@ -321,11 +321,29 @@ export type CredentialErrorKind = typeof CredentialErrorKind.Type
 export const CredentialFailure = Schema.Struct({ block: BlockId, kind: CredentialErrorKind })
 export type CredentialFailure = typeof CredentialFailure.Type
 
+export const NeverStarted = Schema.Union([
+  Schema.Struct({ why: Schema.Literal("programMissing"), program: Schema.String }),
+  Schema.Struct({
+    why: Schema.Literal("folderMissing"),
+    program: Schema.String,
+    folder: Schema.String,
+  }),
+  Schema.Struct({
+    why: Schema.Literal("notPermitted"),
+    program: Schema.String,
+    folder: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({ why: Schema.Literal("refused") }),
+  Schema.Struct({ why: Schema.Literal("other"), program: Schema.optionalKey(Schema.String) }),
+])
+export type NeverStarted = typeof NeverStarted.Type
+
 export class TaskFailed extends Schema.TaggedError<TaskFailed>()("TaskFailed", {
   message: Schema.String,
   exitCode: Schema.optionalKey(Schema.Int),
   verdict: Schema.optionalKey(Schema.Literal(true)),
   credential: Schema.optionalKey(CredentialFailure),
+  neverStarted: Schema.optionalKey(NeverStarted),
 }) {}
 
 export class TaskCancelled extends Schema.TaggedError<TaskCancelled>()("TaskCancelled", {}) {}

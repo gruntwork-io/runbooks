@@ -5,7 +5,6 @@ import {
   Effect,
   Layer,
   Option,
-  Predicate,
   Ref,
   type Scope,
   Semaphore,
@@ -391,18 +390,13 @@ const readSubmoduleConfig = (
     return entries
   })
 
-const noToken = (error: GitError | SpawnError) => {
-  if (error._tag === "GitError" && error.command !== "git config --list") return error
-  const cant = "Runbooks gave git no token: it can't read your git config"
-  return stopped(
-    "git config --list",
-    error._tag === "GitError"
-      ? `${cant}. ${error.stderr}`
-      : Predicate.isTagged(error.cause, "FileWriteError")
-        ? `${cant}, as it can't make a temporary folder.`
-        : "Runbooks could not start git to read your git config. Install Git and try again.",
-  )
-}
+const noToken = (error: GitError | SpawnError) =>
+  error._tag === "SpawnError" || error.command !== "git config --list"
+    ? error
+    : stopped(
+        error.command,
+        `Runbooks gave git no token: it can't read your git config. ${error.stderr}`,
+      )
 
 const forToken = <R>(
   read: Effect.Effect<ReadonlyArray<ScopedConfigEntry>, GitError | SpawnError, R>,
@@ -519,7 +513,15 @@ const withNoRepositoryAbove = (
 const emptyFolder = (deps: Deps) =>
   Effect.gen(function* () {
     const folder = yield* temporaryFolder("runbooks-git-").pipe(
-      Effect.mapError((cause) => new SpawnError({ command: "git", cause })),
+      Effect.mapError(
+        (cause) =>
+          new SpawnError({
+            command: "git",
+            cause,
+            failure: { why: "other" },
+            reason: "it can't make a temporary folder",
+          }),
+      ),
       Effect.provideService(FileSystem, deps.files),
     )
     return { folder, inherited: withNoRepositoryAbove(yield* deps.environment.getAll(), folder) }
@@ -1393,6 +1395,7 @@ const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape)
             return yield* new SpawnError({
               command: "git",
               cause: Object.assign(new Error("spawn git ENOENT"), { code: "ENOENT" }),
+              failure: { why: "programMissing" },
             })
           yield* checkGitVersion(env).pipe(
             Effect.provideService(GitSpawner, spawnsGit(spawner, git)),

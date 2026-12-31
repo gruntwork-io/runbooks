@@ -9,7 +9,18 @@ import {
   type TaskReads,
 } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
-import { Cause, type Duration, Effect, Exit, Option, Schema, Scope, Stream } from "effect"
+import {
+  Cause,
+  Data,
+  type Duration,
+  Effect,
+  Exit,
+  Option,
+  Schema,
+  Scope,
+  Stream,
+  Struct,
+} from "effect"
 import { fitPlan } from "../../domain/plan/summary.ts"
 import { type EnvSource, withReserved } from "../env.ts"
 import {
@@ -84,6 +95,21 @@ const planIsRead = (ran: Exit.Exit<unknown, TaskError>): boolean =>
     (error) => error._tag === "TaskFailed" || error._tag === "TaskTimedOut",
   )
 
+class BlockRenderFailed extends Data.TaggedError("BlockRenderFailed")<{
+  readonly failure: TaskError
+}> {}
+
+const neverStarted = (error: TaskError | BlockRenderFailed): TaskError => {
+  if (error._tag === "BlockRenderFailed") return error.failure
+  return error._tag === "TaskFailed" && error.neverStarted === undefined
+    ? new TaskFailed({
+        ...Struct.pick(error, ["exitCode", "verdict", "credential"]),
+        message: error.message,
+        neverStarted: { why: "other" },
+      })
+    : error
+}
+
 interface RunTaskHost
   extends
     Pick<RunsHost, "rendersFolder" | "updateRunning" | "settleKeptElsewhere">,
@@ -141,10 +167,8 @@ export const makeRunTask = (host: RunTaskHost): RunTask => {
       ),
     )
     const { block, props } = runnable.node
-    return Effect.scopedWith((held) =>
+    const prepared = (held: Scope.Scope) =>
       Effect.gen(function* () {
-        if (fails !== undefined) return yield* fails
-        yield* Effect.forkChild(flushEvery)
         const built = yield* runEnv(run, runnable, sources, reads, sensitive)
         const repositoryBlock = run.slot.waits.find(
           ({ blocker }) => blocker.capability === "repository",
@@ -181,6 +205,13 @@ export const makeRunTask = (host: RunTaskHost): RunTask => {
           earlierFindings,
           folder === undefined ? undefined : earlierChangesOf(folder),
         )
+        return { files, writing, input }
+      }).pipe(Effect.mapError(neverStarted))
+    return Effect.scopedWith((held) =>
+      Effect.gen(function* () {
+        if (fails !== undefined) return yield* fails
+        yield* Effect.forkChild(flushEvery)
+        const { files, writing, input } = yield* prepared(held)
         const ran = yield* Effect.exit(
           Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
             record(run, runnable, batch),
@@ -233,7 +264,10 @@ export const makeRunTask = (host: RunTaskHost): RunTask => {
     held: Scope.Scope,
     runner: Runner,
     run: Run,
-  ): Effect.Effect<{ readonly rendered: RenderedOutput; readonly written: Owning }, TaskError> =>
+  ): Effect.Effect<
+    { readonly rendered: RenderedOutput; readonly written: Owning },
+    TaskError | BlockRenderFailed
+  > =>
     Effect.gen(function* () {
       const { accepts } = rendering
       if (accepts !== undefined) {
@@ -264,7 +298,9 @@ export const makeRunTask = (host: RunTaskHost): RunTask => {
         ...cut,
       })
       const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
-      yield* runner.renderOutput(block, props, reads, folder)
+      yield* runner
+        .renderOutput(block, props, reads, folder)
+        .pipe(Effect.mapError((failure) => new BlockRenderFailed({ failure })))
       const read = yield* runner.readNextFiles(
         folder,
         output,

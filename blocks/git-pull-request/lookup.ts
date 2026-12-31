@@ -61,17 +61,17 @@ const noLabelsOf = (refused: OriginRefused): NoLabels => {
   }
 }
 
-const gitUnread = (folder: string) => (error: GitError | SpawnError) =>
-  isNoRepository(error)
-    ? Effect.fail(new LookupFailed({ message: noRepositoryIn(folder) }))
-    : Effect.flatMap(
-        error._tag === "SpawnError"
-          ? couldNotStart(error, folder)
-          : Effect.succeed(
-              error.command === GIT_VERSION_CHECK ? error.stderr : `${error.command} failed.`,
-            ),
-        (why) => Effect.fail(new LookupFailed({ message: quoted(why, undefined) })),
-      )
+const gitUnread = (folder: string) => (error: GitError | SpawnError) => {
+  if (isNoRepository(error))
+    return Effect.fail(new LookupFailed({ message: noRepositoryIn(folder) }))
+  const why =
+    error._tag === "SpawnError"
+      ? couldNotStart(error)
+      : error.command === GIT_VERSION_CHECK
+        ? error.stderr
+        : `${error.command} failed.`
+  return Effect.fail(new LookupFailed({ message: quoted(why, undefined) }))
+}
 
 export interface Located {
   readonly folder: string
@@ -88,7 +88,7 @@ export const locateIn = (folder: string, provider: GitProvider, credential: Cred
     const remoteUrl = yield* git
       .getRemoteUrl(folder)
       .pipe(
-        Effect.catch((error): Effect.Effect<never, NoLabels | LookupFailed, FileSystem> =>
+        Effect.catch((error): Effect.Effect<never, NoLabels | LookupFailed> =>
           isNoOrigin(error) ? Effect.fail(none("noOrigin")) : gitUnread(folder)(error),
         ),
       )

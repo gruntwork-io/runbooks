@@ -1396,7 +1396,6 @@
         "packages/core/src/domain/boilerplate/formSpec.ts",
         "packages/core/src/domain/boilerplate/goAliases.ts",
         "packages/core/src/domain/boilerplate/showWhen.ts",
-        "packages/core/src/domain/gitlab/auth.ts",
         "packages/core/src/domain/plan/summary.ts",
         "packages/core/src/domain/prerequisites/version.ts",
         "packages/core/src/domain/system/customCa.ts",

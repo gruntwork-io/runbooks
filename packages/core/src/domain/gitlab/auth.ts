@@ -7,7 +7,6 @@ import { readYamlData } from "../../document/yamlData.ts"
 import { DEFAULT_GITLAB_HOST, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
 import { type GlabPermit, runGlab, withGlab } from "../vcs/forgeCli.ts"
-import { errorMessage } from "../../errors/message.ts"
 
 const GLAB_CLI_TIMEOUT_MS = 5_000
 
@@ -24,13 +23,6 @@ export type GlabCliRead =
   | { readonly kind: "unanswered" }
   | { readonly kind: "oauth-stale" }
 
-const isSpawnEnoent = (err: unknown): boolean => {
-  const cause = (err as { cause?: unknown })?.cause
-  const code = (cause as { code?: unknown })?.code
-  if (code === "ENOENT") return true
-  return errorMessage(cause ?? err).includes("ENOENT")
-}
-
 export const detectCliCredentialsForHost = (
   host: string,
 ): Effect.Effect<GlabCliRead, never, ProcessSpawner | Environment> =>
@@ -46,7 +38,7 @@ const readTokenRun = (
     )
     if (result._tag === "Failure") {
       if (Cause.isTimeoutError(result.failure)) return { kind: "unanswered" } as const
-      return isSpawnEnoent(result.failure)
+      return result.failure._tag === "SpawnError" && result.failure.failure.why === "programMissing"
         ? ({ kind: "not-installed" } as const)
         : ({ kind: "absent" } as const)
     }

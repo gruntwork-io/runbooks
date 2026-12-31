@@ -18,12 +18,13 @@ import { IDENTIFIER } from "../../document/envName.ts"
 import { MAX_NAME_CHARS } from "../../document/nameLimit.ts"
 import { LIMITS } from "../../limits.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
-import type { SpawnError } from "../../errors/index.ts"
+import { neverStartedOf, type SpawnError } from "../../errors/index.ts"
 import { FileSystem, temporaryFolder } from "../../services/FileSystem.ts"
 import { type CutLine, linesCut, ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import { shellQuote, unsafeShellWord } from "./blockEnv.ts"
 import { LOG_CHANNELS, logChannelFiles, tagLogLine } from "./logChannels.ts"
 import { isPwsh, LOGGING_FUNCTIONS, resolveScriptRunner, scriptExtension } from "./script.ts"
+import { startFailureText } from "./startFailure.ts"
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000
 
@@ -118,20 +119,16 @@ const toEvent = ({ line, source, cut }: CutLine): TaskEvent<string> => ({
   cut,
 })
 
-const couldNot =
-  (what: string) =>
-  (error: { readonly _tag: string; readonly cause?: unknown; readonly reason?: string }) =>
-    new TaskFailed({
-      message: `Runbooks could not ${what}: ${error.reason ?? codeOf(error.cause) ?? error._tag}.`,
-    })
+const NOT_STARTED = { why: "other" } as const
 
-const PWSH_MISSING =
-  "Runbooks could not start pwsh: PowerShell 7 isn't installed, or isn't on PATH. Install it and try again: https://learn.microsoft.com/powershell/scripting/install/installing-powershell"
+const couldNot = (what: string) => (error: { readonly _tag: string; readonly cause?: unknown }) =>
+  new TaskFailed({
+    message: `Runbooks could not ${what}: ${codeOf(error.cause) ?? error._tag}.`,
+    neverStarted: NOT_STARTED,
+  })
 
-const couldNotStart = (interpreter: string) => (error: SpawnError) =>
-  error.reason === undefined && isPwsh(interpreter) && codeOf(error.cause) === "ENOENT"
-    ? new TaskFailed({ message: PWSH_MISSING })
-    : couldNot(`start ${interpreter}`)(error)
+const couldNotStart = (error: SpawnError) =>
+  new TaskFailed({ message: startFailureText(error), neverStarted: neverStartedOf(error) })
 
 const codeOf = (cause: unknown): string | undefined =>
   Predicate.isObjectOrArray(cause) && "code" in cause && typeof cause.code === "string"
@@ -183,6 +180,7 @@ export const runScript = (
       if (script === undefined)
         return yield* new TaskFailed({
           message: `${source} was not read when the runbook opened, so it cannot run.`,
+          neverStarted: NOT_STARTED,
         })
       const runner = resolveScriptRunner(script, "")
 
@@ -241,7 +239,7 @@ export const runScript = (
               log.level === null ? undefined : (line) => tagLogLine(line, log.level!, new Date()),
           })),
         })
-        .pipe(Effect.mapError(couldNotStart(runner.interpreter)))
+        .pipe(Effect.mapError(couldNotStart))
 
       return Stream.concat(
         Stream.map(linesCut(running.output, LIMITS.maxLogLineLength), toEvent),

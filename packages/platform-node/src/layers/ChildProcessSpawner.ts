@@ -1,15 +1,18 @@
 import { spawn as cpSpawn } from "node:child_process"
 import {
+  accessSync,
   closeSync,
+  constants as fsConstants,
   createWriteStream,
   fstatSync,
   lstatSync,
   openSync,
   readSync,
+  statSync,
   type WriteStream,
 } from "node:fs"
 import { constants } from "node:os"
-import { Cause, Effect, Latch, Layer, Stream } from "effect"
+import { Cause, Effect, Latch, Layer, Predicate, Stream } from "effect"
 import {
   ProcessSpawner,
   scopedSpawner,
@@ -21,7 +24,7 @@ import type {
   SpawnOptions,
   StartProcess,
 } from "@runbooks/core/services/ProcessSpawner"
-import { SpawnError } from "@runbooks/core/errors"
+import { SpawnError, type StartFailure } from "@runbooks/core/errors"
 import { neverRejects } from "@runbooks/core/errors/bug"
 import { lineSplitter } from "./lineSplitter.ts"
 import { childEnvironment } from "./ProcessEnvironment.ts"
@@ -132,16 +135,49 @@ const isThere = (file: string): boolean => {
   }
 }
 
+const errnoOf = (error: unknown) => (Predicate.hasProperty(error, "code") ? error.code : undefined)
+
+const saysMissing = (errno: unknown): boolean => errno === "ENOENT" || errno === "ENOTDIR"
+
+const folderFailureOf = (folder: string): StartFailure | undefined => {
+  try {
+    if (!statSync(folder).isDirectory())
+      return { why: "folderMissing", folder, fileInItsPlace: true }
+    accessSync(folder, fsConstants.X_OK)
+    return undefined
+  } catch (error) {
+    return saysMissing(errnoOf(error))
+      ? { why: "folderMissing", folder, fileInItsPlace: false }
+      : { why: "notPermitted", folder }
+  }
+}
+
+const startFailureOf = (cause: unknown, cwd: string | undefined): StartFailure => {
+  const errno = errnoOf(cause)
+  const missing = saysMissing(errno)
+  if (!missing && errno !== "EACCES" && errno !== "EPERM") return { why: "other" }
+  // The errno is the same for the folder and the program, and an empty cwd counts as none.
+  const folderFailure = cwd ? folderFailureOf(cwd) : undefined
+  return folderFailure ?? { why: missing ? "programMissing" : "notPermitted" }
+}
+
 const start: StartProcess = (command: string, args: string[], options?: SpawnOptions) =>
   // Node reports a missing binary (ENOENT) by the child's error event, not by a throw from spawn.
   Effect.callback<SpawnedProcess, SpawnError>((resume) => {
+    const refused = (cause: unknown, reason?: string) =>
+      new SpawnError({
+        command,
+        cause,
+        failure: startFailureOf(cause, options?.cwd),
+        ...(reason === undefined ? {} : { reason }),
+      })
     try {
       const env = (options?.env as NodeJS.ProcessEnv | undefined) ?? childEnvironment()
       if (process.platform === "win32" && /^bash(?:\.exe)?$/i.test(command)) {
         const wsl = wslBash(env, isThere)
         if (wsl !== undefined) {
           const reason = `the bash on PATH is WSL's (${wsl}), which can't read the scripts that Runbooks writes. Put Git's or MSYS2's bash before it on PATH, then restart Runbooks`
-          resume(Effect.fail(new SpawnError({ command, cause: new Error(reason), reason })))
+          resume(Effect.fail(refused(new Error(reason), reason)))
           return
         }
       }
@@ -386,9 +422,9 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         unfinished.add(killGroup)
         resume(Effect.succeed(spawned))
       })
-      proc.once("error", (err) => resume(Effect.fail(new SpawnError({ command, cause: err }))))
+      proc.once("error", (err) => resume(Effect.fail(refused(err))))
     } catch (err) {
-      resume(Effect.fail(new SpawnError({ command, cause: err })))
+      resume(Effect.fail(refused(err)))
     }
   })
 

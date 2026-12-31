@@ -1,4 +1,5 @@
 import { Data, Predicate, Schema } from "effect"
+import type { NeverStarted } from "@runbooks/blocks-core/contract"
 import { MarkdownRefusal } from "../document/tree.ts"
 
 export class FileNotFoundError extends Data.TaggedError("FileNotFoundError")<{
@@ -28,11 +29,27 @@ export class FileWatchLimitError extends Data.TaggedError("FileWatchLimitError")
   readonly cause: unknown
 }> {}
 
+/** A `notPermitted` names a folder only when it is the folder that can't be entered. */
+export type StartFailure =
+  | { readonly why: "programMissing" }
+  | { readonly why: "folderMissing"; readonly folder: string; readonly fileInItsPlace: boolean }
+  | { readonly why: "notPermitted"; readonly folder?: string }
+  | { readonly why: "other" }
+
 export class SpawnError extends Data.TaggedError("SpawnError")<{
   readonly command: string
   readonly cause: unknown
+  readonly failure: StartFailure
   readonly reason?: string
 }> {}
+
+export const neverStartedOf = ({ command, failure }: SpawnError): NeverStarted =>
+  failure.why === "folderMissing"
+    ? { why: failure.why, program: command, folder: failure.folder }
+    : { ...failure, program: command }
+
+export const startFailureCode = ({ _tag, cause }: SpawnError): string =>
+  Predicate.hasProperty(cause, "code") && typeof cause.code === "string" ? cause.code : _tag
 
 export class OutputTooLarge extends Data.TaggedError("OutputTooLarge")<{
   readonly message: string

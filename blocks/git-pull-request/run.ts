@@ -45,6 +45,7 @@ import {
   GitError,
   GitHubApiError,
   GitLabApiError,
+  neverStartedOf,
   PullRequestAlreadyOpen,
   SpawnError,
 } from "@runbooks/core/errors"
@@ -266,6 +267,12 @@ const refuseLinksIntoGit = (repo: string, changes: ReadonlyArray<StatusEntry>) =
 
 type OpenError = GitError | GitHubApiError | GitLabApiError | SpawnError | PullRequestAlreadyOpen
 
+const failedBy = (error: OpenError, message: string) =>
+  new TaskFailed({
+    message,
+    ...(error._tag === "SpawnError" ? { neverStarted: neverStartedOf(error) } : {}),
+  })
+
 /** Every provider's or git's words the run shows as a warning or an error come through here, but rate-limit and certificate failures, which forge-failure.ts quotes. */
 const reasonOf = (error: OpenError, secret: string, held: ReadonlyArray<string> = []): string => {
   switch (error._tag) {
@@ -278,27 +285,15 @@ const reasonOf = (error: OpenError, secret: string, held: ReadonlyArray<string> 
     case "GitLabApiError":
       return quoted(error.message, secret) || `The API answered with status ${error.status}.`
     case "SpawnError":
-      return `Runbooks could not start ${error.command}. Install Git and try again.`
+      return couldNotStart(error)
     case "PullRequestAlreadyOpen":
       return quoted(error.refusal, secret)
   }
 }
 
-const reasonIn = (
-  folder: string,
-  error: OpenError,
-  secret: string,
-  held: ReadonlyArray<string>,
-): Effect.Effect<string, never, FileSystem> =>
-  error._tag === "SpawnError"
-    ? couldNotStart(error, folder)
-    : Effect.succeed(reasonOf(error, secret, held))
-
 const unreadIn =
   (folder: string, lead: string, held: ReadonlyArray<string>) => (error: GitError | SpawnError) =>
-    Effect.flatMap(gitUnreadIn(folder, lead, held)(error), (message) =>
-      Effect.fail(failed(message)),
-    )
+    Effect.fail(failedBy(error, gitUnreadIn(folder, lead, held)(error)))
 
 const failedInRepository = (
   folder: string,
@@ -309,9 +304,7 @@ const failedInRepository = (
 ) =>
   isNoRepository(error)
     ? Effect.fail(failed(noRepositoryIn(folder)))
-    : Effect.flatMap(reasonIn(folder, error, secret, held), (reason) =>
-        Effect.fail(failed(`${lead}${reason}`)),
-      )
+    : Effect.fail(failedBy(error, `${lead}${reasonOf(error, secret, held)}`))
 
 interface ApiCall {
   readonly provider: GitProvider
@@ -489,6 +482,7 @@ const pullRequest = (
         )
     }
 
+    let untouched = true
     if (
       isSet(values, names.replaceExistingBranch) &&
       (yield* gitClient
@@ -523,6 +517,7 @@ const pullRequest = (
             ),
           ),
         )
+        untouched = false
       }
     }
 
@@ -544,7 +539,10 @@ const pullRequest = (
     )
     const trust = yield* Effect.serviceOption(SystemTrust)
     const unsecret = (text: string) => redactSecrets(text, [credential.token, ...held])
-    const progress = (line: string) => say(unsecret(line))
+    const progress = (line: string) => {
+      untouched = false
+      say(unsecret(line))
+    }
     const opened = openRequest(provider, credential.token, params, progress, (committed) => {
       if (record !== undefined && (record.files.length > 0 || record.more))
         emit({ _tag: "EarlierChanges", ...withoutCommitted(record, committed) })
@@ -643,9 +641,8 @@ const pullRequest = (
             )
           }
         }
-        return Effect.flatMap(reasonIn(repo, error, credential.token, held), (reason) =>
-          Effect.fail(failed(reason)),
-        )
+        const reason = reasonOf(error, credential.token, held)
+        return Effect.fail(untouched ? failedBy(error, reason) : failed(reason))
       }),
       Effect.tapError(() =>
         gitClient.getCurrentBranch(repo).pipe(

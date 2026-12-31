@@ -992,6 +992,7 @@ describe("a question whose subject is past the limit", () => {
   const tooLongOf = (length: string) =>
     new TaskFailed({
       message: `The block asked a question about a subject of ${length} characters, more than the ${LIMITS.maxQuestionChars.toLocaleString("en-US")} a question's subject may have, so nothing of the block's ran. A subject is never cut, as an answer names it.`,
+      neverStarted: { why: "other" },
     })
   const tooLong = tooLongOf("4,097")
 

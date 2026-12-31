@@ -37,7 +37,7 @@ import {
   lastLineOf,
   reasonLinesOf,
 } from "@runbooks/core/domain/git/failure"
-import { gitUnread, gitUnreadIn } from "@runbooks/core/domain/git/operations"
+import { gitCouldNotStart, gitUnread, gitUnreadIn } from "@runbooks/core/domain/git/operations"
 import {
   type GitRemoteUrl,
   gitRemoteOwnerRepo,
@@ -73,7 +73,7 @@ import {
   shellWord,
 } from "@runbooks/core/domain/exec/blockEnv"
 import { deleteCheckoutInside, parentOf } from "@runbooks/core/domain/files/deleteInside"
-import { GitError, type SpawnError } from "@runbooks/core/errors"
+import { GitError, neverStartedOf, type SpawnError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -108,6 +108,12 @@ type GitEnv = Record<string, string | undefined>
 export const QUERY_TIMEOUT_MS = 30_000
 
 const failed = (message: string) => new TaskFailed({ message })
+
+const failedBy = (error: GitError | SpawnError, message: string) =>
+  new TaskFailed({
+    message,
+    ...(error._tag === "SpawnError" ? { neverStarted: neverStartedOf(error) } : {}),
+  })
 
 const namedPath = (path: string): string => namedWord(path, MAX_SHELL_WORD)
 
@@ -235,9 +241,12 @@ const gitStep = (
         .start(args, env, cwd)
         .pipe(
           Effect.mapError((error) =>
-            error._tag === "GitError"
-              ? failed(error.stderr)
-              : failed(`Runbooks could not start git to ${what}. Install Git and try again.`),
+            failedBy(
+              error,
+              error._tag === "GitError"
+                ? error.stderr
+                : gitCouldNotStart(error, `Runbooks could not start git to ${what}`),
+            ),
           ),
         )
       const cutLines = linesCut(running.output, LIMITS.maxLogLineLength)
@@ -336,7 +345,7 @@ const gitAsked = (
 }
 
 const unread = (lead: string, secrets: ReadonlyArray<string>) => (error: GitError | SpawnError) =>
-  failed(gitUnread(lead, secrets)(error))
+  failedBy(error, gitUnread(lead, secrets)(error))
 
 const noRepository = (folder: string, next = "") =>
   `${namedPath(folder)} is not a git checkout: git finds no repository there.${next}`
@@ -352,10 +361,14 @@ const ownRepository = (
     yield* (yield* GitClient).checkOwnRepository(folder, env)
   }).pipe(
     Effect.catch((error) =>
-      (isNoRepository(error)
-        ? Effect.succeed(noRepository(folder, next))
-        : gitUnreadIn(folder, `Runbooks could not ${what}.`, secrets)(error)
-      ).pipe(Effect.flatMap((why) => Effect.fail(failed(why)))),
+      Effect.fail(
+        failedBy(
+          error,
+          isNoRepository(error)
+            ? noRepository(folder, next)
+            : gitUnreadIn(folder, `Runbooks could not ${what}.`, secrets)(error),
+        ),
+      ),
     ),
   )
 
@@ -849,6 +862,7 @@ const removedAfter = (
           message: `${failure.message} ${left} Delete it yourself.`,
           ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
           ...(failure.credential === undefined ? {} : { credential: failure.credential }),
+          ...(failure.neverStarted === undefined ? {} : { neverStarted: failure.neverStarted }),
         }),
       )
     },
@@ -934,7 +948,16 @@ const clone = (
               }
             : {},
         )
-        .pipe(Effect.mapError((error) => failed(unsecret(error.stderr))))
+        .pipe(
+          Effect.mapError((error) =>
+            failedBy(
+              error,
+              error._tag === "GitError"
+                ? unsecret(error.stderr)
+                : gitCouldNotStart(error, "Runbooks could not start git to read your git config"),
+            ),
+          ),
+        )
       if (there) yield* deleteCheckout(folder, input.roots.working)
       const settled = yield* Ref.make(false)
       yield* madeAnew(folder, input.roots.working)
@@ -1286,8 +1309,9 @@ const checkoutEnv = (
     const env = yield* (yield* GitClient).environmentIn(folder, inherited).pipe(
       Effect.mapError((error) => {
         if (error._tag === "SpawnError")
-          return failed(
-            `Runbooks can't run git in ${namedPath(written)}: git could not start there.`,
+          return failedBy(
+            error,
+            gitCouldNotStart(error, `Runbooks can't run git in ${namedPath(written)}`),
           )
         const stderr = redactSecrets(error.stderr, secrets)
         if (error.command === GIT_VERSION_CHECK) return failed(stderr)
@@ -1690,7 +1714,10 @@ const seeded = (
         ) =>
         (error: GitError | SpawnError) => {
           if (error._tag === "SpawnError")
-            return failed(`Runbooks could not start git to ${what}. Install Git and try again.`)
+            return failedBy(
+              error,
+              gitCouldNotStart(error, `Runbooks could not start git to ${what}`),
+            )
           if (isNoRepository(error)) return failed(noRepository(folder, ` ${otherwise}`))
           const said = whyGitSaid(unsecret(error.stderr))
           return withAccessRefusal(
@@ -1701,6 +1728,8 @@ const seeded = (
             refusal,
           )
         }
+      const afterFirstCommit = (failure: TaskFailed) =>
+        failure.neverStarted === undefined ? failure : failed(failure.message)
       const earlier = yield* earlierChangesIn(input, folder)
       const git = yield* GitClient
       const undo = Effect.ignore(
@@ -1728,6 +1757,7 @@ const seeded = (
               refusalOf(auth, "push"),
             ),
           ),
+          Effect.mapError(afterFirstCommit),
           Effect.onError(() => undo),
         )
       yield* ownRepository(folder, env, "read the clone", secrets, ` ${otherwise}`).pipe(

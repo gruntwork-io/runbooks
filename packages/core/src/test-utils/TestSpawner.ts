@@ -7,7 +7,7 @@ import type {
   SpawnedProcess,
   SpawnOptions,
 } from "../services/ProcessSpawner.ts"
-import { SpawnError } from "../errors/index.ts"
+import { SpawnError, type StartFailure } from "../errors/index.ts"
 
 export const KILLED_EXIT_CODE = 128 + 15
 
@@ -55,9 +55,37 @@ export const answeringGitVersion = (spawner: ProcessSpawnerShape): ProcessSpawne
       : spawner.spawn(command, args, options),
 })
 
+const startErrno = (failure: StartFailure): string => {
+  switch (failure.why) {
+    case "programMissing":
+      return "ENOENT"
+    case "folderMissing":
+      return failure.fileInItsPlace ? "ENOTDIR" : "ENOENT"
+    case "notPermitted":
+      return "EACCES"
+    case "other":
+      return "EAGAIN"
+  }
+}
+
+const startCause = (command: string, failure: StartFailure): Error => {
+  const code = startErrno(failure)
+  return Object.assign(new Error(`spawn ${command} ${code}`), { code })
+}
+
+export const refusedStart = (
+  command: string,
+  failure: StartFailure,
+  cause: Error = startCause(command, failure),
+): SpawnError => new SpawnError({ command, cause, failure })
+
 /** `answersGitVersion` answers `git --version` with a version that passes, and leaves it out of what the spawner records. */
 export const makeRecordingSpawner = (
-  respond: (command: string, args: string[], cwd: string | undefined) => SpawnResponse | "ENOENT",
+  respond: (
+    command: string,
+    args: string[],
+    cwd: string | undefined,
+  ) => SpawnResponse | "ENOENT" | StartFailure,
   opts: {
     delayMs?: number | ((args: string[], cwd: string | undefined) => number)
     answersGitVersion?: true
@@ -75,14 +103,9 @@ export const makeRecordingSpawner = (
           return Effect.succeed(answeredGitVersion)
         calls.push({ command, args, cwd: options?.cwd, env: options?.env, stdin: options?.stdin })
         const response = respond(command, args, options?.cwd)
-        if (response === "ENOENT") {
-          return Effect.fail(
-            new SpawnError({
-              command,
-              cause: Object.assign(new Error(`spawn ${command} ENOENT`), { code: "ENOENT" }),
-            }),
-          )
-        }
+        if (response === "ENOENT")
+          return Effect.fail(refusedStart(command, { why: "programMissing" }))
+        if ("why" in response) return Effect.fail(refusedStart(command, response))
         active++
         maxConcurrent = Math.max(maxConcurrent, active)
         const delayMs =
@@ -204,6 +227,7 @@ export const makeTestSpawner = (expectations: SpawnExpectation[] = []) =>
           new SpawnError({
             command,
             cause: `unexpected command: ${command} ${(args ?? []).join(" ")}`,
+            failure: { why: "other" },
           }),
         )
       }

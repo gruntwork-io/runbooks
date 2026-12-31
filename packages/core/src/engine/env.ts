@@ -187,7 +187,7 @@ export const ownEnv = (
   }
   return problems.length === 0
     ? Effect.succeed(filled)
-    : Effect.fail(new TaskFailed({ message: problems.join(" ") }))
+    : Effect.fail(new TaskFailed({ message: problems.join(" "), neverStarted: { why: "refused" } }))
 }
 
 export const withReserved = (env: RunEnv, reserved: Readonly<Record<string, string>>): RunEnv => ({
@@ -352,7 +352,10 @@ function sizeProblem(
   }
   return reasons.length === 0
     ? undefined
-    : new TaskFailed({ message: [...reasons, "So the run did not start."].join(" ") })
+    : new TaskFailed({
+        message: [...reasons, "So the run did not start."].join(" "),
+        neverStarted: { why: "refused" },
+      })
 }
 
 const label = (origin: Origin): string => (typeof origin === "string" ? origin : origin.layer)

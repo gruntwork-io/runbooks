@@ -61,7 +61,7 @@ const found = (files: ReadonlyArray<string>): ReadonlyArray<string> => {
 }
 
 describe("the casts and the any that the checker can't follow", () => {
-  const listed = shrinkOnly(read("scripts/source/unsafe-casts.txt").trimEnd().split("\n"), 96)
+  const listed = shrinkOnly(read("scripts/source/unsafe-casts.txt").trimEnd().split("\n"), 94)
   const listedFiles = [...new Set(listed.map((line) => line.split(" ")[0] ?? ""))]
   const programGlob = new Bun.Glob("{packages,blocks}/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}")
   const files = [...programGlob.scanSync({ cwd: REPO, dot: true })]
