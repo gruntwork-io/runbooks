@@ -264,7 +264,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "wait_for_block",
       title: "Wait for a block",
       description:
-        `Waits until a block is neither running, awaiting approval, waiting for an answer to its question, starting over, having a run's sign-ins checked, nor rendering its next files, or \`timeoutMillis\` pass (at most ${LIMITS.maxWaitMillis}, ${LIMITS.defaultWaitMillis} if not given), then returns it as get_block does, with \`timedOut\`. Call it again while \`timedOut\` is true, with \`logOffset\` past the lines you have.` +
+        `Waits until a block is neither running, awaiting approval, waiting for an answer to its question, starting over, having a run's sign-ins checked, rendering its next files, nor, for a block that only shows something, reading what it shows, or \`timeoutMillis\` pass (at most ${LIMITS.maxWaitMillis}, ${LIMITS.defaultWaitMillis} if not given), then returns it as get_block does, with \`timedOut\`. Call it again while \`timedOut\` is true, with \`logOffset\` past the lines you have.` +
         words.heldQuestion +
         words.approvalOutcome,
       hints: READ,

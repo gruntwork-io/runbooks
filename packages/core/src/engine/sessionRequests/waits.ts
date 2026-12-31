@@ -1,8 +1,9 @@
-import type { BlockId } from "@runbooks/blocks-core/contract"
+import { type BlockId, ifClass } from "@runbooks/blocks-core/contract"
 import { Blocker } from "@runbooks/blocks-core/status"
 import { Array as Arr, Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import type { Origin, Refusal } from "../protocol.ts"
-import type { PressedSubmit, Run, Slot, StopAsked, WaitingRun } from "../session.ts"
+import type { BlockRecord, PressedSubmit, Run, Slot, StopAsked, WaitingRun } from "../session.ts"
+import type { ReloadHost } from "../sessionReload.ts"
 import type { RequestsHost } from "../sessionRequests.ts"
 import type { PendingRun } from "../sessionReads/status.ts"
 import type { OpenRequests } from "./requests.ts"
@@ -38,6 +39,46 @@ export interface Waits {
     action: StopAsked["action"],
     only?: Origin,
   ) => Effect.Effect<boolean>
+}
+
+interface MovingHost
+  extends
+    Pick<RequestsHost, "runbook" | "statusOf" | "startingOver">,
+    Pick<OpenRequests, "requestOf">,
+    Pick<Waits, "checkingSignIns" | "pendingRunOf">,
+    Pick<ReloadHost, "viewDataAskOf"> {
+  readonly closed: () => boolean
+  readonly records: ReadonlyMap<number, Readonly<Pick<BlockRecord, "nextFiles" | "viewData">>>
+  readonly isReloading: () => boolean
+}
+
+export const makeIsMoving = (host: MovingHost): ((block: BlockId) => boolean) => {
+  const { runbook, statusOf, startingOver, requestOf, checkingSignIns, pendingRunOf } = host
+  const { viewDataAskOf, closed, records, isReloading } = host
+
+  const readsToShow = (slot: Slot): boolean => {
+    if (ifClass(slot.node, "display") === undefined) return false
+    const now = viewDataAskOf(slot.node)
+    if (now === "rendering") return true
+    const asked = records.get(slot.index)?.viewData?.asked
+    return now?._tag === "Ask" && (now.key !== asked?.key || !asked.ended)
+  }
+
+  return (block) => {
+    const slot = runbook().slots.find((candidate) => candidate.id === block)
+    return (
+      slot !== undefined &&
+      !closed() &&
+      (statusOf(slot)?._tag === "Running" ||
+        requestOf(block) !== undefined ||
+        checkingSignIns(block) !== undefined ||
+        pendingRunOf(block).starting !== undefined ||
+        records.get(slot.index)?.nextFiles?.shown._tag === "Rendering" ||
+        startingOver.has(block) ||
+        (isReloading() && runbook().credentialSlotAt.has(slot.index)) ||
+        readsToShow(slot))
+    )
+  }
 }
 
 export const endingOf = (run: Run | undefined): Effect.Effect<void> | undefined =>
