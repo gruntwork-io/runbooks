@@ -4835,6 +4835,15 @@ describe("resuming a credential", () => {
   }
   const AGAIN = ["a resume", "a form entry", "a Reload"] as const
   const CHANGES = ["a form entry its props read", "a Reload that changes the block"] as const
+  const signedInByHand = Effect.gen(function* () {
+    const rb = yield* open
+    yield* rb.trust
+    yield* submitAccount(rb, "111", "one")
+    expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "SignedOut" })
+    yield* rb.act("cloud", ssoAt("github.com"))
+    expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+    return rb
+  })
   const changedWhileChecked = async (
     on: Machine,
     first: (typeof AGAIN)[number],
@@ -4843,15 +4852,6 @@ describe("resuming a credential", () => {
   ) => {
     const checks = checksHeld(heldByCloud.providers.cloud())
     const held = { ...heldByCloud, providers: { cloud: checks.cloud } }
-    const signedInByHand = Effect.gen(function* () {
-      const rb = yield* open
-      yield* rb.trust
-      yield* submitAccount(rb, "111", "one")
-      expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "SignedOut" })
-      yield* rb.act("cloud", ssoAt("github.com"))
-      expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
-      return rb
-    })
     const changed = (rb: Effect.Success<typeof open>) =>
       Effect.gen(function* () {
         yield* checks.askedTimes(1)
@@ -4910,6 +4910,83 @@ describe("resuming a credential", () => {
       const dropped = await changedWhileChecked(on, first, second, "222")
       expect(dropped.state).toMatchObject({ _tag: "SignedOut" })
       expect(dropped.events.map(({ event }) => event._tag)).toContain("SavedLoginRefused")
+      const resumed = await start(on, openedAndTrusted, heldByCloud)
+      expect(resumed).toMatchObject({ _tag: "SignedOut" })
+    },
+  )
+
+  const LOOKS_AGAIN = ["Check again", "a form entry its props read"] as const
+  const unopenedOnce = (cloudLogin: () => ScriptedProvider) => {
+    let opens = 0
+    return {
+      get cloud() {
+        if (opens++ === 0) throw new Error("no provider")
+        return cloudLogin
+      },
+    }
+  }
+  const unavailable = Effect.gen(function* () {
+    const rb = yield* open
+    yield* rb.trust
+    yield* rb.until("cloud", "Unavailable")
+    return rb
+  })
+  const closed = Effect.flatMap((rb: Effect.Success<typeof open>) => rb.close)
+  const looksAgain = (
+    on: Machine,
+    how: (typeof LOOKS_AGAIN)[number],
+    { account = "111", cloudLogin = heldByCloud.providers.cloud } = {},
+  ) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* unavailable
+        if (how === "Check again") yield* rb.act("cloud", { _tag: "CheckAgain" })
+        else yield* submitAccount(rb, account, "two")
+        return { state: yield* cloudEnds(rb), events: yield* rb.close }
+      }),
+      { ...heldByCloud, providers: unopenedOnce(cloudLogin) },
+    )
+
+  it.each(LOOKS_AGAIN)(
+    "keeps the saved login while its provider can't be opened, and signs in with it after %s",
+    async (how) => {
+      const on = machine(accountLogin(FROM_THE_FORM))
+      await start(on, closed(signedInByHand), heldByCloud)
+      const kept = await looksAgain(on, how)
+      expect(kept.state).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+      expect(kept.events.map(({ event }) => event._tag)).not.toContain("SavedLoginRefused")
+      const resumed = await start(on, openedAndTrusted, heldByCloud)
+      expect(resumed).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+    },
+  )
+
+  it("keeps the saved login of a session closed while its provider couldn't be opened", async () => {
+    const on = machine(accountLogin(FROM_THE_FORM))
+    await start(on, closed(signedInByHand), heldByCloud)
+    await start(on, closed(unavailable), {
+      ...heldByCloud,
+      providers: unopenedOnce(heldByCloud.providers.cloud),
+    })
+    const kept = await looksAgain(on, "Check again")
+    expect(kept.state).toMatchObject({ _tag: "Ready", identity: ON_GITHUB })
+  })
+
+  const refusing = (): ScriptedProvider => ({
+    ...heldByCloud.providers.cloud(),
+    detect: () => Effect.succeed(Option.none()),
+  })
+  it.each([
+    ["the provider refuses it", "Check again", { cloudLogin: refusing }],
+    ["the block asks for another account", "a form entry its props read", { account: "222" }],
+  ] as const)(
+    "drops the saved login its provider couldn't be opened for once %s after %s",
+    async (_why, how, given) => {
+      const on = machine(accountLogin(FROM_THE_FORM))
+      await start(on, closed(signedInByHand), heldByCloud)
+      const dropped = await looksAgain(on, how, given)
+      expect(dropped.events.map(({ event }) => event._tag)).toContain("SavedLoginRefused")
+      expect(dropped.state).toMatchObject({ _tag: "SignedOut" })
       const resumed = await start(on, openedAndTrusted, heldByCloud)
       expect(resumed).toMatchObject({ _tag: "SignedOut" })
     },
@@ -5116,6 +5193,36 @@ describe("resuming a credential", () => {
       const again = await start(on, readyAgain, lateKeys(cloudLogin))
       expect(publishedIn(again.events).at(-1)?.event).toMatchObject(HIDDEN_ACCOUNT)
       expect(JSON.stringify(again)).not.toContain("held-tenant-SECRET")
+    },
+  )
+
+  it.each(GIVES_LATE)(
+    "hides what only the account output holds, given as a secret while the saved login's provider can't be opened, once its source block %s",
+    async (then) => {
+      const on = machine(keysLateFor())
+      const cloudLogin = () => showing({ env: outputtingAccount("held-tenant-SECRET")().env! })
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("cloud", "Ready")
+        }),
+        lateKeys(cloudLogin),
+      )
+      const { seen, events } = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* unavailable
+          yield* givesLate(rb, then)
+          yield* rb.act("cloud", { _tag: "CheckAgain" })
+          expect(yield* cloudEnds(rb)).toMatchObject({ _tag: "Ready" })
+          return { seen: JSON.stringify(yield* seenByBoth(rb)), events: yield* rb.close }
+        }),
+        { ...lateKeys(cloudLogin), providers: unopenedOnce(cloudLogin) },
+      )
+      expect(publishedIn(events).at(-1)?.event).toMatchObject(HIDDEN_ACCOUNT)
+      expect(JSON.stringify([seen, events])).not.toContain("held-tenant-SECRET")
     },
   )
 
@@ -6760,7 +6867,7 @@ describe("resuming a credential", () => {
       )
     })
 
-    it("stops counting it once the check fails, and doesn't count it when it looks again", async () => {
+    it("stops counting it once the check fails, and counts it again when it looks again", async () => {
       const on = await signedInAndOneRun()
       let opens = 0
       const providers = {
@@ -6777,7 +6884,7 @@ describe("resuming a credential", () => {
           expect(yield* marked(rb)).toBe(false)
           yield* rb.act("cloud", { _tag: "CheckAgain" })
           expect((yield* rb.credential("cloud")).credential).toEqual({ _tag: "Detecting" })
-          expect(yield* marked(rb)).toBe(false)
+          expect(yield* marked(rb)).toBe(true)
         }),
         { providers },
       )

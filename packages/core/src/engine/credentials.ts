@@ -765,6 +765,8 @@ const loginOf = ({ principal, kind, method, targets }: Identity): string =>
 
 const KEEPS_ANSWERS: ReadonlyArray<CredentialStateTag> = ["Ready", "ChoosingTarget", "SigningInTo"]
 
+const HOLDS_UNCHECKED: ReadonlyArray<CredentialStateTag> = ["Detecting", "Unavailable"]
+
 const KEEPS_SOURCE_SECRETS: { readonly [S in CredentialStateTag]: boolean } = {
   Detecting: false,
   Found: true,
@@ -1854,7 +1856,8 @@ export function makeCredentials(
       (next._tag === "SigningIn" && (from?._tag === "Switching" || from?._tag === "SigningIn"))
     if (!goesOn) credential.returnTo = undefined
     credential.looking = false
-    credential.checkingSaved = undefined
+    const unchecked = HOLDS_UNCHECKED.includes(next._tag) ? credential.checkingSaved : undefined
+    credential.checkingSaved = unchecked && withSecrets(unchecked, heldValuesOf(credential))
     host.store.delete(credential.slot.id)
     if (!KEEPS_ANSWERS.includes(next._tag)) dropAnswers(credential)
     const adopt = next._tag === "Ready" || next._tag === "Found" ? next.adopt : undefined
@@ -2643,7 +2646,7 @@ export function makeCredentials(
     opening: Effect.Effect<Opened, CredentialError>,
   ): Effect.Effect<Option.Option<ToReady | CredentialError>, CredentialError> => {
     const { id, block } = credential.slot
-    const saved = resuming.get(id)
+    const saved = resuming.get(id) ?? credential.checkingSaved
     resuming.delete(id)
     if (saved === undefined || saved.provider !== block.provider)
       return Effect.succeed(Option.none())
