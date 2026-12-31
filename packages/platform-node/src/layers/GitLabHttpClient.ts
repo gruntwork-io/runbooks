@@ -21,7 +21,8 @@ const resolveBaseUrl = (host?: string): Effect.Effect<string, GitLabApiError> =>
     ? Effect.succeed(normalized)
     : Effect.fail(
         new GitLabApiError({
-          status: 400,
+          status: 0,
+          answer: "neverAsked",
           message: `invalid GitLab instance URL: ${JSON.stringify(host)}`,
         }),
       )
@@ -131,10 +132,10 @@ const paginate = <A>(
   { maxPages, past }: { readonly maxPages: number; readonly past: "truncate" | "fail" },
   perPage = 100,
 ): Effect.Effect<{ items: A[]; truncated: boolean }, GitLabApiError> =>
-  http.list(what, item, (readPage) =>
+  http.list(what, item, (readPage, tooManyPages) =>
     Effect.gen(function* () {
       const more = (items: A[]) =>
-        past === "fail" ? http.tooManyPages(what) : Effect.succeed({ items, truncated: true })
+        past === "fail" ? tooManyPages : Effect.succeed({ items, truncated: true })
       const sep = url.includes("?") ? "&" : "?"
       const fetchPage = (page: number) =>
         gitlabSend(`${url}${sep}per_page=${perPage}&page=${page}`, token).pipe(
@@ -243,7 +244,11 @@ const numericId = (id: unknown, what: string): Effect.Effect<number, GitLabApiEr
   typeof id === "number" && Number.isSafeInteger(id) && id >= 0
     ? Effect.succeed(id)
     : Effect.fail(
-        new GitLabApiError({ status: 400, message: `invalid GitLab ${what} id: ${String(id)}` }),
+        new GitLabApiError({
+          status: 0,
+          answer: "neverAsked",
+          message: `invalid GitLab ${what} id: ${String(id)}`,
+        }),
       )
 
 const byPath = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" })

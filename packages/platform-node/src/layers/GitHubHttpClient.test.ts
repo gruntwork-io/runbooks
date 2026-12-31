@@ -6,7 +6,13 @@ import { UNPARSEABLE_FORGE_HOSTS } from "@runbooks/core/test-utils/unparseableFo
 import { forgeClientContract, type ForgeScene } from "@runbooks/core/test-utils/forgeClientContract"
 import { FORGE_HTTP } from "./forgeHttp.ts"
 import { GitHubHttpClientLive, makeGitHubHttpClient } from "./GitHubHttpClient.ts"
-import { makeHangingFetch, makeHeldFetch, paced, stepToReadPages } from "../test-utils/FakeFetch.ts"
+import {
+  makeFakeFetch,
+  makeHangingFetch,
+  makeHeldFetch,
+  paced,
+  stepToReadPages,
+} from "../test-utils/FakeFetch.ts"
 import { serveForge, trustingTestCa } from "../test-utils/TlsStandIn.ts"
 import { GitHubClient, type GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { PullRequestParams } from "@runbooks/core/services/ForgeClient"
@@ -117,12 +123,123 @@ describe("GitHubHttpClient bounds", () => {
       kind: "network",
       message: "GitHub did not answer within 30 seconds.",
     })
+    expect(error.answer).toBeUndefined()
+  })
+
+  const readTo = (
+    pull: (controller: ReadableStreamDefaultController<Uint8Array>) => void | Promise<void>,
+  ) => new ReadableStream<Uint8Array>({ pull }, { highWaterMark: 0 })
+  const lost = () =>
+    new TypeError("terminated", {
+      cause: Object.assign(new Error("other side closed"), { code: "ECONNRESET" }),
+    })
+
+  it("says an answer broke off when its connection was lost past its headers, with its status", async () => {
+    mockFetch(
+      () =>
+        new Response(
+          readTo((controller) => controller.error(lost())),
+          { status: 403 },
+        ),
+    )
+    const error = await Effect.runPromise(withClient(Effect.flip(getRepo)))
+    expect(error).toMatchObject({
+      _tag: "GitHubApiError",
+      status: 403,
+      answer: "unusable",
+      message: "GitHub's answer broke off: other side closed (ECONNRESET)",
+    })
+    expect(error.kind).toBeUndefined()
+  })
+
+  it("says an answer wasn't complete when it goes on past FORGE_HTTP.requestMillis, with its status", async () => {
+    const reading = Promise.withResolvers<void>()
+    mockFetch(
+      () =>
+        new Response(
+          readTo(() => {
+            reading.resolve()
+            return new Promise<void>(() => {})
+          }),
+          { status: 201 },
+        ),
+    )
+    const error = await Effect.runPromise(
+      withClient(
+        Effect.gen(function* () {
+          const call = yield* Effect.forkChild(Effect.flip(getRepo), { startImmediately: true })
+          yield* Effect.promise(() => reading.promise)
+          yield* TestClock.adjust(FORGE_HTTP.requestMillis)
+          return yield* Fiber.join(call)
+        }).pipe(Effect.provide(TestClock.layer())),
+      ),
+    )
+    expect(error).toMatchObject({
+      _tag: "GitHubApiError",
+      status: 201,
+      answer: "unusable",
+      message: "GitHub's answer wasn't complete within 30 seconds.",
+    })
+    expect(error.kind).toBeUndefined()
+  })
+
+  it("says no answer came when the connection was lost before one, a redirect it followed aside", async () => {
+    const asked: string[] = []
+    globalThis.fetch = makeFakeFetch((input) => {
+      asked.push(urlOf(input))
+      return asked.length === 2
+        ? Promise.resolve(new Response(null, { status: 307, headers: { location: "/moved" } }))
+        : Promise.reject(lost())
+    })
+    const failures = [
+      await Effect.runPromise(withClient(Effect.flip(getRepo))),
+      await Effect.runPromise(withClient(Effect.flip(getRepo))),
+    ]
+    expect(asked.slice(1)).toEqual([
+      "https://api.github.com/repos/acme/infra",
+      "https://api.github.com/moved",
+    ])
+    for (const failure of failures) {
+      expect(failure).toMatchObject({ status: 0, kind: "network" })
+      expect(failure.answer).toBeUndefined()
+    }
+  })
+
+  it.each([
+    ["a line break", 0x0a],
+    ["a NUL", 0x00],
+    ["an escape", 0x1b],
+    ["a letter past Latin-1", 0x100],
+  ])("sends no request with a token that has %s in it, and quotes none of it", async (_, code) => {
+    let asked = 0
+    mockFetch(() => {
+      asked++
+      return json({ login: "octocat" })
+    })
+    const token = `ghp_made${String.fromCodePoint(code)}up`
+    const error = await Effect.runPromise(Effect.flip(makeGitHubHttpClient().validateToken(token)))
+    expect(error).toMatchObject({
+      _tag: "GitHubApiError",
+      status: 0,
+      answer: "neverAsked",
+      message:
+        "Runbooks sent GitHub no request: the token has a character that a request can't carry.",
+    })
+    expect(asked).toBe(0)
+  })
+
+  it("sends a token that ends in a line break, which a request leaves out", async () => {
+    mockFetch((_, init) =>
+      json({ login: new Headers(init?.headers).get("authorization") ?? "none" }),
+    )
+    const { user } = await Effect.runPromise(makeGitHubHttpClient().validateToken("ghp_made_up\n"))
+    expect(user.login).toBe("Bearer ghp_made_up")
   })
 
   it("fails an answer its schema does not take, quoting none of it", async () => {
     mockFetch(() => json({ ...REPO, id: "plugin-text-4242" }))
     const error = await Effect.runPromise(withClient(Effect.flip(getRepo)))
-    expect(error).toMatchObject({ _tag: "GitHubApiError", status: 0 })
+    expect(error).toMatchObject({ _tag: "GitHubApiError", status: 200, answer: "unusable" })
     expect(error.message).toBe("GitHub answered with a repository this app cannot read.")
   })
 
@@ -131,7 +248,8 @@ describe("GitHubHttpClient bounds", () => {
     const error = await Effect.runPromise(withClient(Effect.flip(listLabels)))
     expect(error).toMatchObject({
       _tag: "GitHubApiError",
-      status: 0,
+      status: 200,
+      answer: "unusable",
       message: "GitHub answered with more than 8 MiB.",
     })
   })
@@ -140,11 +258,16 @@ describe("GitHubHttpClient bounds", () => {
     mockFetch(
       () =>
         new Response("[]", {
+          status: 502,
           headers: { "Content-Length": String(FORGE_HTTP.maxBodyBytes + 1) },
         }),
     )
     const error = await Effect.runPromise(withClient(Effect.flip(listLabels)))
-    expect(error).toMatchObject({ status: 0, message: "GitHub answered with more than 8 MiB." })
+    expect(error).toMatchObject({
+      status: 502,
+      answer: "unusable",
+      message: "GitHub answered with more than 8 MiB.",
+    })
   })
 
   it("reads a character split between two chunks of an answer", async () => {
@@ -192,7 +315,8 @@ describe("GitHubHttpClient bounds", () => {
     const error = await Effect.runPromise(withClient(Effect.flip(listRefs)))
     expect(error).toMatchObject({
       _tag: "GitHubApiError",
-      status: 0,
+      status: 200,
+      answer: "unusable",
       message: `GitHub listed more than ${FORGE_HTTP.maxPages} pages of branches.`,
     })
     expect(pages).toBe(FORGE_HTTP.maxPages)
@@ -299,7 +423,8 @@ describe("GitHubHttpClient bounds", () => {
     const error = await Effect.runPromise(withClient(Effect.flip(listLabels)))
     expect(error).toMatchObject({
       _tag: "GitHubApiError",
-      status: 0,
+      status: 200,
+      answer: "unusable",
       message: `GitHub listed more than 64 MiB of labels.`,
     })
     expect(pages).toBe(needed)
@@ -320,7 +445,7 @@ describe("GitHubHttpClient bounds", () => {
           respond: (url) => json(fullPage(pageNumber(url))),
         }),
       )
-      expect(error).toMatchObject({ _tag: "GitHubApiError", status: 0 })
+      expect(error).toMatchObject({ _tag: "GitHubApiError", status: 200, answer: "unusable" })
       expect(error.kind).toBeUndefined()
       expect(error.message).toContain("more than 2 minutes")
       expect(error.message).toContain("5 pages (500 labels)")
@@ -503,7 +628,8 @@ describe("GitHubHttpClient immutable IDs", () => {
       ])
         expect(await asked(repo), JSON.stringify(repo)).toMatchObject({
           _tag: "GitHubApiError",
-          status: 0,
+          status: 200,
+          answer: "unusable",
           message: "GitHub answered with a repository this app cannot read.",
         })
     }
@@ -1134,9 +1260,11 @@ describe("GitHubHttpClient OAuth device flow", () => {
     const started = failureOf(await startExit())
     const polled = failureOf(await pollExit())
 
-    expect([started, polled].map(({ status, message }) => [status, message])).toEqual([
-      [0, "GitHub answered with a device code this app cannot read."],
-      [0, "GitHub answered with a token this app cannot read."],
+    expect(
+      [started, polled].map(({ status, answer, message }) => [status, answer, message]),
+    ).toEqual([
+      [200, "unusable", "GitHub answered with a device code this app cannot read."],
+      [200, "unusable", "GitHub answered with a token this app cannot read."],
     ])
   })
 
@@ -1306,7 +1434,7 @@ describe("GitHubHttpClient host routing", () => {
     })
   })
 
-  describe("an unparseable host fails with status 400 and makes NO request", () => {
+  describe("an unparseable host fails as never asked and makes NO request", () => {
     const BAD_HOSTS = [...UNPARSEABLE_FORGE_HOSTS, "not a host", "   "]
 
     for (const bad of BAD_HOSTS) {
@@ -1315,8 +1443,11 @@ describe("GitHubHttpClient host routing", () => {
         const result = await runResult((c) => c.validateToken("ghp_secret", bad))
         expect(result._tag).toBe("Failure")
         if (result._tag === "Failure") {
-          expect(result.failure._tag).toBe("GitHubApiError")
-          expect(result.failure.status).toBe(400)
+          expect(result.failure).toMatchObject({
+            _tag: "GitHubApiError",
+            status: 0,
+            answer: "neverAsked",
+          })
         }
         expect(calls).toHaveLength(0)
       })
@@ -1360,7 +1491,8 @@ describe("GitHubHttpClient host routing", () => {
       ]
       for (const result of await Promise.all(attempts)) {
         expect(result._tag).toBe("Failure")
-        if (result._tag === "Failure") expect(result.failure.status).toBe(400)
+        if (result._tag === "Failure")
+          expect(result.failure).toMatchObject({ status: 0, answer: "neverAsked" })
       }
       expect(calls).toHaveLength(0)
     })
@@ -1637,13 +1769,13 @@ describe("GitHubHttpClient host routing", () => {
     for (const { name, call, answer, urls } of REPO_CALLS) {
       describe(name, () => {
         for (const { owner, repo, says } of NOT_NAMES) {
-          it(`refuses ${JSON.stringify(`${owner}/${repo}`)} with status 400, sending no request`, async () => {
+          it(`refuses ${JSON.stringify(`${owner}/${repo}`)} as never asked, sending no request`, async () => {
             const calls = recordFetch(answer)
             const result = await runResult((c) => call(c, owner, repo))
             expect(calls).toEqual([])
             if (result._tag !== "Failure") throw new Error(`${name} took ${owner}/${repo}`)
             expect(result.failure).toBeInstanceOf(GitHubApiError)
-            expect(result.failure.status).toBe(400)
+            expect(result.failure).toMatchObject({ status: 0, answer: "neverAsked" })
             for (const part of says) expect(result.failure.message).toContain(part)
           })
         }
@@ -1662,13 +1794,13 @@ describe("GitHubHttpClient host routing", () => {
 
     describe("listRepos", () => {
       for (const owner of ["..", "../../user", "o?x=1#", "group/sub", ""]) {
-        it(`refuses the owner ${JSON.stringify(owner)} with status 400, sending no request`, async () => {
+        it(`refuses the owner ${JSON.stringify(owner)} as never asked, sending no request`, async () => {
           const calls = recordFetch()
           const result = await runResult((c) => c.listRepos("ghp_t", owner))
           expect(calls).toEqual([])
           if (result._tag !== "Failure") throw new Error(`listRepos took ${owner}`)
           expect(result.failure).toBeInstanceOf(GitHubApiError)
-          expect(result.failure.status).toBe(400)
+          expect(result.failure).toMatchObject({ status: 0, answer: "neverAsked" })
           expect(result.failure.message).toContain(`${JSON.stringify(owner)} is not a GitHub owner`)
           expect(result.failure.message).toContain(OWNER_RULE)
         })
@@ -1766,19 +1898,20 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
       otherHost.origin,
     ]
     const forges = elsewhere.map((to) => started(() => redirect(302, `${to}/api/v3/user`)))
-    const messages = []
-    for (const forge of forges) {
-      const result = await Effect.runPromise(
-        Effect.result(makeGitHubHttpClient().validateToken(TOKEN, forge.host)),
+    const failures = []
+    for (const forge of forges)
+      failures.push(
+        await Effect.runPromise(
+          Effect.flip(makeGitHubHttpClient().validateToken(TOKEN, forge.host)),
+        ),
       )
-      messages.push(result._tag === "Failure" ? result.failure.message : "validated")
-    }
 
-    expect(messages).toEqual(
-      forges.map(
-        (forge, i) =>
-          `GitHub at ${forge.origin} redirected a request to ${elsewhere[i]}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
-      ),
+    expect(failures.map(({ status, answer, message }) => [status, answer, message])).toEqual(
+      forges.map((forge, i) => [
+        302,
+        "unusable",
+        `GitHub at ${forge.origin} redirected a request to ${elsewhere[i]}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+      ]),
     )
     for (const forge of forges)
       expect(forge.got.map(({ path, authorization }) => [path, authorization])).toEqual([

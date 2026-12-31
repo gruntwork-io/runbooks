@@ -156,7 +156,9 @@ const resolveAuthor = (forge: ForgeClientShape<ForgeApiError>, token: string, ho
     withTrustReread(trust, forge.validateToken(token, host)).pipe(
       Effect.map((validation): GitIdentity | undefined => toCommitIdentity(validation.user)),
       Effect.catch((error) =>
-        error.status === 401 ? Effect.fail(error) : Effect.succeed(undefined),
+        error.status === 401 && error.answer === undefined
+          ? Effect.fail(error)
+          : Effect.succeed(undefined),
       ),
     ),
   )

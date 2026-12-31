@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "bun:test"
-import { Effect, Fiber, Option } from "effect"
+import { Effect, Fiber, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { ERROR_TEXT_BOUNDS } from "@runbooks/core/services/ProcessSpawner"
 import { UNPARSEABLE_FORGE_HOSTS } from "@runbooks/core/test-utils/unparseableForgeHosts"
@@ -123,6 +123,24 @@ describe("GitLabHttpClient bounds", () => {
       kind: "network",
       message: "GitLab did not answer within 30 seconds.",
     })
+    expect(error.answer).toBeUndefined()
+  })
+
+  it("sends no request with a token that has a line break in it, and quotes none of it", async () => {
+    let asked = 0
+    mockFetch(() => {
+      asked++
+      return json({ username: "tanuki" })
+    })
+    const error = await Effect.runPromise(Effect.flip(validate("glpat-made\nup")))
+    expect(error).toMatchObject({
+      _tag: "GitLabApiError",
+      status: 0,
+      answer: "neverAsked",
+      message:
+        "Runbooks sent GitLab no request: the token has a character that a request can't carry.",
+    })
+    expect(asked).toBe(0)
   })
 
   it("fails an answer its schema does not take, quoting none of it", async () => {
@@ -133,7 +151,7 @@ describe("GitLabHttpClient bounds", () => {
       }),
     )
     const error = await Effect.runPromise(Effect.flip(createPullRequest))
-    expect(error).toMatchObject({ _tag: "GitLabApiError", status: 0 })
+    expect(error).toMatchObject({ _tag: "GitLabApiError", status: 200, answer: "unusable" })
     expect(error.message).toBe("GitLab answered with a merge request this app cannot read.")
   })
 
@@ -142,7 +160,8 @@ describe("GitLabHttpClient bounds", () => {
     const error = await Effect.runPromise(Effect.flip(listLabels))
     expect(error).toMatchObject({
       _tag: "GitLabApiError",
-      status: 0,
+      status: 200,
+      answer: "unusable",
       message: "GitLab answered with more than 8 MiB.",
     })
   })
@@ -187,7 +206,8 @@ describe("GitLabHttpClient bounds", () => {
     const error = await Effect.runPromise(Effect.flip(listRefs))
     expect(error).toMatchObject({
       _tag: "GitLabApiError",
-      status: 0,
+      status: 200,
+      answer: "unusable",
       message: `GitLab listed more than ${FORGE_HTTP.maxPages} pages of branches.`,
     })
     expect(pages).toBe(1)
@@ -204,7 +224,8 @@ describe("GitLabHttpClient bounds", () => {
     const error = await Effect.runPromise(Effect.flip(listRefs))
     expect(error).toMatchObject({
       _tag: "GitLabApiError",
-      status: 0,
+      status: 200,
+      answer: "unusable",
       message: `GitLab listed more than ${FORGE_HTTP.maxPages} pages of branches.`,
     })
     expect(pages).toBe(FORGE_HTTP.maxPages)
@@ -246,7 +267,8 @@ describe("GitLabHttpClient bounds", () => {
     const error = await Effect.runPromise(Effect.flip(listLabels))
     expect(error).toMatchObject({
       _tag: "GitLabApiError",
-      status: 0,
+      status: 200,
+      answer: "unusable",
       message: `GitLab listed more than 64 MiB of labels.`,
     })
     expect(pages).toBe(needed)
@@ -263,7 +285,11 @@ describe("GitLabHttpClient bounds", () => {
       return new Response(page, { headers: { "x-total-pages": String(FORGE_HTTP.maxPages) } })
     })
     const error = await Effect.runPromise(Effect.flip(listLabels))
-    expect(error).toMatchObject({ status: 0, message: "GitLab listed more than 64 MiB of labels." })
+    expect(error).toMatchObject({
+      status: 200,
+      answer: "unusable",
+      message: "GitLab listed more than 64 MiB of labels.",
+    })
     expect(pages).toBeGreaterThanOrEqual(needed)
     expect(pages).toBeLessThan(needed + 5)
   })
@@ -284,7 +310,7 @@ describe("GitLabHttpClient bounds", () => {
             }),
         }),
       )
-      expect(error).toMatchObject({ _tag: "GitLabApiError", status: 0 })
+      expect(error).toMatchObject({ _tag: "GitLabApiError", status: 200, answer: "unusable" })
       expect(error.kind).toBeUndefined()
       expect(error.message).toContain("more than 2 minutes")
       expect(error.message).toContain("5 pages (500 labels)")
@@ -313,12 +339,29 @@ describe("GitLabHttpClient bounds", () => {
             }),
         }),
       )
-      expect(error).toMatchObject({ _tag: "GitLabApiError", status: 0 })
+      expect(error).toMatchObject({ _tag: "GitLabApiError", status: 200, answer: "unusable" })
       expect(error.message).toContain("more than 2 minutes")
       expect(error.message).toContain("21 pages (2,100 labels)")
       expect(error.message).toContain("the list is incomplete")
       expect(held.signals).toHaveLength(26)
       expect(held.signals.filter((signal) => signal?.aborted)).toHaveLength(5)
+    })
+
+    it("says no answer came for a list still going after it with no page answered", async () => {
+      const http = makeForgeHttp("GitLab", (failure) => new GitLabApiError(failure))
+      const error = await Effect.runPromise(
+        Effect.gen(function* () {
+          const call = yield* Effect.forkChild(
+            Effect.flip(http.list("labels", Schema.String, () => Effect.never)),
+            { startImmediately: true },
+          )
+          yield* TestClock.adjust(FORGE_HTTP.listMillis)
+          return yield* Fiber.join(call)
+        }).pipe(Effect.provide(TestClock.layer())),
+      )
+      expect(error.status).toBe(0)
+      expect(error.answer).toBeUndefined()
+      expect(error.message).toContain("Runbooks read 0 pages (0 labels)")
     })
 
     it("reads a list that ends within it", async () => {
@@ -1029,6 +1072,7 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
       expect(result._tag).toBe("Failure")
       if (result._tag === "Failure") {
         expect(result.failure).toBeInstanceOf(GitLabApiError)
+        expect(result.failure).toMatchObject({ status: 0, answer: "neverAsked" })
         expect(result.failure.message).toContain("invalid GitLab instance URL")
       }
     }
@@ -1194,7 +1238,7 @@ describe("GitLabHttpClient — repository browser", () => {
         },
       ),
     )
-    expect(error).toMatchObject({ _tag: "GitLabApiError", status: 0 })
+    expect(error).toMatchObject({ _tag: "GitLabApiError", status: 200, answer: "unusable" })
     expect(error.message).toContain("more than 2 minutes")
     expect(error.message).toContain("4 pages (400 projects)")
     expect(error.message).toContain("the list is incomplete")
@@ -1219,7 +1263,11 @@ describe("GitLabHttpClient — repository browser", () => {
       ),
     )
 
-    expect(error.status).toBe(400)
+    expect(error).toMatchObject({
+      status: 0,
+      answer: "neverAsked",
+      message: "invalid GitLab group id: 10/../../users",
+    })
     expect(calls).toBe(0)
   })
 
@@ -1336,7 +1384,8 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
   const failureOf = async <A>(effect: Effect.Effect<A, GitLabApiError>) => {
     const result = await Effect.runPromise(Effect.result(effect))
     if (result._tag === "Success") throw new Error("the request succeeded")
-    return result.failure.message
+    const { status, answer, message } = result.failure
+    return [status, answer, message]
   }
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
@@ -1358,15 +1407,16 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
           : redirect(302, `${to}/api/v4/user`),
       ),
     )
-    const messages = []
+    const failures = []
     for (const forge of forges)
-      messages.push(await failureOf(makeGitLabHttpClient().validateToken(TOKEN, forge.origin)))
+      failures.push(await failureOf(makeGitLabHttpClient().validateToken(TOKEN, forge.origin)))
 
-    expect(messages).toEqual(
-      forges.map(
-        (forge, i) =>
-          `GitLab at ${forge.origin} redirected a request to ${elsewhere[i]}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
-      ),
+    expect(failures).toEqual(
+      forges.map((forge, i) => [
+        302,
+        "unusable",
+        `GitLab at ${forge.origin} redirected a request to ${elsewhere[i]}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+      ]),
     )
     for (const forge of forges)
       expect(
@@ -1386,9 +1436,11 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
         : redirect(302, `${origin.replace(/^https:/, "http:")}/api/v4/user`),
     )
 
-    expect(await failureOf(makeGitLabHttpClient().validateToken(TOKEN, forge.origin))).toBe(
+    expect(await failureOf(makeGitLabHttpClient().validateToken(TOKEN, forge.origin))).toEqual([
+      302,
+      "unusable",
       `GitLab at ${forge.origin} redirected a request to http://${forge.host}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
-    )
+    ])
     expect(forge.got.map(({ privateToken }) => privateToken)).toEqual([null, TOKEN])
   })
 
@@ -1402,14 +1454,18 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
     const looping = started((request) => redirect(302, `${new URL(request.url).pathname}?again`))
 
     const valid = await Effect.runPromise(makeGitLabHttpClient().validateToken(TOKEN, moved.origin))
-    const message = await failureOf(makeGitLabHttpClient().validateToken(TOKEN, looping.origin))
+    const failure = await failureOf(makeGitLabHttpClient().validateToken(TOKEN, looping.origin))
 
     expect(valid.user.login).toBe("tanuki")
     expect(moved.got.slice(0, 2).map(({ path, authorization }) => [path, authorization])).toEqual([
       ["/api/v4/user", `Bearer ${TOKEN}`],
       ["/api/v4/moved/user", `Bearer ${TOKEN}`],
     ])
-    expect(message).toBe(`GitLab at ${looping.origin} redirected a request more than 5 times.`)
+    expect(failure).toEqual([
+      302,
+      "unusable",
+      `GitLab at ${looping.origin} redirected a request more than 5 times.`,
+    ])
     expect(looping.got).toHaveLength(6)
   })
 
@@ -1424,14 +1480,18 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
     )
     const nowhere = started(() => new Response(null, { status: 302 }))
 
-    const messages = [
+    const failures = [
       await failureOf(makeGitLabHttpClient().validateToken(TOKEN, overHttp.origin)),
       await failureOf(makeGitLabHttpClient().validateToken(TOKEN, nowhere.origin)),
     ]
 
-    expect(messages).toEqual([
-      `GitLab at ${overHttp.origin} redirected a request to ${overHttp.origin}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
-      "302 Found",
+    expect(failures).toEqual([
+      [
+        301,
+        "unusable",
+        `GitLab at ${overHttp.origin} redirected a request to ${overHttp.origin}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+      ],
+      [302, undefined, "302 Found"],
     ])
     expect(overHttp.got.map(({ path }) => path)).toEqual(["/api/v4/user"])
     expect(nowhere.got.map(({ path }) => path)).toEqual(["/api/v4/user"])
@@ -1464,7 +1524,7 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
     const opened308 = await Effect.runPromise(
       makeGitLabHttpClient().createPullRequest(TOKEN, params, kept308.origin),
     )
-    const message = await failureOf(
+    const failure = await failureOf(
       makeGitLabHttpClient()
         .createPullRequest(TOKEN, params, refused.origin)
         .pipe(Effect.catchTag("OpenRequestExists", Effect.die)),
@@ -1480,9 +1540,11 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
       ["POST", "/api/v4/projects/group%2Finfra/merge_requests", sent],
       ["POST", "/moved/api/v4/projects/group%2Finfra/merge_requests", sent],
     ])
-    expect(message).toBe(
+    expect(failure).toEqual([
+      302,
+      "unusable",
       `GitLab at ${refused.origin} answered a POST request with 302, which would resend it as a GET: Runbooks follows only a 307 or 308 for it.`,
-    )
+    ])
     expect(refused.got.map(({ method }) => method)).toEqual(["POST"])
   })
 

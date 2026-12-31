@@ -912,3 +912,48 @@ describe("why git could not start", () => {
     expect(gitUnreadIn("/work", LEAD, [])(notStarted(failure))).toBe(`${LEAD} ${told}`)
   })
 })
+
+describe("the commit's author, when the answer to the token's check can't be used", () => {
+  const unusable = { status: 401, message: "Not JSON", answer: "unusable" } as const
+  const request = {
+    owner: "acme",
+    repo: "infra",
+    title: "Change",
+    baseBranch: "main",
+    headBranch: "runbook/1",
+    commitMessage: "Change",
+    repoPath: "/repo",
+    remoteUrl: "https://github.com/acme/infra.git",
+  }
+
+  it.each(["github", "gitlab"] as const)(
+    "is git's own identity for %s, though the answer's status is 401",
+    async (provider) => {
+      const authors: Array<string | undefined> = []
+      const opened = () =>
+        Effect.succeed({ url: "https://forge/1", number: 1, branch: "runbook/1" })
+      const layer = makeTestLayer({
+        git: {
+          getCurrentBranch: () => Effect.succeed("main"),
+          getRemoteUrl: () => Effect.succeed("git@gitlab.com:acme/infra.git"),
+          status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
+          createBranch: () => Effect.void,
+          stageAll: () => Effect.void,
+          commit: (_path, _message, options) =>
+            Effect.sync(() => void authors.push(options?.author?.name)),
+          push: () => Effect.void,
+        },
+        github: {
+          validateToken: () => Effect.fail(new GitHubApiError(unusable)),
+          createPullRequest: opened,
+        },
+        gitlab: {
+          validateToken: () => Effect.fail(new GitLabApiError(unusable)),
+          createPullRequest: opened,
+        },
+      })
+      await Effect.runPromise(openRequest(provider, "tok", request).pipe(Effect.provide(layer)))
+      expect(authors).toEqual([undefined])
+    },
+  )
+})

@@ -3,7 +3,12 @@ import { Clock, Effect, Fiber, Layer, Option, Redacted, Result, Stream } from "e
 import { TestClock } from "effect/testing"
 import { CredentialError, MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig } from "../../credential/provider.ts"
-import { GitHubApiError, GitLabApiError, RetryAfterMillis } from "../../errors/index.ts"
+import {
+  type ForgeFailure,
+  GitHubApiError,
+  GitLabApiError,
+  RetryAfterMillis,
+} from "../../errors/index.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { GitHubClient, type GitHubClientShape } from "../../services/GitHubClient.ts"
@@ -99,7 +104,7 @@ const signInError = async (
 }
 
 describe("the app's git provider", () => {
-  it("answers a token the host refuses as accessDenied, a TLS failure as tlsError, no answer as network, a bad host as invalidParams", async () => {
+  it("answers a token the host refuses as accessDenied, a TLS failure as tlsError, no answer as network, a request the host calls bad as invalidParams", async () => {
     const answers = [
       [new GitHubApiError({ status: 401, message: "Bad credentials" }), "accessDenied"],
       [new GitHubApiError({ status: 403, message: "Forbidden" }), "accessDenied"],
@@ -110,7 +115,7 @@ describe("the app's git provider", () => {
       [new GitHubApiError({ status: 0, message: "unknown CA", kind: "server-cert" }), "tlsError"],
       [new GitHubApiError({ status: 0, message: "ECONNREFUSED", kind: "network" }), "network"],
       [new GitHubApiError({ status: 502, message: "Bad Gateway" }), "network"],
-      [new GitHubApiError({ status: 400, message: "invalid GitHub host" }), "invalidParams"],
+      [new GitHubApiError({ status: 400, message: "Bad Request" }), "invalidParams"],
       [new GitHubApiError({ status: 404, message: "Not Found" }), "internal"],
     ] as const
     const kinds = []
@@ -121,6 +126,56 @@ describe("the app's git provider", () => {
       gitlab: gitlab(Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" }))),
     })
     expect(await signInKind(gitlabRefused, "gitlab")).toBe("accessDenied")
+  })
+
+  describe("the words for a failure that is no refusal of the token, each of kind network", () => {
+    const said = async (failure: ForgeFailure) => {
+      const answer = github(Effect.fail(new GitHubApiError(failure)))
+      const { kind, message } = Option.getOrThrow(
+        await signInError(await opened({ github: answer }), "github"),
+      )
+      return `${kind}: ${message}`
+    }
+
+    it("says the host did not answer when no answer came", async () => {
+      const message = "connect ECONNREFUSED"
+      const expected = `network: GitHub at github.com did not answer: ${message}`
+      expect(await said({ status: 0, message, kind: "network" })).toBe(expected)
+      expect(await said({ status: 0, message })).toBe(expected)
+    })
+
+    it("gives the reason alone for an answer Runbooks couldn't use, whatever its status", async () => {
+      const message = "GitHub answered with more than 8 MiB."
+      const statuses = [200, 302, 400, 403, 502]
+      expect(
+        await Promise.all(statuses.map((status) => said({ status, message, answer: "unusable" }))),
+      ).toEqual(statuses.map(() => `network: GitHub at github.com: ${message}`))
+    })
+
+    it("gives the reason alone for a request Runbooks never sent", async () => {
+      const message = 'invalid GitHub host: "ghe example"'
+      expect(await said({ status: 0, message, answer: "neverAsked" })).toBe(
+        `network: GitHub at github.com: ${message}`,
+      )
+    })
+
+    it("says the status of a host's own failure, with its words when it gave any", async () => {
+      expect([
+        await said({ status: 502, message: "Bad Gateway" }),
+        await said({ status: 503, message: "" }),
+      ]).toEqual([
+        "network: GitHub at github.com answered 502: Bad Gateway",
+        "network: GitHub at github.com answered 503",
+      ])
+    })
+
+    it("never shows the token in a reason", async () => {
+      for (const failure of [
+        { status: 302, message: `sent to /${TOKEN}`, answer: "unusable" },
+        { status: 0, message: `invalid GitHub host: ${TOKEN}`, answer: "neverAsked" },
+      ] as const)
+        expect(await said(failure)).not.toContain(TOKEN)
+    })
   })
 
   // GitHub gives a rate limit as a 403 with its rate-limit headers, both forges as a 429 (forgeHttp.ts).

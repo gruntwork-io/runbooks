@@ -193,6 +193,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - A web address whose password holds an `@` or a `/` that isn't percent-encoded is refused before anything is sent, and shown without the password. The message says how to encode it. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitclone/)
 - `<GitPullRequest>` shows GitLab's words when GitLab answers with a 409 for another reason than an already open merge request, such as a lock. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitpullrequest/#after-a-run)
 - A refusal from GitHub's or GitLab's API is shown as its message, not as raw JSON.
+- When Runbooks can't read an answer from GitHub or GitLab, such as a proxy's own page, the message says so, where a sign-in said "Invalid certificate chain".
 - The Git sign-in blocks take no token from the `glab` config of the repository that Runbooks was started in. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitauth/#credential-detection)
 - `<GitPullRequest>` and its list of files to commit leave out a folder that has a `.git` of its own and no file the repository tracks, even a half-made clone that git doesn't take for a repository. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitpullrequest/#the-repository)
 - Runbooks runs no `git` in a clone whose git config names another folder in `core.worktree`, so it commits nothing from that folder. The message says how to unset it. [Docs](https://runbooks.gruntwork.io/security/execution-model/#git-commands)

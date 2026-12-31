@@ -328,7 +328,7 @@ const apiFailure = (error: ForgeApiError, call: ApiCall): TaskFailed | undefined
     secret: credential.token,
   })
   if (limited !== undefined) return failed(limited)
-  if (error.status !== 401 && error.status !== 403) return undefined
+  if (error.answer !== undefined || (error.status !== 401 && error.status !== 403)) return undefined
   const reason = reasonOf(error, credential.token)
   const said = withFullStop(reason)
   const fix = credential.own

@@ -77,19 +77,32 @@ interface ForgeErrorFields {
   readonly rateLimited?: boolean | undefined
   readonly retryAfterMillis?: RetryAfterMillis | undefined
   readonly trustNotRead?: string | undefined
+  readonly answer?: "unusable" | "neverAsked" | undefined
 }
 
-/** Status 0 is no HTTP response, the one failure a transport kind goes with. */
+/** Status 0 is no HTTP response: none came, the one failure a transport kind goes with, or no request was sent (`neverAsked`). An `unusable` answer keeps its own status. */
 export type ForgeFailure =
   | (Pick<ForgeErrorFields, "message" | "kind" | "trustNotRead"> & {
       readonly status: 0
       readonly rateLimited?: undefined
       readonly retryAfterMillis?: undefined
+      readonly answer?: undefined
     })
   | (Pick<ForgeErrorFields, "status" | "message" | "rateLimited" | "retryAfterMillis"> & {
       readonly kind?: undefined
       readonly trustNotRead?: undefined
+      readonly answer?: undefined
     })
+  | (Pick<ForgeErrorFields, "message"> &
+      (
+        | { readonly status: number; readonly answer: "unusable" }
+        | { readonly status: 0; readonly answer: "neverAsked" }
+      ) & {
+        readonly kind?: undefined
+        readonly trustNotRead?: undefined
+        readonly rateLimited?: undefined
+        readonly retryAfterMillis?: undefined
+      })
 
 export class GitHubApiError extends Data.TaggedError("GitHubApiError")<ForgeErrorFields> {
   constructor(failure: ForgeFailure) {

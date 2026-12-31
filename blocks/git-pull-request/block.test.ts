@@ -1382,6 +1382,22 @@ describe("GitPullRequest's run", () => {
       ])
     })
 
+    it("says of a 401 or a 403 that came with an answer it can't use what was wrong with the answer, and that nothing was refused", async () => {
+      const message = "GitHub answered with a pull request this app cannot read."
+      for (const status of [401, 403]) {
+        const result = await run(
+          { provider: "github" },
+          {
+            repo: github(),
+            github: () => Effect.fail(new GitHubApiError({ status, answer: "unusable", message })),
+          },
+          { envSources: { GITHUB_TOKEN: "github" }, values: { branchName: "add-vpc" } },
+        )
+        expect(result.failure, String(status)).toBe(message)
+        expect(result.failedFor, String(status)).toBeUndefined()
+      }
+    })
+
     it("adds no full stop after words of the host that were cut", async () => {
       const result = await run(
         { provider: "github" },
