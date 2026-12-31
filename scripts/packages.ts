@@ -299,6 +299,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "handlers",
         "inProcess",
         "protocol",
+        "remote-source",
         "services/BoilerplateRenderer",
         "services/Environment",
         "services/FileSystem",
