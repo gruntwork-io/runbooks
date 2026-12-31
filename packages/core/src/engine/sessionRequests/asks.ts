@@ -1,5 +1,5 @@
 import { roleKey } from "@runbooks/blocks-core/contract"
-import { Array as Arr, type Duration, Effect, Exit, Function, Option, Schema } from "effect"
+import { Array as Arr, type Duration, Effect, Exit, Function, Option, Result, Schema } from "effect"
 import { CredentialAction, targetText } from "../../credential/lifecycle.ts"
 import type { Identity } from "../../credential/provider.ts"
 import type { ShownState } from "../../credential/shownState.ts"
@@ -159,7 +159,7 @@ export const cardTarget = (
 interface AsksHost
   extends
     Pick<RequestsHost, "options" | "records" | "recordAt" | "credentials" | "update">,
-    Pick<RequestsHost, "hiddenAt" | "readsFor" | "repositoryFor" | "earlierChangesOf">,
+    Pick<RequestsHost, "hiddenAt" | "runReadsOf" | "repositoryFor" | "earlierChangesOf">,
     Pick<OpenRequests, "requestOf" | "askingOf" | "endAsking" | "endApproval">,
     Pick<Asked, "stopAsked"> {}
 
@@ -199,7 +199,7 @@ export interface Asks {
 
 export const makeAsks = (host: AsksHost): Asks => {
   const { options, records, recordAt, credentials, update } = host
-  const { hiddenAt, readsFor, repositoryFor, earlierChangesOf } = host
+  const { hiddenAt, runReadsOf, repositoryFor, earlierChangesOf } = host
   const { requestOf, askingOf, endAsking, endApproval, stopAsked } = host
   const { roots } = options
 
@@ -251,7 +251,9 @@ export const makeAsks = (host: AsksHost): Asks => {
       const { block, props } = runnable.node
       const choices = block.question?.choices
       if (choices === undefined) return Option.none<Met>()
-      const values = readsFor(slot).values
+      const { reads, refused } = runReadsOf(slot, runnable)
+      if (Result.isSuccess(refused) && refused.success !== undefined) return Option.none<Met>()
+      const { values } = reads
       const repository = repositoryFor(slot)
       const repositoryPath = repositoryPathOf(block)
       const resolved = yield* Effect.option(

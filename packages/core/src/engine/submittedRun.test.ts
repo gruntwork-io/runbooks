@@ -12,7 +12,8 @@ import {
   Stream,
 } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, type NameRead } from "@runbooks/blocks-core/contract"
+import { DEFAULT_POLICY, references, templateOf, writtenOf } from "../document/valueTemplate.ts"
 import type { ScriptedProvider } from "../test-utils/TestCredentialProviders.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -29,8 +30,8 @@ import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
-import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { asCredential } from "../test-utils/views.ts"
+import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import { asCredential, asTask } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
 import { Caller, LIMITS, NextRunVersion, type RunResult } from "./protocol.ts"
 
@@ -104,6 +105,76 @@ const write = defineTask({
   instruction: () => [],
 })
 
+const TOKEN = "hunter2secret"
+
+/** Its script marks its output as sensitive, which nothing says at load. */
+const mark = defineTask({
+  ...give,
+  name: "Mark",
+  run: (_p, input) =>
+    Stream.fromEffectDrain(
+      Effect.flatMap(FileSystem, (fs) =>
+        Effect.orDie(
+          fs.writeFile(Redacted.value(input.env["RUNBOOK_OUTPUT"]!), `sensitive:v=${TOKEN}\n`),
+        ),
+      ),
+    ),
+})
+
+const readsOf = (text: string): ReadonlyArray<NameRead> =>
+  references(templateOf(text, DEFAULT_POLICY)).map(({ reference }) => ({
+    written: writtenOf(reference),
+    source:
+      reference._tag === "Output" ? reference : { _tag: "Input", name: reference.path.join(".") },
+  }))
+
+const save = defineTask({
+  name: "Save",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ folder: Schema.String }),
+  children: { kind: "none" },
+  references: {},
+  effects: ["files"],
+  outputs: () => ({ folder: { sensitive: false } }),
+  fields: (p) =>
+    Effect.succeed(
+      toyFormSpec([
+        { name: "Custom", type: "bool", default: true },
+        { name: "Folder", type: "string", default: p.folder, showWhen: { Custom: ["true"] } },
+      ]),
+    ),
+  writtenNames: (_p, _files, fieldTexts) => {
+    const text = fieldTexts.get("Folder") ?? ""
+    return Result.succeed([{ text, prop: "folder" as const, reads: readsOf(text) }])
+  },
+  run: (_p, input) => {
+    const folder = textOf(Redacted.value(input.values.get("Folder")!))
+    return Stream.make(
+      { _tag: "Log" as const, stream: "stdout" as const, line: `Saved ${folder}` },
+      { _tag: "Output" as const, key: "folder" as const, value: folder },
+    )
+  },
+  instruction: () => [],
+})
+
+const saveAsking = defineTask({
+  ...save,
+  name: "SaveAsking",
+  question: {
+    choices: [{ key: "use", label: "Use it", does: "uses the folder that is there" }],
+    ask: (_p, { values }) => {
+      const folder = textOf(Redacted.value(values.get("Folder")!))
+      return Effect.succeedSome({
+        subject: folder,
+        heading: "The folder is there",
+        message: `${folder} is there already.`,
+        choices: ["use" as const] as const,
+      })
+    },
+  },
+})
+
 const REGISTRY = {
   ...TOY_REGISTRY,
   CloudLogin: {
@@ -118,6 +189,9 @@ const REGISTRY = {
   Own: ownBlock(noted),
   Give: give,
   Write: write,
+  Mark: mark,
+  Save: save,
+  SaveAsking: saveAsking,
 }
 
 const cloud = (): ScriptedProvider => {
@@ -1653,4 +1727,124 @@ describe("what an agent asks for while a Submit is open", () => {
               )
             }),
           ))
+})
+
+describe("a folder named in a task's own form", () => {
+  const FROM = form("src", [
+    ["Name", "web"],
+    ["Token", TOKEN, ["sensitive: true"]],
+  ])
+  const saving = (tag: "Save" | "SaveAsking", folder: string) =>
+    page('<Mark id="up" />', FROM, `<${tag} id="gen" inputsId="src" folder="${folder}" />`)
+  const ran = (rb: Rb, answers: unknown) =>
+    Effect.gen(function* () {
+      const { engine, session, target } = rb
+      const all = Effect.all([
+        engine.getSession({ session }),
+        engine.getBlock(target("gen")),
+        engine.getOutputs({ session }),
+        engine.readEvents({ session, timeoutMillis: 0, limit: LIMITS.maxEventPage }),
+      ])
+      const { status, outputs } = asTask(yield* engine.getBlock(target("gen")))
+      return {
+        status,
+        outputs,
+        readable: JSON.stringify([answers, yield* all, yield* asAgent(all)]),
+      }
+    })
+  const refusedFor = (text: string, reference: string) => ({
+    _tag: "Failed",
+    error: {
+      message: `The name \`${text}\` reads \`${reference}\`, which is sensitive. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.`,
+    },
+  })
+  const saved = (folder: string) => ({
+    status: { _tag: "Done", outcome: "success" },
+    outputs: { folder: { _tag: "Shown", value: folder } },
+  })
+  type Entered = Readonly<Record<string, string | boolean>>
+  const typing = (
+    by: "person" | "agent",
+    tag: "Save" | "SaveAsking",
+    ...entered: ReadonlyArray<Entered>
+  ) =>
+    test(saving(tag, "app"), (rb) =>
+      Effect.gen(function* () {
+        const as = by === "agent" ? asAgent : <A, E, R>(command: Effect.Effect<A, E, R>) => command
+        yield* rb.submit("src")
+        for (const values of entered)
+          yield* as(rb.engine.setValues({ ...rb.target("gen"), values }))
+        if (by === "agent")
+          for (const block of ["src", "gen"])
+            yield* asAgent(rb.engine.confirmValues(rb.target(block)))
+        const answered = yield* answer(yield* as(rb.run()))
+        return { answered, ...(yield* ran(rb, answered)) }
+      }),
+    )
+  const TYPED = "{{ .inputs.Name }}/{{ .inputs.Token }}"
+
+  for (const by of ["person", "agent"] as const) {
+    it(`is refused, and shown nowhere, when the ${by} types a sensitive value in it`, async () => {
+      const { status, outputs, readable } = await typing(by, "Save", { Folder: TYPED })
+      expect(readable).not.toContain(TOKEN)
+      expect(status).toMatchObject(refusedFor(TYPED, ".inputs.Token"))
+      expect(outputs).toEqual({})
+    })
+
+    it(`asks the ${by} nothing when it is refused`, async () => {
+      const { answered, status, readable } = await typing(by, "SaveAsking", { Folder: TYPED })
+      expect(answered).toBe("Started")
+      expect(status).toMatchObject(refusedFor(TYPED, ".inputs.Token"))
+      expect(readable).not.toContain(TOKEN)
+    })
+  }
+
+  it("asks its question when it is not refused", async () => {
+    expect((await typing("person", "SaveAsking", { Folder: "lib" })).answered).toBe("Asked")
+  })
+
+  it("is written once a literal is typed in place of the sensitive value", async () => {
+    expect(
+      await typing("person", "Save", { Folder: TYPED }, { Folder: "{{ .inputs.Name }}/lib" }),
+    ).toMatchObject(saved("web/lib"))
+  })
+
+  it("is written from its default when what was typed is no longer asked for", async () => {
+    expect(await typing("person", "Save", { Folder: TYPED }, { Custom: false })).toMatchObject(
+      saved("app"),
+    )
+  })
+
+  const DEFAULT = "{{ .outputs.up.v }}"
+  const fromMarked = (values: Entered) =>
+    test(saving("Save", DEFAULT), (rb) =>
+      Effect.gen(function* () {
+        yield* rb.submit("src")
+        yield* rb.give("")
+        yield* rb.engine.setValues({ ...rb.target("gen"), values })
+        return yield* ran(rb, yield* answer(yield* rb.run()))
+      }),
+    )
+  for (const [name, values] of [
+    ["is untouched", {}],
+    ["is no longer asked for, whatever was typed", { Folder: "lib", Custom: false }],
+  ] as const)
+    it(`is refused when its default reads an output its script marks sensitive, and it ${name}`, async () => {
+      const { status, readable } = await fromMarked(values)
+      expect(status).toMatchObject(refusedFor(DEFAULT, ".outputs.up.v"))
+      expect(readable).not.toContain(TOKEN)
+    })
+
+  it("is a configuration error when its default reads a sensitive value", async () => {
+    const { blocks } = await test(saving("Save", TYPED), ({ engine, session }) =>
+      engine.getDocument({ session }),
+    )
+    expect(
+      blocks.flatMap((block) =>
+        block._tag === "Misconfigured"
+          ? block.errors.map(({ code, location }) => [block.tag, code, location.prop])
+          : [],
+      ),
+    ).toEqual([["Save", "badProp", "folder"]])
+  })
 })

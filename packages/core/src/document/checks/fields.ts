@@ -138,8 +138,15 @@ export function* sensitiveNames(
     )
       return []
     const form = formOf(read)
+    const defaults = new Map(
+      form.fields.flatMap((field) =>
+        typeof field.default === "string" && !field.sensitive
+          ? [[field.name, field.default] as const]
+          : [],
+      ),
+    )
     const refused = refusedName(
-      task.writtenNames(props, texts.get(reader.index) ?? new Map()),
+      task.writtenNames(props, texts.get(reader.index) ?? new Map(), defaults),
       (source) =>
         source._tag === "Input"
           ? fieldSensitive(form, source.name, outputSensitive)

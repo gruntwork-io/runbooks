@@ -733,10 +733,11 @@ export interface TaskBlock<
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
   readonly inheritsFields?: true
   readonly paths?: (p: P, values: TaskValues) => { readonly [Name in N]: RootedPath }
-  /** The names of the files and folders the task writes, each as the author wrote it before any value fills it, and the values each reads. A name that reads a sensitive value is refused: a name is shown wherever files are listed. A task that can't list every name it could write fails, and is refused when a name could read a sensitive value. */
+  /** The names of the files and folders the task writes, each as written before any value fills it, and the values each reads. `fieldTexts` holds the text of each field of the task's own form that isn't declared sensitive: its default at load, and at a run what it holds, as written where that reads a sensitive value. A name that reads a sensitive value is refused: a name is shown wherever files are listed. A task that can't list every name it could write fails, and is refused when a name could read a sensitive value. A task with the `files` effect, `repository` or `renderOutput` must give it, as an empty list when no author or form fills a name it writes: leaving it out skips the check. */
   readonly writtenNames?: (
     p: P,
     files: RunbookTexts,
+    fieldTexts: ReadonlyMap<string, string>,
   ) => Result.Result<ReadonlyArray<WrittenName<P>>, PropError>
   readonly repository?: TaskRepository<NoInfer<P>, N, K>
   readonly sourceFolders?: (p: P, files: RunbookTexts) => ReadonlyArray<SourceFolder>
