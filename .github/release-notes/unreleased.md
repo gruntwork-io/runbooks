@@ -181,7 +181,8 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 
 ## 🐛 Fixes
 
-- An AI agent that waits for a step with `wait_for_block` while you approve its run waits until that run ends. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
+- An AI agent that waits for a step with `wait_for_block` while you approve its run waits until that run ends. The step's status alone doesn't show whether a request was approved, as a step whose request you deny stays as it was, with its earlier result. `ApprovalResolved` in `read_events` does. [Docs](https://runbooks.gruntwork.io/commands/mcp/#approve-what-an-agent-asks)
+- An AI agent connected through `runbooks mcp --app` keeps working when the app is updated. When the app refuses a call because the two versions differ, the agent gets the error `VersionsDiffer`, which names both and says to restart the MCP server. [Docs](https://runbooks.gruntwork.io/commands/mcp/#over-stdio)
 - `<GitPullRequest>` and the Files panel say what to do when the repository's folder isn't a git repository any more. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitpullrequest/#the-repository)
 - Where a file has taken the place of a repository's folder, or the folder can't be read, Runbooks says so. It said to install Git, or that the folder was gone.
 - A web address whose password holds an `@` or a `/` that isn't percent-encoded is refused before anything is sent, and shown without the password. The message says how to encode it. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitclone/)
