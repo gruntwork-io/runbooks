@@ -94,6 +94,7 @@ const WORDS: {
     readonly trust: string
     readonly credentialWaits: string
     readonly awaitingApproval: string
+    readonly approvalOutcome: string
     readonly listingAfterApproval: string
     readonly question: string
     readonly heldQuestion: string
@@ -111,7 +112,9 @@ const WORDS: {
       ": one you open is untrusted, unless they chose to trust this runbook until it changes and it hasn't (its `trust` says `remembered`), or trusted it, unchanged since, in a session saved before. When it changed since they chose, its `trust` names what `changed`.",
     credentialWaits: ", so an agent's may await the person's approval.",
     awaitingApproval:
-      "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved.",
+      "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, then read_events: ApprovalResolved, not the status, shows the outcome.",
+    approvalOutcome:
+      " A request for approval that is denied or withdrawn leaves the block as it was, `Done` or `Failed` if it had finished, so the block's status alone doesn't show the outcome. Take get_session's `sequence` before you ask and, once wait_for_block returns, read_events from it: your request went ahead only if the ApprovalResolved with its `approval` has `approved: true`.",
     listingAfterApproval:
       " A call that waits for approval is answered `AwaitingApproval`, never `ListingFailed`: once the person approves it, read_events gives `ApprovalResolved` with `approved: true`, then a `CredentialChanged` when the block moves to `ChoosingTarget`. When the targets can't be listed, no `CredentialChanged` follows and get_block's `credential` stays `Ready`: nothing shows the provider's words.",
     question:
@@ -135,6 +138,7 @@ const WORDS: {
     credentialWaits: ".",
     awaitingApproval:
       "No window is open, so nothing awaits the person's approval: `confirmAgentRuns` is off, and what you ask starts at once.",
+    approvalOutcome: "",
     listingAfterApproval: "",
     question:
       "No window is open to answer, so you do: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or change the values that led to it, or withdraw the question with cancel_block.",
@@ -235,7 +239,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     RunBlock: {
       name: "run_block",
       title: "Run a block",
-      description: `Runs a task, or submits a form: the block's main button. ${RUNS_FOR_REAL} ${RUN_RESULTS} ${words.awaitingApproval}${words.unapproved} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${UPDATE} ${words.overChange}`,
+      description: `Runs a task, or submits a form: the block's main button. ${RUNS_FOR_REAL} ${RUN_RESULTS} ${words.awaitingApproval}${words.approvalOutcome}${words.unapproved} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${UPDATE} ${words.overChange}`,
       hints: RUNS,
     },
     CancelBlock: {
@@ -243,7 +247,8 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       title: "Stop a block",
       description:
         "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the question the block asks before its run (`question`), leaving the block as it was. A run that waits for a value to render, or for its sign-ins to be checked (`checkingSignIns`), is ended too: it is answered Refused and never starts. With `subject`, what that question is about, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it." +
-        words.stopWaits,
+        words.stopWaits +
+        words.approvalOutcome,
       hints: { ...ENTER, destructiveHint: true },
     },
     ResetBlock: {
@@ -251,7 +256,8 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       title: "Reset a block",
       description:
         "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and the question it asks before its run; a run or a Submit that waits for a value to render, or a run whose sign-ins are being checked, never starts. A block that renders files keeps what it wrote there, so its next run is an Update: checked against those files, and refused OutputChanged over one a person changed." +
-        words.resetWaits,
+        words.resetWaits +
+        words.approvalOutcome,
       hints: { ...ENTER, destructiveHint: true },
     },
     WaitForBlock: {
@@ -259,7 +265,8 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       title: "Wait for a block",
       description:
         `Waits until a block is neither running, awaiting approval, waiting for an answer to its question, starting over, having a run's sign-ins checked, nor rendering its next files, or \`timeoutMillis\` pass (at most ${LIMITS.maxWaitMillis}, ${LIMITS.defaultWaitMillis} if not given), then returns it as get_block does, with \`timedOut\`. Call it again while \`timedOut\` is true, with \`logOffset\` past the lines you have.` +
-        words.heldQuestion,
+        words.heldQuestion +
+        words.approvalOutcome,
       hints: READ,
     },
     GetOutputs: {
@@ -302,6 +309,7 @@ export const instructionModeWords = (command: string): string => {
 export const McpFault = Schema.Union([
   Schema.TaggedStruct("ResultTooLarge", { chars: Schema.Int, limit: Schema.Int }),
   Schema.TaggedStruct("AppUnavailable", { message: Schema.String }),
+  Schema.TaggedStruct("VersionsDiffer", { message: Schema.String }),
 ])
 export type McpFault = typeof McpFault.Type
 

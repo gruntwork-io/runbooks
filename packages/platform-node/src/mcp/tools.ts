@@ -27,7 +27,7 @@ import { refusedMarks } from "./markedInput.ts"
 
 const ANSWERS: { readonly [S in ToolsServed]: string } = {
   window:
-    "Work in a session the person opened (`openedBy`): the window doesn't show one you open, so the person can approve nothing there. A run, or a stop or reset of what the person started, may await the person's approval: tell them to answer in the Runbooks window, then wait_for_block.",
+    "Work in a session the person opened (`openedBy`): the window doesn't show one you open, so the person can approve nothing there. A run, or a stop or reset of what the person started, may await the person's approval: take get_session's `sequence` before you ask, tell them to answer in the Runbooks window, then wait_for_block, then read_events from that `sequence`. ApprovalResolved there says whether it went ahead, which the block's status alone doesn't show.",
   headless:
     "No window is open: nothing awaits the person's approval, and you answer a block's question yourself.",
 }
@@ -112,9 +112,7 @@ const answer = (structured: Record<string, unknown>, isError: boolean): CallTool
   }
 }
 
-export const faultAnswer = (
-  fault: McpFault | { readonly _tag: "VersionsDiffer"; readonly message: string },
-): CallToolResult => answer({ error: fault }, true)
+export const faultAnswer = (fault: McpFault): CallToolResult => answer({ error: fault }, true)
 
 const isInstructionModeOn = Schema.is(InstructionModeOn)
 
