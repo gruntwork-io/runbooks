@@ -6,7 +6,7 @@ import { AWS_REGIONS } from "./regions.ts"
 // What the AWS fake answers to a call a block never sends, in the words of
 // the AWS plugin's refusals.
 // The refusal texts that are the plugin's are copied from its source at
-// runbooks-plugins v0.4.0: crates/credential-aws/src/{detect,identity,methods,plugin,profile,region,settings}.rs
+// runbooks-plugins v0.4.1: crates/credential-aws/src/{detect,identity,methods,plugin,profile,region,settings}.rs
 // and crates/transport/src/{declared,untrusted}.rs.
 
 const invalid = (message: string) => ({ kind: "invalidParams", message })

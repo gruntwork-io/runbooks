@@ -18,6 +18,7 @@ import {
 import { TestClock } from "effect/testing"
 import type { CredentialError } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { FileWriteError } from "../errors/index.ts"
 import type { PluginRefusal } from "../plugin/memory.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import {
@@ -948,9 +949,12 @@ const listingScript = (login: Partial<FakeLogin>): FakeScript => ({
 
 type Call = (method: string, params: unknown) => Effect.Effect<unknown, PluginRefusal>
 
-const signedInPlugin = <A, E>(script: FakeScript, use: (call: Call) => Effect.Effect<A, E>) =>
+const signedInPlugin = <A, E>(
+  script: FakeScript,
+  use: (call: Call) => Effect.Effect<A, E>,
+  files: FileSystemShape = testFileSystem({}, [STATE]),
+) =>
   Effect.gen(function* () {
-    const files = testFileSystem({}, [STATE])
     const plugin = yield* fakeCredentialPlugin(() => script)({}).pipe(
       Effect.provideService(FileSystem, files),
     )
@@ -977,11 +981,15 @@ const signInParams = (token: string) => ({
 
 describe("the fake plugin's running list", () => {
   const LISTING = listingScript({ listMillis: 1000 })
+  const STOPPED = {
+    kind: "cancelled",
+    message: "The list of locations was stopped because the sign-in changed.",
+  }
   const choices = { choices: [{ value: "eu", label: "Europe" }] }
 
-  const during = (change: readonly [method: string, params: unknown]) =>
+  const during = (change: readonly [method: string, params: unknown], script = LISTING) =>
     Effect.runPromise(
-      signedInPlugin(LISTING, (call) =>
+      signedInPlugin(script, (call) =>
         Effect.gen(function* () {
           const list = yield* Effect.forkChild(call("choices", { list: "region" }), {
             startImmediately: true,
@@ -997,28 +1005,58 @@ describe("the fake plugin's running list", () => {
     ["a sign-out", ["signOut", {}]],
     ["a successful sign-in", ["signIn", signInParams(TOKEN)]],
   ] as const)("is stopped by %s", async (_, change) => {
-    expect(await during(change)).toMatchObject(Result.fail({ kind: "cancelled" }))
+    expect(await during(change)).toEqual(Result.fail(STOPPED))
+  })
+
+  it("is stopped as a sign-out arrives, before that is done", async () => {
+    const ended = await Effect.runPromise(
+      signedInPlugin(listingScript({ listMillis: 1000, signOutMillis: 500 }), (call) =>
+        Effect.gen(function* () {
+          const list = yield* Effect.forkChild(call("choices", { list: "region" }), {
+            startImmediately: true,
+          })
+          const signOut = yield* Effect.forkChild(call("signOut", {}), { startImmediately: true })
+          yield* TestClock.adjust(1)
+          return { list: list.pollUnsafe(), signOut: signOut.pollUnsafe() }
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+    expect(ended).toEqual({ list: Exit.fail(STOPPED), signOut: undefined })
   })
 
   it("gives its choices after a failed sign-in", async () => {
     expect(await during(["signIn", signInParams("no-such-token")])).toEqual(Result.succeed(choices))
   })
 
-  it("ends before a signInTo does", async () => {
+  it("gives its choices after a sign-out, when the plugin stops no list", async () => {
+    const { reach: _, ...script } = LISTING
+    expect(await during(["signOut", {}], script)).toEqual(Result.succeed(choices))
+  })
+
+  it.each([
+    ["a signInTo", "signInTo", { level: "account", id: "222222222222" }],
+    ["a select", "select", { targets: { account: "222222222222" } }],
+    [
+      "a detect of the block's own login",
+      "detect",
+      {
+        sources: [{ kind: "values", from: "login", values: { FAKE_TOKEN: TOKEN } }],
+        pins: {},
+        requirements: [],
+      },
+    ],
+  ])("ends before %s does", async (_, method, params) => {
     const ended = await Effect.runPromise(
       signedInPlugin(LISTING, (call) =>
         Effect.gen(function* () {
           const list = yield* Effect.forkChild(call("choices", { list: "region" }), {
             startImmediately: true,
           })
-          const to = yield* Effect.forkChild(
-            call("signInTo", { level: "account", id: "222222222222" }),
-            { startImmediately: true },
-          )
+          const change = yield* Effect.forkChild(call(method, params), { startImmediately: true })
           yield* TestClock.adjust(999)
-          const early = to.pollUnsafe()
+          const early = change.pollUnsafe()
           yield* TestClock.adjust(1)
-          yield* Fiber.join(to)
+          yield* Fiber.join(change)
           return { early, listed: yield* Fiber.join(list) }
         }),
       ).pipe(Effect.provide(TestClock.layer())),
@@ -1027,60 +1065,152 @@ describe("the fake plugin's running list", () => {
   })
 })
 
+describe("the fake plugin's sign-out", () => {
+  it("deletes the credentials file when the other can't be, then answers with that failure", async () => {
+    const inner = testFileSystem({}, [STATE])
+    const credentials = path.join(STATE, "credentials.json")
+    let refuses = false
+    const files: FileSystemShape = {
+      ...inner,
+      rm: (at, options) =>
+        refuses && at.endsWith("signed-in-to.json")
+          ? Effect.fail(new FileWriteError({ path: at, cause: new Error("EPERM") }))
+          : inner.rm(at, options),
+    }
+    const ended = await Effect.runPromise(
+      signedInPlugin(
+        FAKE_SCRIPT,
+        (call) =>
+          Effect.gen(function* () {
+            yield* call("env", {})
+            const before = yield* inner.exists(credentials)
+            refuses = true
+            const signOut = yield* Effect.result(call("signOut", {}))
+            const after = yield* inner.exists(credentials)
+            const env = yield* Effect.result(call("env", {}))
+            return { before, signOut, after, env }
+          }),
+        files,
+      ),
+    )
+    expect(ended).toMatchObject({
+      before: true,
+      signOut: Result.fail({
+        kind: "internal",
+        message: "The record of who signed in could not be deleted.",
+      }),
+      after: false,
+      env: Result.fail({ kind: "notSignedIn" }),
+    })
+  })
+})
+
 describe("the fake plugin's renewal of a login whose profile now names another", () => {
+  type Targets = NonNullable<FakeLogin["targets"]>
+
   const AS = "fake-renewed-token"
-  const renewing = (targets: { account: string; role: string }): FakeScript => ({
+  const ADMIN = { account: "111111111111", role: "Admin" }
+  const ANOTHER_ROLE = { account: "111111111111", role: "ReadOnly" }
+  const OLD = [TOKEN, "session/first"]
+  const NEW = [AS, "session/second"]
+
+  const renewing = (targets: Targets): FakeScript => ({
     ...FAKE_SCRIPT,
+    names: { token: "FAKE_TOKEN", principal: "FAKE_PRINCIPAL" },
+    methods: [
+      ...FAKE_SCRIPT.methods,
+      {
+        name: "profile",
+        label: "Profile",
+        fields: [{ name: "profile", label: "Profile", required: true, secret: false }],
+        signsInAs: TOKEN,
+      },
+    ],
     logins: [
       {
         token: TOKEN,
-        principal: "assumed/Admin/first",
+        principal: "session/first",
         kind: "user",
-        targets: { account: "111111111111", role: "Admin" },
+        targets: ADMIN,
         lifetimeMillis: 2 * EXPIRY_WARNING_MILLIS,
         refreshable: true,
         renewsAs: AS,
       },
-      { token: AS, principal: "assumed/Admin/second", kind: "user", targets },
+      { token: AS, principal: "session/second", kind: "user", targets },
     ],
   })
-  const ANOTHER_ROLE = { account: "111111111111", role: "ReadOnly" }
 
-  const renewed = (targets: { account: string; role: string }, pins: Constraints["pins"] = {}) =>
+  type Enter = (provider: CredentialProvider) => Effect.Effect<unknown, CredentialError>
+
+  const byProfile =
+    (pins: Constraints["pins"] = {}): Enter =>
+    (provider) =>
+      signIn(provider, "profile", { profile: "dev" }, { pins, requirements: [] })
+
+  const heldBy = (provider: CredentialProvider) =>
+    Effect.map(revealedEnv(provider), (values) => values.map(({ value }) => value))
+
+  const renewed = (targets: Targets, enter: Enter = byProfile()) =>
     withFake(
       (provider) =>
         Effect.gen(function* () {
-          yield* signIn(provider, "token", { token: TOKEN }, { pins, requirements: [] })
+          yield* enter(provider)
           yield* TestClock.adjust(1.5 * EXPIRY_WARNING_MILLIS)
-          const before = yield* revealedEnv(provider)
+          const before = yield* heldBy(provider)
           yield* TestClock.adjust(EXPIRY_WARNING_MILLIS)
-          return { before, after: yield* Effect.result(provider.env) }
+          return { before, after: yield* Effect.result(heldBy(provider)) }
         }),
-      { script: renewing(targets) },
+      { script: renewing(targets), environment: { FAKE_TOKEN: TOKEN } },
     )
 
   it("gives the old values until they expire, then answers expired, naming both", async () => {
-    const { before, after } = await renewed(ANOTHER_ROLE)
-    expect(before[0]?.value).toBe(TOKEN)
-    expect(after).toMatchObject(
-      Result.fail({
+    expect(await renewed(ANOTHER_ROLE)).toMatchObject({
+      before: OLD,
+      after: Result.fail({
         kind: "expired",
-        message: expect.stringContaining(
-          `profile "default" now signs in as role "ReadOnly" in account 111111111111, not as role "Admin" in account 111111111111: sign in again`,
-        ),
+        message: `profile "dev" now signs in as role "ReadOnly" in account 111111111111, not as role "Admin" in account 111111111111: sign in again`,
       }),
-    )
+    })
   })
 
-  it("answers pinMismatch then, when the new login misses a pin", async () => {
-    const { before, after } = await renewed(ANOTHER_ROLE, { role: "Admin" })
-    expect(before[0]?.value).toBe(TOKEN)
-    expect(after).toMatchObject(Result.fail({ kind: "pinMismatch" }))
+  it.each([
+    [
+      "is for another role",
+      ANOTHER_ROLE,
+      { role: "Admin" },
+      `these credentials are for role "ReadOnly", but this block needs role "Admin"`,
+    ],
+    [
+      "is for another account",
+      { account: "222222222222", role: "Admin" },
+      { account: "111111111111" },
+      "these credentials are for account 222222222222, but this block needs account 111111111111",
+    ],
+    [
+      "has no role",
+      { account: "111111111111" },
+      { role: "Admin" },
+      `these credentials are for "session/second", but this block needs role "Admin"`,
+    ],
+  ])("answers pinMismatch then, when the new login %s", async (_, targets, pins, message) => {
+    expect(await renewed(targets, byProfile(pins))).toMatchObject({
+      before: OLD,
+      after: Result.fail({ kind: "pinMismatch", message }),
+    })
   })
 
-  it("renews a login that changed only its session name", async () => {
-    const { after } = await renewed({ account: "111111111111", role: "Admin" })
-    expect(Result.isSuccess(after)).toBe(true)
+  it("gives the new login's values when that has the same account and role", async () => {
+    expect(await renewed(ADMIN)).toEqual({ before: NEW, after: Result.succeed(NEW) })
+  })
+
+  it.each<readonly [string, Enter]>([
+    ["signed in without one", (provider) => signIn(provider, "token", { token: TOKEN })],
+    ["detected", (provider) => provider.detect([{ kind: "env", prefix: Option.none() }], NONE)],
+  ])("renews a login that was %s as itself", async (_, enter) => {
+    expect(await renewed(ANOTHER_ROLE, enter)).toEqual({
+      before: OLD,
+      after: Result.succeed(OLD),
+    })
   })
 })
 
