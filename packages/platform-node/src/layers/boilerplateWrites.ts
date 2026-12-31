@@ -28,6 +28,8 @@ const TEXT_TYPES: ReadonlySet<FieldType> = new Set<FieldType>(["string", "enum"]
 
 const UNKNOWN = Symbol("unknown")
 
+const UNKNOWN_NUMBER = Number.NaN
+
 type Values = Readonly<Record<string, unknown>> | undefined
 
 interface Variable {
@@ -44,23 +46,50 @@ interface Scope {
   readonly mayBeLeftOut: boolean
 }
 
-function textAt(values: Values, code: string): string | undefined {
+function valueAt(values: Values, code: string): unknown {
   if (values === undefined || !LOOKUP.test(code)) return undefined
   let at: unknown = values
   for (const key of code.slice(1).split(".")) {
     if (!Predicate.isObject(at) || !Object.hasOwn(at, key)) return undefined
     at = at[key]
   }
-  return typeof at === "string" ? at : undefined
+  return at
+}
+
+function textAt(values: Values, code: string): string | undefined {
+  const at = valueAt(values, code)
+  if (typeof at === "string") return at
+  return typeof at === "boolean" || Number.isSafeInteger(at) ? String(at) : undefined
+}
+
+function unknownNumberIn(text: string, values: Values): string | undefined {
+  let read: string | undefined
+  filledName(text, (code) => {
+    if (typeof valueAt(values, code) === "number" && textAt(values, code) === undefined)
+      read ??= code
+    return ""
+  })
+  return read === undefined
+    ? undefined
+    : `It reads {{ ${read} }}, a number Boilerplate may write another way than Runbooks reads it: one with a fraction or of type \`float\`, one too large to keep exactly, or a default in quotes or of a variable that isn't an \`int\`. Use text instead: a \`string\` variable, with quotes around a number in its default.`
+}
+
+/** YAML's 1500000.0 reads as 1500000 here, and boilerplate writes it as 1.5e+06. */
+function withoutNumbers(written: unknown): unknown {
+  if (typeof written === "number") return UNKNOWN_NUMBER
+  return Predicate.isObject(written)
+    ? Object.fromEntries(Object.entries(written).map(([key, at]) => [key, withoutNumbers(at)]))
+    : written
 }
 
 /** boilerplate v0.17.1 takes a value given, else the dependency's default, else the config's. */
 function valuesOf(given: Readonly<Record<string, unknown>>, declared: ReadonlyArray<Variable>) {
   const values = new Map(Object.entries(given))
-  for (const { name, default: written = UNKNOWN } of declared)
-    if (!values.has(name)) values.set(name, written)
+  for (const { name, type, default: written = UNKNOWN } of declared)
+    if (!values.has(name)) values.set(name, type === "int" ? written : withoutNumbers(written))
   for (const { name, type } of declared)
-    if (typeof values.get(name) === "string" && !TEXT_TYPES.has(type)) values.set(name, UNKNOWN)
+    if (typeof values.get(name) === "string" && !TEXT_TYPES.has(type))
+      values.set(name, type === "int" || type === "float" ? UNKNOWN_NUMBER : UNKNOWN)
   return Object.fromEntries(values)
 }
 
@@ -194,7 +223,10 @@ export const checkWrites = (
               ? "{{ .Name }} or {{ .inputs.Name }}"
               : "{{ .Name }}, {{ .inputs.Name }} or {{ .__each__ }}"
           return yield* refused(
-            `${of} is one Runbooks cannot check before rendering. A file's or folder's name may use only a value by name whose text Runbooks knows before rendering, such as ${examples}, with no trim marker: not one with no default, one a dependency's var_files may set, or one its type converts from text.`,
+            `${of} is one Runbooks cannot check before rendering. ${
+              unknownNumberIn(written, values) ??
+              `A file's or folder's name may use only a value by name whose text Runbooks knows before rendering, such as ${examples}, with no trim marker: not one with no default, one a dependency's var_files may set, or one its type converts from text.`
+            }`,
           )
         }
         const filled = holdsAction(written)
@@ -272,7 +304,7 @@ export const checkWrites = (
                 ? `{{ outputFolder }}, {{ templateFolder }} and ${byName}, as {{ outputFolder }}/envs does`
                 : `{{ outputFolder }}, {{ templateFolder }}, ${byName} and {{ .__each__ }}`
             return yield* refused(
-              `${of} writes to "${folder}", which Runbooks cannot check before rendering. A dependency's output-folder may use only ${may}.`,
+              `${of} writes to "${folder}", which Runbooks cannot check before rendering. ${unknownNumberIn(folder, values) ?? `A dependency's output-folder may use only ${may}.`}`,
             )
           }
           const written = path.resolve(scope.outputFolder, into)

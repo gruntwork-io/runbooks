@@ -945,6 +945,29 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect(filesIn(out)).toEqual({ "x/y-z.txt": "t\n", "i1.txt": "d\n", "i2.txt": "d\n" })
     })
 
+    it("writes the names an int and a bool fill in, given or by default", async () => {
+      const { out, result } = await render(
+        {
+          "boilerplate.yml":
+            'variables:\n  - name: N\n    type: int\n  - name: On\n    type: bool\nskip_files:\n  - path: "parts/**"\ndependencies:\n  - name: dep\n    template-url: ./parts/dep\n    output-folder: "dep-{{ .N }}-{{ .On }}"\n',
+          "node-{{ .N }}.txt": "t\n",
+          "{{ .On }}.txt": "t\n",
+          "n-{{ .N }}/{{ .inputs.N }}-{{ .M.k }}.txt": "t\n",
+          "parts/dep/boilerplate.yml":
+            "variables:\n  - name: D\n    type: int\n    default: 1000000\n  - name: Off\n    type: bool\n    default: false\n",
+          "parts/dep/{{ .D }}-{{ .Off }}.txt": "d\n",
+        },
+        { N: 3, On: true, M: { k: -5 }, inputs: { N: 1_000_000 } },
+      )
+      if (Result.isFailure(result)) throw new Error(result.failure.message)
+      expect(filesIn(out)).toEqual({
+        "node-3.txt": "t\n",
+        "true.txt": "t\n",
+        "n-3/1000000--5.txt": "t\n",
+        "dep-3-true/1000000-false.txt": "d\n",
+      })
+    })
+
     it("refuses a template of more than 10000 files and folders, before rendering it", async () => {
       const files: Record<string, string> = { "boilerplate.yml": "variables: []\n" }
       for (let i = 0; i < 10_000; i++) files[`f/${i}`] = ""

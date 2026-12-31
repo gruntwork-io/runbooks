@@ -95,6 +95,91 @@ describe("the check of what a template writes, reading its boilerplate.yml", () 
     expect(await refusal(...text, outside, ...text, inside)).toContain("outside the output folder")
   })
 
+  const MAP_DEFAULT = ["  - name: M", "    type: map", "    default: {k: 3, s: text, in: {k: 3}}"]
+  const outcomeOf = async (name: string, variables: string[], given: Record<string, unknown>) => {
+    const template = path.join(root, "template")
+    mkdirSync(template)
+    writeFileSync(path.join(template, name), "x")
+    const result = await checked(["variables:", ...variables].join("\n"), given)
+    return Result.isFailure(result) ? result.failure.message : "passed"
+  }
+
+  it.each([
+    ["{{ .N }}.txt", "int", 0],
+    ["{{ .N }}.txt", "int", -5],
+    ["node-{{ .N }}.txt", "int", 1_000_000],
+    ["{{ .N }}.txt", "int", Number.MAX_SAFE_INTEGER],
+    ["{{ .N }}.txt", "bool", true],
+    ["{{ .N }}.txt", "bool", false],
+    ["{{ .N.k }}.txt", "map", { k: 3 }],
+    ["{{ .inputs.N }}.txt", "int", 3],
+  ])("passes a file named %s, of type %s, given %j", async (name, type, N) => {
+    const variables = ["  - name: N", `    type: ${type}`]
+    expect(await outcomeOf(name, variables, { N, inputs: { N } })).toBe("passed")
+  })
+
+  it.each([
+    ["an int's default", "{{ .N }}.txt", ["  - name: N", "    type: int", "    default: 3"]],
+    ["a bool's default", "{{ .N }}.txt", ["  - name: N", "    type: bool", "    default: true"]],
+    ["the text beside a number in a map's default", "{{ .M.s }}.txt", MAP_DEFAULT],
+  ])("passes a file named by %s", async (_what, name, variables) => {
+    expect(await outcomeOf(name, variables, {})).toBe("passed")
+  })
+
+  it.each([
+    ["a fraction", ".N", ["  - name: N", "    type: float"], { N: 2.5 }],
+    ["a float's whole number, given as text", ".N", ["  - name: N", "    type: float"], { N: "5" }],
+    ["a number past 2^53", ".N", ["  - name: N", "    type: int"], { N: 2 ** 53 }],
+    [
+      "an int's default past 2^53",
+      ".N",
+      ["  - name: N", "    type: int", "    default: 9007199254740993"],
+      {},
+    ],
+    ["a float's default", ".N", ["  - name: N", "    type: float", "    default: 2.0"], {}],
+    ["a number in a map's default", ".M.k", MAP_DEFAULT, {}],
+    ["a number deeper in a map's default", ".M.in.k", MAP_DEFAULT, {}],
+  ])("refuses a file named by %s, naming what it reads", async (_what, read, variables, given) => {
+    expect(await outcomeOf(`x-{{ ${read} }}.txt`, variables, given)).toContain(
+      `cannot check before rendering. It reads {{ ${read} }}, a number Boilerplate may write another way`,
+    )
+  })
+
+  it("refuses a dependency's file named by a number that a default of the template gives it", async () => {
+    const dependency = path.join(root, "template", "x")
+    mkdirSync(dependency, { recursive: true })
+    writeFileSync(path.join(dependency, "{{ .M.k }}.txt"), "x")
+    const result = await checked(
+      [
+        "variables:",
+        ...MAP_DEFAULT,
+        "skip_files:",
+        "  - path: x/**",
+        "dependencies:",
+        "  - name: a",
+        "    template-url: ./x",
+        "    output-folder: ./a",
+      ].join("\n"),
+    )
+    expect(Result.isFailure(result) ? result.failure.message : "passed").toContain(
+      "It reads {{ .M.k }}, a number",
+    )
+  })
+
+  it("passes an output-folder an int and a bool fill in, and refuses one a fraction does, naming it", async () => {
+    const config = [
+      "dependencies:",
+      "  - name: a",
+      "    template-url: ./x",
+      '    output-folder: "n-{{ .N }}-{{ .On }}"',
+    ].join("\n")
+    expect(Result.isSuccess(await checked(config, { N: 3, On: true }))).toBe(true)
+    const result = await checked(config, { N: 2.5, On: true })
+    expect(Result.isFailure(result) ? result.failure.message : "passed").toContain(
+      'writes to "n-{{ .N }}-{{ .On }}", which Runbooks cannot check before rendering. It reads {{ .N }}, a number',
+    )
+  })
+
   const refusalFor = async (file: string, value: string) => {
     const template = path.join(root, "template")
     mkdirSync(path.dirname(path.join(template, file)), { recursive: true })
