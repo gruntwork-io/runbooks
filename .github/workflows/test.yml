@@ -36,7 +36,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install_args: bun
           cache: false
@@ -83,7 +83,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install_args: bun
           cache: false
@@ -108,7 +108,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -159,7 +159,7 @@ jobs:
         timeout-minutes: 10
         run: .github/scripts/ci/apt-tries.sh apt-get install -y zsh ksh
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -206,7 +206,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -240,7 +240,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -266,7 +266,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -293,7 +293,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -358,7 +358,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -454,7 +454,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -531,7 +531,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -579,7 +579,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -606,7 +606,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -661,7 +661,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Run docs tests
         run: just test-docs
@@ -738,7 +738,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - if: ${{ !cancelled() && needs.test-unit.result == 'success' }}
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install_args: bun
           cache: false
